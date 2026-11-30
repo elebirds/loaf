@@ -28,16 +28,16 @@ Loaf 将云 GPU 租用、SSH 接入、快速代码同步、持久环境、多卡
 在 macOS、Linux 或 WSL2 上[安装 Loaf](manual/zh-Hans/installation.md)；原生 Windows x64 目前为预览目标。
 准备一台可通过 SSH 访问的 Linux 机器，或一个 AutoDL 账号。
 
-安装当前 `v1.0.0-rc.2` 预发布候选版（正式 `v1.0.0` 发布后，省略 `LOAF_VERSION` 默认安装最新稳定版）：
+安装当前 `v1.0.0-rc.3` 预发布候选版（正式 `v1.0.0` 发布后，省略 `LOAF_VERSION` 默认安装最新稳定版）：
 
 ```sh
 # macOS / Linux / WSL
-curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | LOAF_VERSION=v1.0.0-rc.2 sh
+curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | LOAF_VERSION=v1.0.0-rc.3 sh
 ```
 
 ```powershell
 # 原生 Windows（预览）
-$env:LOAF_VERSION = "v1.0.0-rc.2"; irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
+$env:LOAF_VERSION = "v1.0.0-rc.3"; irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
 安装器校验下载后直接覆盖安装包并加入用户 PATH，不保留旧二进制。本地仍需准备 OpenSSH 和 rsync。

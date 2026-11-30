@@ -64,17 +64,33 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
         return nil, err
     }
     created := false
+    initializationLocked := false
+    var unlockInit func()
+    defer func() {
+        if unlockInit != nil {
+            unlockInit()
+        }
+    }()
     info, err := os.Lstat(path)
     if os.IsNotExist(err) && write {
-        file, createErr := privatefs.Create(path)
-        if createErr == nil {
-            created = true
-            createErr = file.Close()
+        unlock, lockErr := lockInitialization(ctx, path+".init.lock")
+        if lockErr != nil {
+            return nil, lockErr
         }
-        if createErr != nil && !os.IsExist(createErr) {
-            return nil, createErr
-        }
+        unlockInit = unlock
+        initializationLocked = true
         info, err = os.Lstat(path)
+        if os.IsNotExist(err) {
+            file, createErr := privatefs.Create(path)
+            if createErr == nil {
+                created = true
+                createErr = file.Close()
+            }
+            if createErr != nil && !os.IsExist(createErr) {
+                return nil, createErr
+            }
+            info, err = os.Lstat(path)
+        }
     }
     if err != nil {
         return nil, err
@@ -113,16 +129,26 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     if err = readSchema(); err != nil {
         return fail(err)
     }
-    initializationLocked := false
-    if write && version == 0 && app == 0 {
+    if write && version == 0 && app == 0 && !initializationLocked {
         unlock, err := lockInitialization(ctx, path+".init.lock")
         if err != nil {
             return fail(err)
         }
-        defer unlock()
+        unlockInit = unlock
         initializationLocked = true
         if err = readSchema(); err != nil {
             return fail(err)
+        }
+    } else if !write && version == 0 && app == 0 {
+        if lockInfo, statErr := os.Lstat(path + ".init.lock"); statErr == nil && lockInfo.Mode().IsRegular() {
+            unlock, lockErr := lockInitialization(ctx, path+".init.lock")
+            if lockErr != nil {
+                return fail(lockErr)
+            }
+            unlock()
+            if err = readSchema(); err != nil {
+                return fail(err)
+            }
         }
     }
     if write && version == 0 && app == 0 {

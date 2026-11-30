@@ -13,7 +13,29 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestUploadUsesSeparateNativeReceiverAndNeverRequestsDeletion(t *testing.T) {
+    args := filepath.Join(t.TempDir(), "argv")
+    binary := fixtureProcess(t, processFixture{Arguments: args, Stdout: "LOAF_CHANGE:>f+++++++++\n"})
+    r := Rsync{Client: &Client{Binary: binary, Cygpath: binary}, Binary: binary}
+    in := UploadInput{Root: "/remote/path with space", ProjectID: "project", SharedDir: "weights 1", Directory: true, Checksum: true}
+    result, err := r.Upload(t.Context(), config.Target{Destination: "fixture"}, "/current/runner", t.TempDir(), in, true)
+    if err != nil || result.ChangedFiles != 1 {
+        t.Fatalf("upload sender: %+v %v", result, err)
+    }
+    encoded, err := os.ReadFile(args)
+    if err != nil {
+        t.Fatal(err)
+    }
+    argv := string(encoded)
+    receiver := "--rsync-path='/current/runner' '__upload_receive' '" + wire.Version + "' '/remote/path with space' 'project' 'weights 1' '--'"
+    if !strings.Contains(argv, receiver+"\n") || !strings.Contains(argv, "-rlptc\n") ||
+        !strings.HasSuffix(argv, "/\nfixture:shared") || strings.Contains(argv, "--delete") || strings.Contains(argv, "--include-from") {
+        t.Fatalf("incorrect upload argv: %q", argv)
+    }
+}
 
 func TestNativeRsyncUsesLiteralSSHAndReceiverArguments(t *testing.T) {
     if runtime.GOOS == "windows" {

@@ -27,7 +27,15 @@ type cacheState struct {
 // Receive is the rsync-path wrapper. stdin/stdout belong entirely to rsync;
 // only fixed project context is passed in argv, never in the transport stream.
 func Receive(in io.Reader, out, diagnostic io.Writer, args []string) int {
-    err := receive(in, out, diagnostic, args)
+    return receiveExit(diagnostic, receive(in, out, diagnostic, args))
+}
+
+// UploadReceive is the separate no-delete receiver for declared shared mounts.
+func UploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) int {
+    return receiveExit(diagnostic, uploadReceive(in, out, diagnostic, args))
+}
+
+func receiveExit(diagnostic io.Writer, err error) int {
     if err != nil {
         fmt.Fprintf(diagnostic, "LOAF_SYNC_ERROR:%s\n", err.Error())
         return 1
@@ -62,27 +70,9 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     }
     ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
     defer cancel()
-    return updateCache(args[1], args[2], func(cache string, lock *os.File) error {
+    return updateCache(args[1], args[2], func(cache string, lock *activityLock) error {
         argv[len(argv)-1] = cache + "/"
-        cmd := exec.CommandContext(ctx, "rsync", argv...)
-        cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diagnostic
-        cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-        // Retain ownership until the receiver exits, even if this wrapper dies.
-        cmd.ExtraFiles = []*os.File{lock}
-        cmd.Cancel = func() error {
-            err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-            if errors.Is(err, syscall.ESRCH) {
-                return os.ErrProcessDone
-            }
-            return err
-        }
-        if err := cmd.Run(); err != nil {
-            return errors.New("TRANSFER_FAILED")
-        }
-        if ctx.Err() != nil {
-            return errors.New("TRANSFER_FAILED")
-        }
-        return nil
+        return receiveRsync(ctx, in, out, diagnostic, "", argv, lock)
     }, func(root string) error {
         if runID == "" {
             return nil
@@ -108,7 +98,128 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     })
 }
 
-func updateCache(root, project string, receive func(string, *os.File) error, afterSync func(string) error, guards ...func(string) error) error {
+func receiveRsync(ctx context.Context, in io.Reader, out, diagnostic io.Writer, dir string, argv []string, lock *activityLock) error {
+    cmd := exec.CommandContext(ctx, "rsync", argv...)
+    cmd.Dir = dir
+    cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diagnostic
+    cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+    // Retain both locks until the receiver exits, even if its wrapper dies.
+    cmd.ExtraFiles = lock.files()
+    cmd.Cancel = func() error {
+        err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+        if errors.Is(err, syscall.ESRCH) {
+            return os.ErrProcessDone
+        }
+        return err
+    }
+    if err := cmd.Run(); err != nil || ctx.Err() != nil {
+        return errors.New("TRANSFER_FAILED")
+    }
+    return nil
+}
+
+func uploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) error {
+    if len(args) < 9 || args[4] != "--" {
+        return errors.New("BAD_RECEIVER")
+    }
+    if !wire.CompatibleVersion(wire.Version, args[0]) {
+        return errors.New("VERSION_MISMATCH")
+    }
+    shared := args[3]
+    if !wire.ValidSharedDir(shared) || strings.ContainsRune(shared, '\\') {
+        return errors.New("UNSAFE_PATH")
+    }
+    native := args[5:]
+    if native[0] != "--server" || native[len(native)-2] != "." || native[len(native)-1] != "shared" {
+        return errors.New("BAD_RECEIVER")
+    }
+    for _, option := range native[1 : len(native)-2] {
+        if !validUploadOption(option) {
+            return errors.New("BAD_RECEIVER")
+        }
+    }
+    root, err := initProject(args[1], args[2])
+    if err != nil {
+        return err
+    }
+    lock, err := lockProject(root) // Includes the shared machine activity lock.
+    if err != nil {
+        return err
+    }
+    defer lock.Close()
+    project, err := os.Open(root)
+    if err != nil {
+        return errors.New("WRITE_FAILED")
+    }
+    defer project.Close()
+    parent, err := openUploadDirectory(project, "shared")
+    if err != nil {
+        return err
+    }
+    defer parent.Close()
+    target, err := openUploadDirectory(parent, shared)
+    if err != nil {
+        return err
+    }
+    defer target.Close()
+    // Anchor the receiver in the opened directory rather than re-resolving a
+    // pathname that could be replaced while starting the native process.
+    dir := fmt.Sprintf("/proc/self/fd/%d", target.Fd())
+    argv := slices.Clone(native[:len(native)-2])
+    if !slices.Contains(argv, "--safe-links") {
+        argv = append(argv, "--safe-links")
+    }
+    argv = append(argv, ".", "./")
+    ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+    defer cancel()
+    return receiveRsync(ctx, in, out, diagnostic, dir, argv, lock)
+}
+
+func openUploadDirectory(parent *os.File, name string) (*os.File, error) {
+    parentFD := int(parent.Fd())
+    if err := unix.Mkdirat(parentFD, name, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
+        return nil, errors.New("WRITE_FAILED")
+    }
+    fd, err := unix.Openat(parentFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+    if err != nil {
+        if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+            return nil, errors.New("UNSAFE_PATH")
+        }
+        return nil, errors.New("WRITE_FAILED")
+    }
+    return os.NewFile(uintptr(fd), name), nil
+}
+
+func validUploadOption(option string) bool {
+    switch option {
+    case "--dirs", "--safe-links", "--log-format=%i":
+        return true
+    }
+    if !strings.HasPrefix(option, "-") || len(option) < 2 {
+        return false
+    }
+    // GNU rsync appends an internal -e protocol capability string; openrsync
+    // sends separate short flags. Neither may pass other receiver options.
+    flags, capabilities, hasCapabilities := strings.Cut(option[1:], "e")
+    for _, flag := range flags {
+        if !strings.ContainsRune("rlptc", flag) {
+            return false
+        }
+    }
+    if hasCapabilities {
+        if !strings.HasPrefix(capabilities, ".") {
+            return false
+        }
+        for _, c := range capabilities[1:] {
+            if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+                return false
+            }
+        }
+    }
+    return flags != "" || hasCapabilities
+}
+
+func updateCache(root, project string, receive func(string, *activityLock) error, afterSync func(string) error, guards ...func(string) error) error {
     root, err := initProject(root, project)
     if err != nil {
         return err
@@ -344,7 +455,7 @@ func initProject(root, project string) (string, error) {
     return root, nil
 }
 
-func lockProject(root string) (*os.File, error) {
+func lockProject(root string) (*activityLock, error) {
     f, err := os.OpenFile(filepath.Join(root, ".loaf-project.lock"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
     if err != nil {
         return nil, errors.New("WRITE_FAILED")
@@ -361,7 +472,15 @@ func lockProject(root string) (*os.File, error) {
         }
         return nil, errors.New("WRITE_FAILED")
     }
-    return f, nil
+    activity, err := lockMachineActivity(false)
+    if err != nil {
+        f.Close()
+        if errors.Is(err, unix.EWOULDBLOCK) {
+            return nil, errors.New("PROJECT_BUSY")
+        }
+        return nil, errors.New("WRITE_FAILED")
+    }
+    return &activityLock{File: f, machine: activity}, nil
 }
 
 func loadCacheState(root string) (*cacheState, error) {

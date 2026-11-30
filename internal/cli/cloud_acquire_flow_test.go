@@ -2,18 +2,68 @@ package cli
 
 import (
     "context"
+    "encoding/json"
     "errors"
+    "net/http"
+    "net/http/httptest"
+    "os"
     "slices"
     "strings"
     "testing"
+    "time"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/webhook"
 )
 
 type acquisitionPlanCloud struct {
     *uxCloud
     acquired cloud.Plan
+}
+
+func TestCloudAcquireInteractivePoolSkipsGPUModelPrompt(t *testing.T) {
+    o, base := uxFixture(t)
+    provider := &acquisitionPlanCloud{uxCloud: base}
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
+    o.Interactive = true
+    // Region (any), image, don't save a profile, confirm allocation.
+    o.In = strings.NewReader("\n1\nno\nyes\n")
+    code, out, diagnostic := run(t, o, "--lang", "en", "-i", "cloud", "acquire", "gpu", "--pool", "RTX 4090<=2.60", "--gpu-count", "1", "--wait", "0s")
+    if code != 0 || provider.creates != 1 || strings.Contains(diagnostic, "Select GPU models") {
+        t.Fatal(code, out, diagnostic, provider.creates)
+    }
+    req := provider.acquired.Requirements
+    if len(req.GPUModels) != 0 || len(req.Pool) != 1 || req.Pool[0].GPUModel != "RTX 4090" || req.Pool[0].MaxComputeHourlyPrice == nil || req.Pool[0].MaxComputeHourlyPrice.Amount != "2.60" {
+        t.Fatal(req)
+    }
+}
+
+func TestCloudRecentImagesKeepNewestDistinctReceipts(t *testing.T) {
+    o, _ := uxFixture(t)
+    settings, err := o.Config.Load()
+    if err != nil {
+        t.Fatal(err)
+    }
+    for i, id := range []string{"oldest", "third-newest", "second-newest", "newest", "newest", ""} {
+        at := time.Unix(int64(i+1), 0).UTC()
+        receipt, err := o.Cloud.Receipts.New(cloud.Receipt{
+            Operation: "acquire", Account: "main", Settings: settings.Cloud.Accounts["main"],
+            Plan:      cloud.Plan{Product: "standard", AutoDL: cloud.ImageOptions{Image: id}},
+            CreatedAt: at, Deadline: at, Status: "not_created",
+        })
+        if err != nil {
+            t.Fatal(err)
+        }
+        if err := o.Cloud.Receipts.Save(receipt); err != nil {
+            t.Fatal(err)
+        }
+    }
+    got := recentCloudImages(&client.Resources{Cloud: o.Cloud})
+    if want := []string{"newest", "second-newest", "third-newest"}; !slices.Equal(got, want) {
+        t.Fatalf("recent images = %v, want %v", got, want)
+    }
 }
 
 func (p *acquisitionPlanCloud) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Offer) (cloud.Ref, error) {
@@ -116,6 +166,87 @@ func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
     if code != 3 || provider.creates != 1 || !strings.Contains(out, "loaf cloud requests c_") || strings.Contains(diagnostic, "Try connecting again") {
         t.Fatal(code, out, diagnostic, provider.creates)
+    }
+}
+
+func TestCloudAcquireBlockedByOlderRequestLinksDirectlyToIt(t *testing.T) {
+    o, base := uxFixture(t)
+    provider := &uncertainAcquisitionCloud{uxCloud: base}
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
+    acquire := func(target string, flags ...string) (int, string, string) {
+        return run(t, o, append([]string{"cloud", "acquire", target, "--image=base-1", "--yes", "--progress=none"}, flags...)...)
+    }
+    code, out, diagnostic := acquire("original", "--json")
+    var first envelope
+    if code != 3 || diagnostic != "" || json.Unmarshal([]byte(out), &first) != nil ||
+        first.Context == nil || first.Context.RequestID == "" || first.Error == nil || first.Error.Code != "CLOUD_UNCONFIRMED" ||
+        first.Error.BlockingRequestID != "" || strings.Contains(out, "blocking_request_id") {
+        t.Fatal(code, out, diagnostic)
+    }
+    id := first.Context.RequestID
+    code, out, diagnostic = acquire("different", "--json")
+    var blocked envelope
+    if code != 3 || diagnostic != "" || json.Unmarshal([]byte(out), &blocked) != nil ||
+        blocked.Error == nil || blocked.Error.Code != "CLOUD_UNCONFIRMED" || blocked.Error.BlockingRequestID != id ||
+        len(blocked.NextActions) != 1 || provider.creates != 1 {
+        t.Fatal(code, out, diagnostic, provider.creates)
+    }
+    action := blocked.NextActions[0]
+    if action.Kind != "inspect_request" || action.RequiresConfirmation || !slices.Equal(action.Command, []string{"loaf", "cloud", "requests", id}) {
+        t.Fatal(action)
+    }
+    code, out, diagnostic = acquire("different", "--lang=zh-Hans")
+    if code != 3 || !strings.Contains(out+diagnostic, "loaf cloud requests "+id) || provider.creates != 1 {
+        t.Fatal(code, out, diagnostic, provider.creates)
+    }
+    code, out, diagnostic = run(t, o, append(action.Command[1:], "--json")...)
+    if code != 0 || diagnostic != "" || !strings.Contains(out, `"status":"uncertain"`) {
+        t.Fatal("recovery action did not read the original request", code, out, diagnostic)
+    }
+}
+
+func TestCloudAcquireWebhookOverridesAndDisablesWithoutPrintingURL(t *testing.T) {
+    type delivery struct {
+        path string
+        webhook.Payload
+    }
+    received := make(chan delivery, 4)
+    server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        var payload webhook.Payload
+        if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&payload) != nil {
+            t.Error("expected POST with acquisition payload")
+        }
+        received <- delivery{r.URL.Path, payload}
+        w.WriteHeader(http.StatusNoContent)
+    }))
+    defer server.Close()
+    o, provider := uxFixture(t)
+    settings, err := os.ReadFile(o.Config.ConfigFile)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(o.Config.ConfigFile, append(settings, []byte("\n[notify]\nwebhook = '"+server.URL+"/inherited'\n")...), 0600); err != nil {
+        t.Fatal(err)
+    }
+    url := server.URL + "/override?token=private-hook-fixture"
+    acquire := func(target string, flags ...string) (int, string, string) {
+        return run(t, o, append([]string{"cloud", "acquire", target, "--image=base-1", "--ready-timeout=0s", "--yes", "--json"}, flags...)...)
+    }
+    code, out, stderr := acquire("preview", "--dry-run", "--webhook", url)
+    if code != 0 || stderr != "" || !strings.Contains(out, `"--webhook="`) || strings.Contains(out, "private-hook-fixture") ||
+        provider.creates != 0 || len(received) != 0 {
+        t.Fatal(code, out, stderr, provider.creates)
+    }
+    code, out, stderr = acquire("notified", "--webhook", url)
+    if code != 0 || stderr != "" || strings.Contains(out, "private-hook-fixture") || provider.creates != 1 || len(received) != 1 {
+        t.Fatal(code, out, stderr, provider.creates)
+    }
+    if got := <-received; got.path != "/override" || got.Event != "cloud.acquire.ready" || got.Target != "notified" {
+        t.Fatal(got)
+    }
+    code, out, stderr = acquire("muted", "--webhook=")
+    if code != 0 || stderr != "" || provider.creates != 2 || len(received) != 0 {
+        t.Fatal(code, out, stderr, provider.creates)
     }
 }
 

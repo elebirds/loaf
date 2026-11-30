@@ -23,15 +23,17 @@
 
 ### 任务结果字段（`View`）
 
-任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure`、`observed_at` 与 `query_interrupted`。
+任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure`、`observed_at` 与 `query_interrupted`。
 
 - `status`：`preparing`、`queued`、`starting`、`running`、`succeeded`、`failed`、`stopped`、`lost`、`cleaned` 或 `unknown`。
   - `queued` 表示仍在等候派发；即使尚无任务日志，有限的 `logs` 查询也能返回此状态。
   - `stopped` 配合 `reason: "MAX_RUNTIME_EXCEEDED"` 表示 Supervisor 因远端执行超限停止了任务，而非本地等待超时。
   - `lost`（配合 `reason: "HOST_REBOOTED"`）是在远端宿主机 `boot_id` 变化后自动收敛的确认终态。
+  - `unknown` 配合 `reason: "SUPERVISOR_LOST_CHILD_ALIVE"` 表示同一次开机的任务进程组仍存活。先停止任务，再尝试清理。
 - `submission`：`preparing`、`queued`、`uncertain` 或 `submitted`。已确认提交不会因后续观察失败而回退。
 - `exit_code`：`null` 表示尚无确认退出码；`0` 表示真实的零退出码。
-- `log_tail`：在 `status <id>`、`wait` 和 `run --wait` 中，任务为 `failed` 或 `lost` 时自动内联最后 60 行（≤ 32 KiB）日志。
+- `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
+- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status` 与 `wait` 可在 `log_tail` 附带最多 60 行、32 KiB 的失败日志。有限的 `run --wait --json` 观察到 `failed` 或 `lost` 时，把可用的失败日志按相同上限保存在 `log.text`，不重复返回 `log_tail`。需要更多时调用 `logs`。
 - `pull`：`run --wait ... --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
 - `auto_stop`：`run --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
 - `queue`：队列任务的排队元数据（`request_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
@@ -47,7 +49,8 @@
 
 | 命令 | 有限响应 `data` 结构 |
 | --- | --- |
-| `run`、`status ID`、`stop`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；失败自动内联 `data.log_tail`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 包含 `data.auto_stop`） |
+| `run`、`status ID`、`stop [ID]`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
+| `stop ID1 ID2 …`、`stop --tag TAG` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
 | `inspect ID`、`inspect --job-key KEY`、`status ID --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination` |
 | `run --dry-run` | `run_mode`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` 及逐字段 `provenance` |
@@ -56,32 +59,41 @@
 | `machine set` | `target` 与 `run_mode`（`direct` 或 `queue`） |
 | `machine ssh-config` | `content`、`written`、`targets`，可选 `path` 与 `include_added` |
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
+| `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
 | `outputs` | 冻结输出根、条目列表、缺失根与有界覆盖计数 |
 | `pull` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
-| 批量 `pull` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数 |
-| `check` | 单目标检测报告，含可选 `health`（`remote_dir`、`free_disk_gb`、`total_disk_gb`、`has_autodl_tmp`、`gpus[]`）；多目标使用 `checks[]` + 计数 |
-| `wait` | `runs[]`（失败自动含 `log_tail`，`--pull` 成功含 `pull`）、可选 `auto_stops[]`（`target`、`method`、`status`、`instance_id`、`request_id`、`error`）及 `selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out` |
+| `pull ID --into DIR`、批量 `pull` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数；每个任务写入 `DIR/<run-id>` |
+| `check` | `report`（SSH 探针，含 `resources`）和可选 `health`（Runner：`remote_dir`、`free_disk_gb`、`total_disk_gb`、`has_autodl_tmp`、`gpus[]`）；多目标使用 `checks[]` 和计数 |
+| `wait` | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；因确认失败而提前返回时有 `failed_fast: true`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
 | `queue list/enable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
-| `cloud search` | 冻结 `plan`（含 `requirements.pool` 分级）、`matches`、`rejected`、`observed_at` 与分页覆盖 |
+| `cloud search` | `plan`、`matches[]`、`offers: null`、`examined`、`complete`、`observed_at`，可选 `scan_offset`／`next_offset`／`has_more`、`rejected_summary`（原因 → 数量），加 `--show-rejected` 后另有 `rejected`（报价 ID → 原因数组） |
 | `cloud catalog gpu/region/image` | 账号／产品、规范 `items`、`examined`／`complete` 覆盖与 `observed_at` |
 | `cloud profile list/show/save/remove` | 模板列表／作用域及合并后的 `plan` 与字段来源 |
 | `cloud acquire --dry-run` | 本地账号／目标／`plan`、字段来源、待在线核验项及可选克隆继承提示 |
-| `cloud acquire/bind` | 按阶段返回的计划／收据／绑定（含 `remote_base`、`clone_data_status` 及 `--release-source` 时的 `source_release`），失败时保留已知请求与实例 ID |
-| `cloud list/info/requests` | 有界实例分页、单个实例、收据列表或单条收据 |
+| `cloud acquire/bind` | 按阶段返回计划、收据或 `CloudBinding`；失败时保留已知请求与实例 ID |
+| `cloud list` | `account`、`product`、`instances[]`（实例对象）、`examined`、`complete` |
+| `cloud info` | 单个实例对象 |
+| `cloud requests [ID]` | `requests[]` 或单条收据 |
 | `cloud start/stop/release/reconcile` | 保存的资源标识与持久 `receipt` |
 | `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏密码，除非 `--show-password`） |
 | `version`、`--version` | 构建、格式、平台、Go 版本、源码提交与可为空的 `modified` 状态 |
 
-列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`。
+列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`，上传预览省略所有传输字段。`wait --fail-fast` 保留完整选择集（含待定任务）；`failed_fast: true` 描述任务结果，命令本身可以退出 0。
+
+### 云查询与绑定字段
+
+- 搜索结果省略空的拒绝映射。同一报价可在 `rejected_summary` 的多种原因下计数。用 `matches` 读取符合条件的报价。
+- 实例对象包含 `instance`（`provider`、`product`、`account`、`id`）、`status`、`native_status`、`observed_at`；可选 `aliases`、`name`、`region`、`clone_data_status`、`gpu_model`（字符串）、`gpu_count`（整数）、`hourly_price`（如 `{"amount":"2.50","currency":"CNY"}`）、`pay_mode`（字符串）及无卡模式下的 `no_gpu: true`。GPU 和价格字段缺失并不表示零。
+- `CloudBinding` 包含 `target`、`instance`（同样的实例标识对象）与 `status`；可选 `remote_base`、`clone_data_status`、`request`（收据）、`observation`（搜索结果）、`source_release`（收据）。本机默认公钥就位时返回 `ssh_key_authorized: true`。
 
 ## 常见错误码
 
 - **输入／配置（退出码 2）：** `BAD_CONFIG`（附带 `reason`、`argument`、`help_command`，可选 `location` 与 `issues[]`）。
-- **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（同时在 `data` 返回已存在的任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`CHECK_PARTIAL`、`EXEC_FAILED`。
+- **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（`error.existing_run_id` 是原任务 ID，`data` 返回原任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`CHECK_PARTIAL`、`EXEC_FAILED`。
 - **跳过批量云端关机（退出码 1）：** `QUEUE_NOT_IDLE` 或 `QUEUE_STATUS_UNAVAILABLE`。查看 `data.auto_stops[]`（`status: "skipped"`），返回的任务与拉取结果仍可使用。
 - **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
-- **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。严禁自动重放，请先查询或对账原 ID。
+- **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。请先查询或对账原 ID，不要自动重放。被待处理云收据阻塞时，可用 `error.blocking_request_id` 查找该收据。
 
 ## 读取参数元数据与错误位置
 

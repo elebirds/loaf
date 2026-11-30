@@ -70,7 +70,7 @@ func TestUXJHelpGroupsFollowGrammarAndKeepEveryFlag(t *testing.T) {
 }
 
 func TestUXJCommandDisplayRoundTrips(t *testing.T) {
-    values := []string{"", "plain", "seed 1", "双引号\"与'单引号", "#comment", "~/outputs", "a,b", "a=b", "$HOME", "$(no-command)", "`no-command`", "a;false", "a|b", "*?[x]", "{a,b}", "back\\slash", "!history", "-1", "--yes", "--json"}
+    values := []string{"", "plain", "seed 1", "双引号\"与'单引号", "普通文字", "a\u00a0b", "#comment", "~/outputs", "a,b", "a=b", "$HOME", "$(no-command)", "`no-command`", "a;false", "a|b", "*?[x]", "{a,b}", "back\\slash", "!history", "-1", "--yes", "--json"}
     for _, value := range values {
         argv := []string{"loaf", "run", "--", "printf", "%s", value}
         text, err := uxJCommandDisplay(argv)
@@ -82,7 +82,11 @@ func TestUXJCommandDisplayRoundTrips(t *testing.T) {
             t.Fatalf("argv changed: %q -> %q -> %q (%v)", argv, text, read, err)
         }
     }
-    for _, value := range []string{"private\x00value", "private\nvalue", "private\x1b[31m", "private\rvalue", "private\u202evalue", string([]byte{0xff})} {
+    text, err := uxJCommandDisplay([]string{"loaf", "run", "--wait=0s", "--", "printf", "%s", "can't", ""})
+    if err != nil || text != "loaf run --wait=0s -- printf %s 'can'\\''t' ''" {
+        t.Fatal("unexpected shell spelling", text, err)
+    }
+    for _, value := range []string{"private\x00value", "private\nvalue", "private\x1b[31m", "private\rvalue", "private\tvalue", "private\u202evalue", string([]byte{0xff})} {
         text, err := uxJCommandDisplay([]string{"loaf", value})
         if err == nil || text != "" || strings.Contains(err.Error(), "private") {
             t.Fatal("unsafe/unrepresentable display", text, err)
@@ -90,8 +94,60 @@ func TestUXJCommandDisplayRoundTrips(t *testing.T) {
     }
 }
 
+// readTestCommand validates a public argv without running the command. A fresh
+// parser keeps the two sides of the round trip independent.
+func readTestCommand(argv []string) (parsedCommand, error) {
+    if len(argv) < 2 || argv[0] != "loaf" {
+        return parsedCommand{}, uxJCommandError()
+    }
+    model := &grammar{}
+    parser, err := newParser(model)
+    if err != nil {
+        return parsedCommand{}, err
+    }
+    parsed, err := parse(parser, model, argv[1:], bootstrap(parser.Model, argv[1:]))
+    if err != nil || parsed.help || parsed.path == "version" {
+        return parsed, err
+    }
+    if model.Target != nil && targetForbidden(parsed.path) ||
+        parsed.path == "inspect" && (model.Inspect.ID == "") == (model.Inspect.JobKey == nil) ||
+        model.JSON && (parsed.path == "ssh" || parsed.path == "forward") {
+        return parsedCommand{}, uxJCommandError()
+    }
+    switch parsed.path {
+    case "run":
+        _, err = commandArgs(model.Run.Argv, false)
+    case "exec":
+        _, err = commandArgs(model.Exec.Argv, true)
+    }
+    return parsed, err
+}
+
+func assertPublicNextAction(t *testing.T, action nextAction) {
+    t.Helper()
+    display, err := uxJCommandDisplay(action.Command)
+    if err != nil {
+        t.Fatal(action, err)
+    }
+    argv, err := shell.Fields(display, uxJTestEnvironment)
+    if err != nil || !reflect.DeepEqual(argv, action.Command) {
+        t.Fatal(action, display, argv, err)
+    }
+    parsed, err := readTestCommand(argv)
+    if err != nil {
+        t.Fatalf("generated action %q is not valid: %v", argv, err)
+    }
+    for _, group := range parsed.node.AllFlags(false) {
+        for _, flag := range group {
+            if flag.Set && (flag.Name == "yes" || flag.Name == "show-password") {
+                t.Fatal("approval or password flag in generated action", argv)
+            }
+        }
+    }
+}
+
 func TestUXJHelpExamplesUseSafeDisplayAndRetainHelpOnFailure(t *testing.T) {
-    parsed, err := uxJReadCommand([]string{"loaf", "run"})
+    parsed, err := readTestCommand([]string{"loaf", "run"})
     if err != nil {
         t.Fatal(err)
     }
@@ -102,7 +158,7 @@ func TestUXJHelpExamplesUseSafeDisplayAndRetainHelpOnFailure(t *testing.T) {
         argv := []string{"loaf", "run", "--", "printf", "%s", "#literal", "~/literal", "!literal", ""}
         h.Examples = [][]string{argv, {"loaf", "PRIVATE\x1b[31m"}}
         var out strings.Builder
-        renderHelp(&out, node, h, l)
+        renderHelp(&out, node, h, l, helpCommandGroups(node))
         display, err := uxJCommandDisplay(argv)
         if err != nil || !strings.Contains(out.String(), "  "+display+"\n") {
             t.Fatal(out.String(), err)
@@ -133,7 +189,7 @@ func TestUXJCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
         {"loaf", "inspect", "--job-key=pilot/a/1"},
     }
     for _, argv := range cases {
-        first, err := uxJReadCommand(argv)
+        first, err := readTestCommand(argv)
         if err != nil {
             t.Fatal(argv, err)
         }
@@ -145,17 +201,17 @@ func TestUXJCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
         if err != nil || !reflect.DeepEqual(argv, read) {
             t.Fatal(shown, read, err)
         }
-        second, err := uxJReadCommand(read)
+        second, err := readTestCommand(read)
         if err != nil || first.path != second.path || !reflect.DeepEqual(first.grammar, second.grammar) {
             t.Fatal("effective parsed input changed", shown, err)
         }
     }
-    parsed, _ := uxJReadCommand(cases[9])
+    parsed, _ := readTestCommand(cases[9])
     p := parsed.grammar.Cloud.Profile.Save
     if !p.Region.Present || p.Region.Values == nil || len(p.Region.Values) != 0 || !p.GPUModel.Present || p.Continuous == nil || *p.Continuous || p.MinCPUs == nil || *p.MinCPUs != 0 || p.Wait == nil || *p.Wait != "0s" {
         t.Fatal("empty/false/zero became omitted", p)
     }
-    parsed, _ = uxJReadCommand(cases[0])
+    parsed, _ = readTestCommand(cases[0])
     args, err := commandArgs(parsed.grammar.Run.Argv, false)
     if err != nil || !reflect.DeepEqual(args, []string{"python3", "a b.py", "", "--json", "--rate", "-1"}) {
         t.Fatal(args, err)
@@ -177,24 +233,61 @@ func TestUXJNextActionCopiesPublicArgvWithoutApproval(t *testing.T) {
     if json.Unmarshal(raw, &shape) != nil || len(shape) != 3 || shape["kind"] != "preview_cleanup" || shape["command"] == nil || shape["requires_confirmation"] != false {
         t.Fatal(string(raw))
     }
+    assertPublicNextAction(t, action)
     for _, argv := range [][]string{
+        {"loaf"}, {"loaf", ""}, {"other", "clean"}, {"loaf", "logs", "private\nvalue"},
         {"loaf", "clean", "r_frozen", "--yes"}, {"loaf", "clean", "r_frozen", "-y"}, {"loaf", "clean", "r_frozen", "--yes=false"},
-        {"loaf", "clean", "r_frozen", "--help", "--yes"},
-        {"loaf", "cloud", "credentials", "instance", "--show-password"},
-        {"loaf", "run", "python3", "train.py"}, {"loaf", "exec", "--"},
-        {"loaf", "logs", "r_frozen", "--target=other"}, {"loaf", "machine", "list", "--dry-run"},
-        {"loaf", "ssh", "--json"}, {"loaf", "forward", "6006", "--json"},
-        {"loaf", "private-unknown-command"}, {"loaf", "inspect"}, {"loaf", "inspect", "r_1", "--job-key=k"},
+        {"loaf", "clean", "r_frozen", "--help", "--yes"}, {"loaf", "clean", "r_frozen", "-iy"},
+        {"loaf", "cloud", "credentials", "instance", "--show-password"}, {"loaf", "cloud", "credentials", "instance", "--show-password=true"},
     } {
         a, err := uxJNextAction("inspect", argv, false)
         if err == nil || len(a.Command) != 0 || strings.Contains(err.Error(), "private") {
-            t.Fatal("invalid action exported", argv, a, err)
+            t.Fatal("unsafe action exported", argv, a, err)
         }
     }
     // The literal program option is not Loaf payment/deletion approval.
-    if _, err := uxJNextAction("run_public_input", []string{"loaf", "run", "--", "program", "--yes"}, true); err != nil {
+    literal, err := uxJNextAction("run_public_input", []string{"loaf", "run", "--", "program", "--yes"}, true)
+    if err != nil {
         t.Fatal(err)
     }
+    assertPublicNextAction(t, literal)
+}
+
+func TestUXJTestParserRejectsCommandsOutsideGrammar(t *testing.T) {
+    for _, argv := range [][]string{
+        {"loaf", "run", "python3", "train.py"}, {"loaf", "exec", "--"},
+        {"loaf", "logs", "r_frozen", "--target=other"}, {"loaf", "machine", "list", "--dry-run"},
+        {"loaf", "ssh", "--json"}, {"loaf", "forward", "6006", "--json"},
+        {"loaf", "unknown-command"}, {"loaf", "inspect"}, {"loaf", "inspect", "r_1", "--job-key=k"},
+    } {
+        if _, err := readTestCommand(argv); err == nil {
+            t.Fatal("invalid argv passed grammar validation", argv)
+        }
+    }
+}
+
+func TestGeneratedNextActionsRoundTrip(t *testing.T) {
+    for _, status := range []string{"running", "queued", "succeeded", "failed", "stopped", "lost", "unknown"} {
+        actions, err := runNextActions(execution.View{ID: "r_fixture", Status: status})
+        if err != nil || len(actions) == 0 {
+            t.Fatal(status, actions, err)
+        }
+        for _, action := range actions {
+            assertPublicNextAction(t, action)
+        }
+    }
+
+    o, provider := uxFixture(t)
+    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--dry-run", "--json", "--yes",
+        "--image=base-1", "--pool=RTX 4090<=2.90,RTX 4090D<=2.00", "--region=", "--continuous=false", "--webhook=")
+    var result struct {
+        NextActions []nextAction `json:"next_actions"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || provider.creates != 0 ||
+        len(result.NextActions) != 1 || !result.NextActions[0].RequiresConfirmation {
+        t.Fatal(code, out, stderr)
+    }
+    assertPublicNextAction(t, result.NextActions[0])
 }
 
 // Domain handoffs supply these public inputs. This checks their syntax and
@@ -219,7 +312,7 @@ func TestUXJDeliveredDomainCommandsRoundTrip(t *testing.T) {
     }
     for _, tc := range cases {
         t.Run(tc.domain, func(t *testing.T) {
-            direct, err := uxJReadCommand(tc.argv)
+            direct, err := readTestCommand(tc.argv)
             if err != nil {
                 t.Fatal(err)
             }
@@ -233,7 +326,7 @@ func TestUXJDeliveredDomainCommandsRoundTrip(t *testing.T) {
             }
             // Insert Loaf's output mode before any program-argument separator.
             structured := append([]string{"loaf", "--json"}, read[1:]...)
-            parsed, err := uxJReadCommand(structured)
+            parsed, err := readTestCommand(structured)
             if tc.native {
                 if err == nil {
                     t.Fatal("native command accepted JSON")
@@ -263,7 +356,7 @@ func uxJTestEnvironment(name string) string {
 }
 
 func TestUXJLocalIssuesKeepPrimaryErrorAndRejectValues(t *testing.T) {
-    parsed, err := uxJReadCommand([]string{"loaf", "cloud", "acquire"})
+    parsed, err := readTestCommand([]string{"loaf", "cloud", "acquire"})
     if err != nil {
         t.Fatal(err)
     }
@@ -287,7 +380,7 @@ func TestUXJLocalIssuesKeepPrimaryErrorAndRejectValues(t *testing.T) {
             t.Fatal(got, err)
         }
     }
-    logCommand, _ := uxJReadCommand([]string{"loaf", "logs", "r_fixture"})
+    logCommand, _ := readTestCommand([]string{"loaf", "logs", "r_fixture"})
     normalized, err := uxJInputIssues(logCommand.node,
         inputIssue{"-f/--tail", "conflicting_arguments"},
         inputIssue{"--follow/--tail", "conflicting_arguments"},

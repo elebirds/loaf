@@ -10,6 +10,13 @@ import (
 // FormatVersion is the current internal request and record format.
 const FormatVersion = 1
 
+// ActionCancelAutoStop disarms the remote shutdown authorized for one run.
+const ActionCancelAutoStop = "cancel-autostop"
+
+// QueueActionListRuns reads selected runs' queue admissions without waking
+// dispatch or rebinding the saved queue identity.
+const QueueActionListRuns = "list-runs"
+
 // Stop defaults apply to new supervisors; existing runs keep their bound runner.
 const (
     DefaultStopGrace = 10 * time.Second
@@ -148,4 +155,9 @@ type LogEvent struct {
 // Terminal reports a known, retained execution outcome (including confirmed host reboot loss).
 func Terminal(status string) bool {
     return status == "succeeded" || status == "failed" || status == "stopped" || status == "lost"
+}
+
+// AutoStopEligible excludes operator stops and losses, but includes the run's own time limit.
+func AutoStopEligible(status, reason string) bool {
+    return status == "succeeded" || status == "failed" || status == "stopped" && reason == "MAX_RUNTIME_EXCEEDED"
 }

@@ -46,11 +46,11 @@ func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     if _, err := s.Admit(ctx, "q_1"); err != nil {
         t.Fatal(err)
     }
-    selected, err := s.Reserve(ctx, queue.FIFO{})
+    selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 1 || selected[0].Request.ID != "q_2" {
         t.Fatalf("selected=%v error=%v", selected, err)
     }
-    if again, err := s.Reserve(ctx, queue.FIFO{}); err != nil || len(again) != 0 {
+    if again, err := s.Reserve(ctx); err != nil || len(again) != 0 {
         t.Fatalf("oversubscribed: %v %v", again, err)
     }
     if _, err := s.MarkAttempted(ctx, "q_2"); err != nil {
@@ -65,9 +65,44 @@ func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     if _, err := s.Confirm(ctx, "q_2", true); err != nil {
         t.Fatal(err)
     }
-    selected, err = s.Reserve(ctx, queue.FIFO{})
+    selected, err = s.Reserve(ctx)
     if err != nil || len(selected) != 1 || selected[0].Request.ID != "q_1" {
         t.Fatalf("did not advance FIFO: %v %v", selected, err)
+    }
+}
+
+func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
+    ctx := t.Context()
+    s := newStore(t)
+    if _, err := s.Configure(ctx, 2); err != nil {
+        t.Fatal(err)
+    }
+    for _, id := range []string{"q_z_oldest", "q_gap", "q_a_next", "q_tail"} {
+        prepare(t, s, id, "project")
+        if _, err := s.Admit(ctx, id); err != nil {
+            t.Fatal(err)
+        }
+    }
+    if _, err := s.Cancel(ctx, "q_gap"); err != nil {
+        t.Fatal(err)
+    }
+    // The next batch's execution input must not be decoded in this transaction.
+    if _, err := s.database.ExecContext(ctx, "UPDATE queue_requests SET execution=? WHERE id=?", []byte("not-json"), "q_tail"); err != nil {
+        t.Fatal(err)
+    }
+    selected, err := s.Reserve(ctx)
+    if err != nil || len(selected) != 2 {
+        t.Fatalf("selected=%v, err=%v", selected, err)
+    }
+    for i, id := range []string{"q_z_oldest", "q_a_next"} {
+        r := selected[i].Request
+        if r.ID != id || r.Sequence != uint64(1+2*i) || r.State != "dispatching" || r.SlotIndex == nil || *r.SlotIndex != i {
+            t.Fatalf("reservation %d: %+v", i, r)
+        }
+    }
+    status, err := s.Status(ctx)
+    if err != nil || status.Reserved != 2 || status.Queued != 1 {
+        t.Fatalf("wrong persisted capacity: %+v %v", status, err)
     }
 }
 
@@ -114,14 +149,15 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
         t.Fatal("static alias split machine identity")
     }
     // Configure GPU slots and verify distinct CUDA_VISIBLE_DEVICES slices.
-    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2", "3"}, 2, nil); err != nil {
+    gpus := []string{"0", "1", "2", "3", "4", "5"}
+    if _, err := s.ConfigureOptions(ctx, 2, gpus, 2, nil); err != nil {
         t.Fatal(err)
     }
     prepare(t, s, "q_gpu1", "project_1")
     prepare(t, s, "q_gpu2", "project_1")
     _, _ = s.Admit(ctx, "q_gpu1")
     _, _ = s.Admit(ctx, "q_gpu2")
-    selected, err := s.Reserve(ctx, queue.FIFO{})
+    selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 2 {
         t.Fatalf("selected=%v err=%v", selected, err)
     }
@@ -132,11 +168,11 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
     if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1"}, 2, nil); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
         t.Fatalf("allowed GPU change while reserved: %v", err)
     }
-    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2", "3"}, 1, nil); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
+    if _, err := s.ConfigureOptions(ctx, 2, gpus, 1, nil); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
         t.Fatalf("allowed gpusPerSlot change while reserved: %v", err)
     }
-    // Same GPU config while increasing slots is still allowed.
-    if _, err := s.ConfigureOptions(ctx, 3, []string{"0", "1", "2", "3"}, 2, nil); err != nil {
+    // Unused GPUs make this increase possible without changing active slices.
+    if _, err := s.ConfigureOptions(ctx, 3, gpus, 2, nil); err != nil {
         t.Fatalf("rejected compatible slot increase while reserved: %v", err)
     }
     // Read-only OpenAutoRebind must refuse host identity mismatch.
@@ -180,7 +216,7 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 }
             }
             if state == "dispatching" || state == "submitted" || state == "unconfirmed" {
-                if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+                if _, err := s.Reserve(ctx); err != nil {
                     t.Fatal(err)
                 }
             }
@@ -199,12 +235,20 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 }
             }
             clone := Identity{Host: "clone-host", Binding: "standard:clone"}
-            rebound, err := OpenAutoRebindIfEmpty(ctx, s.Path, clone)
-            if rebound != nil {
-                rebound.Close()
-            }
-            if err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
-                t.Fatalf("adopted %s work on clone: %v", state, err)
+            for _, rebind := range []struct {
+                name string
+                open func() (*Store, error)
+            }{
+                {"status", func() (*Store, error) { return OpenAutoRebindIfEmpty(ctx, s.Path, clone) }},
+                {"enable", func() (*Store, error) { return OpenAutoRebind(ctx, s.Path, clone, true) }},
+            } {
+                rebound, err := rebind.open()
+                if rebound != nil {
+                    rebound.Close()
+                }
+                if err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+                    t.Fatalf("%s adopted %s work on clone: %v", rebind.name, state, err)
+                }
             }
             donor, err := Open(ctx, s.Path, Identity{Host: "host-user-1", Binding: "standard:instance-1"}, false)
             if err != nil {
@@ -214,6 +258,27 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
             retained, err := donor.Entry(ctx, r.ID)
             if err != nil || retained.Request.State != state {
                 t.Fatalf("donor work changed: %+v %v", retained.Request, err)
+            }
+            reset, err := OpenForReset(ctx, s.Path, clone)
+            if err != nil {
+                t.Fatal(err)
+            }
+            defer reset.Close()
+            status, err := reset.Reset(ctx, clone)
+            if err != nil || status.Reserved != 0 || status.Queued != 0 {
+                t.Fatalf("reset did not clear donor work: %+v %v", status, err)
+            }
+            want := "completed"
+            if state == "preparing" || state == "queued" {
+                want = "canceled"
+            }
+            closed, err := reset.Entry(ctx, r.ID)
+            if err != nil || closed.Request.State != want || closed.Request.ReasonCode != "HOST_REBOUND" ||
+                closed.Request.SlotIndex != nil || len(closed.Request.GPUIDs) != 0 || !closed.Request.UpdatedAt.After(retained.Request.UpdatedAt) {
+                t.Fatalf("reset left donor work unsettled: %+v %v", closed.Request, err)
+            }
+            if busy, err := reset.HasUnfinished(ctx); err != nil || busy {
+                t.Fatalf("reset left unfinished work: %v %v", busy, err)
             }
         })
     }
@@ -227,7 +292,7 @@ func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
         want    [][]string
     }{
         {name: "one_gpu_each", gpus: []string{"2", "7"}, perSlot: 1, want: [][]string{{"2"}, {"7"}, {"2"}, {"7"}}},
-        {name: "multi_gpu_wrap", gpus: []string{"2", "7", "9"}, perSlot: 2, want: [][]string{{"2", "7"}, {"9", "2"}, {"7", "9"}, {"2", "7"}}},
+        {name: "disjoint_multi_gpu", gpus: []string{"2", "7", "9", "12"}, perSlot: 2, want: [][]string{{"2", "7"}, {"9", "12"}}},
         {name: "cpu_slots", perSlot: 1, want: [][]string{nil, nil}},
     } {
         t.Run(tc.name, func(t *testing.T) {
@@ -242,7 +307,7 @@ func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
                     t.Fatal(err)
                 }
             }
-            reserved, err := s.Reserve(ctx, queue.FIFO{})
+            reserved, err := s.Reserve(ctx)
             if err != nil || len(reserved) != len(tc.want) {
                 t.Fatalf("reserve: %v %v", reserved, err)
             }
@@ -255,27 +320,56 @@ func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
     }
 }
 
-func TestConfigureOptionsRejectsWidthLargerThanEffectiveGPUPool(t *testing.T) {
+func TestConfigureOptionsRejectsOversubscribedMultiGPUSlots(t *testing.T) {
     ctx := t.Context()
     s := newStore(t)
-    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2"}, 2, nil); err != nil {
+    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2", "3"}, 2, nil); err != nil {
         t.Fatal(err)
     }
     for _, tc := range []struct {
+        slots int
         pool  []string
         width int
     }{
-        {nil, 4},                // using the prior pool, not the omitted input
-        {[]string{"0"}, 0},      // using the prior width, not the omitted input
-        {[]string{"0", "1"}, 3}, // both replaced
+        {3, nil, 0},                     // growing slots alone would oversubscribe
+        {2, nil, 3},                     // using the prior GPU pool
+        {2, []string{"0", "1", "2"}, 0}, // using the prior width
+        {1, []string{"0", "1"}, 3},      // one slot must also fit
     } {
-        if _, err := s.ConfigureOptions(ctx, 1, tc.pool, tc.width, nil); err == nil || err.Error() != "QUEUE_INVALID_SLOTS" {
-            t.Fatalf("accepted impossible pool %v and width %d: %v", tc.pool, tc.width, err)
+        if _, err := s.ConfigureOptions(ctx, tc.slots, tc.pool, tc.width, nil); err == nil || err.Error() != "QUEUE_INVALID_SLOTS" {
+            t.Fatalf("accepted %d slots, pool %v and width %d: %v", tc.slots, tc.pool, tc.width, err)
         }
     }
     status, err := s.Status(ctx)
-    if err != nil || status.Slots != 2 || status.GPUsPerSlot != 2 || !slices.Equal(status.GPUs, []string{"0", "1", "2"}) {
+    if err != nil || status.Slots != 2 || status.GPUsPerSlot != 2 || !slices.Equal(status.GPUs, []string{"0", "1", "2", "3"}) {
         t.Fatalf("invalid configuration changed live capacity: %+v %v", status, err)
+    }
+}
+
+func TestTerminalConfirmAfterSupervisorCompletionIsIdempotent(t *testing.T) {
+    ctx := t.Context()
+    s := newStore(t)
+    r := prepare(t, s, "q_fast", "project").Request
+    if _, err := s.Admit(ctx, r.ID); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Reserve(ctx); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.MarkAttempted(ctx, r.ID); err != nil {
+        t.Fatal(err)
+    }
+    if err := s.CompleteByRunID(ctx, r.RunID, "SUPERVISOR_LOST"); err != nil {
+        t.Fatal(err)
+    }
+    before, err := s.Entry(ctx, r.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+    after, err := s.Confirm(ctx, r.ID, true)
+    if err != nil || after.Request.State != "completed" || after.Request.ReasonCode != before.Request.ReasonCode ||
+        !after.Request.UpdatedAt.Equal(before.Request.UpdatedAt) || after.Request.SlotIndex != nil {
+        t.Fatalf("Coordinator confirmation rewrote Supervisor completion: %+v %v", after.Request, err)
     }
 }
 
@@ -296,7 +390,7 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
             if transition == "cancel" || transition == "clean_unstarted" {
                 terminal = "canceled"
             } else {
-                if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+                if _, err := s.Reserve(ctx); err != nil {
                     t.Fatal(err)
                 }
                 e, err := s.MarkAttempted(ctx, q.ID)
@@ -340,7 +434,7 @@ func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
     if _, err := s.Admit(ctx, "q_fail"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+    if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
     if _, err := s.MarkAttempted(ctx, "q_fail"); err != nil {
@@ -365,7 +459,7 @@ func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
     if _, err := s.ConfigureOptions(ctx, 1, nil, 0, nil); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
         t.Fatalf("ConfigureOptions accepted corrupt gpus JSON: %v", err)
     }
-    if _, err := s.Reserve(ctx, queue.FIFO{}); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
+    if _, err := s.Reserve(ctx); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
         t.Fatalf("Reserve accepted corrupt gpus JSON: %v", err)
     }
 }
@@ -384,7 +478,7 @@ func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     var wg sync.WaitGroup
     wg.Add(2)
     go func() { defer wg.Done(); <-start; s.Cancel(ctx, "q_race") }()
-    go func() { defer wg.Done(); <-start; other.Reserve(ctx, queue.FIFO{}) }()
+    go func() { defer wg.Done(); <-start; other.Reserve(ctx) }()
     close(start)
     wg.Wait()
     e, err := s.Entry(ctx, "q_race")
@@ -443,7 +537,7 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     if _, err := s.Admit(ctx, "q_active"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+    if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"q_second", "q_first"} {

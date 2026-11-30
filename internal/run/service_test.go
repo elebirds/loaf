@@ -360,7 +360,7 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
                 {Type: "end", Record: &ended},
             }}
             got, err := service.Follow(t.Context(), submitted.Ref, time.Second, 100, true, nil)
-            if err != nil || got.Status != tc.status || got.LogTail != tc.want || !utf8.ValidString(got.LogTail) {
+            if err != nil || got.Status != tc.status || got.Log != nil || got.LogTail != tc.want || !utf8.ValidString(got.LogTail) {
                 t.Fatalf("follow %s: tail=%d bytes (want %d) err=%v", got.Status, len(got.LogTail), len(tc.want), err)
             }
             // No Remote is needed for the subsequent terminal status query.
@@ -370,5 +370,45 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
                 t.Fatalf("status cache lost the streamed tail: status=%s, bytes=%d, err=%v", cached.Status, len(cached.LogTail), err)
             }
         })
+    }
+}
+
+func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
+    s, input, _, _ := executionFixture(t)
+    s.Observations = s.Index.(ObservationStore)
+    started, err := s.Submit(t.Context(), input, nil)
+    if err != nil || started.DurationMillis != nil {
+        t.Fatalf("unobserved duration: %+v %v", started, err)
+    }
+    created := started.Ref.CreatedAt
+    record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: request(started.Ref, 0, 0), Status: "running", SupervisorPID: 123, CreatedAt: created}
+    log := strings.Repeat("old\n", 40) + strings.Repeat("new\n", 60)
+    s.Remote = observeFuncRemote(func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+        return wire.Observation{Record: record, Log: wire.LogChunk{Text: log}}, nil
+    })
+    v, err := s.Observe(t.Context(), started.Ref, 0, 1, true)
+    if err != nil || v.DurationMillis == nil || *v.DurationMillis != v.ObservedAt.Sub(created).Milliseconds() {
+        t.Fatalf("live duration: %+v %v", v, err)
+    }
+    record.Status, record.CompletedAt = "failed", new(created.Add(20*time.Millisecond))
+    v, err = s.Observe(t.Context(), started.Ref, 0, 100, true)
+    if err != nil || v.DurationMillis == nil || *v.DurationMillis != 20 || v.Log == nil || v.LogTail != "" {
+        t.Fatalf("explicit logs repeated failure tail or changed duration: %+v %v", v, err)
+    }
+    v.CapFailureLog()
+    b, err := json.Marshal(v)
+    if err != nil || strings.Contains(string(b), `"log_tail":`) || !strings.Contains(string(b), `"duration_millis":20`) ||
+        v.Log == nil || v.Log.Text != strings.Repeat("new\n", 60) || !v.Log.Truncated {
+        t.Fatal("incorrect failure summary", err)
+    }
+    cached, err := s.ObserveCached(t.Context(), started.Ref, 0, 0, true, false)
+    if err != nil || cached.LogTail != v.Log.Text || cached.Log != nil || cached.DurationMillis == nil || *cached.DurationMillis != 20 {
+        t.Fatalf("cached projection: duration=%v log bytes=%d err=%v", cached.DurationMillis, len(cached.LogTail), err)
+    }
+    log = strings.Repeat("界", 12000)
+    record.CompletedAt = new(created.Add(-time.Second))
+    v, err = s.Observe(t.Context(), started.Ref, 0, 0, true)
+    if err != nil || v.Log != nil || len(v.LogTail) > 32*1024 || !utf8.ValidString(v.LogTail) || v.DurationMillis == nil || *v.DurationMillis != 0 {
+        t.Fatalf("clock skew or cap: duration=%v log bytes=%d err=%v", v.DurationMillis, len(v.LogTail), err)
     }
 }

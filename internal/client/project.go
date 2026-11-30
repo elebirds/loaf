@@ -76,6 +76,9 @@ func (c *Machines) AddTarget(ctx context.Context, name, connection, remote strin
     if err := c.Config.Add(ctx, name, target, replace); err != nil {
         return AddResult{}, err
     }
+    if replace {
+        refreshManagedSSHConfig(c.Config, c.HomeDir)
+    }
     return AddResult{name, target.Destination, target.RemoteBase}, nil
 }
 

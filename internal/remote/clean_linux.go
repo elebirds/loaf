@@ -39,7 +39,7 @@ func saveCleanup(root string, receipt *wire.CleanupReceipt) error {
 
 // lockData protects the availability of a run directory, independently of its
 // execution/control locks. Output senders share it; cleanup takes it exclusively.
-func lockData(dir string, exclusive bool) (*os.File, error) {
+func lockData(dir string, exclusive bool) (*activityLock, error) {
     file, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
     if err != nil {
         if errors.Is(err, os.ErrNotExist) {
@@ -58,7 +58,15 @@ func lockData(dir string, exclusive bool) (*os.File, error) {
         }
         return nil, errors.New("CLEAN_UNSAFE")
     }
-    return file, nil
+    activity, err := lockMachineActivity(false)
+    if err != nil {
+        file.Close()
+        if errors.Is(err, unix.EWOULDBLOCK) {
+            return nil, errors.New("CLEAN_BUSY")
+        }
+        return nil, errors.New("CLEAN_UNSAFE")
+    }
+    return &activityLock{File: file, machine: activity}, nil
 }
 
 func cleanupLock(name string, create bool) (*os.File, error) {
@@ -108,7 +116,7 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
         return nil, err
     }
     req.Root = root
-    var projectLock *os.File
+    var projectLock *activityLock
     acquireProjectLock := func() error {
         if dryRun || projectLock != nil {
             return nil
@@ -123,7 +131,11 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
         projectLock = lock
         return nil
     }
-    defer func() { closeLock(projectLock) }()
+    defer func() {
+        if projectLock != nil {
+            projectLock.Close()
+        }
+    }()
 
     // If project hasn't even been initialized remotely yet, an unstarted preparation
     // cannot have launched; dryRun succeeds and execute initializes under the project lock.
@@ -252,6 +264,11 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
             return nil, err
         }
         defer closeLock(launchLock)
+        control, err := cleanupLock(filepath.Join(dir, "control.lock"), !dryRun)
+        if err != nil {
+            return nil, err
+        }
+        defer closeLock(control)
 
         record, err := read(dir)
         if err != nil {
@@ -282,20 +299,15 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
             if bootErr != nil {
                 return nil, errors.New("CLEAN_UNSAFE")
             }
-            sameBoot := record.BootID == "" || currentBoot == record.BootID
-
-            if record.SupervisorPID > 0 && sameBoot {
-                identity, pErr := process(record.SupervisorPID)
-                if pErr == nil && identity.uid == uint32(os.Geteuid()) && identity.start == record.SupervisorStart && identity.state != "Z" {
-                    return nil, errors.New("CLEAN_BUSY")
-                }
+            if !differentBoot(record, currentBoot) &&
+                (supervisorProcessAlive(record) || record.ChildPID > 0 && groupAlive(record.ChildPID)) {
+                return nil, errors.New("CLEAN_BUSY")
             }
             // Re-evaluate live boot_id/supervisor liveness before refusing cleanup.
             // Preview stays strictly read-only, and owner.lock is already held by Clean.
-            record = evaluateLiveStatusOpts(dir, record, !dryRun, true)
-            // Only check ChildPID process group if we are still on the SAME kernel boot!
-            if record.ChildPID > 0 && sameBoot && groupAlive(record.ChildPID) && !req.Force {
-                return nil, errors.New("CLEAN_NOT_TERMINAL")
+            record, loss := checkLiveStatus(dir, record, true)
+            if loss != "" {
+                markRunLost(dir, record, loss, !dryRun)
             }
             summary := wire.Summary(record)
             unstarted := (record.Phase == "copying" || record.Phase == "prepared") && record.SupervisorPID == 0 && record.ChildPID == 0

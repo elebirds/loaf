@@ -1,13 +1,51 @@
 package cli
 
 import (
+    "context"
     "fmt"
     "io"
     "path"
     "strconv"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/i18n"
 )
+
+func (c *invocation) upload(ctx context.Context) (any, error) {
+    v := c.grammar.Upload
+    in := client.UploadInput{
+        LocalPath: v.LocalPath, SharedDir: v.SharedDir, Target: c.grammar.Target,
+        DryRun: v.DryRun, Checksum: v.Checksum, AllowLarge: v.AllowLarge, Policy: c.policy,
+    }
+    if in.DryRun {
+        return complete(c.app.Projects.Upload(ctx, in, nil))
+    }
+    var result client.UploadResult
+    err := c.input.WithNative(ctx, func() error {
+        var err error
+        result, err = c.app.Projects.Upload(ctx, in, c.progress)
+        return err
+    })
+    if result.LocalPath == "" {
+        return nil, err
+    }
+    return result, err
+}
+
+func printUpload(out io.Writer, r client.UploadResult, l *i18n.Localizer, ok bool) {
+    if !ok {
+        return
+    }
+    if r.DryRun {
+        fmt.Fprintln(out, l.Text("upload_preview", map[string]any{"Path": strconv.Quote(r.LocalPath), "Destination": strconv.Quote(r.SharedDir)}))
+    } else {
+        fmt.Fprintln(out, l.Text("upload_done", map[string]any{"Target": r.Target, "Path": strconv.Quote(r.RemoteDir)}))
+    }
+    fmt.Fprintln(out, l.Text("sync_selection", map[string]any{"Count": r.SelectedFiles, "Bytes": r.SelectedBytes}))
+    if r.ChangedFiles != nil {
+        fmt.Fprintln(out, l.Text("sync_changes", map[string]any{"Count": *r.ChangedFiles}))
+    }
+}
 
 func printSync(out io.Writer, r syncResult, l *i18n.Localizer) {
     if r.DryRun {

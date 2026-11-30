@@ -18,8 +18,8 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m -
 
 - `--slots` 设置机器上允许同时执行的队列任务槽位数（1–64）。
 - `--gpus` 指定队列管理的 GPU ID 列表；省略时远端 helper 会通过 `nvidia-smi` 自动探测 NVIDIA GPU。
-- `--gpus-per-slot` 默认取 `max(1, len(gpus)/slots)`（整数除法）。有 GPU 时，每槽卡数不能超过卡池大小。若 `slots * gpus_per_slot <= len(gpus)`，各槽位互不共享 GPU；超出时按 GPU 列表循环分配，让各卡均衡分担槽位。派发时选择空闲的 `slot_index`（`0..slots-1`）并设置该槽的 `CUDA_VISIBLE_DEVICES`，但不覆盖 `[run.env]` 中的显式设置。无 GPU 时仅限制并发数。
-- `--idle-shutdown <时长>` 启用空闲自动关机：队列为空且无活跃任务达到该时长后，Coordinator 先发送可选 Webhook，再执行远端关机。`queue enable --idle-shutdown 0s` 关闭计时；`queue enable --webhook ""` 清除已保存的队列 Webhook，不改变计时设置。
+- `--gpus-per-slot` 默认取 `max(1, len(gpus)/slots)`（整数除法）。有 GPU 时，每槽卡数不能超过卡池大小。若 `slots * gpus_per_slot <= len(gpus)`，各槽位互不共享 GPU；超出时按 GPU 列表循环分配，让各卡均衡分担槽位。派发时选择空闲的 `slot_index`（`0..slots-1`）并设置该槽的 `CUDA_VISIBLE_DEVICES`，但不覆盖 `[run.env]` 或 `run -e` 的显式设置。无 GPU 时仅限制并发数。
+- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，尚未完成的入队准备、同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时；`queue enable --webhook ""` 只清除 Webhook。
 
 同一 SSH 用户／主机下的多个项目与别名共享这份容量账本。直接提交（`loaf run --direct`）和外部 SSH 进程不经过协作队列限流。
 
@@ -43,7 +43,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 
 队列任务是一等公民：
 - `loaf status`、`loaf status <run-id> --wait 5m`、`loaf inspect <run-id>`（或 `--job-key <key>`）均可直接看到排队中和已派发的任务。
-- `loaf wait --tag sweep --pull --json` 贯穿排队到执行结束，成功自动拉回产物，失败自动内联 60 行 `log_tail`。
+- `loaf wait --tag sweep --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
 - `loaf run --queue --wait 30m --pull` 与直连 `run --wait` 行为完全一致。
 - `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。
 
@@ -59,7 +59,8 @@ loaf queue reset --target gpu
 - `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与活跃／最近请求，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含实时计算的 FIFO `position`（从 1 开始）和 `ahead`（前面还有几条排队请求，首条为 0）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。
 - `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续按 FIFO 派发。
 - Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。重启后，若 `queued > 0` 且未暂停，`queue list`（及内部机器队列 `status` 探测）会尝试启动缺失的 Coordinator；单任务状态或日志查询不会唤醒它。
-- 在克隆主机上，没有占位、排队中或准备中的请求时，上述机器级查询会自动重绑队列账本。`queue enable` 可重绑没有占位的克隆；若账本仍含旧主机的陈旧占位，用 `queue reset` 显式重绑并清除这些占位。
+- 在**克隆机**上，机器级查询和 `queue enable` 仅在没有占位、排队或准备中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队与准备请求，保留历史且不重放这些请求。
+- 在**原主机**上，`queue reset` 保留排队与准备中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。
 
 ## 取消排队任务与清理数据
 
@@ -87,8 +88,9 @@ loaf wait --tag sweep1 --pull --auto-stop
 loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py
 ```
 
-- **云目标直连 `run --wait --auto-stop`：** 任务以 `succeeded` 或 `failed` 结束且所需产物拉取完成后，本机使用本地凭据调用云厂商 `power_off` API。远端 Supervisor 保留兜底：在任务结束并发送可选终态 Webhook 后等 60 秒，再等正在进行的拉取完成；机器还在运行时执行远端 `shutdown`。等待超时、断开连接或拉取失败均不取消这个兜底。手动停止或因运行超限被停止的任务不会触发关机。
-- **`wait --auto-stop`：** 所选任务均以 `succeeded` 或 `failed` 结束且所需产物拉取成功后，Loaf 检查任务冻结绑定的每台云实例的队列。如果仍有占位或排队请求（`QUEUE_NOT_IDLE`），或无法确认队列空闲（`QUEUE_STATUS_UNAVAILABLE`），就跳过关机。两种情况都返回 `auto_stops[].status: "skipped"`，原因在 `error` 字段。未启用队列的目标可以关机。`wait` 取消或超时本身不会安排远端关机。
+- **可触发关机的结果：** 任务成功、失败，或因 `MAX_RUNTIME_EXCEEDED` 被停止。手动停止、取消排队和 `lost` 均不触发关机。
+- **云目标直连 `run --wait --auto-stop`：** 任务达到上述终态、所需产物拉取成功且队列为空闲时，本机使用本地凭据调用云厂商 `power_off` API。为应对等待超时或断线，Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动，再决定是否关机。前台拉取失败时，Loaf 不调用云 API，并尝试取消远端兜底；若无法连到 Runner，取消结果未确认。
+- **`wait --auto-stop`：** 所有任务达到可关机的终态且所需产物拉取成功后，Loaf 检查每台任务冻结绑定的云实例。如果仍有占位或排队请求（`QUEUE_NOT_IDLE`），或无法确认队列空闲（`QUEUE_STATUS_UNAVAILABLE`），就跳过关机。两种情况都返回 `auto_stops[].status: "skipped"`，原因在 `error` 字段。未启用队列不会阻止关机；提前返回（`--fail-fast`）、取消或超时均不发起关机。
 - **离手直连任务与空闲队列：** 不带 `--wait` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
 
 ## 无状态 HTTP Webhook

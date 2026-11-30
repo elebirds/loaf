@@ -12,9 +12,13 @@ mkdir -p internal/bundle/assets dist
 staging=$(mktemp -d "$PWD/dist/.package.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 for arch in amd64 arm64; do
+    # Keep the raw binary in staging for the package's Go dependency inventory.
+    runner="$staging/loaf-runner-linux-$arch"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
         -ldflags="-s -w -X github.com/elebirds/loaf/internal/wire.Version=$version" \
-        -o "internal/bundle/assets/loaf-runner-linux-$arch" ./cmd/loaf-runner
+        -o "$runner" ./cmd/loaf-runner
+    gzip -n -9 -c "$runner" >"$runner.gz"
+    mv "$runner.gz" internal/bundle/assets/
 done
 
 targets=${LOAF_BUILD_TARGETS:-$(go env GOOS)/$(go env GOARCH)}
@@ -38,7 +42,7 @@ for target in $targets; do
     cp -R skills examples manual "$directory/"
     find "$directory" -name .DS_Store -delete
     go run ./scripts/package -out "$directory" -version "$version" "$directory/$executable" \
-        internal/bundle/assets/loaf-runner-linux-amd64 internal/bundle/assets/loaf-runner-linux-arm64
+        "$staging/loaf-runner-linux-amd64" "$staging/loaf-runner-linux-arm64"
     if [[ "$os" == windows ]]; then
         archive="$package.zip"
         go run ./scripts/package -zip "$staging/$archive" "$directory"

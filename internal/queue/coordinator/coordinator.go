@@ -1,11 +1,11 @@
-// Package coordinator combines admission policy with single-attempt execution.
+// Package coordinator dispatches reserved queue entries with single-attempt execution.
 // It does not supervise processes or interpret workload semantics.
 package coordinator
 
 import (
     "context"
+    "time"
 
-    "github.com/elebirds/loaf/internal/queue"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
 )
 
@@ -24,9 +24,23 @@ type Runs interface {
 
 // Coordinator has one OS lifetime owner. Its transactions never span Runs calls.
 type Coordinator struct {
-    Store  *queuestate.Store
-    Policy queue.Policy
-    Runs   Runs
+    Store *queuestate.Store
+    Runs  Runs
+}
+
+// IdleShutdownReady rechecks the policy and all unfinished admissions after the
+// remote caller has excluded new project activity. Zero means keep running.
+func (c Coordinator) IdleShutdownReady(ctx context.Context, idle time.Duration) (time.Duration, error) {
+    status, err := c.Store.Status(ctx)
+    threshold := time.Duration(status.IdleShutdownMillis) * time.Millisecond
+    if err != nil || status.Paused || threshold <= 0 || idle < threshold {
+        return 0, err
+    }
+    unfinished, err := c.Store.HasUnfinished(ctx)
+    if err != nil || unfinished {
+        return 0, err
+    }
+    return threshold, nil
 }
 
 // Tick reconciles existing reservations before admitting new work.
@@ -72,11 +86,7 @@ func (c Coordinator) Tick(ctx context.Context) error {
     if err = ctx.Err(); err != nil {
         return err
     }
-    policy := c.Policy
-    if policy == nil {
-        policy = queue.FIFO{}
-    }
-    selected, err := c.Store.Reserve(ctx, policy)
+    selected, err := c.Store.Reserve(ctx)
     if err != nil {
         return err
     }

@@ -100,6 +100,11 @@ func Supervise(dir string) error {
     if err != nil || expected != dir {
         return errors.New("UNSAFE_PATH")
     }
+    activity, err := lockMachineActivity(false)
+    if err != nil {
+        return errors.New("START_FAILED")
+    }
+    defer func() { closeLock(activity) }()
     owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
     if err != nil {
         return err
@@ -173,22 +178,69 @@ func Supervise(dir string) error {
         }
     }
 
-    shouldShutdown := r.Request.AutoStop && (r.Status == "succeeded" || r.Status == "failed")
+    shouldShutdown := r.Request.AutoStop && wire.AutoStopEligible(r.Status, r.Reason)
     if r.Request.WebhookURL != "" {
         sendRunWebhook(dir, r, bearer, shouldShutdown)
     }
     if shouldShutdown {
-        waitBeforeAutoStop(dir, time.Duration(r.Request.AutoStopDelayMillis)*time.Millisecond)
-        triggerRemoteShutdown()
+        activity.Close()
+        activity = nil
+        runAutoStop(dir, time.Duration(r.Request.AutoStopDelayMillis)*time.Millisecond, triggerRemoteShutdown)
     }
     return logErr
 }
 
 var autoStopDelay = 15 * time.Second
 
+const autoStopCanceledFile = "autostop.canceled"
+
+func cancelAutoStop(dir string) error {
+    r, err := read(dir)
+    if err != nil {
+        return err
+    }
+    if !r.Request.AutoStop || !wire.AutoStopEligible(r.Status, r.Reason) {
+        return errors.New("BAD_REQUEST")
+    }
+    lock, err := lockRun(dir)
+    if err != nil {
+        return err
+    }
+    defer lock.Close()
+    f, err := os.OpenFile(filepath.Join(dir, autoStopCanceledFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
+    if errors.Is(err, os.ErrExist) {
+        return nil
+    }
+    if err != nil {
+        return errors.New("WRITE_FAILED")
+    }
+    return f.Close()
+}
+
+func autoStopCanceled(dir string) bool {
+    _, err := os.Lstat(filepath.Join(dir, autoStopCanceledFile))
+    return !errors.Is(err, os.ErrNotExist)
+}
+
+func runAutoStop(dir string, delay time.Duration, shutdown func()) {
+    if !waitBeforeAutoStop(dir, delay) {
+        return
+    }
+    lock, err := lockMachineActivity(true)
+    if err != nil {
+        return
+    }
+    defer lock.Close()
+    ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+    defer cancel()
+    if queueIdleForAutoStop(ctx) && !autoStopCanceled(dir) {
+        shutdown()
+    }
+}
+
 // waitBeforeAutoStop gives an active observer/puller a short window to notice
 // completion and then waits for any active output pull (shared flock on dir) to drain.
-func waitBeforeAutoStop(dir string, delayOverride time.Duration) {
+func waitBeforeAutoStop(dir string, delayOverride time.Duration) bool {
     delay := autoStopDelay
     if delayOverride > 0 {
         delay = delayOverride
@@ -197,17 +249,18 @@ func waitBeforeAutoStop(dir string, delayOverride time.Duration) {
         time.Sleep(delay)
     }
     deadline := time.Now().Add(30 * time.Minute)
-    for {
+    for !autoStopCanceled(dir) {
         lock, err := lockData(dir, true)
         if err == nil {
             lock.Close()
-            return
+            return true
         }
         if err.Error() != "CLEAN_BUSY" || !time.Now().Before(deadline) {
-            return
+            return false
         }
         time.Sleep(250 * time.Millisecond)
     }
+    return false
 }
 
 func executeRun(dir string, r *wire.RunRecord, logWriter *cappedLogWriter, sigCh <-chan os.Signal) error {
@@ -285,7 +338,12 @@ func startCommand(dir string, r *wire.RunRecord, logWriter *cappedLogWriter) (*e
     if err := cmd.Start(); err != nil {
         pr.Close()
         pw.Close()
-        fmt.Fprintln(logWriter, err)
+        // The resolved executable may contain a private PATH override.
+        var pathErr *os.PathError
+        if errors.As(err, &pathErr) {
+            err = pathErr.Err
+        }
+        fmt.Fprintf(logWriter, "%s: %v\n", r.Request.Args[0], err)
         r.Status = "failed"
         r.Reason = "EXEC_FAILED"
         return nil, nil, nil, nil
@@ -470,32 +528,44 @@ exited:
 
 // groupHasOtherMembers is only used during teardown, with pgid still anchored.
 func groupHasOtherMembers(pgid int) bool {
+    found, err := scanGroup(pgid, pgid, nil)
+    return found || err != nil
+}
+
+func scanGroup(pgid, skipPID int, match func(processInfo) bool) (bool, error) {
     entries, err := os.ReadDir("/proc")
     if err != nil {
-        return true // Unable to confirm there are no live descendants.
+        return false, err
     }
     for _, entry := range entries {
         if !entry.IsDir() {
             continue
         }
         pid, err := strconv.Atoi(entry.Name())
-        if err != nil || pid == pgid {
+        if err != nil || pid == skipPID {
             continue
         }
-        if p, err := process(pid); err == nil && p.group == pgid && p.state != "Z" {
-            return true
+        if p, err := process(pid); err == nil && p.group == pgid && p.live() && (match == nil || match(p)) {
+            return true, nil
         }
     }
-    return false
+    return false, nil
 }
 
-// groupAlive checks whether any process still belongs to process group pgid in O(1) time.
+// groupAlive resolves the usual live-leader or missing-group cases without a
+// scan. A zombie can still make kill(-pgid, 0) succeed; it cannot use a GPU.
 func groupAlive(pgid int) bool {
     if pgid <= 1 {
         return false
     }
-    err := unix.Kill(-pgid, 0)
-    return !errors.Is(err, unix.ESRCH)
+    if err := unix.Kill(-pgid, 0); err != nil {
+        return !errors.Is(err, unix.ESRCH)
+    }
+    if p, err := process(pgid); err == nil && p.group == pgid && p.live() {
+        return true
+    }
+    found, err := scanGroup(pgid, 0, nil)
+    return found || err != nil
 }
 
 func sendRunWebhook(dir string, r *wire.RunRecord, bearer string, autoStopped bool) {

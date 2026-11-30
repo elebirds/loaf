@@ -23,13 +23,14 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf run` | `loaf run -- python3 train.py` | Sync and start a durable background task. |
 | `loaf status` | `loaf status` | Query a run or list recent runs in this project. |
 | `loaf logs` | `loaf logs` | Read a bounded log tail or follow one run. |
-| `loaf stop` | `loaf stop` | Stop a saved run and wait for its confirmed result. |
+| `loaf stop` | `loaf stop` | Stop the latest run, specific run IDs, or runs matching all given tags. |
 | `loaf inspect` | `loaf inspect --job-key pilot/a/1` | Inspect saved task details offline. |
 | `loaf outputs` | `loaf outputs` | List a task's output files. |
 | `loaf wait` | `loaf wait --tag experiment` | Wait for selected tasks to finish. |
 | `loaf pull` | `loaf pull` | Download selected outputs from a saved run. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync` | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
+| `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |
 | `loaf queue` | `loaf queue` | Queue work on one machine with optional FIFO dispatch. |
 | `loaf queue list` | `loaf queue list` | List the selected machine’s queue and shared capacity. |
 | `loaf queue enable` | `loaf queue enable --slots 1` | Explicitly enable FIFO dispatch with fixed concurrency. |
@@ -58,6 +59,25 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | Command | Minimal call | Purpose |
 | --- | --- | --- |
 | `loaf cloud` | `loaf cloud` | Inspect and manage cloud resources. |
+
+### Common cloud commands
+
+| Command | Minimal call | Purpose |
+| --- | --- | --- |
+| `loaf cloud login` | `loaf cloud login main` | Log in with an AutoDL main or subaccount password |
+| `loaf cloud list` | `loaf cloud list` | List this account’s instances with bounded pagination |
+| `loaf cloud info` | `loaf cloud info instance-id` | Inspect an instance without exposing secrets |
+| `loaf cloud start` | `loaf cloud start instance-id` | Start an existing whole instance after explicit approval |
+| `loaf cloud stop` | `loaf cloud stop instance-id` | Stop a whole instance, not just a Loaf experiment |
+| `loaf cloud release` | `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
+| `loaf cloud search` | `loaf cloud search` | Read inventory once and filter/rank matching offers |
+| `loaf cloud acquire` | `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |
+| `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and verify SSH authentication |
+
+### Advanced cloud commands
+
+| Command | Minimal call | Purpose |
+| --- | --- | --- |
 | `loaf cloud catalog` | `loaf cloud catalog gpu` | Discover GPU, region and image choices. |
 | `loaf cloud catalog gpu` | `loaf cloud catalog gpu` | List canonical GPU models. |
 | `loaf cloud catalog region` | `loaf cloud catalog region` | List regions by name and identifier. |
@@ -67,18 +87,9 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf cloud profile show` | `loaf cloud profile show train` | Show effective template requirements. |
 | `loaf cloud profile save` | `loaf cloud profile save train` | Save effective resource preferences without renting |
 | `loaf cloud profile remove` | `loaf cloud profile remove train --yes` | Remove a personal resource profile |
-| `loaf cloud login` | `loaf cloud login main` | Log in with an AutoDL main or subaccount password |
 | `loaf cloud logout` | `loaf cloud logout main` | Clear the selected saved session and login digest |
-| `loaf cloud list` | `loaf cloud list` | List this account’s instances with bounded pagination |
-| `loaf cloud info` | `loaf cloud info instance-id` | Inspect an instance without exposing secrets |
 | `loaf cloud credentials` | `loaf cloud credentials instance-id` | Fetch current SSH connection details; redact passwords by default |
-| `loaf cloud start` | `loaf cloud start instance-id` | Start an existing whole instance after explicit approval |
-| `loaf cloud stop` | `loaf cloud stop instance-id` | Stop a whole instance, not just a Loaf experiment |
-| `loaf cloud release` | `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
-| `loaf cloud search` | `loaf cloud search` | Read inventory once and filter/rank matching offers |
 | `loaf cloud watch` | `loaf cloud watch --wait 10m` | Monitor inventory in the foreground without renting |
-| `loaf cloud acquire` | `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |
-| `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and verify SSH authentication |
 | `loaf cloud requests` | `loaf cloud requests` | Inspect local allocation and power-operation receipts |
 | `loaf cloud reconcile` | `loaf cloud reconcile request-id --instance instance-id` | Resolve an uncertain request without replaying its mutation |
 | `loaf cloud account` | `loaf cloud account` | Manage user-owned account credential references |
@@ -101,16 +112,20 @@ Use `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges an
 
 Commands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.
 
-`logs`, `stop`, `outputs` and `pull` select the latest submitted or uncertain task when their ID is omitted. `wait` needs explicit IDs or tags; `clean` always needs explicit IDs. Additional common calls:
+`logs`, `outputs` and `pull` select the latest submitted or uncertain task when its ID is omitted. `stop` defaults to the same selection unless given run IDs or tags. `wait` needs explicit IDs or tags; `clean` always needs explicit IDs. Additional common calls:
 
 ```bash
 loaf run
+loaf run -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
-loaf wait ID1 ID2
+loaf stop ID1 ID2
+loaf wait ID1 ID2 --fail-fast
 loaf pull ID1 ID2 --into ./comparison
+loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b
-loaf cloud acquire gpu-copy --clone-from old-gpu
+loaf cloud search --show-rejected --json
+loaf cloud acquire gpu-copy --clone-from old-gpu -i
 loaf cloud bind gpu --request REQUEST
 loaf cloud requests REQUEST
 ```

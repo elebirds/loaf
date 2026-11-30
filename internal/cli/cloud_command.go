@@ -5,6 +5,7 @@ import (
     "encoding/csv"
     "strconv"
     "strings"
+    "time"
 
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
@@ -33,38 +34,43 @@ func cloudCSV(values []string) string {
     return strings.TrimSuffix(b.String(), "\n")
 }
 
-// cloudPlanCommand freezes public effective conditions, not payment authority.
+// cloudPlanCommand freezes public conditions from the local preview, without
+// turning built-in defaults or pending clone inheritance into overrides.
 func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []string {
     plan, r := p.Plan, p.Plan.Requirements
+    e := in.Plan.Explicit
     args := []string{"loaf", "cloud", "acquire", p.Target}
-    add := func(flag, value string) { args = append(args, flag+"="+value) }
-    add("--account", p.Account)
-    add("--product", plan.Product)
-    if len(r.Pool) > 0 {
-        add("--pool", cloudCSV(cloudPoolStrings(r.Pool)))
+    add := func(flag, value, builtin string, explicit bool) {
+        if explicit || value != "" && value != builtin {
+            args = append(args, flag+"="+value)
+        }
     }
-    if in.CloneFrom == nil {
-        add("--gpu-model", cloudCSV(r.GPUModels))
-        add("--gpu-vendor", r.GPUVendor)
-        add("--gpu-count", strconv.Itoa(r.GPUCount))
-    } else {
-        if in.Plan.Explicit.GPUModels != nil {
-            add("--gpu-model", cloudCSV(in.Plan.Explicit.GPUModels))
-        }
-        if in.Plan.Explicit.GPUVendor != nil {
-            add("--gpu-vendor", *in.Plan.Explicit.GPUVendor)
-        }
-        if in.Plan.Explicit.GPUCount != nil {
-            add("--gpu-count", strconv.Itoa(*in.Plan.Explicit.GPUCount))
-        }
+    // A named profile is not a prerequisite of the copied command. Its
+    // default-valued overrides may still be needed to mask lower layers.
+    explicit := func(key string, flagSet bool) bool {
+        name, source := in.Plan.Profile, p.Sources[key]
+        return flagSet || name != "" && (source == "user resources."+name || source == "project resources."+name)
+    }
+    add("--account", p.Account, "", false)
+    add("--product", plan.Product, "", false)
+    add("--pool", cloudCSV(cloudPoolStrings(r.Pool)), "", explicit("pool", e.Pool != nil))
+    add("--gpu-model", cloudCSV(r.GPUModels), "", explicit("gpu_models", e.GPUModels != nil))
+    add("--gpu-vendor", r.GPUVendor, "", explicit("gpu_vendor", e.GPUVendor != nil))
+    if r.GPUCount > 0 {
+        add("--gpu-count", strconv.Itoa(r.GPUCount), "1", explicit("gpu_count", e.GPUCount != nil))
     }
     for _, v := range []struct {
-        flag string
-        n    int
-    }{{"--min-gpu-memory", r.MinGPUMemoryGiB}, {"--min-memory", r.MinMemoryGiB}, {"--min-disk", r.MinDiskGiB}} {
-        add(v.flag, strconv.Itoa(v.n)+"GiB")
+        flag, key string
+        n         int
+        set       bool
+    }{
+        {"--min-gpu-memory", "min_gpu_memory_gib", r.MinGPUMemoryGiB, e.MinGPUMemoryGiB != nil},
+        {"--min-memory", "min_memory_gib", r.MinMemoryGiB, e.MinMemoryGiB != nil},
+        {"--min-disk", "min_disk_gib", r.MinDiskGiB, e.MinDiskGiB != nil},
+    } {
+        add(v.flag, strconv.Itoa(v.n)+"GiB", "0GiB", explicit(v.key, v.set))
     }
-    add("--min-cpus", strconv.Itoa(r.MinCPUs))
+    add("--min-cpus", strconv.Itoa(r.MinCPUs), "0", explicit("min_cpus", e.MinCPUs != nil))
     price, storage := "", ""
     if r.MaxComputeHourlyPrice != nil {
         price = r.MaxComputeHourlyPrice.Amount
@@ -72,49 +78,47 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     if r.MaxStorageDailyPrice != nil {
         storage = r.MaxStorageDailyPrice.Amount
     }
-    add("--max-compute-hourly-price", price)
-    add("--max-storage-daily-price", storage)
-    add("--currency", "CNY")
-    add("--poll-interval", plan.PollInterval)
-    add("--ready-timeout", in.ReadyTimeout.String())
-    add("--limit", strconv.Itoa(in.Limit))
-    if in.RemoteBaseExplicit || (in.RemoteBase != "" && in.RemoteBase != client.DefaultRemoteBase) {
-        add("--remote-dir", in.RemoteBase)
-    }
-    if in.OfferID != "" {
-        add("--offer", encodeOfferSelection(in.OfferID, in.Plan.InventoryOffset))
-    } else {
-        add("--continuous", strconv.FormatBool(plan.Continuous))
-        if !plan.Continuous {
-            add("--wait", plan.WaitTimeout)
-        }
-    }
+    add("--max-compute-hourly-price", price, "", explicit("max_compute_hourly_price", e.MaxComputeHourlyPrice != nil))
+    add("--max-storage-daily-price", storage, "", explicit("max_storage_daily_price", e.MaxStorageDailyPrice != nil))
+    add("--currency", "CNY", "CNY", explicit("currency", e.Currency != nil))
+    add("--poll-interval", plan.PollInterval, "2s", explicit("poll_interval", e.PollInterval != nil))
+    waitDefault, readyDefault := "0s", 5*time.Minute
     if in.CloneFrom != nil {
-        add("--clone-from", *in.CloneFrom)
-        if in.Plan.Explicit.Regions != nil {
-            add("--region", cloudCSV(in.Plan.Explicit.Regions))
-        }
-        if in.Plan.Explicit.AutoDL.ExpandDataDiskGB != nil {
-            add("--expand-data-disk", strconv.Itoa(*in.Plan.Explicit.AutoDL.ExpandDataDiskGB))
-        }
+        waitDefault, readyDefault = "30m", client.DefaultCloneReadyTimeout
+    }
+    if in.ReadyTimeoutExplicit || in.ReadyTimeout > 0 {
+        add("--ready-timeout", in.ReadyTimeout.String(), readyDefault.String(), in.ReadyTimeoutExplicit)
+    }
+    if in.Limit > 0 {
+        add("--limit", strconv.Itoa(in.Limit), "100", false)
+    }
+    add("--remote-dir", in.RemoteBase, client.DefaultRemoteBase, in.RemoteBaseExplicit)
+    if in.OfferID != "" {
+        add("--offer", encodeOfferSelection(in.OfferID, in.Plan.InventoryOffset), "", false)
     } else {
-        add("--region", cloudCSV(r.Regions))
-        add("--image", plan.AutoDL.Image)
-        add("--private-image", plan.AutoDL.PrivateImageUUID)
-        add("--expand-data-disk", strconv.Itoa(plan.AutoDL.ExpandDataDiskGB))
-        add("--expand-system-disk", strconv.Itoa(plan.AutoDL.ExpandSystemDiskGB))
-        add("--cuda-from", strconv.Itoa(plan.AutoDL.CUDAFrom))
-        add("--gpu-spec", plan.AutoDL.GPUSpecUUID)
-        add("--gpu-spec-id", strconv.Itoa(plan.AutoDL.GPUSpecID))
+        add("--continuous", strconv.FormatBool(plan.Continuous), "false", explicit("continuous", e.Continuous != nil))
+        if !plan.Continuous {
+            add("--wait", plan.WaitTimeout, waitDefault, explicit("wait_timeout", e.WaitTimeout != nil))
+        }
     }
-    if in.AllowUnquoted {
-        add("--allow-unquoted", "true")
+    add("--region", cloudCSV(r.Regions), "", explicit("regions", e.Regions != nil))
+    add("--expand-data-disk", strconv.Itoa(plan.AutoDL.ExpandDataDiskGB), "0", explicit("autodl.expand_data_disk_gb", e.AutoDL.ExpandDataDiskGB != nil))
+    if in.CloneFrom != nil {
+        add("--clone-from", *in.CloneFrom, "", true)
+    } else {
+        add("--image", plan.AutoDL.Image, "", explicit("autodl.image", e.AutoDL.Image != nil))
+        add("--private-image", plan.AutoDL.PrivateImageUUID, "", explicit("autodl.private_image_uuid", e.AutoDL.PrivateImageUUID != nil))
+        add("--expand-system-disk", strconv.Itoa(plan.AutoDL.ExpandSystemDiskGB), "0", explicit("autodl.expand_system_disk_gb", e.AutoDL.ExpandSystemDiskGB != nil))
+        add("--cuda-from", strconv.Itoa(plan.AutoDL.CUDAFrom), "0", explicit("autodl.cuda_from", e.AutoDL.CUDAFrom != nil))
+        add("--gpu-spec", plan.AutoDL.GPUSpecUUID, "", explicit("autodl.gpu_spec_uuid", e.AutoDL.GPUSpecUUID != nil))
+        add("--gpu-spec-id", strconv.Itoa(plan.AutoDL.GPUSpecID), "0", explicit("autodl.gpu_spec_id", e.AutoDL.GPUSpecID != nil))
     }
-    if in.Replace {
-        add("--replace", "true")
-    }
-    if in.ReleaseSource {
-        add("--release-source", "true")
+    add("--allow-unquoted", strconv.FormatBool(in.AllowUnquoted), "false", false)
+    add("--replace", strconv.FormatBool(in.Replace), "false", false)
+    add("--release-source", strconv.FormatBool(in.ReleaseSource), "false", false)
+    // Do not copy private URLs or fall back to a different configured webhook.
+    if in.Webhook != nil {
+        add("--webhook", "", "", true)
     }
     return args
 }

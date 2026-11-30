@@ -34,9 +34,38 @@ type grammar struct {
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
     Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_example --dry-run"`
     Sync        syncCommand    `cmd:"" group:"experiments" help:"sync_short" example:"loaf sync --dry-run"`
+    Upload      uploadCommand  `cmd:"" group:"experiments" help:"upload_short" example:"loaf upload ./weights checkpoints"`
     Cloud       cloudCommand   `cmd:"" group:"resources" help:"cloud_short" example:"loaf cloud"`
     Queue       queueCommand   `cmd:"" group:"experiments" help:"queue_short" example:"loaf queue"`
     Help        helpCommand    `cmd:"" group:"diagnostics" help:"help_short" example:"loaf help run"`
+}
+
+// uxJReadCommand looks up the declaration for machine-add input diagnostics.
+// It only resolves command names; it does not parse or apply arguments.
+func uxJReadCommand(argv []string) (parsedCommand, error) {
+    if len(argv) < 2 || argv[0] != "loaf" {
+        return parsedCommand{}, uxJCommandError()
+    }
+    model := &grammar{}
+    parser, err := newParser(model)
+    if err != nil {
+        return parsedCommand{}, uxJCommandError()
+    }
+    node := parser.Model.Node
+    for _, name := range argv[1:] {
+        var next *kong.Node
+        for _, child := range node.Children {
+            if child.Name == name {
+                next = child
+                break
+            }
+        }
+        if next == nil {
+            return parsedCommand{}, uxJCommandError()
+        }
+        node = next
+    }
+    return parsedCommand{grammar: model, node: node, path: node.Path()}, nil
 }
 
 type machineCommand struct {
@@ -98,11 +127,20 @@ type syncCommand struct {
     AllowLarge       *bool    `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
 }
 
+type uploadCommand struct {
+    LocalPath  string `arg:"" help:"upload_local_path_arg" value-type:"path"`
+    SharedDir  string `arg:"" help:"upload_shared_dir_arg" value-type:"path"`
+    DryRun     bool   `help:"flag_upload_dry_run"`
+    Checksum   *bool  `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
+    AllowLarge bool   `help:"flag_upload_allow_large" ux-group:"advanced"`
+}
+
 type runCommand struct {
     DryRun     bool     `help:"flag_run_dry"`
     Name       string   `help:"flag_run_name"`
     Tag        []string `sep:"none" help:"flag_run_tag"`
     JobKey     *string  `help:"flag_job_key"`
+    Env        []string `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
     Queue      *bool    `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
     Direct     *bool    `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
     Wait       *string  `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
@@ -136,8 +174,9 @@ type logsCommand struct {
 }
 
 type stopCommand struct {
-    ID    string  `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
-    Grace *string `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" config:"stop.grace" ux-group:"advanced"`
+    IDs   []string `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    Tag   []string `sep:"none" help:"flag_run_tag"`
+    Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" config:"stop.grace" ux-group:"advanced"`
 }
 
 type outputsCommand struct {
@@ -151,6 +190,7 @@ type waitCommand struct {
     IDs      []string      `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Tag      []string      `sep:"none" help:"flag_run_tag"`
     Timeout  time.Duration `default:"30m" help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
+    FailFast bool          `name:"fail-fast" help:"flag_wait_fail_fast" ux-group:"common"`
     Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
     Into     *string       `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
     AutoStop bool          `help:"flag_wait_auto_stop" ux-group:"advanced"`
@@ -204,25 +244,25 @@ type queueEnableCommand struct {
 }
 
 type cloudCommand struct {
-    Catalog         catalogCommand       `cmd:"" help:"cloud_catalog_short" example:"loaf cloud catalog gpu"`
-    Profile         profileCommand       `cmd:"" help:"cloud_profile_short" example:"loaf cloud profile"`
+    Catalog         catalogCommand       `cmd:"" group:"cloud_advanced" help:"cloud_catalog_short" example:"loaf cloud catalog gpu"`
+    Profile         profileCommand       `cmd:"" group:"cloud_advanced" help:"cloud_profile_short" example:"loaf cloud profile"`
     Account         *string              `help:"cloud_flag_account" config:"cloud.default_account"`
     Product         *string              `help:"cloud_flag_product" config:"resources.product"`
-    Login           loginCommand         `cmd:"" help:"cloud_login_short" example:"loaf cloud login main"`
-    Logout          requiredName         `cmd:"" help:"cloud_logout_short" example:"loaf cloud logout main"`
-    List            cloudListCommand     `cmd:"" help:"cloud_list_short" example:"loaf cloud list"`
-    Info            cloudInstanceCommand `cmd:"" help:"cloud_info_short" example:"loaf cloud info instance-id"`
-    Credentials     credentialsCommand   `cmd:"" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
-    Start           cloudStartCommand    `cmd:"" help:"cloud_start_short" example:"loaf cloud start instance-id"`
-    Stop            powerCommand         `cmd:"" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
-    Release         cloudReleaseCommand  `cmd:"" help:"cloud_release_short" example:"loaf cloud release instance-id"`
-    Search          searchCommand        `cmd:"" help:"cloud_search_short" example:"loaf cloud search"`
-    Watch           searchCommand        `cmd:"" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
-    Acquire         acquireCommand       `cmd:"" help:"cloud_acquire_short" example:"loaf cloud acquire"`
-    Bind            bindCommand          `cmd:"" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
-    Requests        optionalID           `cmd:"" help:"cloud_requests_short" example:"loaf cloud requests"`
-    Reconcile       reconcileCommand     `cmd:"" help:"cloud_reconcile_short" example:"loaf cloud reconcile request-id --instance instance-id"`
-    AccountCommands accountsCommand      `cmd:"" name:"account" help:"cloud_account_short" example:"loaf cloud account"`
+    Login           loginCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_login_short" example:"loaf cloud login main"`
+    Logout          requiredName         `cmd:"" group:"cloud_advanced" help:"cloud_logout_short" example:"loaf cloud logout main"`
+    List            cloudListCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_list_short" example:"loaf cloud list"`
+    Info            cloudInstanceCommand `cmd:"" group:"cloud_lifecycle" help:"cloud_info_short" example:"loaf cloud info instance-id"`
+    Credentials     credentialsCommand   `cmd:"" group:"cloud_advanced" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
+    Start           cloudStartCommand    `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id"`
+    Stop            powerCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
+    Release         cloudReleaseCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
+    Search          searchCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
+    Watch           searchOptions        `cmd:"" group:"cloud_advanced" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
+    Acquire         acquireCommand       `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire"`
+    Bind            bindCommand          `cmd:"" group:"cloud_lifecycle" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
+    Requests        optionalID           `cmd:"" group:"cloud_advanced" help:"cloud_requests_short" example:"loaf cloud requests"`
+    Reconcile       reconcileCommand     `cmd:"" group:"cloud_advanced" help:"cloud_reconcile_short" example:"loaf cloud reconcile request-id --instance instance-id"`
+    AccountCommands accountsCommand      `cmd:"" name:"account" group:"cloud_advanced" help:"cloud_account_short" example:"loaf cloud account"`
 }
 
 type cloudInstanceCommand struct {
@@ -280,9 +320,14 @@ type ResourceFlags struct {
     ExpandDataDisk        *int    `help:"cloud_flag_expand_data_disk" config:"resources.autodl.expand_data_disk_gb" ux-group:"environment"`
 }
 
-type searchCommand struct {
+type searchOptions struct {
     ResourceFlags `embed:""`
     Limit         int `default:"100" help:"cloud_flag_limit" ux-group:"advanced"`
+}
+
+type searchCommand struct {
+    searchOptions `embed:""`
+    ShowRejected  bool `help:"cloud_flag_show_rejected" ux-group:"advanced"`
 }
 
 type acquireCommand struct {
@@ -300,6 +345,7 @@ type acquireCommand struct {
     AllowUnquoted bool           `help:"cloud_flag_unquoted" ux-group:"advanced"`
     RemoteDir     *string        `help:"flag_remote" builtin-default:"~/.local/share/loaf/projects" value-type:"path" ux-group:"advanced"`
     ReadyTimeout  *time.Duration `help:"cloud_flag_ready" builtin-default:"5m" value-type:"duration" ux-group:"advanced"`
+    Webhook       *string        `help:"cloud_flag_acquire_webhook" config:"notify.webhook" ux-group:"advanced"`
 }
 
 type bindCommand struct {

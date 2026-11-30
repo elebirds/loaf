@@ -9,6 +9,7 @@ import (
     "fmt"
     "io"
     "os"
+    "slices"
     "strconv"
     "strings"
 
@@ -229,23 +230,14 @@ func (s *Session) Confirm(ctx context.Context, title, description string, defaul
         }
         return value, nil
     }
-    if description != "" {
-        if err := writeText(s.opts.Err, description+"\n"); err != nil {
-            return false, err
-        }
-    }
-    if err := writeText(s.opts.Err, title); err != nil {
+    if err := s.writeDescription(description); err != nil {
         return false, err
     }
-    raw, err := readLineBytes(ctx, s.opts.In, 64)
-    answer := strings.TrimSpace(string(raw))
-    clear(raw)
-    if errors.Is(err, io.EOF) {
-        return false, ErrCanceled
-    }
+    answer, err := s.plainLine(ctx, title, 64)
     if err != nil {
         return false, err
     }
+    answer = strings.TrimSpace(answer)
     if answer == "" {
         return defaultYes, nil
     }
@@ -264,10 +256,8 @@ func (s *Session) ConfirmTypedYes(ctx context.Context, title, summary string) (b
         return false, err
     }
     defer s.release()
-    if summary != "" {
-        if err := writeText(s.opts.Err, summary+"\n"); err != nil {
-            return false, err
-        }
+    if err := s.writeDescription(summary); err != nil {
+        return false, err
     }
     var answer string
     var err error
@@ -377,32 +367,22 @@ func ReadTerminalSecret(ctx context.Context, input *os.File, maxBytes int) ([]by
 }
 
 func (s *Session) plainInput(ctx context.Context, title, description, defaultVal string, limit int, validate func(string) error) (string, error) {
+    promptText := title
+    if defaultVal != "" {
+        promptText += " [" + defaultVal + "]"
+    }
+    if !strings.HasSuffix(promptText, " ") && !strings.HasSuffix(promptText, "\n") {
+        promptText += ": "
+    }
     for {
-        if description != "" {
-            if err := writeText(s.opts.Err, description+"\n"); err != nil {
-                return "", err
-            }
-        }
-        promptText := title
-        if defaultVal != "" {
-            promptText += " [" + defaultVal + "]"
-        }
-        if !strings.HasSuffix(promptText, " ") && !strings.HasSuffix(promptText, ": ") && !strings.HasSuffix(promptText, "\n") {
-            promptText += ": "
-        }
-        if err := writeText(s.opts.Err, promptText); err != nil {
+        if err := s.writeDescription(description); err != nil {
             return "", err
         }
-        raw, err := readLineBytes(ctx, s.opts.In, limit)
-        text := string(raw)
-        clear(raw)
+        text, err := s.plainLine(ctx, promptText, limit)
         if err != nil {
-            if errors.Is(err, io.EOF) {
-                return "", ErrCanceled
-            }
             return "", err
         }
-        if text == "" && defaultVal != "" {
+        if text == "" {
             text = defaultVal
         }
         if validate != nil {
@@ -419,81 +399,32 @@ func (s *Session) plainInput(ctx context.Context, title, description, defaultVal
 
 func (s *Session) plainSelect(ctx context.Context, title, description string, choices []Choice, defaultVal string) (string, error) {
     for {
-        if description != "" {
-            if err := writeText(s.opts.Err, description+"\n"); err != nil {
-                return "", err
+        answer, err := s.plainChoiceAnswer(ctx, title, description, choices, 256, func(value string) string {
+            if value == defaultVal {
+                return "*"
             }
-        }
-        if err := writeText(s.opts.Err, title+"\n"); err != nil {
-            return "", err
-        }
-        for i, ch := range choices {
-            mark := " "
-            if ch.Value == defaultVal {
-                mark = "*"
-            }
-            if _, err := fmt.Fprintf(s.opts.Err, "  %s %d) %s\n", mark, i+1, ch.Label); err != nil {
-                return "", err
-            }
-        }
-        if err := writeText(s.opts.Err, "> "); err != nil {
-            return "", err
-        }
-        raw, err := readLineBytes(ctx, s.opts.In, 256)
-        answer := strings.TrimSpace(string(raw))
-        clear(raw)
+            return " "
+        })
         if err != nil {
-            if errors.Is(err, io.EOF) {
-                return "", ErrCanceled
-            }
             return "", err
         }
         if answer == "" {
             return defaultVal, nil
         }
-        if idx, parseErr := strconv.Atoi(answer); parseErr == nil && idx >= 1 && idx <= len(choices) {
-            return choices[idx-1].Value, nil
-        }
-        for _, ch := range choices {
-            if answer == ch.Value || answer == ch.Label {
-                return ch.Value, nil
-            }
+        if value, ok := choiceValue(answer, choices, nil); ok {
+            return value, nil
         }
     }
 }
 
 func (s *Session) plainMultiSelect(ctx context.Context, title, description string, choices []Choice, defaults []string) ([]string, error) {
-    defaultSet := make(map[string]bool, len(defaults))
-    for _, d := range defaults {
-        defaultSet[d] = true
-    }
-    if description != "" {
-        if err := writeText(s.opts.Err, description+"\n"); err != nil {
-            return nil, err
+    answer, err := s.plainChoiceAnswer(ctx, title, description, choices, 1024, func(value string) string {
+        if slices.Contains(defaults, value) {
+            return "[x]"
         }
-    }
-    if err := writeText(s.opts.Err, title+"\n"); err != nil {
-        return nil, err
-    }
-    for i, ch := range choices {
-        mark := " "
-        if defaultSet[ch.Value] {
-            mark = "x"
-        }
-        if _, err := fmt.Fprintf(s.opts.Err, "  [%s] %d) %s\n", mark, i+1, ch.Label); err != nil {
-            return nil, err
-        }
-    }
-    if err := writeText(s.opts.Err, "> "); err != nil {
-        return nil, err
-    }
-    raw, err := readLineBytes(ctx, s.opts.In, 1024)
-    answer := strings.TrimSpace(string(raw))
-    clear(raw)
+        return "[ ]"
+    })
     if err != nil {
-        if errors.Is(err, io.EOF) {
-            return nil, ErrCanceled
-        }
         return nil, err
     }
     if answer == "" {
@@ -504,28 +435,65 @@ func (s *Session) plainMultiSelect(ctx context.Context, title, description strin
     }
     var picked []string
     seen := map[string]bool{}
-    for _, part := range strings.Split(answer, ",") {
+    for part := range strings.SplitSeq(answer, ",") {
         token := strings.TrimSpace(part)
         if token == "" {
             continue
         }
-        if idx, parseErr := strconv.Atoi(token); parseErr == nil && idx >= 1 && idx <= len(choices) {
-            val := choices[idx-1].Value
-            if !seen[val] {
-                seen[val] = true
-                picked = append(picked, val)
-            }
-            continue
-        }
-        for _, ch := range choices {
-            if (token == ch.Value || token == ch.Label) && !seen[ch.Value] {
-                seen[ch.Value] = true
-                picked = append(picked, ch.Value)
-                break
-            }
+        if value, ok := choiceValue(token, choices, seen); ok {
+            seen[value] = true
+            picked = append(picked, value)
         }
     }
     return picked, nil
+}
+
+func (s *Session) plainChoiceAnswer(ctx context.Context, title, description string, choices []Choice, limit int, mark func(string) string) (string, error) {
+    if err := s.writeDescription(description); err != nil {
+        return "", err
+    }
+    if err := writeText(s.opts.Err, title+"\n"); err != nil {
+        return "", err
+    }
+    for i, ch := range choices {
+        if _, err := fmt.Fprintf(s.opts.Err, "  %s %d) %s\n", mark(ch.Value), i+1, ch.Label); err != nil {
+            return "", err
+        }
+    }
+    answer, err := s.plainLine(ctx, "> ", limit)
+    return strings.TrimSpace(answer), err
+}
+
+func choiceValue(token string, choices []Choice, seen map[string]bool) (string, bool) {
+    if idx, err := strconv.Atoi(token); err == nil && idx >= 1 && idx <= len(choices) {
+        value := choices[idx-1].Value
+        return value, !seen[value]
+    }
+    for _, ch := range choices {
+        if !seen[ch.Value] && (token == ch.Value || token == ch.Label) {
+            return ch.Value, true
+        }
+    }
+    return "", false
+}
+
+func (s *Session) writeDescription(description string) error {
+    if description == "" {
+        return nil
+    }
+    return writeText(s.opts.Err, description+"\n")
+}
+
+func (s *Session) plainLine(ctx context.Context, promptText string, limit int) (string, error) {
+    if err := writeText(s.opts.Err, promptText); err != nil {
+        return "", err
+    }
+    raw, err := readLineBytes(ctx, s.opts.In, limit)
+    defer clear(raw)
+    if errors.Is(err, io.EOF) {
+        err = ErrCanceled
+    }
+    return string(raw), err
 }
 
 func readLineBytes(ctx context.Context, input io.Reader, maxBytes int) (value []byte, err error) {

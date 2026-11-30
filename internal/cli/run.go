@@ -11,6 +11,10 @@ import (
 )
 
 func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
+    printRunDetail(out, v, l, false)
+}
+
+func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDuration bool) {
     state := localizedRunState(v.Status, l)
     if v.Status == "unknown" && v.Queue != nil {
         state = localizedQueueState(v.Queue.State, l)
@@ -33,6 +37,9 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
     }
     if v.Phase != "" {
         fmt.Fprintf(out, "  %s", localizedRunPhase(v.Phase, l))
+    }
+    if showDuration {
+        printRunDuration(out, v, l)
     }
     if v.ExitCode != nil {
         fmt.Fprintf(out, "  %s", l.Text("run_exit", map[string]any{"Value": *v.ExitCode}))
@@ -87,6 +94,26 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
     }
 }
 
+func printRunDuration(out io.Writer, v execution.View, l *i18n.Localizer) {
+    if v.DurationMillis == nil {
+        return
+    }
+    ms := *v.DurationMillis
+    seconds := ms / 1000
+    var duration string
+    switch {
+    case seconds >= 3600:
+        duration = fmt.Sprintf("%dh%02dm%02ds", seconds/3600, seconds/60%60, seconds%60)
+    case seconds >= 60:
+        duration = fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
+    case seconds > 0:
+        duration = fmt.Sprintf("%ds", seconds)
+    default:
+        duration = (time.Duration(ms) * time.Millisecond).String()
+    }
+    fmt.Fprintf(out, "  %s", l.Text("run_duration", map[string]any{"Value": duration}))
+}
+
 func printAutoStop(out io.Writer, a execution.AutoStopResult, l *i18n.Localizer) {
     switch {
     case a.Status == "skipped":
@@ -137,12 +164,25 @@ func runNextActions(v execution.View) ([]nextAction, error) {
     return actions, nil
 }
 
+func existingRunNextActions(id string) ([]nextAction, error) {
+    actions := make([]nextAction, 0, 2)
+    for _, command := range []string{"inspect", "status"} {
+        action, err := uxJNextAction(command, []string{"loaf", command, id}, false)
+        if err != nil {
+            return nil, err
+        }
+        actions = append(actions, action)
+    }
+    return actions, nil
+}
+
 // printRunRow keeps navigation compact without hiding errors or dated facts.
 func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, localizedRunState(v.Status, l))
     if v.Name != "" {
         fmt.Fprintf(out, "  %q", v.Name)
     }
+    printRunDuration(out, v, l)
     fmt.Fprintln(out)
     if !v.CreatedAt.IsZero() {
         fmt.Fprintln(out, "  "+v.CreatedAt.Format(time.RFC3339))

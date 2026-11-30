@@ -82,6 +82,15 @@ func TestCloudJSONConsentAndRedaction(t *testing.T) {
     }
 }
 
+func TestCloudAcquireProDeveloperContinuousRejectsUnverifiablePriceNotCatalog(t *testing.T) {
+    o, p := cloudFixture(t)
+    code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec",
+        "--cuda-from", "118", "--max-compute-hourly-price", "2.50", "--continuous", "--allow-unquoted", "--yes", "--json")
+    if code != 1 || diagnostic != "" || !strings.Contains(out, `"code":"PRICE_UNVERIFIABLE"`) || p.creates != 0 {
+        t.Fatal(code, out, diagnostic, p.creates)
+    }
+}
+
 func TestCloudAcquireBindsOneResourceAndUsesFrozenIdentity(t *testing.T) {
     o, p := cloudFixture(t)
     args := []string{"cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec", "--cuda-from", "118", "--allow-unquoted", "--ready-timeout", "0s", "--yes", "--json"}

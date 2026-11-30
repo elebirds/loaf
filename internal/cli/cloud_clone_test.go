@@ -5,6 +5,7 @@ import (
     "encoding/json"
     "os"
     "path/filepath"
+    "slices"
     "strings"
     "testing"
 
@@ -99,6 +100,74 @@ func TestCloudCloneWaitsForDataAndRecoversWithoutSecondAllocation(t *testing.T) 
             }
         })
     }
+}
+
+func TestCloudCloneReplaceKeepsAliasAndSSHExportUntilReady(t *testing.T) {
+    o, p := cloneCLIFixture(t)
+    settings, err := o.Config.Load()
+    if err != nil {
+        t.Fatal(err)
+    }
+    source := cloud.Binding{
+        Ref:      cloud.Ref{Provider: "autodl", Product: "standard", Account: "ordinary", ID: "old-source"},
+        Settings: settings.Cloud.Accounts["ordinary"],
+    }
+    if err := o.Config.Add(t.Context(), "gpu", config.Target{Cloud: &source, RemoteBase: "~/projects"}, false); err != nil {
+        t.Fatal(err)
+    }
+    if code, out, diagnostic := run(t, o, "machine", "ssh-config", "--write", "--json"); code != 0 {
+        t.Fatal(code, out, diagnostic)
+    }
+    home, err := os.UserHomeDir()
+    if err != nil {
+        t.Fatal(err)
+    }
+    exportPath := filepath.Join(home, ".ssh", "config.d", "loaf")
+    assertAlias := func(id string) {
+        t.Helper()
+        settings, err := o.Config.Load()
+        if saved := settings.Targets["gpu"].Cloud; err != nil || saved == nil || saved.Ref.ID != id {
+            t.Fatalf("alias = %+v, want %s: %v", saved, id, err)
+        }
+        exported, err := os.ReadFile(exportPath)
+        if err != nil || !strings.Contains(string(exported), "    HostKeyAlias loaf-autodl-"+id+"\n") || strings.Count(string(exported), "HostKeyAlias") != 1 {
+            t.Fatalf("native SSH export not bound to %s: %s (%v)", id, exported, err)
+        }
+    }
+    assertAlias("old-source")
+
+    ops := &readinessOperations{failures: 1, detail: "Permission denied"}
+    o.Operations = ops
+    p.status = "copying"
+    args := []string{"cloud", "acquire", "gpu", "--clone-from", "gpu", "--replace", "--ready-timeout", "0s", "--yes", "--json"}
+    code, out, diagnostic := run(t, o, args...)
+    var result struct {
+        Data        cloudBinding
+        NextActions []nextAction `json:"next_actions"`
+    }
+    if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil ||
+        result.Data.Status != "not_bound" || result.Data.Request == nil || !result.Data.Request.Replace || p.clones != 1 || ops.calls != 0 {
+        t.Fatal(code, out, diagnostic, p.clones, ops.calls)
+    }
+    want := []string{"loaf", "cloud", "bind", "--request", result.Data.Request.ID, "--replace"}
+    if len(result.NextActions) != 1 || result.NextActions[0].Kind != "resume_binding" || !slices.Equal(result.NextActions[0].Command, want) {
+        t.Fatal("resume action lost replacement intent", result.NextActions)
+    }
+    assertAlias("old-source")
+
+    p.status = "succeeded"
+    bind := append(slices.Clone(result.NextActions[0].Command[1:]), "--ready-timeout", "0s", "--json")
+    code, out, diagnostic = run(t, o, bind...)
+    if code != 1 || diagnostic != "" || !strings.Contains(out, `"code":"CLOUD_NOT_READY"`) || ops.calls != 1 {
+        t.Fatal(code, out, diagnostic, ops.calls)
+    }
+    assertAlias("old-source")
+
+    code, out, diagnostic = run(t, o, bind...)
+    if code != 0 || diagnostic != "" || !strings.Contains(out, `"status":"ready"`) || p.clones != 1 || p.creates != 0 || ops.calls != 2 {
+        t.Fatal(code, out, diagnostic, p.clones, ops.calls)
+    }
+    assertAlias("new-clone")
 }
 
 func TestCloudCloneRejectsUnsafeOptionsAndUnsupportedProducts(t *testing.T) {

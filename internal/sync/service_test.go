@@ -23,7 +23,7 @@ func (f sendFunc) Sync(ctx context.Context, t config.Target, runner, root string
 }
 
 func TestSyncServiceSequencesExistingCapabilities(t *testing.T) {
-    for _, fail := range []string{"", "check", "runner", "send"} {
+    for _, fail := range []string{"", "check", "runner", "send", "verified"} {
         t.Run(fail, func(t *testing.T) {
             var calls []string
             failed := errors.New("failed")
@@ -39,7 +39,10 @@ func TestSyncServiceSequencesExistingCapabilities(t *testing.T) {
                     if target.Destination != "host" || root != "~/projects/demo" || !batch {
                         t.Fatal(target, root, batch)
                     }
-                    return ssh.Report{Arch: "aarch64", RemoteDir: "/home/researcher/projects/demo"}, step("check")
+                    return ssh.Report{
+                        Arch: "aarch64", RemoteDir: "/home/researcher/projects/demo",
+                        RunnerPath: "/private/runner", RunnerVerified: fail == "verified",
+                    }, step("check")
                 }),
                 Runner: func(_ context.Context, target config.Target, arch string, batch bool) (string, error) {
                     if arch != "aarch64" || !batch {
@@ -62,7 +65,11 @@ func TestSyncServiceSequencesExistingCapabilities(t *testing.T) {
             if fail == "runner" {
                 want = want[:2]
             }
-            if !reflect.DeepEqual(calls, want) || (fail != "" && !errors.Is(err, failed)) || (fail == "" && (err != nil || result.ChangedFiles != 1 || result.RemoteDir == "")) {
+            if fail == "verified" {
+                want = []string{"check", "send"}
+            }
+            success := fail == "" || fail == "verified"
+            if !reflect.DeepEqual(calls, want) || (!success && !errors.Is(err, failed)) || (success && (err != nil || result.ChangedFiles != 1 || result.RemoteDir == "")) {
                 t.Fatal(calls, result, err)
             }
         })

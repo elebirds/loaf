@@ -217,7 +217,7 @@ func TestReleaseWriteAheadReceiptAndReconcile(t *testing.T) {
         t.Fatalf("unexpected uncertain release: r=%+v err=%v releases=%d", r, err, p.releases)
     }
     // Pending uncertain release blocks another release on the same instance.
-    if _, err := s.Release(context.Background(), b); errorCode(err) != "CLOUD_UNCONFIRMED" || p.releases != 1 {
+    if _, err := s.Release(context.Background(), b); blockingRequestID(err) != r.ID || p.releases != 1 {
         t.Fatalf("allowed replay over uncertain release: err=%v releases=%d", err, p.releases)
     }
     // Reconcile stays unconfirmed while instance still exists.
@@ -376,14 +376,23 @@ func TestReceiptsPruneSettledOnlyAndPreservePending(t *testing.T) {
     if err != nil || s.Receipts.Save(pending) != nil {
         t.Fatal(err)
     }
-    // Save 6 settled receipts to trigger pruning.
+    // A released acquisition is settled and can also be pruned.
+    var releasedID string
     for i := 1; i <= 6; i++ {
         r, err := s.Receipts.New(Receipt{
             Operation: "acquire", Account: in.Account, Settings: in.Settings, Target: "done-gpu",
             Plan: in.Plan, CreatedAt: base.Add(time.Duration(i) * time.Second), Deadline: base.Add(time.Duration(i) * time.Second),
             Status: "not_created",
         })
-        if err != nil || s.Receipts.Save(r) != nil {
+        if err != nil {
+            t.Fatal(err)
+        }
+        if i == 1 {
+            r.Status = "released"
+            r.Instance = &Ref{Provider: in.Settings.Provider, Product: in.Plan.Product, Account: in.Account, ID: "released"}
+            releasedID = r.ID
+        }
+        if err := s.Receipts.Save(r); err != nil {
             t.Fatal(err)
         }
     }
@@ -396,6 +405,9 @@ func TestReceiptsPruneSettledOnlyAndPreservePending(t *testing.T) {
     }
     foundPending := false
     for _, row := range rows {
+        if row.ID == releasedID {
+            t.Fatal("pruning kept the oldest settled released receipt")
+        }
         if row.ID == pending.ID {
             foundPending = true
         }

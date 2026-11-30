@@ -110,6 +110,25 @@ func TestParseKeepsPassthroughAndHelpVersionCommandsSeparate(t *testing.T) {
     }
 }
 
+func TestRunEnvironmentFlagsEndAtWorkloadDelimiter(t *testing.T) {
+    home := t.TempDir()
+    t.Setenv("HOME", home)
+    t.Setenv("USERPROFILE", home)
+    g := &grammar{}
+    parser, err := newParser(g)
+    if err != nil {
+        t.Fatal(err)
+    }
+    workload := []string{"--", "python", "-e", "literal=a", "--env=literal=b", "--json", "--lang=zh-Hans"}
+    args := append([]string{"run", "-e", "A=x,y", "--env=B=value=tail", "--env", "C="}, workload...)
+    early := bootstrap(parser.Model, args)
+    command, err := parse(parser, g, args, early)
+    if err != nil || command.path != "run" || g.JSON || early.json || early.languageSet ||
+        !slices.Equal(g.Run.Env, []string{"A=x,y", "B=value=tail", "C="}) || !slices.Equal(g.Run.Argv, workload) {
+        t.Fatal(command, err, early, g.Run.Env, g.Run.Argv)
+    }
+}
+
 func TestVersionAfterProgramWithoutDelimiterIsAnArgumentError(t *testing.T) {
     for _, command := range []string{"exec", "run"} {
         var stdout, stderr bytes.Buffer

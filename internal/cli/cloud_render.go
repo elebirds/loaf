@@ -6,6 +6,7 @@ import (
     "fmt"
     "io"
     "sort"
+    "strconv"
     "strings"
     "time"
 
@@ -98,6 +99,16 @@ func cloudScopeLine(l *i18n.Localizer, account, product, target string) string {
     return strings.Join(parts, " · ")
 }
 
+func cloudGPUSpec(l *i18n.Localizer, model string, count int) string {
+    if count <= 0 {
+        return model
+    }
+    if model == "" {
+        return l.Text("cloud_instance_gpu_count", map[string]any{"Count": count})
+    }
+    return fmt.Sprintf("%s × %d", model, count)
+}
+
 func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []cloud.CatalogItem) []string {
     lines := []string{}
     add := func(id, value string) {
@@ -169,7 +180,7 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     var ref *cloud.Ref
     var sourceRelease *cloud.Receipt
     target, cloneStatus := "", ""
-    ready, known := false, false
+    ready, known, sshKeyAuthorized := false, false, false
     var actionErr error
     displayAction := func(action nextAction) string {
         display, err := uxJCommandDisplay(action.Command)
@@ -209,7 +220,8 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         return true, actionErr
     case client.CloudBinding:
         target, ready, cloneStatus = r.Target, r.Status == "ready", r.CloneDataStatus
-        known = r.Status == "ready" || r.Status == "bound" || r.Request != nil && r.Request.Instance != nil
+        sshKeyAuthorized = ready && r.SSHKeyAuthorized
+        known = ready || r.Request != nil && r.Request.Instance != nil
         if r.Instance.ID != "" {
             ref = &r.Instance
         }
@@ -265,6 +277,11 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         }
     case receipt != nil && receipt.Status == "not_created" && e == nil:
         title = l.Text("cloud_ui_result_not_created")
+    case receipt != nil && receipt.Status == "released":
+        title = l.TextOrFallback("cloud_status_"+receipt.Status, receipt.Status)
+        if e != nil {
+            body = e.Message
+        }
     case receipt != nil && (receipt.Status == "uncertain" || receipt.Status == "intent"):
         title = l.Text("cloud_ui_result_uncertain")
         body = l.Text("cloud_ui_check_console")
@@ -309,6 +326,9 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     }
     if body != "" {
         fmt.Fprintln(&b, body)
+    }
+    if sshKeyAuthorized {
+        fmt.Fprintln(&b, l.Text("cloud_ssh_key_authorized"))
     }
     if sourceRelease != nil && sourceRelease.Instance != nil && sourceRelease.Status == "completed" {
         fmt.Fprintln(&b, l.Text("cloud_source_released", map[string]any{"ID": sourceRelease.Instance.ID}))
@@ -417,7 +437,29 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         }
         fmt.Fprintln(out, l.Text("cloud_coverage", map[string]any{"Count": r.Examined, "Value": r.Complete}))
     case cloud.Instance:
-        fmt.Fprintf(out, "%s  %s/%s  %s  %s\n", r.Ref.ID, r.Ref.Account, r.Ref.Product, l.TextOrFallback("cloud_status_"+r.Status, r.Status), r.Region)
+        parts := []string{r.Ref.ID, r.Ref.Account + "/" + r.Ref.Product}
+        if r.Name != "" {
+            parts = append(parts, strconv.Quote(r.Name))
+        }
+        if r.Status != "" {
+            parts = append(parts, l.TextOrFallback("cloud_status_"+r.Status, r.Status))
+        }
+        if r.Region != "" {
+            parts = append(parts, r.Region)
+        }
+        if gpu := cloudGPUSpec(l, safeToken(r.GPUModel), r.GPUCount); gpu != "" {
+            parts = append(parts, gpu)
+        }
+        if price := r.HourlyPrice; price != nil && price.Amount != "" && price.Currency != "" {
+            parts = append(parts, price.Amount+" "+price.Currency+"/h")
+        }
+        if payMode := safeToken(r.PayMode); payMode != "" {
+            parts = append(parts, l.Text("cloud_instance_pay_mode", map[string]any{"Mode": payMode}))
+        }
+        if r.NoGPU {
+            parts = append(parts, l.Text("cloud_instance_no_gpu"))
+        }
+        fmt.Fprintln(out, strings.Join(parts, "  "))
         if len(r.Aliases) > 0 {
             fmt.Fprintln(out, strings.Join(r.Aliases, ", "))
         }
@@ -525,10 +567,13 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
                 fmt.Fprintln(out, l.Text("cloud_storage_daily", map[string]any{"Price": offer.StorageDailyPrice.Amount, "Currency": offer.StorageDailyPrice.Currency}))
             }
         }
-        reasons := map[string]int{}
-        for _, row := range r.Rejected {
-            for _, reason := range row {
-                reasons[reason]++
+        reasons := r.RejectedSummary
+        if len(reasons) == 0 {
+            reasons = map[string]int{}
+            for _, row := range r.Rejected {
+                for _, reason := range row {
+                    reasons[reason]++
+                }
             }
         }
         names := make([]string, 0, len(reasons))

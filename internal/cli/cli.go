@@ -37,23 +37,25 @@ type Options struct {
 }
 
 type errorView struct {
-    Issues          []inputIssue    `json:"issues,omitempty"`
-    Reason          string          `json:"reason,omitempty"`
-    Argument        string          `json:"argument,omitempty"`
-    HelpCommand     []string        `json:"help_command,omitempty"`
-    Location        *fault.Location `json:"location,omitempty"`
-    FailureKind     string          `json:"failure_kind,omitempty"`
-    FailureReason   string          `json:"failure_reason,omitempty"`
-    Code            string          `json:"code"`
-    Message         string          `json:"message"`
-    Hint            string          `json:"hint,omitempty"`
-    Detail          string          `json:"detail,omitempty"`
-    ProviderCode    string          `json:"provider_code,omitempty"`
-    AuthStage       string          `json:"auth_stage,omitempty"`
-    HTTPStatus      int             `json:"http_status,omitempty"`
-    Stage           string          `json:"stage,omitempty"`
-    ExpectedVersion string          `json:"expected_version,omitempty"`
-    ActualVersion   string          `json:"actual_version,omitempty"`
+    Issues            []inputIssue    `json:"issues,omitempty"`
+    Reason            string          `json:"reason,omitempty"`
+    Argument          string          `json:"argument,omitempty"`
+    HelpCommand       []string        `json:"help_command,omitempty"`
+    Location          *fault.Location `json:"location,omitempty"`
+    FailureKind       string          `json:"failure_kind,omitempty"`
+    FailureReason     string          `json:"failure_reason,omitempty"`
+    Code              string          `json:"code"`
+    Message           string          `json:"message"`
+    Hint              string          `json:"hint,omitempty"`
+    Detail            string          `json:"detail,omitempty"`
+    ProviderCode      string          `json:"provider_code,omitempty"`
+    AuthStage         string          `json:"auth_stage,omitempty"`
+    HTTPStatus        int             `json:"http_status,omitempty"`
+    Stage             string          `json:"stage,omitempty"`
+    ExpectedVersion   string          `json:"expected_version,omitempty"`
+    ActualVersion     string          `json:"actual_version,omitempty"`
+    BlockingRequestID string          `json:"blocking_request_id,omitempty"`
+    ExistingRunID     string          `json:"existing_run_id,omitempty"`
 }
 
 type envelope struct {
@@ -224,6 +226,10 @@ func (p *presenter) error(err error) *errorView {
     view.ProviderCode, _ = f.Params["ProviderCode"].(string)
     view.HTTPStatus, _ = f.Params["HTTPStatus"].(int)
     view.AuthStage, _ = f.Params["AuthStage"].(string)
+    view.BlockingRequestID, _ = f.Params["BlockingRequestID"].(string)
+    if f.Code == "JOB_KEY_EXISTS" {
+        view.ExistingRunID, _ = f.Params["RunID"].(string)
+    }
     if f.Code == "VERSION_MISMATCH" {
         view.ExpectedVersion, _ = f.Params["Expected"].(string)
         view.ActualVersion, _ = f.Params["Actual"].(string)
@@ -287,14 +293,17 @@ func (p *presenter) finishStream(data any, err error) int {
 
 // finish presents one finite result; native streams have no result to repeat.
 func (p *presenter) finish(data any, err error) int {
-    if run, ok := data.(execution.View); ok && (p.command == "run" || p.command == "status") {
-        var actionErr error
-        p.nextActions, actionErr = runNextActions(run)
-        if err == nil {
-            err = actionErr
-        }
-    }
     view := p.error(err)
+    run, isRun := data.(execution.View)
+    var actionErr error
+    if view != nil && view.ExistingRunID != "" {
+        p.nextActions, actionErr = existingRunNextActions(view.ExistingRunID)
+    } else if isRun && (p.command == "run" || p.command == "status") {
+        p.nextActions, actionErr = runNextActions(run)
+    }
+    if err == nil && actionErr != nil {
+        err, view = actionErr, p.error(actionErr)
+    }
     if p.json {
         if err := json.NewEncoder(p.out).Encode(envelope{SchemaVersion: 1, OK: view == nil, Data: data, Error: view, Trace: p.trace.Snapshot(), Context: p.cloudContext, NextActions: p.nextActions}); err != nil {
             return 1
@@ -314,7 +323,9 @@ func (p *presenter) finish(data any, err error) int {
         return exitCode(view)
     }
     if data != nil {
-        if renderErr := printResult(p.out, data, p.locale, view == nil); renderErr != nil && view == nil {
+        if isRun && (p.command == "status" || p.command == "run" && p.waited) {
+            printRunDetail(p.out, run, p.locale, true)
+        } else if renderErr := printResult(p.out, data, p.locale, view == nil); renderErr != nil && view == nil {
             view = p.error(renderErr)
         }
         if p.command == "run" && p.waited && err == nil && len(p.nextActions) > 0 && p.nextActions[0].Kind == "status" {
@@ -401,6 +412,31 @@ type pullBatch struct {
     Completed  int       `json:"completed"`
     Failed     int       `json:"failed"`
     Unexamined int       `json:"unexamined"`
+}
+
+type stopRow struct {
+    Result  execution.View `json:"run"`
+    Outcome string         `json:"outcome"`
+    Error   *errorView     `json:"error,omitempty"`
+}
+
+type stopBatch struct {
+    Runs            []stopRow `json:"runs"`
+    Selected        int       `json:"selected"`
+    Stopped         int       `json:"stopped"`
+    AlreadyTerminal int       `json:"already_terminal"`
+    Failed          int       `json:"failed"`
+}
+
+func (p *presenter) stops(r client.StopBatch) stopBatch {
+    out := stopBatch{
+        Runs: make([]stopRow, 0, len(r.Runs)), Selected: r.Selected,
+        Stopped: r.Stopped, AlreadyTerminal: r.AlreadyTerminal, Failed: r.Failed,
+    }
+    for _, row := range r.Runs {
+        out.Runs = append(out.Runs, stopRow{row.Result, row.Outcome, p.error(row.Error)})
+    }
+    return out
 }
 
 func (p *presenter) check(r client.CheckResult) checkResult {

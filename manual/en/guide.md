@@ -30,7 +30,7 @@ loaf machine add lab --ssh lab-gpu
 loaf machine add autodl --ssh "ssh -p 12345 root@example.com"
 loaf machine use lab
 
-# Inspect connectivity, disk free space, and per-GPU VRAM/utilization
+# Inspect connectivity and available compute resources
 loaf check
 ```
 
@@ -64,10 +64,13 @@ loaf check --runner
 loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
 ```
 
-- `loaf check` inspects SSH connectivity, platform, local/remote tools, and
-  live remote health (`free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, and
-  per-GPU VRAM/utilization/process counts from `nvidia-smi`).
-- `--runner` explicitly uploads and verifies the bundled Linux helper.
+- `loaf check` checks SSH, platform and tools, then shows one resource summary
+  per target: CPU, RAM, disk, and one row per observed GPU. It uses an installed
+  runner's disk and GPU readings when available (including GPU process counts)
+  and otherwise uses the SSH probe. Missing readings are shown as unknown.
+  [JSON](json.md) keeps the probe and runner observations separate.
+- `--runner` verifies the bundled Linux helper and deploys it if needed.
+  Plain `check` never installs it.
 - `--targets` checks 1–32 aliases concurrently (up to 4 at once in batch mode).
 - `--report` atomically writes a redacted `0600` allowlisted diagnostic file
   omitting aliases, endpoints, paths, commands, and credentials.
@@ -78,7 +81,7 @@ Need an AutoDL GPU instead of a static SSH machine? See
 ## Run an experiment
 
 ```bash
-loaf run --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json -- python3 train.py --lr 1e-4
 ```
 
 `loaf run` checks prerequisites, deploys/verifies the cached Linux helper,
@@ -91,8 +94,13 @@ Key flags on `loaf run`:
 - `--name` / `--tag` (repeatable): immutable local metadata for filtering and
   batch waiting (`loaf wait --tag sweep`).
 - `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
-  key returns `JOB_KEY_EXISTS` alongside the existing run rather than starting a
-  duplicate; resolve offline with `loaf inspect --job-key <key> --json`.
+  key returns `JOB_KEY_EXISTS` with `error.existing_run_id` rather than
+  launching again. Look up the original with `loaf inspect --job-key <key> --json`.
+- `-e KEY=VALUE` / `--env KEY=VALUE`: repeat before `--` to set the workload's
+  environment for this run. The last value for a key wins over `[run.env]`;
+  `-e KEY=` sets an empty value. Loaf shows only names in previews and does not
+  echo the values into results or logs. Your workload can still print its own
+  environment.
 - `--queue` / `--direct`: submit through the machine's FIFO GPU queue or force
   direct execution (overriding `loaf machine set <alias> --run-mode`).
 - `--wait <duration>` + `--pull [--into <dir>]`: wait up to the observation
@@ -104,10 +112,9 @@ Key flags on `loaf run`:
   `reason: "MAX_RUNTIME_EXCEEDED"` on expiry. Set a default in `[run] max_runtime`.
 - `--allow-large`: bypass the default 50 MiB/file and 200 MiB total sync
   guardrail for this invocation.
-- `--auto-stop`: authorize machine shutdown after a direct run finishes
-  (`succeeded` or `failed`). A foreground cloud run prioritizes the provider
-  API after any pull and keeps a 60s remote fallback. Queued runs reject this
-  flag; use `queue enable --idle-shutdown` or `wait --auto-stop` instead. See
+- `--auto-stop`: authorize machine shutdown after a direct run succeeds, fails,
+  or hits `--max-runtime`. Queued runs reject this flag; use
+  `queue enable --idle-shutdown` or `wait --auto-stop` instead. See
   [shutdown rules](async.md).
 - `--webhook <url>`: override `[notify] webhook` for a stateless terminal JSON
   notification.
@@ -143,13 +150,31 @@ EXPERIMENT_NAME = "baseline"
   `conda activate`, `export`, and `cd` persist into your training process.
   `setup` and the scripts it sources receive no workload positional arguments;
   the command receives literal argv after `loaf run --`.
-- **Zero-config PATH & caches:** Unless overridden in `[run.env]`, Loaf
+- **Default PATH and caches:** Unless overridden in `[run.env]` or with `-e`, Loaf
   automatically prepends existing `<project>/shared/.venv/bin`,
   `~/.local/bin`, Conda (`/root/miniconda3/bin`, `/opt/conda/bin`,
   `~/miniconda3/bin`, `~/anaconda3/bin`), and `/usr/local/cuda/bin` to `PATH`;
   sets `PYTHONUNBUFFERED=1`; and defaults `UV_CACHE_DIR`, `PIP_CACHE_DIR`,
   `HF_HOME`, and `TORCH_HOME` under the writable, user-owned project base's
   `.cache/` (or `<remote-project>/shared/.cache/` if the parent is unsuitable).
+
+### Upload shared inputs once
+
+With `shared_dirs = ["data"]` in `loaf.toml`, put a local dataset on the
+selected machine before starting its consumers:
+
+```bash
+loaf upload ./prepared-dataset data --dry-run
+loaf upload ./prepared-dataset data
+loaf run -- python3 train.py --input data/train.csv
+```
+
+`upload <local-path> <shared-dir>` copies a file by basename or merges a
+directory's **contents** into the declared shared directory. It overwrites
+matching files as needed but doesn't delete unrelated files. It uses the sync
+size limits (`--allow-large` overrides them) and supports `--checksum`.
+`--dry-run` validates the local selection without SSH or writes. Upload before
+starting runs that read the same shared files.
 
 Try the [CPU example](../../examples/cpu/), [setup example](../../examples/setup/),
 or [PyTorch GPU example](../../examples/torch/). Give coding agents
@@ -168,6 +193,7 @@ loaf inspect --job-key lr-1e-4 --json       # Offline lookup by job key
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
 loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
 loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull outputs
+loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
 - **Fast status with terminal caching & batch RPC:** `loaf status` returns
@@ -176,9 +202,9 @@ loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull 
   instances from causing permanent `QUERY_PARTIAL` errors. Active runs on the
   same machine are queried together via a single `status-batch` RPC. Pass
   `--refresh` to re-query remote hosts for terminal runs.
-- **Automatic failure `log_tail`:** Whenever `status <id>`, `wait`, or
-  `run --wait` observes a `failed` or `lost` run, Loaf automatically attaches
-  up to the last 60 lines (<= 32 KiB) in `data.log_tail`.
+- **Failure context:** Loaf attaches up to 60 lines (32 KiB) for a
+  `failed` or `lost` run. Read `log.text` if present (such as finite
+  `run --wait --json`), otherwise `log_tail`. Use `loaf logs` for more.
 - **Host reboot self-healing (`lost`):** If a remote host reboots (`boot_id`
   mismatch), Loaf automatically transitions active records to terminal
   `status: "lost"`, `reason: "HOST_REBOOTED"`, freeing any held queue slot.
@@ -191,6 +217,8 @@ loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull 
 - **Batch `wait`:** Freezes explicit run IDs or tag-matched runs (1–1000),
   waits through queuing and execution up to `--timeout` (default `30m`, max
   `24h`), and optionally auto-pulls succeeded runs (`--pull [--into dir]`).
+  `--fail-fast` returns the batch on the first confirmed `failed` or `lost`
+  run, marks `data.failed_fast`, and leaves the other runs alone.
   An explicit `--webhook URL` notifies only for newly observed terminal results.
   Canceling `wait` or `logs -f` never stops remote execution.
 
@@ -218,14 +246,22 @@ loaf forward 6006 --local-port 16006
 ```bash
 loaf stop                    # Latest submitted/queued run in this project
 loaf stop <run-id> --grace 30s --json
+loaf stop r_A r_B --json
+loaf stop --tag sweep --json
 ```
 
-`loaf stop` is unified:
+Use explicit IDs or repeat `--tag` to match all given tags in the current
+project. The batch selection is fixed before sending any stop and reports
+each run's outcome separately. For each selected run:
 - If the run is still queued and undispatched, `stop` cancels the queue request
   atomically (`status: "stopped"`, `reason: "QUEUE_CANCELED"`).
 - If the run is already running, `stop` wakes the event-driven Supervisor
   immediately (`SIGUSR1`), sends `SIGTERM` to the managed process group, waits
   up to `--grace` (default `10s`, 0s–5m), and escalates to `SIGKILL` if needed.
+- If the Supervisor dies on the same boot but its child group is still alive,
+  status reports `unknown / SUPERVISOR_LOST_CHILD_ALIVE` and retains any queue
+  slot. Use `stop <run-id>`: it checks group ownership and, after confirming
+  exit, records `stopped / USER_STOPPED` and releases the slot.
 - Lost confirmation returns `STOP_UNCONFIRMED` (exit 3); query the same
   `run_id` rather than starting a new run.
 
@@ -239,8 +275,11 @@ loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
 - Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
-  Downloads go to `<project>/loaf-results/<run-id>/` (or `[pull] base_dir`),
-  unless overridden with `--to` (single run) or `--into` (batch).
+  Downloads use the project’s `loaf-results` directory (or `[pull] base_dir`).
+  `--into <dir>` always writes to `<dir>/<run-id>`, even for one run, and
+  means the same thing on `pull`, `run --pull` and `wait --pull`. Multiple
+  explicit IDs on `pull` require `--into`; `--to` writes directly to the
+  given directory for a single run.
 - **Symlinks in outputs:** Both `outputs` and `pull` allow symlinks—including
   absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside
@@ -271,7 +310,8 @@ confirmation). It unifies all run cleanup cases:
   terminal status, exit code, and reason.
 
 Cleanup never touches `cache/`, `shared/`, other runs, or local downloads in
-`loaf-results/`.
+`loaf-results/`. While a same-boot workload group is still alive, even
+`clean --force` returns `CLEAN_BUSY`. Stop the run first.
 
 ## Sync working code
 

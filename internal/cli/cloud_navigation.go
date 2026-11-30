@@ -111,6 +111,13 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         }
         p.nextActions = append(p.nextActions, next)
     }
+    var f *fault.Error
+    if errors.As(err, &f) {
+        if blocking, _ := f.Params["BlockingRequestID"].(string); blocking != "" {
+            action("inspect_request", false, "cloud", "requests", blocking)
+            return constructionErr
+        }
+    }
     if preview, ok := data.(client.CloudPreview); ok {
         if err == nil {
             in, e := c.acquireInput()
@@ -132,17 +139,20 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
     if context.Stage == "ready" && context.Target != "" {
         action("select_machine", false, "machine", "use", context.Target)
     } else if context.RequestID != "" && err != nil {
-        if receipt != nil && receipt.Operation == "acquire" && receipt.Instance != nil && receipt.Status != "uncertain" && receipt.Status != "intent" {
-            action("resume_binding", false, "cloud", "bind", "--request", context.RequestID)
+        if receipt != nil && receipt.Operation == "acquire" && receipt.Instance != nil && (receipt.Status == "created" || receipt.Status == "ready") {
+            args := []string{"cloud", "bind", "--request", context.RequestID}
+            if receipt.Replace {
+                args = append(args, "--replace")
+            }
+            action("resume_binding", false, args...)
         } else {
             action("inspect_request", false, "cloud", "requests", context.RequestID)
         }
-    } else if context.InstanceID != "" {
+    } else if context.InstanceID != "" && context.Stage != "released" {
         args := []string{"cloud", "info", context.InstanceID, "--account", context.Account, "--product", context.Product}
         action("observe_instance", false, args...)
     }
-    var f *fault.Error
-    if path == "cloud start" && errors.As(err, &f) && f.Code == "NO_STOCK" && !c.grammar.Cloud.Start.NoGPU {
+    if path == "cloud start" && f != nil && f.Code == "NO_STOCK" && !c.grammar.Cloud.Start.NoGPU {
         id := c.grammar.Cloud.Start.ID
         if id != "" {
             noGPUArgs := []string{"cloud", "start", id, "--no-gpu"}
@@ -158,7 +168,7 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
             }
         }
     }
-    if errors.As(err, &f) && f.Input != nil && f.Input.Argument == "--image" {
+    if f != nil && f.Input != nil && f.Input.Argument == "--image" {
         args := []string{"cloud", "catalog", "image"}
         if context.Account != "" {
             args = append(args, "--account", context.Account)

@@ -74,7 +74,7 @@ func (s *Store) ClaimJob(ctx context.Context, key string, ref task.RunRef, queue
         return task.RunRef{}, stateError(err)
     }
     if old.ID != "" {
-        return old, task.JobKeyExists()
+        return old, task.JobKeyExistsWithRunID(old.ID)
     }
     data, err := json.Marshal(ref)
     if err != nil {

@@ -146,7 +146,7 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         }
         return nil, err
     case "cloud search", "cloud watch":
-        v := g.Search
+        v := g.Search.searchOptions
         if path == "cloud watch" {
             v = g.Watch
         }
@@ -156,6 +156,7 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         }
         input := client.CloudSearchInput{Select: selectInput, Plan: plan, Limit: v.Limit}
         if path == "cloud search" {
+            input.ShowRejected = g.Search.ShowRejected
             return r.CloudSearch(ctx, input)
         }
         result, err := r.CloudWatch(ctx, input, c.cloudEvent)

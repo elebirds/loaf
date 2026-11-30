@@ -19,13 +19,16 @@ or owning state. Command details live in the public guide and nearby tests.
 - The event-driven Supervisor owns execution and its process group: block on
   `cmd.Wait()`, wake immediately on `SIGUSR1` for stop requests (zero polling loops
   against SQLite), forward external `SIGTERM`/`SIGINT` to the child process group,
-  check group liveness in O(1) via `kill(-pgid, 0)`, and cap `output.log` at 256 MiB
-  (single rotation to `output.log.prev`). Verify boot ID, process start identity,
+  check group liveness with `kill(-pgid, 0)` and inspect `/proc` when the leader
+  is gone or a zombie, and cap `output.log` at 256 MiB (one rotation to
+  `output.log.prev`). Verify boot ID, process start identity,
   ownership and lifetime locks before signaling; `kill -0` alone is not sufficient.
   Cancellation of a client or log stream does not stop accepted work.
 - Host reboot (`current_boot_id != record.BootID`) is authoritative proof the old
   process is dead: `status`/`status-batch` converge non-terminal records to terminal
   `status="lost", reason="HOST_REBOOTED"`, unlocking queue slots and enabling clean.
+  On the same boot, a live child group after Supervisor loss is
+  `unknown / SUPERVISOR_LOST_CHILD_ALIVE`; keep its reservation until the group exits.
 - When `setup` is set, run in `bash` (falling back to `/bin/sh`), auto-source
   `conda.sh` if present, evaluate `setup`, and chain into literal `req.Args` via
   `exec "$@"` so activations/exports/cd persist without shell-interpolating argv.
@@ -33,9 +36,9 @@ or owning state. Command details live in the public guide and nearby tests.
   `PATH` (unless explicitly overridden), default `PYTHONUNBUFFERED=1`, and default
   shared cache env vars (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME`)
   under `<remote_base>/.cache/`.
-- Optional `--auto-stop` shuts down the remote host only after terminal
-  `succeeded`/`failed` state is persisted and any configured stateless webhook POST
-  completes.
+- Optional `--auto-stop` is eligible after `succeeded`, `failed`, or a stop for
+  `MAX_RUNTIME_EXCEEDED` is persisted and the terminal webhook completes.
+  Foreground pull failure can disarm the delayed remote fallback.
 - Outputs and inventory allow symlinks (including absolute symlinks) whose
   canonical target (`filepath.EvalSymlinks`) stays strictly inside `runs/<id>/work`;
   reject any escape or special file.
@@ -48,20 +51,23 @@ or owning state. Command details live in the public guide and nearby tests.
   prerequisites must not change direct `Submit`. The on-demand Coordinator uses
   `SIGUSR1` wakeup (verified via `coordinator.lock` and PID/start-time/boot-ID in
   `coordinator.pid`), assigns free `slot_index` and `CUDA_VISIBLE_DEVICES` from
-  configured/detected GPUs, exits after 5 minutes idle, or runs `--idle-shutdown`
-  (sending any configured webhook first).
+  configured/detected GPUs, exits after 5 minutes idle, or runs `--idle-shutdown`.
+  Shutdown requires no unfinished admissions or active project locks, and sends
+  any configured webhook first.
 
 ## Unified stop, clean and state schemas
 
-- Unified `Stop` cancels an unstarted queued request before dispatch, or signals
-  a verified live Supervisor via `SIGUSR1` + recorded stop grace for running work.
+- Unified `Stop` cancels an unstarted queued request or saves stop intent for a
+  Supervisor that has not started the command. It wakes a verified live
+  Supervisor via `SIGUSR1`, or stops an orphaned group after verifying boot,
+  session and UID. Release the reservation only after verified group exit.
 - Unified `Clean` replaces separate cleanup/abandon paths: requires explicit IDs
   and authorization (`--yes` or interactive confirm). It removes `runs/<id>` for
   confirmed terminal runs, writes a durable `no_start_at` fence for unstarted
   preparations or canceled queued runs, and supports explicit `--force` for
   dead/lost/unreachable records. Lock `project` and verify no live Supervisor
-  (`owner.lock`, `boot_id`, `uid`), record the tombstone while erasing private
-  `request` payloads, and delete only `runs/<id>` via `os.OpenRoot`. Never reclaim
+  or same-boot workload group, even with `--force`. Record the tombstone while
+  erasing private `request` payloads, and delete only `runs/<id>` via `os.OpenRoot`. Never reclaim
   `cache/`, `shared/`, local downloads or adjacent directories.
 - Missing/empty roots need a durable fence, not success inferred from absence;
   reject nonempty unowned roots. Lost confirmation or partial deletion returns
@@ -75,10 +81,11 @@ or owning state. Command details live in the public guide and nearby tests.
   - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
     formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 3,
     2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
-    Machine queue status/list can rebind a clone with no reserved, queued, or
-    preparing requests, and wake an unpaused backlog after reboot. `enable`
-    can rebind when there are no reservations; only `reset` can clear stale
-    reservations to adopt a clone. Per-Run show never rebinds or wakes the queue.
+    Machine queue status/list and `enable` can rebind a clone only with no
+    reserved, queued, or preparing requests. Explicit `reset` closes all
+    unfinished donor requests on a clone; on the same host it refuses live or
+    unconfirmed startup and keeps queued work. Machine queries can wake an
+    unpaused backlog after reboot. Per-Run show never rebinds or wakes the queue.
 - Compatibility begins at formal `v1.0.0`: newer formal `1.x` clients manage older
   formal `1.x` work through supported formats. Reject unsupported series and
   unknown formats before writes; do not import `v0.x`, development or RC work.

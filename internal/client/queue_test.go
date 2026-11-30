@@ -4,6 +4,7 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "maps"
     "os"
     "path/filepath"
     "slices"
@@ -19,6 +20,7 @@ import (
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -117,6 +119,17 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
         for _, e := range entries {
             result.Requests = append(result.Requests, e.Request)
         }
+    case wire.QueueActionListRuns:
+        if c.TargetID == "" || c.TargetID != r.store.TargetID {
+            return result, errors.New("unbound queue list")
+        }
+        for _, id := range req.RunIDs {
+            e, eErr := r.store.Run(ctx, id)
+            if eErr != nil {
+                return result, eErr
+            }
+            result.Requests = append(result.Requests, e.Request)
+        }
     default:
         return result, errors.New("unexpected action")
     }
@@ -126,6 +139,49 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
         err = statusErr
     }
     return result, err
+}
+
+func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T) {
+    q, remote, _, _, _ := queueClientFixture(t)
+    c := q.Projects
+    base := RunInput{Queue: new(true), Env: []string{"TOKEN=private-overridden", "VALUE=contains=equals", "TOKEN=private-final", "EMPTY="}}
+    previewInput := base
+    previewInput.DryRun = true
+    preview, err := c.Run(t.Context(), previewInput, RunFeedback{})
+    if err != nil || preview.Preview == nil || !slices.Equal(preview.Preview.EnvironmentKeys, []string{"EMPTY", "TOKEN", "VALUE"}) {
+        t.Fatalf("queued preview: %+v %v", preview.Preview, err)
+    }
+    refs := []task.RunRef{}
+    public := []any{preview.Preview}
+    for range 2 {
+        got, err := c.Run(t.Context(), base, RunFeedback{})
+        if err != nil || got.Run == nil {
+            t.Fatalf("queued run: %+v %v", got, err)
+        }
+        stored, err := remote.store.Entry(t.Context(), got.Run.QueueRequestID)
+        if err != nil || !maps.Equal(stored.Execution.Env, map[string]string{"TOKEN": "private-final", "VALUE": "contains=equals", "EMPTY": ""}) {
+            t.Fatal("queue did not freeze the effective private execution environment", err)
+        }
+        refs = append(refs, got.Run.Ref)
+        public = append(public, got.Run)
+    }
+    c.Settings.Targets["lab"] = config.Target{Destination: "replacement-host"}
+    order := len(*remote.order)
+    result, err := q.ListQueue(t.Context(), refs, true)
+    if err != nil || len(result) != 2 || !slices.Equal((*remote.order)[order:], []string{wire.QueueActionListRuns}) ||
+        remote.targets[len(remote.targets)-1] != "original-host" {
+        t.Fatalf("batch admission read: %+v %v, calls=%v, targets=%v", result, err, *remote.order, remote.targets)
+    }
+    public = append(public, result)
+    encoded, err := json.Marshal(public)
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, secret := range []string{"not-public", "private-overridden", "private-final", "contains=equals"} {
+        if strings.Contains(string(encoded), secret) {
+            t.Fatal("private environment appeared in queue or preview JSON")
+        }
+    }
 }
 
 func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *queueCheck, string) {
@@ -430,7 +486,7 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
             }
             record := &wire.RunRecord{FormatVersion: 1, Request: wire.Request{FormatVersion: 1, Version: wire.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID}, Status: "starting", Phase: "prepared", CreatedAt: ref.CreatedAt}
             if phase != "prepared" {
-                selected, err := remote.store.Reserve(ctx, queue.FIFO{})
+                selected, err := remote.store.Reserve(ctx)
                 if err != nil || len(selected) != 1 {
                     t.Fatal(err)
                 }
@@ -533,7 +589,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
             shows++
             switch shows {
             case 1:
-                entries, err := remote.store.Reserve(ctx, queue.FIFO{})
+                entries, err := remote.store.Reserve(ctx)
                 if err != nil || len(entries) != 1 {
                     t.Fatal(entries, err)
                 }
@@ -613,7 +669,7 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
                 }
                 switch final {
                 case "submitted":
-                    if entries, err := remote.store.Reserve(ctx, queue.FIFO{}); err != nil || len(entries) != 1 {
+                    if entries, err := remote.store.Reserve(ctx); err != nil || len(entries) != 1 {
                         t.Fatal(entries, err)
                     }
                     if _, err := remote.store.MarkAttempted(ctx, id); err != nil {

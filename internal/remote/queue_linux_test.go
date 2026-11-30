@@ -4,15 +4,18 @@ import (
     "context"
     "database/sql"
     "errors"
+    "io"
     "os"
     "path/filepath"
     "testing"
     "time"
 
     "github.com/elebirds/loaf/internal/queue"
+    "github.com/elebirds/loaf/internal/queue/coordinator"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
     "github.com/elebirds/loaf/internal/wire"
+    "golang.org/x/sys/unix"
 )
 
 func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store) {
@@ -34,11 +37,92 @@ func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store)
     return directory, identity, store
 }
 
+func TestIdleShutdownRequiresNoPreparationsOrProjectActivity(t *testing.T) {
+    root, _, store := queueFixture(t)
+    ctx := t.Context()
+    if _, err := store.ConfigureOptions(ctx, 1, nil, 0, new(int64(1000))); err != nil {
+        t.Fatal(err)
+    }
+    engine := coordinator.Coordinator{Store: store}
+    calls := 0
+    attempt := func() bool {
+        return shutdownIdleQueue(ctx, root, engine, time.Second, func() {
+            calls++
+            activity, err := lockMachineActivity(false)
+            closeLock(activity)
+            if !errors.Is(err, unix.EWOULDBLOCK) {
+                t.Fatalf("new transfer could start while issuing shutdown: %v", err)
+            }
+        })
+    }
+    q := queue.Request{FormatVersion: queue.Version, ID: "q_upload", TargetID: store.TargetID,
+        ProjectID: "queued-project", RunID: "r_upload", CreatedAt: time.Now().UTC()}
+    if _, err := store.Prepare(ctx, q, queue.Execution{Version: wire.Version, Root: "/queued-project"}); err != nil {
+        t.Fatal(err)
+    }
+    if attempt() || calls != 0 {
+        t.Fatal("shutdown while a queue request was still preparing")
+    }
+    if _, err := store.Cancel(ctx, q.ID); err != nil {
+        t.Fatal(err)
+    }
+    // A direct project outside the queue's project roots is also protected.
+    for _, tc := range []struct {
+        name string
+        lock func() (io.Closer, error)
+    }{
+        {"sync", func() (io.Closer, error) { return lockProject(t.TempDir()) }},
+        {"pull", func() (io.Closer, error) { return lockData(t.TempDir(), false) }},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            lock, err := tc.lock()
+            if err != nil {
+                t.Fatal(err)
+            }
+            defer lock.Close()
+            if attempt() || calls != 0 {
+                t.Fatal("shutdown interrupted a transfer")
+            }
+        })
+    }
+    if !attempt() || calls != 1 {
+        t.Fatal("idle queue cannot shut down after the locks drain")
+    }
+}
+
+func TestSameHostResetDoesNotRaceWithDispatchOrCancelBacklog(t *testing.T) {
+    root, identity, store := queueFixture(t)
+    ctx := t.Context()
+    q := queue.Request{FormatVersion: queue.Version, ID: "q_backlog", TargetID: store.TargetID,
+        ProjectID: "project", RunID: "r_backlog", CreatedAt: time.Now().UTC()}
+    if _, err := store.Prepare(ctx, q, queue.Execution{Version: wire.Version, Root: "/project"}); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Admit(ctx, q.ID); err != nil {
+        t.Fatal(err)
+    }
+    starts := 0
+    reset := func() (queue.Result, error) {
+        return queueControlAt(ctx, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &queue.Command{Action: "reset"}},
+            root, identity, func(string) error { starts++; return nil })
+    }
+    dispatch, err := queueLock(root, "dispatch.lock", true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    _, err = reset()
+    dispatch.Close()
+    expectCode(t, err, "QUEUE_CAPACITY_BUSY")
+    if result, err := reset(); err != nil || result.Status == nil || result.Status.Queued != 1 || starts != 1 {
+        t.Fatalf("same-host reset lost queued work: %+v starts=%d err=%v", result.Status, starts, err)
+    }
+}
+
 func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     ctx := context.Background()
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
-    if err := updateCache(root, "project", func(cache string, _ *os.File) error {
+    if err := updateCache(root, "project", func(cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("frozen"), 0600)
     }, nil); err != nil {
         t.Fatal(err)
@@ -76,7 +160,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if _, err = call(queue.Command{Action: "enqueue", ID: request.ID}); err != nil {
         t.Fatal(err)
     }
-    if err = updateCache(root, "project", func(cache string, _ *os.File) error {
+    if err = updateCache(root, "project", func(cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("newer"), 0600)
     }, nil); err != nil {
         t.Fatal(err)
@@ -383,6 +467,49 @@ func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T)
     }
 }
 
+func TestQueueListRunsNeverWakesOrAdoptsAndChecksFrozenIdentity(t *testing.T) {
+    dir, donor, store := queueFixture(t)
+    ctx := t.Context()
+    now := time.Now().UTC()
+    for _, name := range []string{"project", "other"} {
+        req := queue.Request{FormatVersion: queue.Version, ID: "q_" + name, RunID: "r_" + name, ProjectID: name, TargetID: store.TargetID, CreatedAt: now}
+        if _, err := store.Prepare(ctx, req, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+            t.Fatal(err)
+        }
+        if _, err := store.Admit(ctx, req.ID); err != nil {
+            t.Fatal(err)
+        }
+    }
+    request := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, ProjectID: "project",
+        RunIDs: []string{"r_project", "r_missing", "r_other"}, Queue: &queue.Command{Action: wire.QueueActionListRuns, TargetID: store.TargetID}}
+    read := func(identity queuestate.Identity) (queue.Result, error) {
+        return queueControlAt(ctx, request, dir, identity, func(string) error {
+            t.Fatal("per-run batch read woke the Coordinator")
+            return nil
+        })
+    }
+    result, err := read(donor)
+    if err != nil || len(result.Requests) != 1 || result.Requests[0].RunID != "r_project" || result.Requests[0].State != "queued" {
+        t.Fatalf("batch read: %+v %v", result, err)
+    }
+    request.Queue.TargetID = "wrong-ledger"
+    _, err = read(donor)
+    expectCode(t, err, "QUEUE_IDENTITY_MISMATCH")
+    request.Queue.TargetID = store.TargetID
+    for _, id := range []string{"q_project", "q_other"} {
+        if _, err := store.Cancel(ctx, id); err != nil {
+            t.Fatal(err)
+        }
+    }
+    clone := donor
+    clone.Host += "-clone"
+    _, err = read(clone)
+    expectCode(t, err, "QUEUE_IDENTITY_MISMATCH")
+    if _, err := read(donor); err != nil {
+        t.Fatalf("original ledger changed: %v", err)
+    }
+}
+
 func TestQueuePreparationRejectsOverlappingOutputsBeforeSync(t *testing.T) {
     q := queue.Request{ID: "q_sample", RunID: "r_sample", ProjectID: "project"}
     spec := queue.Execution{Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
@@ -566,7 +693,7 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
             t.Fatal(err)
         }
     }
-    reserved, err := store.Reserve(ctx, queue.FIFO{})
+    reserved, err := store.Reserve(ctx)
     if err != nil || len(reserved) != 2 {
         t.Fatalf("reserved=%+v err=%v", reserved, err)
     }
@@ -629,7 +756,7 @@ func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *t
     if _, err := store.Admit(ctx, qReq.ID); err != nil {
         t.Fatal(err)
     }
-    if _, err := store.Reserve(ctx, queue.FIFO{}); err != nil {
+    if _, err := store.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
     e, err := store.MarkAttempted(ctx, qReq.ID)

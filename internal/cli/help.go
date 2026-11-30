@@ -1,6 +1,7 @@
 package cli
 
 import (
+    "encoding/json"
     "fmt"
     "io"
     "reflect"
@@ -44,6 +45,18 @@ type helpResult struct {
     Flags     []helpValue `json:"flags"`
     Examples  [][]string  `json:"examples"`
     Commands  []helpChild `json:"commands"`
+
+    flatHelp string
+}
+
+func (h helpResult) MarshalJSON() ([]byte, error) {
+    // The cloud command grouping is for terminal help only. Keep the JSON
+    // display text and subcommand order as they were before grouping.
+    if h.flatHelp != "" {
+        h.Help = h.flatHelp
+    }
+    type payload helpResult
+    return json.Marshal(payload(h))
 }
 
 func helpText(id string, l *i18n.Localizer) string {
@@ -166,12 +179,29 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
         h.Examples = append(h.Examples, strings.Fields(example))
     }
     var text strings.Builder
-    renderHelp(&text, node, h, l)
+    groups := helpCommandGroups(node)
+    renderHelp(&text, node, h, l, groups)
     h.Help = text.String()
+    if node.Parent != nil && len(groups) != 0 {
+        text.Reset()
+        renderHelp(&text, node, h, l, nil)
+        h.flatHelp = text.String()
+    }
     return h
 }
 
-func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer) {
+func helpCommandGroups(node *kong.Node) []string {
+    switch node.Path() {
+    case "":
+        return []string{"experiments", "machines", "resources", "diagnostics"}
+    case "cloud":
+        return []string{"cloud_lifecycle", "cloud_advanced"}
+    default:
+        return nil
+    }
+}
+
+func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer, groups []string) {
     short := node.Help
     if short == "" {
         short = "root_short"
@@ -205,8 +235,8 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer)
             fmt.Fprintln(out, "  "+display)
         }
     }
-    if node.Parent == nil {
-        for _, group := range []string{"experiments", "machines", "resources", "diagnostics"} {
+    if len(groups) > 0 {
+        for _, group := range groups {
             fmt.Fprintln(out, "\n"+l.Text("group_"+group))
             for _, child := range node.Children {
                 if !child.Hidden && child.Tag.Group == group {

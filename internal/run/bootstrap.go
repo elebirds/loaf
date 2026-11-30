@@ -4,16 +4,18 @@ package run
 import (
     "context"
     "errors"
+    "time"
 
     "github.com/elebirds/loaf/internal/bundle"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
 )
 
 // Deployer is the SSH side effect required by runner verification.
 type Deployer interface {
-    DeployRunner(context.Context, config.Target, string, []byte, bool) (string, error)
+    DeployRunner(ctx context.Context, target config.Target, version string, compressed []byte, size int, batch bool) (string, error)
 }
 
 // Bootstrap composes packaged runner assets with the existing SSH transport.
@@ -26,14 +28,30 @@ type RunnerInfo struct {
     Bytes   int    `json:"bytes"`
 }
 
+// Preflight checks the execution environment and reuses an exact-version
+// runner already verified by that probe, deploying only when needed.
+func (s Service) Preflight(ctx context.Context, target config.Target, dir string, batch bool) (ssh.Report, string, error) {
+    bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+    defer cancel()
+    report, err := s.Check.Check(bounded, target, dir, batch)
+    if err != nil {
+        return report, "", err
+    }
+    if report.RunnerVerified && report.RunnerPath != "" {
+        return report, report.RunnerPath, nil
+    }
+    runner, err := s.Runner(bounded, target, report.Arch, batch)
+    return report, runner, err
+}
+
 // Verify ensures the packaged current runner is deployed and version-checked.
 func (b Bootstrap) Verify(ctx context.Context, target config.Target, arch string, batch bool) (RunnerInfo, error) {
     goarch := map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[arch]
-    binary, err := bundle.Runner(goarch)
+    compressed, size, err := bundle.RunnerGzip(goarch)
     if err != nil {
         return RunnerInfo{}, fault.Wrap("BUILD_REQUIRED", "runner_missing", err)
     }
-    path, err := b.Remote.DeployRunner(ctx, target, wire.Version, binary, batch)
+    path, err := b.Remote.DeployRunner(ctx, target, wire.Version, compressed, size, batch)
     if err != nil {
         var known *fault.Error
         if errors.As(err, &known) {
@@ -45,5 +63,5 @@ func (b Bootstrap) Verify(ctx context.Context, target config.Target, arch string
         }
         return RunnerInfo{}, fault.At(fault.Wrap(code, "runner_failed", err), "runner_verify")
     }
-    return RunnerInfo{path, wire.Version, len(binary)}, nil
+    return RunnerInfo{path, wire.Version, size}, nil
 }

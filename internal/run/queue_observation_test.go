@@ -7,6 +7,7 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/queue"
+    "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
@@ -24,6 +25,55 @@ type queueObserverFunc struct {
 
 func (f queueObserverFunc) ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error) {
     return f.observe(), nil
+}
+
+func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
+    for _, reason := range []string{"START_FAILED", "HOST_REBOUND", ""} {
+        t.Run("reason="+reason, func(t *testing.T) {
+            service, input, _, _ := executionFixture(t)
+            state := service.Index.(*local.Store)
+            service.Observations = state
+            now := time.Now().UTC()
+            ref := task.RunRef{
+                ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001",
+                Version: wire.Version, CreatedAt: now, Submission: "queued",
+            }
+            if err := state.SaveRun(t.Context(), ref); err != nil {
+                t.Fatal(err)
+            }
+            admission := &queue.Request{
+                ID: ref.QueueRequestID, RunID: ref.ID, State: "completed", ReasonCode: reason, UpdatedAt: now, AttemptedAt: &now,
+            }
+            if reason == "HOST_REBOUND" {
+                admission.AttemptedAt = nil // Reset also completes reserved but unattempted donor work.
+            }
+            service.Queue = queueObserverFunc{observe: func() *queue.Request { return admission }}
+            service.Remote = observeFuncRemote(func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+                return wire.Observation{}, &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
+            })
+            if reason == "" {
+                got, err := service.ObserveLifecycle(t.Context(), ref, 0, 0, true)
+                if err == nil || got.QueryError != "RUN_NOT_FOUND" || wire.Terminal(got.Status) {
+                    t.Fatalf("missing run with no failure reason was treated as terminal: %+v %v", got, err)
+                }
+                return
+            }
+            waited, err := service.Wait(t.Context(), []task.RunRef{ref}, time.Second, true, nil)
+            if err != nil || waited.TimedOut || waited.Completed != 1 || waited.Pending != 0 {
+                t.Fatalf("wait missed the terminal queue failure: %+v %v", waited, err)
+            }
+            result := waited.Runs[0]
+            if result.Status != "failed" || result.Reason != reason || result.QueueState() != "completed" ||
+                result.Submission != "queued" || result.CompletedAt == nil || !result.CompletedAt.Equal(now) || result.QueryError != "" {
+                t.Fatalf("incorrect terminal projection: %+v", result)
+            }
+            history, err := state.RunObservation(ref.ProjectID, ref.ID)
+            if err != nil || history.Last == nil || history.Last.Reason != reason || history.Failure != nil {
+                t.Fatalf("queue rejection was not saved as an outcome: %+v %v", history, err)
+            }
+        })
+    }
 }
 
 func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {

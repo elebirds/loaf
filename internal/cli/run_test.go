@@ -5,9 +5,11 @@ import (
     "context"
     "encoding/json"
     "fmt"
+    "maps"
     "os"
     "path/filepath"
     "reflect"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -92,6 +94,89 @@ func TestRunAndSingleStatusJSONShareSuggestedArgv(t *testing.T) {
             if len(result.NextActions) != 1 || !reflect.DeepEqual(result.NextActions[0].Command, []string{"loaf", "logs", result.Data.ID}) {
                 t.Fatal("failed task must suggest its own log, not a new submission", out)
             }
+        }
+    }
+}
+
+func TestRunEnvironmentsReachLaunchWithoutAppearingInResults(t *testing.T) {
+    o, remote := runFixture(t)
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run.env]\nBASE='from-project-private'\nOVERRIDE='old-private'\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    flags := []string{"run", "-e", "OVERRIDE=new-private=a,b", "--env=EMPTY=", "--env", "TOKEN=flag-private"}
+    workload := []string{"python", "-e", "workload-only", "--env=literal"}
+    args := func(extra ...string) []string {
+        return slices.Concat(flags, extra, []string{"--"}, workload)
+    }
+    checkPrivate := func(out, diagnostic string) {
+        t.Helper()
+        for _, secret := range []string{"from-project-private", "old-private", "new-private", "flag-private"} {
+            if strings.Contains(out+diagnostic, secret) {
+                t.Fatalf("environment value in public output: %s %s", out, diagnostic)
+            }
+        }
+    }
+    code, out, stderr := run(t, o, args("--dry-run", "--json")...)
+    var preview struct{ Data execution.RunPreview }
+    keys := []string{"BASE", "EMPTY", "OVERRIDE", "TOKEN"}
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &preview) != nil ||
+        !slices.Equal(preview.Data.EnvironmentKeys, keys) || !slices.Equal(preview.Data.Args, workload) ||
+        !slices.Equal(preview.Data.Provenance["environment_keys"], []string{"project", "flag"}) {
+        t.Fatal(code, out, stderr)
+    }
+    checkPrivate(out, stderr)
+    for _, lang := range []string{"en", "zh-Hans"} {
+        code, out, stderr := run(t, o, args("--dry-run", "--lang", lang)...)
+        if code != 0 || stderr != "" || !strings.Contains(out, "BASE EMPTY OVERRIDE TOKEN") {
+            t.Fatal(code, out, stderr)
+        }
+        checkPrivate(out, stderr)
+    }
+    for _, flags := range [][]string{{"--json"}, {"--lang", "en"}} {
+        code, out, stderr := run(t, o, args(flags...)...)
+        want := map[string]string{"BASE": "from-project-private", "OVERRIDE": "new-private=a,b", "EMPTY": "", "TOKEN": "flag-private"}
+        if code != 0 || !maps.Equal(remote.req.Env, want) || !slices.Equal(remote.req.Args, workload) {
+            t.Fatal(code, out, stderr, remote.req)
+        }
+        checkPrivate(out, stderr)
+    }
+    for _, bad := range []string{"missing-equals-private", "BAD-KEY=malformed-private"} {
+        code, out, stderr := run(t, o, "run", "--env="+bad, "--dry-run", "--json", "--", "true")
+        if code != 2 || stderr != "" || !strings.Contains(out, `"argument":"--env"`) ||
+            strings.Contains(out, "private") {
+            t.Fatal(code, out, stderr)
+        }
+    }
+}
+
+func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
+    o, remote := runFixture(t)
+    args := []string{"run", "--job-key=pilot/1"}
+    if code, out, diagnostic := run(t, o, slices.Concat(args, []string{"--json", "--", "original"})...); code != 0 || diagnostic != "" {
+        t.Fatal(code, out, diagnostic)
+    }
+    id := remote.req.RunID
+    for _, lang := range []string{"en", "zh-Hans"} {
+        code, out, stderr := run(t, o, slices.Concat(args, []string{"--lang", lang, "--json", "--", "duplicate"})...)
+        var result struct {
+            Error       errorView
+            Data        execution.View
+            NextActions []nextAction `json:"next_actions"`
+        }
+        if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil ||
+            result.Error.Code != "JOB_KEY_EXISTS" || result.Error.ExistingRunID != id || result.Data.ID != id ||
+            len(result.NextActions) != 2 || !slices.Equal(remote.req.Args, []string{"original"}) {
+            t.Fatal(code, out, stderr, remote.req)
+        }
+        for i, command := range []string{"inspect", "status"} {
+            action := result.NextActions[i]
+            if action.Kind != command || action.RequiresConfirmation || !slices.Equal(action.Command, []string{"loaf", command, id}) {
+                t.Fatalf("wrong recovery command: %+v", action)
+            }
+        }
+        code, out, stderr = run(t, o, slices.Concat(args, []string{"--lang", lang, "--", "duplicate"})...)
+        if code != 1 || stderr == "" || !strings.Contains(out, "loaf inspect "+id) || !strings.Contains(out, "loaf status "+id) {
+            t.Fatal(code, out, stderr)
         }
     }
 }

@@ -22,7 +22,12 @@ func (s Service) localView(ref task.RunRef) (View, error) {
         if err != nil {
             return v, err
         }
-        v.LastObservation, v.LastQueryFailure = observation.Last, observation.Failure
+        if observation.Last != nil {
+            last := *observation.Last
+            last.LogTail = appendFailureTail("", last.LogTail)
+            v.LastObservation = &last
+        }
+        v.LastQueryFailure = observation.Failure
     }
     return v, nil
 }
@@ -35,9 +40,9 @@ func (s Service) remember(ctx context.Context, ref task.RunRef, v View, queryErr
     next := task.RunObservation{}
     now := time.Now().UTC()
     if !v.ObservedAt.IsZero() {
-        logTail := ""
-        if v.Status == "failed" || v.Status == "lost" {
-            logTail = trimTailBytes(v.LogTail, maxFailureLogTailBytes)
+        logTail := v.LogTail
+        if v.Log != nil && (v.Status == "failed" || v.Status == "lost") {
+            logTail = appendFailureTail("", v.Log.Text)
         }
         next.Last = &task.ObservedRun{ObservedAt: v.ObservedAt, Status: v.Status, Phase: v.Phase, ExitCode: v.ExitCode, Signal: v.Signal, Reason: v.Reason, StopGraceMillis: v.StopGraceMillis, LogTail: logTail, CompletedAt: v.CompletedAt}
     }

@@ -194,139 +194,175 @@ type historyObservation struct {
 }
 
 func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, refresh bool) []historyObservation {
-    return s.observeBounded(ctx, refs, batch, refresh, 0, func(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
+    return s.observeBounded(ctx, refs, batch, refresh, 0, nil, func(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
         return s.ObserveCached(ctx, ref, wait, tail, batch, refresh)
     })
 }
 
-func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, refresh bool, perRun time.Duration, observe func(context.Context, task.RunRef, time.Duration, int, bool) (View, error)) []historyObservation {
+func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, refresh bool, perRun time.Duration, stopWhen func(historyObservation) bool, observe func(context.Context, task.RunRef, time.Duration, int, bool) (View, error)) []historyObservation {
     observations := make([]historyObservation, len(refs))
     if len(refs) == 0 {
         return observations
     }
-    // Fast-path: group non-queued, non-cleaned direct runs by target+root for batch RPC if Remote supports it.
+    var halt context.CancelFunc
+    if stopWhen != nil {
+        ctx, halt = context.WithCancel(ctx)
+        defer halt()
+    }
+    record := func(idx int, item historyObservation) {
+        observations[idx] = item
+        if halt != nil && stopWhen(item) {
+            halt()
+        }
+    }
+
+    // Batch by frozen binding. Queued runs with no accepted remote record
+    // also get one read of their outstanding admission facts.
     var remainingIdx []int
     batchRemote, hasBatch := s.Remote.(BatchRemote)
+    queueBatch, _ := s.Queue.(QueueBatchObserver)
     type batchKey struct {
         target, connection, runner, remoteDir, projectID, version string
     }
     groups := map[batchKey][]int{}
+    var groupOrder []batchKey
     for i, ref := range refs {
-        if hasBatch && ref.Cleanup == nil && ref.QueueRequestID == "" && ref.Submission == "submitted" {
-            // Check cached terminal first when caller allows cached reads; Wait and --refresh always query live.
-            if !refresh && perRun == 0 {
-                if cached, ok := s.cachedTerminalView(ref); ok {
-                    observations[i] = historyObservation{view: cached, examined: true}
-                    continue
-                }
+        if !refresh && perRun == 0 && currentVersion(ref) == nil {
+            if cached, ok := s.CachedTerminalView(ref); ok {
+                record(i, historyObservation{view: cached, examined: true})
+                continue
             }
+        }
+        if hasBatch && ref.Cleanup == nil && (ref.Submission == "submitted" || ref.QueueRequestID != "" && ref.Visible()) {
             connBytes, err := json.Marshal(ref.Connection)
             if err != nil {
                 remainingIdx = append(remainingIdx, i)
                 continue
             }
             key := batchKey{ref.Target, string(connBytes), ref.Runner, ref.RemoteDir, ref.ProjectID, ref.Version}
+            if _, ok := groups[key]; !ok {
+                groupOrder = append(groupOrder, key)
+            }
             groups[key] = append(groups[key], i)
         } else {
             remainingIdx = append(remainingIdx, i)
         }
     }
-    if hasBatch && len(groups) > 0 {
-        for _, idxs := range groups {
-            if len(idxs) < 2 {
-                remainingIdx = append(remainingIdx, idxs...)
-                continue
-            }
-            first := refs[idxs[0]]
-            prepared, err := s.prepareRef(ctx, first, batch)
-            if err != nil {
-                for _, idx := range idxs {
-                    ref := refs[idx]
-                    v := view(ref, nil)
-                    v.QueryError = errorCode(err)
-                    var stateErr error
-                    if ctx.Err() == nil {
-                        if remErr := s.remember(ctx, ref, v, err); remErr != nil {
-                            stateErr = recordStateError(&v, remErr)
-                        }
-                    }
-                    observations[idx] = historyObservation{view: v, err: errors.Join(err, stateErr), examined: true, interrupted: ctx.Err() != nil}
-                }
-                continue
-            }
-            ids := make([]string, len(idxs))
-            for k, idx := range idxs {
-                ids[k] = refs[idx].ID
-            }
-            req := wire.Request{
-                FormatVersion: wire.FormatVersion,
-                Version:       first.Version,
-                Action:        "status-batch",
-                Root:          first.RemoteDir,
-                ProjectID:     first.ProjectID,
-                RunIDs:        ids,
-                Tail:          DefaultFailureLogTailLines,
-            }
-            records, tails, err := batchRemote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
-            if err != nil {
-                queryErr := err
-                if ctx.Err() == nil {
-                    queryErr = remoteFault(err)
-                }
-                for _, idx := range idxs {
-                    ref := refs[idx]
-                    v := view(ref, nil)
-                    v.QueryError = errorCode(queryErr)
-                    var stateErr error
-                    if ctx.Err() == nil {
-                        if remErr := s.remember(ctx, ref, v, queryErr); remErr != nil {
-                            stateErr = recordStateError(&v, remErr)
-                        }
-                    }
-                    observations[idx] = historyObservation{view: v, err: errors.Join(queryErr, stateErr), examined: true, interrupted: ctx.Err() != nil}
-                }
-                continue
-            }
-            now := time.Now().UTC()
+    for _, key := range groupOrder {
+        if ctx.Err() != nil {
+            break
+        }
+        idxs := groups[key]
+        if len(idxs) < 2 {
+            remainingIdx = append(remainingIdx, idxs...)
+            continue
+        }
+        first := refs[idxs[0]]
+        prepared, err := s.prepareRef(ctx, first, batch)
+        if err != nil {
             for _, idx := range idxs {
                 ref := refs[idx]
-                rec := records[ref.ID]
-                if rec == nil {
-                    qErr := fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-                    v := view(ref, nil)
-                    v.QueryError = errorCode(qErr)
-                    var stateErr error
-                    if remErr := s.remember(ctx, ref, v, qErr); remErr != nil {
-                        stateErr = recordStateError(&v, remErr)
-                    }
-                    observations[idx] = historyObservation{view: v, err: errors.Join(qErr, stateErr), examined: true}
-                    continue
-                }
-                if !matching(ref, rec) {
-                    qErr := fault.New("BAD_RESPONSE", "run_query", nil)
-                    v := view(ref, nil)
-                    v.QueryError = errorCode(qErr)
-                    var stateErr error
-                    if remErr := s.remember(ctx, ref, v, qErr); remErr != nil {
-                        stateErr = recordStateError(&v, remErr)
-                    }
-                    observations[idx] = historyObservation{view: v, err: errors.Join(qErr, stateErr), examined: true}
-                    continue
-                }
-                v := view(ref, rec)
-                v.ObservedAt = now
-                if (v.Status == "failed" || v.Status == "lost") && tails[ref.ID] != "" {
-                    v.LogTail = trimTailBytes(tails[ref.ID], 32*1024)
-                }
-                var stateErr error
-                if remErr := s.remember(ctx, ref, v, nil); remErr != nil {
-                    stateErr = recordStateError(&v, remErr)
-                }
-                observations[idx] = historyObservation{view: v, err: stateErr, examined: true}
+                record(idx, s.batchObservation(ctx, ref, view(ref, nil), err))
             }
+            continue
+        }
+        ids := make([]string, len(idxs))
+        for k, idx := range idxs {
+            ids[k] = refs[idx].ID
+        }
+        req := wire.Request{
+            FormatVersion: wire.FormatVersion,
+            Version:       first.Version,
+            Action:        "status-batch",
+            Root:          first.RemoteDir,
+            ProjectID:     first.ProjectID,
+            RunIDs:        ids,
+            Tail:          DefaultFailureLogTailLines,
+        }
+        records, tails, err := batchRemote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
+        if err != nil {
+            queryErr := err
+            if ctx.Err() == nil {
+                queryErr = remoteFault(err)
+            }
+            for _, idx := range idxs {
+                ref := refs[idx]
+                record(idx, s.batchObservation(ctx, ref, view(ref, nil), queryErr))
+            }
+            continue
+        }
+        now := time.Now().UTC()
+        var queueIdx []int
+        for _, idx := range idxs {
+            ref := refs[idx]
+            rec := records[ref.ID]
+            if ref.QueueRequestID != "" && (rec == nil ||
+                (ref.Submission != "submitted" && matching(ref, rec) && !queueAttemptAccepted(ref, rec))) {
+                queueIdx = append(queueIdx, idx)
+                continue
+            }
+            if rec == nil {
+                qErr := fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+                record(idx, s.batchObservation(ctx, ref, view(ref, nil), qErr))
+                continue
+            }
+            if !matching(ref, rec) {
+                qErr := fault.New("BAD_RESPONSE", "run_query", nil)
+                record(idx, s.batchObservation(ctx, ref, view(ref, nil), qErr))
+                continue
+            }
+            v := view(ref, rec)
+            v.markObserved(now)
+            if v.Status == "failed" || v.Status == "lost" {
+                v.LogTail = appendFailureTail("", tails[ref.ID])
+            }
+            saveErr := s.confirmObservation(ctx, &v, rec)
+            item := s.batchObservation(ctx, ref, v, nil)
+            item.err = errors.Join(saveErr, item.err)
+            record(idx, item)
+        }
+        if len(queueIdx) == 0 || ctx.Err() != nil {
+            continue
+        }
+        if queueBatch == nil {
+            remainingIdx = append(remainingIdx, queueIdx...)
+            continue
+        }
+        queued := make([]task.RunRef, 0, len(queueIdx))
+        for _, idx := range queueIdx {
+            ref := refs[idx]
+            ref.Runner = prepared.Runner
+            queued = append(queued, ref)
+        }
+        admissions, err := queueBatch.ListQueue(ctx, queued, batch)
+        if err != nil {
+            remainingIdx = append(remainingIdx, queueIdx...)
+            continue
+        }
+        now = time.Now().UTC()
+        for _, idx := range queueIdx {
+            ref := refs[idx]
+            admission, ok := admissions[ref.ID]
+            if ok && admission.RunID == ref.ID && admission.ID == ref.QueueRequestID && admission.ProjectID == ref.ProjectID {
+                if rejected, ok := queueRejection(ref, &admission, now); ok {
+                    record(idx, s.batchObservation(ctx, ref, rejected, nil))
+                    continue
+                }
+                switch admission.State {
+                case "preparing", "queued", "dispatching", "canceled":
+                    if ref.Submission != "submitted" {
+                        v := queueSnapshot(ref, &admission, now)
+                        record(idx, s.batchObservation(ctx, ref, v, nil))
+                        continue
+                    }
+                }
+            }
+            // The queue may have dispatched between snapshots, or this
+            // admission may not be in the returned ledger.
+            remainingIdx = append(remainingIdx, idx)
         }
     }
-    if len(remainingIdx) == 0 {
+    if len(remainingIdx) == 0 || ctx.Err() != nil {
         return observations
     }
     jobs := make(chan int)
@@ -351,7 +387,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
                 observed, err := observe(query, refs[idx], 0, 0, batch)
                 cancel()
                 observed.Log = nil
-                observations[idx] = historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil}
+                record(idx, historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil && observed.ObservedAt.IsZero()})
             }
         }()
     }
@@ -378,4 +414,15 @@ submit:
     close(jobs)
     workers.Wait()
     return observations
+}
+
+func (s Service) batchObservation(ctx context.Context, ref task.RunRef, v View, queryErr error) historyObservation {
+    if queryErr != nil {
+        v.QueryError = errorCode(queryErr)
+        if ctx.Err() != nil {
+            return historyObservation{view: v, err: queryErr, examined: true, interrupted: true}
+        }
+    }
+    saveErr := recordStateError(&v, s.remember(ctx, ref, v, queryErr))
+    return historyObservation{view: v, err: errors.Join(queryErr, saveErr), examined: true}
 }

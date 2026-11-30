@@ -210,8 +210,8 @@ func TestSearchWindowQuotesPotentialMemberDiscounts(t *testing.T) {
 }
 
 func TestSearchWindowPoolPriorityAndPinnedOfferRanking(t *testing.T) {
-    // Exact tier 0 hints rank ahead of tier 1. A possible tier 0 discount
-    // does not displace those within-budget hints or the pinned offer.
+    // A possible tier-0 discount ranks ahead of tier 1, but not ahead
+    // of a known tier-0 list-price fit or the pinned offer.
     rows := []string{}
     for i := 0; i < 6; i++ {
         rows = append(rows, fmt.Sprintf(`{"machine_id":"d-%d","gpu_name":"RTX 4090D","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":%d,"region_sign":"west"}`, i, 1500+i*10))
@@ -267,8 +267,8 @@ func TestSearchWindowPoolPriorityAndPinnedOfferRanking(t *testing.T) {
     if !slices.Equal(queriedModels, []string{"RTX 4090", "RTX 4090D"}) {
         t.Fatalf("pool models not sent to search API: %v", queriedModels)
     }
-    if !quoted["pinned-x"] || !quoted["top-a"] || !quoted["top-b"] || quoted["maybe-top"] || len(quoted) != maxParallelQuotes {
-        t.Fatalf("expected pinned offer then within-budget candidates in Top-5, got %v", quoted)
+    if !quoted["pinned-x"] || !quoted["top-a"] || !quoted["top-b"] || !quoted["maybe-top"] || len(quoted) != maxParallelQuotes {
+        t.Fatalf("expected pinned offer and all plausible tier-0 candidates in Top-5, got %v", quoted)
     }
     // Verify Select orders tier 0 (RTX 4090 @ 2.50) before cheaper tier 1 (RTX 4090D @ 2.00).
     selected := cloud.Select(page, req)

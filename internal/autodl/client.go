@@ -4,6 +4,7 @@ package autodl
 
 import (
     "bytes"
+    "cmp"
     "context"
     "encoding/json"
     "errors"
@@ -24,6 +25,7 @@ import (
 
 const (
     maxParallelQuotes        = 5
+    defaultQuoteBudget       = 25
     discountedHintPercentage = 85
 )
 
@@ -450,8 +452,8 @@ func (a *api) instance(o object) (cloud.Instance, error) {
     native := text(o, "status")
     status := "unknown"
     switch native {
-    case "running":
-        status = "running"
+    case "running", "released":
+        status = native
     case "shutdown", "stopped":
         status = "stopped"
     case "starting", "powering_on", "creating":
@@ -459,7 +461,22 @@ func (a *api) instance(o object) (cloud.Instance, error) {
     case "stopping", "powering_off", "shutting_down":
         status = "stopping"
     }
-    return cloud.Instance{Ref: a.ref(id), Name: text(o, "machine_alias"), Status: status, NativeStatus: native, Region: text(o, "region_sign"), CloneDataStatus: cloneDataStatus(o), ObservedAt: time.Now().UTC()}, nil
+    result := cloud.Instance{
+        Ref: a.ref(id), Name: cmp.Or(text(o, "name"), text(o, "machine_alias")),
+        Status: status, NativeStatus: native, Region: text(o, "region_sign"),
+        GPUModel: cmp.Or(text(o, "snapshot_gpu_alias_name"), text(o, "gpu_name")),
+        PayMode:  text(o, "charge_type"), NoGPU: text(o, "start_mode") == "non_gpu",
+        CloneDataStatus: cloneDataStatus(o), ObservedAt: time.Now().UTC(),
+    }
+    if count := integer(o, "req_gpu_amount"); count != nil {
+        result.GPUCount = *count
+    }
+    // Unlike the machine inventory hint, the instance's payg_price is already
+    // the whole-instance hourly rate in milli-CNY (the console divides by 1000).
+    if price := integer64(o, "payg_price"); price != nil && *price > 0 {
+        result.HourlyPrice, _ = cloud.MilliCNY(*price, 1)
+    }
+    return result, nil
 }
 
 func (a *api) List(ctx context.Context, limit int) (cloud.Page, error) {
@@ -539,9 +556,16 @@ func (a *api) Get(ctx context.Context, ref cloud.Ref) (cloud.Instance, error) {
         o["status"] = raw
     }
     if a.product == "pro" && a.settings.Credential.Mode == "session" && text(o, "status") == "" {
-        o, err = a.listedInstance(ctx, ref)
+        row, err := a.listedInstance(ctx, ref)
         if err != nil {
             return cloud.Instance{}, mapInstanceNotFound(err)
+        }
+        // The web snapshot can omit status but provide price and hardware.
+        // Preserve its detail while taking status and missing fields from the list.
+        for key, value := range row {
+            if _, ok := o[key]; !ok || key == "status" {
+                o[key] = value
+            }
         }
     }
     return a.instance(o)
@@ -705,6 +729,15 @@ func stripPriceRequirements(r cloud.Requirements) cloud.Requirements {
     return eligible
 }
 
+type standardCandidate struct {
+    index     int
+    tier      int
+    paygHint  int64
+    hasHint   bool
+    pinned    bool
+    withinCap bool
+}
+
 // Search normalizes only fields whose units the adapter knows. Unrecognized
 // hardware fields remain unknown rather than guessing a model's specifications.
 func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset int) (cloud.InventoryPage, error) {
@@ -721,15 +754,7 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
         regions = []string{}
     }
     eligibleReq := stripPriceRequirements(plan.Requirements)
-    type candidate struct {
-        index     int
-        tier      int
-        paygHint  int64
-        hasHint   bool
-        pinned    bool
-        withinCap bool
-    }
-    candidates := []candidate{}
+    candidates := []standardCandidate{}
     size := min(100, limit)
     skip := offset % size
     finished := false
@@ -797,7 +822,7 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
             idx := len(result.Offers)
             result.Offers = append(result.Offers, offer)
             if len(cloud.Match(offer, eligibleReq)) == 0 {
-                c := candidate{
+                c := standardCandidate{
                     index:     idx,
                     tier:      cloud.PoolModelTier(offer.Model, plan.Requirements),
                     pinned:    plan.OfferID != "" && offer.ID == plan.OfferID,
@@ -808,35 +833,26 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
                     c.hasHint = true
                 }
                 if !c.pinned && c.hasHint {
-                    if hintPrice, err := cloud.MilliCNY(c.paygHint, offer.GPUCount); err == nil &&
-                        offer.GPUCount > 0 && c.paygHint <= math.MaxInt64/(int64(offer.GPUCount)*discountedHintPercentage) {
+                    if hintPrice, err := cloud.MilliCNY(c.paygHint, offer.GPUCount); err == nil {
                         // List prices omit member/student discounts. Allow up to
-                        // 15% off for shortlisting; only the live quote can match.
+                        // 15% off for shortlisting, preserving sub-milli precision.
                         scaled := c.paygHint * int64(offer.GPUCount) * discountedHintPercentage
+                        discounted := cloud.Money{Amount: fmt.Sprintf("%d.%05d", scaled/100000, scaled%100000), Currency: hintPrice.Currency}
                         if len(plan.Requirements.Pool) > 0 {
                             hintOffer := offer
                             hintOffer.ComputeHourlyPrice = hintPrice
+                            hintTier := cloud.PoolTierIndex(hintOffer, plan.Requirements)
+                            hintOffer.ComputeHourlyPrice = &discounted
                             c.tier = cloud.PoolTierIndex(hintOffer, plan.Requirements)
                             if c.tier < 0 {
-                                hintOffer.ComputeHourlyPrice, _ = cloud.MilliCNY(scaled/100, 1)
-                                c.tier = cloud.PoolTierIndex(hintOffer, plan.Requirements)
-                                if c.tier < 0 {
-                                    continue
-                                }
-                                c.withinCap = false
-                            }
-                        } else if cap := plan.Requirements.MaxComputeHourlyPrice; cap != nil {
-                            if hintPrice.Currency != cap.Currency {
                                 continue
                             }
-                            if cloud.Less(*cap, *hintPrice) {
-                                // Keep sub-milli precision against a decimal cap.
-                                discounted := cloud.Money{Amount: fmt.Sprintf("%d.%05d", scaled/100000, scaled%100000), Currency: hintPrice.Currency}
-                                if cloud.Less(*cap, discounted) {
-                                    continue
-                                }
-                                c.withinCap = false
+                            c.withinCap = hintTier == c.tier
+                        } else if cap := plan.Requirements.MaxComputeHourlyPrice; cap != nil {
+                            if hintPrice.Currency != cap.Currency || cloud.Less(*cap, discounted) {
+                                continue
                             }
+                            c.withinCap = !cloud.Less(*cap, *hintPrice)
                         }
                     }
                 }
@@ -858,78 +874,121 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
     if !finished {
         result.HasMore, result.NextOffset = true, offset+result.Examined
     }
-    if len(candidates) > 0 {
-        sort.SliceStable(candidates, func(i, j int) bool {
-            a, b := candidates[i], candidates[j]
-            if a.pinned != b.pinned {
-                return a.pinned
-            }
-            if a.withinCap != b.withinCap {
-                return a.withinCap
-            }
-            if a.tier != b.tier {
-                if a.tier < 0 {
-                    return false
-                }
-                if b.tier < 0 {
-                    return true
-                }
-                return a.tier < b.tier
-            }
-            if a.hasHint != b.hasHint {
-                return a.hasHint
-            }
-            if a.hasHint && a.paygHint != b.paygHint {
-                return a.paygHint < b.paygHint
-            }
-            return a.index < b.index
-        })
-        quoteBudget := max(maxParallelQuotes, plan.QuoteLimit)
-        topK := candidates[:min(len(candidates), quoteBudget)]
-        type quoteResult struct {
-            compute *cloud.Money
-            storage *cloud.Money
+    sort.SliceStable(candidates, func(i, j int) bool {
+        a, b := candidates[i], candidates[j]
+        if a.pinned != b.pinned {
+            return a.pinned
         }
-        quoted := make([]quoteResult, len(topK))
-        quoteCtx, cancel := context.WithCancel(ctx)
-        defer cancel()
+        // A plausible discount in a preferred tier outranks a list-price
+        // fit in a fallback tier. Within a tier, try list-price fits first.
+        if a.tier != b.tier {
+            return a.tier < b.tier
+        }
+        if a.withinCap != b.withinCap {
+            return a.withinCap
+        }
+        if a.hasHint != b.hasHint {
+            return a.hasHint
+        }
+        if a.hasHint && a.paygHint != b.paygHint {
+            return a.paygHint < b.paygHint
+        }
+        return a.index < b.index
+    })
+    var err error
+    result.Offers, err = s.quoteCandidates(ctx, plan, result.Offers, candidates)
+    return result, err
+}
+
+// Explicit searches fill their quote budget. Default foreground polling takes
+// the first batch that can match, spending its remaining budget only on a miss.
+func (s *Standard) quoteCandidates(ctx context.Context, plan cloud.Plan, offers []cloud.Offer, candidates []standardCandidate) ([]cloud.Offer, error) {
+    if len(candidates) == 0 {
+        return offers, nil
+    }
+    budget := plan.QuoteLimit
+    if budget <= 0 {
+        budget = defaultQuoteBudget
+    }
+    candidates = candidates[:min(budget, len(candidates))]
+    quoteCtx, cancel := context.WithCancelCause(ctx)
+    defer cancel(nil)
+    type quoteResult struct {
+        compute, storage *cloud.Money
+        err              error
+    }
+    skipped := make([]bool, len(offers))
+    tried, transientFailures := 0, 0
+    var transientErr *cloud.APIError
+    for start := 0; start < len(candidates); start += maxParallelQuotes {
+        if err := context.Cause(quoteCtx); err != nil {
+            return offers, err
+        }
+        batch := candidates[start:min(len(candidates), start+maxParallelQuotes)]
+        var quoted [maxParallelQuotes]quoteResult
         var wg sync.WaitGroup
-        var errMu sync.Mutex
-        var firstErr error
-        sem := make(chan struct{}, maxParallelQuotes)
-        for k, cand := range topK {
-            wg.Add(1)
-            go func(slot int, offerID string) {
-                defer wg.Done()
-                select {
-                case sem <- struct{}{}:
-                    defer func() { <-sem }()
-                case <-quoteCtx.Done():
+        for i, cand := range batch {
+            wg.Go(func() {
+                if quoteCtx.Err() != nil {
                     return
                 }
-                compute, storage, err := s.quote(quoteCtx, plan, offerID)
-                if err != nil {
-                    errMu.Lock()
-                    if firstErr == nil {
-                        firstErr = err
-                        cancel()
-                    }
-                    errMu.Unlock()
-                    return
+                compute, storage, err := s.quote(quoteCtx, plan, offers[cand.index].ID)
+                quoted[i] = quoteResult{compute, storage, err}
+                if quoteAuthFailure(err) {
+                    cancel(err)
                 }
-                quoted[slot] = quoteResult{compute: compute, storage: storage}
-            }(k, result.Offers[cand.index].ID)
+            })
         }
         wg.Wait()
-        if firstErr != nil {
-            return result, firstErr
+        if err := context.Cause(quoteCtx); err != nil {
+            return offers, err
         }
-        for k, cand := range topK {
-            result.Offers[cand.index].ComputeHourlyPrice = quoted[k].compute
-            result.Offers[cand.index].StorageDailyPrice = quoted[k].storage
+        tried += len(batch)
+        matched := false
+        for i, cand := range batch {
+            q := quoted[i]
+            if q.err != nil {
+                skipped[cand.index] = true
+                var api *cloud.APIError
+                if errors.As(q.err, &api) && api.Transient {
+                    transientFailures++
+                    if transientErr == nil || api.RetryAfter > transientErr.RetryAfter {
+                        transientErr = api
+                    }
+                }
+                continue
+            }
+            offer := &offers[cand.index]
+            offer.ComputeHourlyPrice, offer.StorageDailyPrice = q.compute, q.storage
+            matched = matched || len(cloud.Match(*offer, plan.Requirements)) == 0
+        }
+        if plan.QuoteLimit <= 0 && (matched || plan.OfferID != "") {
+            break
         }
     }
-    return result, nil
+    // A failed quote cannot be a match even when no price ceiling is set.
+    kept := offers[:0]
+    for i, offer := range offers {
+        if !skipped[i] {
+            kept = append(kept, offer)
+        }
+    }
+    if transientFailures == tried {
+        return kept, transientErr
+    }
+    return kept, nil
+}
+
+func quoteAuthFailure(err error) bool {
+    var api *cloud.APIError
+    if !errors.As(err, &api) {
+        return false
+    }
+    switch api.Code {
+    case "AUTH_REQUIRED", "AUTH_FAILED", "AUTH_INVALID_CREDENTIALS", "AUTH_CHALLENGE_REQUIRED", "IDENTITY_MISMATCH", "PermissionDenied":
+        return true
+    }
+    return false
 }
 
 func allocated(o object, key string, count, divisor int) *int {

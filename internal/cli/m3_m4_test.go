@@ -59,7 +59,13 @@ func TestMachineSSHConfigRendersStaticAndCloudTargets(t *testing.T) {
 func TestCheckRendersMachineHealthBilingualAndJSON(t *testing.T) {
     o, _ := operationFixture(t)
     o.Checker = healthCheckFixture{
-        report: ssh.Report{OS: "Linux", Arch: "x86_64", RemoteDir: "/root/autodl-tmp/loaf/projects"},
+        report: ssh.Report{
+            OS: "Linux", Arch: "x86_64", RemoteDir: "/root/autodl-tmp/loaf/projects", DiskAvailableBytes: 43 << 30,
+            Resources: &ssh.ResourceObservation{
+                CPUCount: new(16), MemoryTotalBytes: new(int64(64 << 30)), MemoryAvailableBytes: new(int64(12 << 30)),
+                GPUs: []ssh.GPUObservation{{Index: 0, Model: "shell GPU"}},
+            },
+        },
         health: &wire.MachineHealth{
             RemoteDir:    "/root/autodl-tmp/loaf/projects",
             FreeDiskGB:   42.5,
@@ -69,9 +75,21 @@ func TestCheckRendersMachineHealthBilingualAndJSON(t *testing.T) {
         },
     }
     for _, lang := range []string{"en", "zh-Hans"} {
+        l, _ := i18n.New(lang, nil)
         code, out, stderr := run(t, o, "--lang", lang, "check", "--target", "demo")
-        if code != 0 || stderr != "" || !strings.Contains(out, "42.5") || !strings.Contains(out, "RTX 4090") || !strings.Contains(out, "autodl-tmp") {
+        if code != 0 || stderr != "" || strings.Contains(out, l.Text("disk")+":") ||
+            strings.Contains(out, l.Text("gpu")+":") || strings.Contains(out, "shell GPU") {
             t.Fatal(lang, code, out, stderr)
+        }
+        for _, line := range []string{
+            l.Text("probe_cpu", map[string]any{"Count": "16"}),
+            l.Text("probe_memory", map[string]any{"Total": "64.00", "Bytes": "12.00"}),
+            l.Text("health_disk", map[string]any{"Value": "42.50", "Total": "100.00"}),
+            l.Text("health_autodl_tmp"), "GPU 0", "RTX 4090",
+        } {
+            if strings.Count(out, line) != 1 {
+                t.Fatalf("%s: expected %q exactly once in\n%s", lang, line, out)
+            }
         }
         code, out, stderr = run(t, o, "--lang", lang, "check", "--target", "demo", "--json")
         var env struct {
@@ -80,6 +98,11 @@ func TestCheckRendersMachineHealthBilingualAndJSON(t *testing.T) {
         }
         if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &env) != nil || !env.OK || env.Data.Health == nil || !env.Data.Health.HasAutoDLTmp || len(env.Data.Health.GPUs) != 1 {
             t.Fatal(lang, code, out, stderr, env)
+        }
+        report := env.Data.Report
+        if report.DiskAvailableBytes != 43<<30 || report.Resources == nil ||
+            len(report.Resources.GPUs) != 1 || report.Resources.GPUs[0].Model != "shell GPU" {
+            t.Fatal("JSON changed the original SSH observations", out)
         }
     }
 }

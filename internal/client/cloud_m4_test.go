@@ -126,6 +126,9 @@ func (o *m4MockOps) Forward(context.Context, config.Target, int, int, bool, io.W
 
 func m4ResourcesFixture(t *testing.T, p *m4MockProvider, ops *m4MockOps) (*Resources, cloud.Account, cloud.Binding) {
     t.Helper()
+    home := t.TempDir()
+    t.Setenv("HOME", home)
+    t.Setenv("USERPROFILE", home)
     root := t.TempDir()
     store := config.New(root, filepath.Join(root, "cfg"), filepath.Join(root, "state"))
     acc := cloud.Account{
@@ -152,7 +155,7 @@ func m4ResourcesFixture(t *testing.T, p *m4MockProvider, ops *m4MockOps) (*Resou
         Settings:   settings,
         Operations: ops,
         CWD:        t.TempDir(),
-        HomeDir:    t.TempDir(),
+        HomeDir:    home,
         ReadyWait:  func(context.Context, time.Duration) error { return nil },
         Cloud: &cloud.Service{
             Open:     func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return p, nil },
@@ -228,6 +231,9 @@ func TestCloudAcquireInPlaceCloneInheritsGPUSpecReplacesAndReleasesSource(t *tes
     }
     if savedCfg.Targets["gpu"].Cloud.Ref.ID != "new-clone" || savedCfg.Targets["gpu"].RemoteBase != AutoDLRemoteBase {
         t.Fatalf("config target not updated in place: %+v", savedCfg.Targets["gpu"])
+    }
+    if _, err := os.Stat(filepath.Join(r.HomeDir, ".ssh")); !errors.Is(err, os.ErrNotExist) {
+        t.Fatal("replacement created an SSH export the user did not opt into", err)
     }
     sawReleasedEvent := false
     for _, ev := range events {
@@ -427,8 +433,8 @@ func TestCloudBindAuthorizesDefaultSSHKey(t *testing.T) {
                 return nil
             }
             for range 2 {
-                if got, err := r.CloudBind(context.Background(), in); err != nil || got.Status != "ready" {
-                    t.Fatalf("bind: status=%s err=%v", got.Status, err)
+                if got, err := r.CloudBind(context.Background(), in); err != nil || got.Status != "ready" || !got.SSHKeyAuthorized {
+                    t.Fatalf("bind: status=%s key authorized=%v err=%v", got.Status, got.SSHKeyAuthorized, err)
                 }
             }
             want := key + "\n"
@@ -489,10 +495,10 @@ func TestCloudBindSSHKeyAuthorizationIsBestEffort(t *testing.T) {
         writeTestPublicKey(t, r.HomeDir, "id_ed25519.pub", "ssh-ed25519 AAAAfixture\n")
         got, err := r.CloudBind(context.Background(), CloudBindInput{Name: "native", Instance: "inst-native"})
         if probeFails {
-            if authorized || err == nil || got.Status != "bound" {
+            if authorized || err == nil || got.Status != "not_bound" || got.SSHKeyAuthorized {
                 t.Fatalf("failed readiness probe must prevent authorization: status=%s err=%v authorized=%v", got.Status, err, authorized)
             }
-        } else if !authorized || err != nil || got.Status != "ready" {
+        } else if !authorized || err != nil || got.Status != "ready" || got.SSHKeyAuthorized {
             t.Fatalf("authorization failure must keep binding ready: status=%s err=%v authorized=%v", got.Status, err, authorized)
         }
     }

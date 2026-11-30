@@ -50,7 +50,7 @@ published, omitting `LOAF_VERSION` installs the latest stable release):
 
 ```sh
 # macOS / Linux / WSL
-LOAF_VERSION=v1.0.0-rc.2 curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | LOAF_VERSION=v1.0.0-rc.2 sh
 ```
 
 ```powershell

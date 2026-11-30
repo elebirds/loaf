@@ -2,7 +2,6 @@ package client
 
 import (
     "context"
-    "path/filepath"
     "strings"
     "time"
 
@@ -144,35 +143,12 @@ func (c *Projects) InspectJob(ctx context.Context, key string) (execution.LocalD
     return service.Inspect(project, ref.ID)
 }
 
-// StopInput retains the distinction between default grace and explicit zero.
-type StopInput struct {
-    ID     string
-    Grace  *string
-    Policy CallPolicy
-}
-
-// Stop sends one request and observes the same bound run.
-func (c *Projects) Stop(ctx context.Context, in StopInput, emit ProgressFunc) (execution.View, error) {
-    if c.Runs == nil {
-        return execution.View{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    project, grace, err := c.stopContext(ctx, in)
-    if err != nil {
-        return execution.View{}, err
-    }
-    ref, err := c.Runs.Select(project.ID, in.ID)
-    if err != nil {
-        return execution.View{}, err
-    }
-    progress(emit, Progress{Stage: "stop"})
-    return c.Runs.Stop(ctx, ref, grace, in.Policy.Batch)
-}
-
 // WaitInput configures bounded waiting with optional auto-pull, cloud auto-stop, and webhook notification.
 type WaitInput struct {
     IDs      []string
     Tags     []string
     Timeout  time.Duration
+    FailFast bool
     Pull     bool
     Into     *string
     AutoStop bool
@@ -232,59 +208,25 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
             alreadyTerminal[ref.ID] = obs.Last != nil && wire.Terminal(obs.Last.Status)
         }
     }
-    result, waitErr := c.Runs.Wait(ctx, refs, in.Timeout, in.Policy.Batch, changed)
+    result, waitErr := c.Runs.WaitWithOptions(ctx, refs, execution.WaitOptions{
+        Timeout: in.Timeout, Batch: in.Policy.Batch, FailFast: in.FailFast,
+    }, changed)
     var pullErr error
     if in.Pull {
-        succeeded := make([]int, 0, len(result.Runs))
-        for i, v := range result.Runs {
-            if v.Status == "succeeded" {
-                succeeded = append(succeeded, i)
-            }
-        }
-        for _, idx := range succeeded {
-            runView := result.Runs[idx]
-            pullIn := PullInput{IDs: []string{runView.ID}, Policy: in.Policy}
-            if in.Into != nil {
-                if len(result.Runs) > 1 {
-                    dest := filepath.Join(*in.Into, runView.ID)
-                    pullIn.To = &dest
-                } else {
-                    pullIn.To = in.Into
-                }
-            }
-            pulled, err := c.Pull(ctx, pullIn, nil)
-            if pulled.Single != nil {
-                result.Runs[idx].Pull = pulled.Single
-            }
-            if err != nil && pullErr == nil {
-                pullErr = err
-            }
-        }
+        pullErr = c.pullWaitOutputs(ctx, project, file, in, result.Runs)
     }
     var stopErr error
-    if in.AutoStop && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
-        allNaturalTerminal := true
+    if in.AutoStop && !result.FailedFast && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
+        eligible := true
         for _, v := range result.Runs {
-            if v.Status != "succeeded" && v.Status != "failed" {
-                allNaturalTerminal = false
+            if !wire.AutoStopEligible(v.Status, v.Reason) {
+                eligible = false
                 break
             }
         }
-        if allNaturalTerminal {
+        if eligible {
             for _, ref := range cloudTargets {
-                binding := *ref.Connection.Cloud
-                if c.queues != nil {
-                    if blocked := c.queues.autoStopBlocker(ctx, ref, in.Policy.Batch); blocked != nil {
-                        result.AutoStops = append(result.AutoStops, execution.AutoStopResult{
-                            Target: ref.Target, Instance: binding.Ref.ID, Method: "cloud_api", Status: "skipped", Error: blocked.Code,
-                        })
-                        if stopErr == nil {
-                            stopErr = blocked
-                        }
-                        continue
-                    }
-                }
-                res, err := c.stopCloudInstance(ctx, ref.Target, binding)
+                res, err := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
                 result.AutoStops = append(result.AutoStops, res)
                 if err != nil && stopErr == nil {
                     stopErr = err
@@ -320,6 +262,46 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
         return result, pullErr
     }
     return result, stopErr
+}
+
+func (c *Projects) pullWaitOutputs(ctx context.Context, project config.Project, file config.ProjectFile, in WaitInput, runs []execution.View) error {
+    ids := []string{}
+    indices := make(map[string]int, len(runs))
+    for i, v := range runs {
+        if v.Status == "succeeded" && v.QueryError == "" {
+            ids = append(ids, v.ID)
+            indices[v.ID] = i
+        }
+    }
+    switch len(ids) {
+    case 0:
+        return nil
+    case 1:
+        pulled, err := c.pullRunOutputs(ctx, ids[0], in.Into, in.Policy, nil)
+        runs[indices[ids[0]]].Pull = pulled
+        return err
+    }
+    into := in.Into
+    if into == nil {
+        preferences, err := c.pullPreferences(project.Root, file, nil)
+        if err != nil {
+            return err
+        }
+        into = &preferences.BaseDirectory
+    }
+    input := PullInput{IDs: ids, Into: into, Policy: in.Policy}
+    if in.Policy.Batch {
+        input.Concurrency = new(min(4, len(ids)))
+    }
+    pulled, err := c.Pull(ctx, input, nil)
+    if pulled.Batch != nil && pulled.Batch.Completed+pulled.Batch.Failed > 0 {
+        for _, row := range pulled.Batch.Runs {
+            if i, ok := indices[row.Result.RunID]; ok {
+                runs[i].Pull = &row.Result
+            }
+        }
+    }
+    return err
 }
 
 // LogsInput describes bounded log reading or streaming follow.

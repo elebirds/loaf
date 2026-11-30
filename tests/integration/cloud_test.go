@@ -112,6 +112,17 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                         compute, disk = "instance_pro", "system_disk"
                     }
                     result = map[string]any{"discount_list": []any{map[string]any{"product_type": compute, "origin_price": 1000, "total_reduction": 0}, map[string]any{"product_type": disk, "origin_price": 0, "total_reduction": 0}}}
+                case strings.HasSuffix(r.URL.Path, "/image/all"):
+                    result = []any{map[string]any{
+                        "label_name": "PyTorch",
+                        "children": []any{map[string]any{
+                            "label_name": "2.3.0",
+                            "children": []any{map[string]any{
+                                "label_name": "3.10",
+                                "children":   []any{map[string]any{"label_name": map[string]any{"uuid": "image-fixture"}}},
+                            }},
+                        }},
+                    }}
                 case strings.HasSuffix(r.URL.Path, "/user/machine/list"):
                     machine := map[string]any{"machine_id": "machine-fixture", "gpu_name": "fixture-GPU", "gpu_idle_num": 1, "payg_price": 1000, "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30}
                     if cloning {

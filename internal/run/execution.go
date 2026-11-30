@@ -24,8 +24,19 @@ type ExecutionSpec struct {
 
 // ResolveExecution applies the command, shared_dirs, and output defaults shared by preview
 // and submission without allocating identities or performing side effects.
-func ResolveExecution(file config.ProjectFile, args []string) (ExecutionSpec, error) {
+func ResolveExecution(file config.ProjectFile, args []string, env ...string) (ExecutionSpec, error) {
     spec := ExecutionSpec{Args: append([]string(nil), args...), Setup: file.Run.Setup, Env: maps.Clone(file.Run.Env)}
+    if len(env) > 0 && spec.Env == nil {
+        spec.Env = make(map[string]string, len(env))
+    }
+    for _, entry := range env {
+        key, value, ok := strings.Cut(entry, "=")
+        if !ok || !validEnv(key, value) {
+            // The flag's contents may be a credential, even when malformed.
+            return ExecutionSpec{}, fault.Invalid("--env", "invalid_value", "invalid_env")
+        }
+        spec.Env[key] = value
+    }
     if len(spec.Args) == 0 && strings.TrimSpace(file.Run.Command) != "" {
         spec.Args = []string{"/bin/sh", "-c", file.Run.Command}
     }
@@ -71,6 +82,18 @@ func (s ExecutionSpec) EnvironmentKeys() []string {
     return keys
 }
 
+func validEnv(key, value string) bool {
+    if key == "" || strings.ContainsRune(value, 0) {
+        return false
+    }
+    for i, r := range key {
+        if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+            return false
+        }
+    }
+    return true
+}
+
 func validateCommand(req wire.Request) error {
     if len(req.Args) == 0 || req.Args[0] == "" {
         return fault.New("BAD_CONFIG", "run_command", nil)
@@ -81,13 +104,8 @@ func validateCommand(req wire.Request) error {
         }
     }
     for key, value := range req.Env {
-        if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+        if !validEnv(key, value) {
             return fault.New("BAD_CONFIG", "run_env", nil)
-        }
-        for i, r := range key {
-            if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
-                return fault.New("BAD_CONFIG", "run_env", nil)
-            }
         }
     }
     data, err := json.Marshal(req)

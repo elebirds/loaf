@@ -4,7 +4,9 @@ import (
     "bytes"
     "context"
     "errors"
+    "io"
     "os"
+    "os/exec"
     "path/filepath"
     "strings"
     "testing"
@@ -12,6 +14,132 @@ import (
     remotestate "github.com/elebirds/loaf/internal/state/remote"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestUploadReceiverFixture(t *testing.T) {
+    if os.Getenv("LOAF_TEST_UPLOAD_RECEIVER") != "1" {
+        return
+    }
+    for i, arg := range os.Args {
+        if arg == "--" {
+            os.Exit(UploadReceive(os.Stdin, os.Stdout, os.Stderr, os.Args[i+1:]))
+        }
+    }
+    t.Fatal("missing receiver args")
+}
+
+func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
+    rsync, err := exec.LookPath("rsync")
+    if err != nil {
+        t.Skip("system rsync is unavailable")
+    }
+    t.Setenv("LOAF_TEST_UPLOAD_RECEIVER", "1")
+    t.Setenv("HOME", t.TempDir())
+    root, outside, src := managedRoot(t), t.TempDir(), t.TempDir()
+    if err := updateCache(root, "project", func(cache string, _ *activityLock) error {
+        writeSource(t, cache, "input", "cached")
+        return nil
+    }, nil); err != nil {
+        t.Fatal(err)
+    }
+    shared := filepath.Join(root, "shared", "weights")
+    fixture := filepath.Join(t.TempDir(), "ssh")
+    if err := os.WriteFile(fixture, []byte("#!/bin/sh\nshift\nexec /bin/sh -c \"$*\"\n"), 0700); err != nil {
+        t.Fatal(err)
+    }
+    self, err := os.Executable()
+    if err != nil {
+        t.Fatal(err)
+    }
+    quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+    remote := quote(self) + " -test.run '^TestUploadReceiverFixture$' -- " + quote(wire.Version) + " " + quote(root) + " project weights --"
+    upload := func(source string) {
+        t.Helper()
+        cmd := exec.CommandContext(t.Context(), rsync, "-rlptc", "--safe-links", "--out-format=LOAF_CHANGE:%i", "--rsync-path="+remote, "-e", fixture, "--", source, "fixture:shared")
+        if out, err := cmd.CombinedOutput(); err != nil {
+            t.Fatalf("native upload: %v\n%s", err, out)
+        }
+    }
+    writeSource(t, src, "single.pt", "first")
+    upload(filepath.Join(src, "single.pt")) // Creates the shared mount.
+    writeSource(t, shared, "retained.pt", "keep")
+    writeSource(t, root, "shared/sibling/existing", "sibling")
+    writeSource(t, outside, "record", "outside")
+    if err := os.Symlink(outside, filepath.Join(shared, "nested")); err != nil {
+        t.Fatal(err)
+    }
+    writeSource(t, src, "nested/record", "fresh")
+    writeSource(t, src, "nested/with space 中文", "file")
+    if err := os.Symlink("nested/record", filepath.Join(src, "latest")); err != nil {
+        t.Fatal(err)
+    }
+    upload(src + "/")
+    for name, want := range map[string]string{
+        filepath.Join(shared, "single.pt"):                   "first",
+        filepath.Join(shared, "retained.pt"):                 "keep",
+        filepath.Join(shared, "nested", "record"):            "fresh",
+        filepath.Join(shared, "nested", "with space 中文"):     "file",
+        filepath.Join(shared, "latest"):                      "fresh",
+        filepath.Join(outside, "record"):                     "outside",
+        filepath.Join(root, "shared", "sibling", "existing"): "sibling",
+        filepath.Join(root, "cache", "input"):                "cached",
+    } {
+        if data, err := os.ReadFile(name); err != nil || string(data) != want {
+            t.Errorf("%s = %q, want %q: %v", name, data, want, err)
+        }
+    }
+    state, err := loadCacheState(root)
+    if err != nil || state == nil || !state.Complete {
+        t.Fatalf("upload touched source cache completion: %+v %v", state, err)
+    }
+}
+
+func TestSharedUploadRejectsUnsafeReceiversAndHoldsActivityLocks(t *testing.T) {
+    t.Setenv("HOME", t.TempDir())
+    root, outside := managedRoot(t), t.TempDir()
+    receive := func(root, dir, option, dest string) error {
+        return uploadReceive(strings.NewReader(""), io.Discard, io.Discard,
+            []string{wire.Version, root, "project", dir, "--", "--server", option, ".", dest})
+    }
+    newRoot := filepath.Join(t.TempDir(), "must-not-create")
+    for _, option := range []string{"--delete", "--delete-before", "--delete-excluded", "--sender", "--keep-dirlinks", "--inplace", "-L", "-e.sh/bin"} {
+        expectCode(t, receive(newRoot, "data", option, "shared"), "BAD_RECEIVER")
+    }
+    expectCode(t, receive(newRoot, "data", "-rp", "sibling"), "BAD_RECEIVER")
+    expectCode(t, receive(newRoot, "../data", "-rp", "shared"), "UNSAFE_PATH")
+    if _, err := os.Stat(newRoot); !errors.Is(err, os.ErrNotExist) {
+        t.Fatal("invalid receiver touched project root", err)
+    }
+    lock, err := lockProject(root)
+    if err != nil {
+        t.Fatal(err)
+    }
+    expectCode(t, receive(root, "data", "-rp", "shared"), "PROJECT_BUSY")
+    lock.Close()
+    machineLock, err := lockMachineActivity(true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    expectCode(t, receive(root, "data", "-rp", "shared"), "PROJECT_BUSY")
+    machineLock.Close()
+    parent := filepath.Join(root, "shared")
+    if err := os.Symlink(outside, parent); err != nil {
+        t.Fatal(err)
+    }
+    expectCode(t, receive(root, "data", "-rp", "shared"), "UNSAFE_PATH")
+    if err := os.Remove(parent); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Mkdir(parent, 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Symlink(outside, filepath.Join(parent, "data")); err != nil {
+        t.Fatal(err)
+    }
+    expectCode(t, receive(root, "data", "-rp", "shared"), "UNSAFE_PATH")
+    if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+        t.Fatal("receiver wrote through a symlink", entries, err)
+    }
+}
 
 func expectCode(t *testing.T, err error, code string) {
     t.Helper()
@@ -91,7 +219,7 @@ func TestInitializeOnlyOwnedOrEmptyDirectories(t *testing.T) {
 
 func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(root, "project", func(cache string, _ *os.File) error {
+    err := updateCache(root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "half written")
         return errors.New("TRANSFER_FAILED")
     }, nil)
@@ -107,7 +235,7 @@ func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
         t.Fatal("created a run from removed start action")
     }
     // A copyWork/afterSync failure after a complete sync must keep sync_state=true.
-    err = updateCache(root, "project", func(cache string, _ *os.File) error {
+    err = updateCache(root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "complete")
         return nil
     }, func(string) error {
@@ -122,8 +250,8 @@ func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
 
 func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(root, "project", func(cache string, _ *os.File) error {
-        expectCode(t, updateCache(root, "project", func(string, *os.File) error { t.Fatal("concurrent receiver entered"); return nil }, nil), "PROJECT_BUSY")
+    err := updateCache(root, "project", func(cache string, _ *activityLock) error {
+        expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("concurrent receiver entered"); return nil }, nil), "PROJECT_BUSY")
         _, err := lockProject(root)
         expectCode(t, err, "PROJECT_BUSY")
         writeSource(t, cache, "train.py", "complete")
@@ -146,7 +274,7 @@ func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
 func TestUnrecognizedCacheFormatIsPreserved(t *testing.T) {
     root := managedRoot(t)
     testSQL(t, root, "PRAGMA user_version=99")
-    expectCode(t, updateCache(root, "project", func(string, *os.File) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
+    expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
     // A writer must refuse the unknown schema before changing any table.
     if _, err := loadCacheState(root); err == nil {
         t.Fatal("changed unknown schema")
@@ -177,7 +305,7 @@ func TestCacheDirectoryCannotBeASymlink(t *testing.T) {
     if err := os.Symlink(outside, filepath.Join(root, "cache")); err != nil {
         t.Fatal(err)
     }
-    expectCode(t, updateCache(root, "project", func(string, *os.File) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
+    expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
 }
 
 func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T) {

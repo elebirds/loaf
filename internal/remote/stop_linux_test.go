@@ -3,16 +3,198 @@ package remote
 import (
     "bufio"
     "bytes"
+    "errors"
     "os"
+    "os/exec"
     "path/filepath"
     "strings"
     "sync"
+    "syscall"
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
 )
+
+func TestStopBeforeSupervisorPublishesPID(t *testing.T) {
+    for _, phase := range []string{"prepared", "starting"} {
+        t.Run(phase, func(t *testing.T) {
+            dir, r := supervisorFixture(t, wire.Request{Args: []string{"/bin/sh", "-c", "touch ran"}})
+            r.Phase = phase
+            if err := save(dir, r); err != nil {
+                t.Fatal(err)
+            }
+            req := r.Request
+            req.Action, req.GraceMillis = "stop", new(int64(0))
+            pending, err := Handle(req)
+            if err != nil || pending.SupervisorPID != 0 || pending.StopGraceMillis == nil || *pending.StopGraceMillis != 0 {
+                t.Fatalf("stop was not accepted before ownership: %+v %v", pending, err)
+            }
+            // Launch can finish publishing its phase after stop was accepted.
+            r.Phase = "starting"
+            if err := save(dir, r); err != nil {
+                t.Fatal(err)
+            }
+            if err := Supervise(dir); err != nil {
+                t.Fatal(err)
+            }
+            got, err := read(dir)
+            if err != nil || got.Status != "stopped" || got.Reason != "STOP_BEFORE_START" || got.ChildPID != 0 || got.ExitCode != nil {
+                t.Fatalf("Supervisor admitted a stopped Run: %+v %v", got, err)
+            }
+            if _, err := os.Stat(filepath.Join(dir, "work", "ran")); !errors.Is(err, os.ErrNotExist) {
+                t.Fatal("workload executed despite the persisted stop", err)
+            }
+        })
+    }
+}
+
+func TestDetachedSupervisorFixture(t *testing.T) {
+    if dir := os.Getenv("LOAF_TEST_DETACHED_SUPERVISOR"); dir != "" {
+        if err := Supervise(dir); err != nil {
+            t.Fatal(err)
+        }
+    }
+}
+
+func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
+    for _, cleanup := range []string{"stop_descendant_only", "observe_dead_group"} {
+        t.Run(cleanup, func(t *testing.T) {
+            ctx := t.Context()
+            queueDir, identity, store := queueFixture(t)
+            args := []string{"/bin/sh", "-c", "trap '' TERM; touch ready; exec /bin/sleep 60"}
+            if cleanup == "stop_descendant_only" {
+                args[2] = "trap '' TERM; /bin/sleep 60 & echo $! > ready; wait"
+            }
+            dir, record := supervisorFixture(t, wire.Request{Args: args})
+            r := queue.Request{
+                FormatVersion: queue.Version, ID: "q_orphan", TargetID: store.TargetID,
+                ProjectID: record.Request.ProjectID, RunID: record.Request.RunID, CreatedAt: record.CreatedAt,
+            }
+            spec := queue.Execution{Version: wire.Version, Root: record.Request.Root, Args: args, WebhookBearer: "private"}
+            if _, err := store.Prepare(ctx, r, spec); err != nil {
+                t.Fatal(err)
+            }
+            if _, err := store.Admit(ctx, r.ID); err != nil {
+                t.Fatal(err)
+            }
+            if _, err := store.Reserve(ctx); err != nil {
+                t.Fatal(err)
+            }
+            attempted, err := store.MarkAttempted(ctx, r.ID)
+            if err != nil {
+                t.Fatal(err)
+            }
+            record.Request = queuedExecution(attempted, "launch")
+            if err := save(dir, record); err != nil {
+                t.Fatal(err)
+            }
+
+            binary, err := os.Executable()
+            if err != nil {
+                t.Fatal(err)
+            }
+            supervisor := exec.Command(binary, "-test.run=^TestDetachedSupervisorFixture$")
+            supervisor.Env = append(os.Environ(), "LOAF_TEST_DETACHED_SUPERVISOR="+dir)
+            supervisor.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+            supervisor.Stdout, supervisor.Stderr = os.Stdout, os.Stderr
+            if err := supervisor.Start(); err != nil {
+                t.Fatal(err)
+            }
+            t.Cleanup(func() {
+                if supervisor.ProcessState == nil {
+                    _ = supervisor.Process.Kill()
+                    _ = supervisor.Wait()
+                }
+                if record.ChildPID > 0 && groupAlive(record.ChildPID) && orphanGroupOwned(record) {
+                    _ = unix.Kill(-record.ChildPID, unix.SIGKILL)
+                }
+            })
+            marker := filepath.Join(dir, "work", "ready")
+            for deadline := time.Now().Add(5 * time.Second); ; {
+                latest, err := read(dir)
+                if err != nil {
+                    t.Fatal(err)
+                }
+                record = latest
+                if _, err := os.Stat(marker); err == nil && record.ChildPID > 0 {
+                    break
+                }
+                if !time.Now().Before(deadline) {
+                    t.Fatalf("supervisor did not start child: %+v", record)
+                }
+                time.Sleep(10 * time.Millisecond)
+            }
+            if _, err := store.Confirm(ctx, r.ID, false); err != nil {
+                t.Fatal(err)
+            }
+            reset := func() error {
+                _, err := queueControlAt(ctx, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &queue.Command{Action: "reset"}},
+                    queueDir, identity, func(string) error {
+                        t.Fatal("busy reset started Coordinator")
+                        return nil
+                    })
+                return err
+            }
+            expectCode(t, reset(), "QUEUE_CAPACITY_BUSY")
+            if err := supervisor.Process.Kill(); err != nil {
+                t.Fatal(err)
+            }
+            _ = supervisor.Wait()
+            if cleanup == "stop_descendant_only" {
+                // Leave a live member with no live group leader.
+                if err := unix.Kill(record.ChildPID, unix.SIGKILL); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            req := record.Request
+            req.Action = "status"
+            got, err := Handle(req)
+            if err != nil || got.Status != "unknown" || got.Reason != "SUPERVISOR_LOST_CHILD_ALIVE" {
+                t.Fatalf("live orphan was reported as gone: %+v %v", got, err)
+            }
+            saved, err := read(dir)
+            if err != nil || saved.Status != "running" || saved.CompletedAt != nil {
+                t.Fatalf("observed uncertainty overwrote the Run record: %+v %v", saved, err)
+            }
+            expectCode(t, reset(), "QUEUE_CAPACITY_BUSY")
+            req.Force = true
+            for _, preview := range []bool{true, false} {
+                _, err := Clean(ctx, req, preview)
+                expectCode(t, err, "CLEAN_BUSY")
+            }
+            status, err := store.Status(ctx)
+            if err != nil || status.Reserved != 1 || !groupAlive(record.ChildPID) {
+                t.Fatalf("orphan did not retain its process group and slot: %+v %v", status, err)
+            }
+
+            wantStatus, wantReason := "stopped", "USER_STOPPED"
+            if cleanup == "stop_descendant_only" {
+                req.Action, req.GraceMillis = "stop", new(int64(50))
+            } else {
+                wantStatus, wantReason = "lost", "SUPERVISOR_LOST"
+                if err := unix.Kill(-record.ChildPID, unix.SIGKILL); err != nil || !waitGroupExit(record.ChildPID, 5*time.Second) {
+                    t.Fatalf("could not terminate fixture group: %v", err)
+                }
+            }
+            got, err = Handle(req)
+            if err != nil || got.Status != wantStatus || got.Reason != wantReason || got.CompletedAt == nil ||
+                got.ExitCode != nil || groupAlive(record.ChildPID) {
+                t.Fatalf("did not settle after group exit: %+v %v", got, err)
+            }
+            saved, err = read(dir)
+            if err != nil || saved.Status != wantStatus || saved.Request.WebhookBearer != "" {
+                t.Fatalf("terminal result not persisted or bearer retained: %+v %v", saved, err)
+            }
+            admission, err := store.Entry(ctx, r.ID)
+            if err != nil || admission.Request.State != "completed" || admission.Request.SlotIndex != nil || admission.Request.ReasonCode != wantReason {
+                t.Fatalf("confirmed group exit did not release the slot: %+v %v", admission.Request, err)
+            }
+        })
+    }
+}
 
 func TestSuperviseStopsAtMaxRuntime(t *testing.T) {
     dir, _ := supervisorFixture(t, wire.Request{

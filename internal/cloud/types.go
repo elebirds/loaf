@@ -66,6 +66,11 @@ type Instance struct {
     Status          string    `json:"status"`
     NativeStatus    string    `json:"native_status"`
     Region          string    `json:"region,omitempty"`
+    GPUModel        string    `json:"gpu_model,omitempty"`
+    GPUCount        int       `json:"gpu_count,omitempty"`
+    HourlyPrice     *Money    `json:"hourly_price,omitempty"`
+    PayMode         string    `json:"pay_mode,omitempty"`
+    NoGPU           bool      `json:"no_gpu,omitempty"`
     CloneDataStatus string    `json:"clone_data_status,omitempty"`
     ObservedAt      time.Time `json:"observed_at"`
 }

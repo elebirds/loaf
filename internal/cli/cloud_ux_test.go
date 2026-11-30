@@ -4,12 +4,15 @@ import (
     "context"
     "encoding/json"
     "os"
+    "path/filepath"
+    "slices"
     "strings"
     "testing"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/i18n"
 )
 
 type uxCloud struct {
@@ -60,6 +63,53 @@ func uxFixture(t *testing.T) (testOptions, *uxCloud) {
         t.Fatal(out, err)
     }
     return o, p
+}
+
+func TestCloudHelpGroupsAreHumanOnly(t *testing.T) {
+    o := fixture(t)
+    for _, lang := range []string{"en", "zh-Hans"} {
+        l, _ := i18n.New(lang, nil)
+        code, out, stderr := run(t, o, "--lang", lang, "cloud", "--help")
+        commonHeading, advancedHeading := l.Text("group_cloud_lifecycle"), l.Text("group_cloud_advanced")
+        common := strings.Index(out, "\n"+commonHeading+"\n")
+        advanced := strings.Index(out, "\n"+advancedHeading+"\n")
+        if code != 0 || stderr != "" || common < 0 || advanced <= common {
+            t.Fatal(lang, code, out, stderr)
+        }
+        for _, group := range []struct {
+            heading string
+            want    []string
+        }{
+            {commonHeading, []string{"login", "list", "info", "start", "stop", "release", "search", "acquire", "bind"}},
+            {advancedHeading, []string{"catalog", "profile", "logout", "credentials", "watch", "requests", "reconcile", "account"}},
+        } {
+            _, afterHeading, _ := strings.Cut(out, "\n"+group.heading+"\n")
+            rows, _, _ := strings.Cut(afterHeading, "\n\n")
+            got := []string{}
+            for line := range strings.SplitSeq(rows, "\n") {
+                name, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+                got = append(got, name)
+            }
+            if !slices.Equal(got, group.want) {
+                t.Fatalf("%s %s: got %v, want %v", lang, group.heading, got, group.want)
+            }
+        }
+        code, out, stderr = run(t, o, "--lang", lang, "help", "cloud", "--json")
+        var result struct{ Data helpResult }
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil ||
+            !strings.Contains(result.Data.Help, "\n"+l.Text("commands")+"\n") ||
+            strings.Contains(result.Data.Help, commonHeading) || strings.Contains(result.Data.Help, advancedHeading) {
+            t.Fatal(lang, code, out, stderr)
+        }
+        names := []string{}
+        for _, child := range result.Data.Commands {
+            names = append(names, child.Name)
+        }
+        if !slices.Equal(names, []string{"catalog", "profile", "login", "logout", "list", "info", "credentials", "start", "stop", "release",
+            "search", "watch", "acquire", "bind", "requests", "reconcile", "account"}) {
+            t.Fatal("JSON command order changed", names)
+        }
+    }
 }
 
 func TestCloudUXPreviewIsOfflineAndReportsSourcesAndMissingFields(t *testing.T) {
@@ -156,6 +206,7 @@ func (p *wizardCloner) Search(context.Context, cloud.Plan, int, int) (cloud.Inve
 
 func TestCloudUXCloneWizardKeepsRemovedAccountsFrozenSource(t *testing.T) {
     o, base := cloneCLIFixture(t)
+    base.source.GPUModel, base.source.GPUCount = "RTX 4090", 1
     p := &wizardCloner{base}
     settings, err := o.Config.Load()
     if err != nil {
@@ -175,11 +226,73 @@ func TestCloudUXCloneWizardKeepsRemovedAccountsFrozenSource(t *testing.T) {
         return p, nil
     }
     o.Interactive = true
-    // Clone skips GPU/region/image: budget ("3.00"), wait ("3" = 0s), alias ("gpu"), release-source ("n"), save profile ("n"), confirm ("yes")
-    o.In = strings.NewReader(strings.Join([]string{"3.00", "3", "gpu", "n", "n", "yes"}, "\n") + "\n")
+    // Keep source GPU, then set budget, check stock once, bind as gpu, keep source, skip profile, confirm.
+    o.In = strings.NewReader(strings.Join([]string{"", "3.00", "3", "gpu", "n", "n", "yes"}, "\n") + "\n")
     code, out, diagnostic := run(t, o, "-i", "cloud", "acquire", "--clone-from", "source")
     if code != 0 || p.clones != 1 || p.creates != 0 || p.plan.Clone == nil || p.plan.Clone.Instance != binding.Ref || p.plan.AutoDL.ExpandDataDiskGB != 150 {
         t.Fatal(code, out, diagnostic, p)
+    }
+    if !slices.Equal(p.plan.Requirements.GPUModels, []string{"RTX 4090"}) || p.plan.Requirements.GPUCount != 1 ||
+        !strings.Contains(diagnostic, "Keep current GPU selection (RTX 4090 × 1)") ||
+        strings.Contains(diagnostic, "--gpu-model=") || strings.Contains(diagnostic, "--expand-data-disk=") {
+        t.Fatal("source GPU or disk was turned into an explicit override", p.plan, diagnostic)
+    }
+}
+
+func TestCloudInteractiveCloneCanChangeModelsCountOrPool(t *testing.T) {
+    for _, tc := range []struct {
+        name, source, answers string
+        extra                 []string
+        wantPool              bool
+    }{
+        {"different model and count", "RTX 3090", "2\n1\n1\nn\nyes\n", []string{"--max-compute-hourly-price=3"}, false},
+        {"count only", "RTX 4090", "4\n1\nn\nyes\n", []string{"--max-compute-hourly-price=3"}, false},
+        {"priority pool with its own caps", "RTX 3090", "3\nRTX 4090<=2.90,RTX 4090D<=2.00\n1\nn\nn\nyes\n", nil, true},
+        {"explicit spec is not prompted again", "RTX 3090", "yes\n", []string{"--gpu-model=RTX 4090", "--gpu-count=1", "--max-compute-hourly-price=3"}, false},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            o, base := cloneCLIFixture(t)
+            base.source.GPUModel, base.source.GPUCount = tc.source, 2
+            p := &wizardCloner{base}
+            settings, err := o.Config.Load()
+            if err != nil {
+                t.Fatal(err)
+            }
+            account := settings.Cloud.Accounts["ordinary"]
+            account.DefaultProduct = "pro"
+            if err := o.Config.AddCloudAccount(t.Context(), "ordinary", account, true, false); err != nil {
+                t.Fatal(err)
+            }
+            if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[resources.default]\nproduct = 'standard'\n"), 0600); err != nil {
+                t.Fatal(err)
+            }
+            o.Cloud.Open = func(_ context.Context, name string, _ cloud.Account, product string) (cloud.Provider, error) {
+                if name != "ordinary" || product != "standard" {
+                    t.Fatal("clone or GPU catalog lost the selected account/product", name, product)
+                }
+                return p, nil
+            }
+            o.Interactive, o.In = true, strings.NewReader(tc.answers)
+            args := []string{"--lang=en", "cloud", "acquire", "gpu", "-i", "--account=ordinary", "--clone-from=old-source",
+                "--wait=0s", "--ready-timeout=0s", "--progress=none"}
+            code, out, diagnostic := run(t, o, append(args, tc.extra...)...)
+            if code != 0 || p.clones != 1 || p.creates != 0 || p.plan.Clone == nil || p.plan.Clone.GPUModel != tc.source ||
+                p.plan.Clone.GPUCount != 2 || p.plan.Clone.Image != "original-image" || !slices.Equal(p.plan.Requirements.Regions, []string{"west-D"}) ||
+                p.plan.AutoDL.ExpandDataDiskGB != 150 || p.plan.Requirements.GPUCount != 1 {
+                t.Fatal(code, out, diagnostic, p.plan)
+            }
+            if tc.wantPool {
+                if got := cloudPoolStrings(p.plan.Requirements.Pool); !slices.Equal(got, []string{"RTX 4090<=2.90", "RTX 4090D<=2.00"}) ||
+                    len(p.plan.Requirements.GPUModels) != 0 || strings.Contains(diagnostic, "Maximum hourly price") {
+                    t.Fatal(p.plan, diagnostic)
+                }
+            } else if !slices.Equal(p.plan.Requirements.GPUModels, []string{"RTX 4090"}) || len(p.plan.Requirements.Pool) != 0 {
+                t.Fatal(p.plan, diagnostic)
+            }
+            if tc.answers == "yes\n" && strings.Contains(diagnostic, "GPU selection for the clone") {
+                t.Fatal("explicit GPU flags were prompted again", diagnostic)
+            }
+        })
     }
 }
 

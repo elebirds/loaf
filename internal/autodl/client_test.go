@@ -46,6 +46,89 @@ func plan() cloud.Plan {
     return cloud.Plan{Requirements: cloud.Requirements{GPUCount: 2}, AutoDL: cloud.ImageOptions{Image: "image-fixture", GPUSpecUUID: "spec", CUDAFrom: 118}, WaitTimeout: "0s", PollInterval: "10s"}
 }
 
+func TestAutoDLReleasedInstanceStatusIsRecognized(t *testing.T) {
+    f := factory(t, func(r *http.Request) *http.Response {
+        if r.URL.Path != "/api/v1/instance" {
+            t.Fatal(r.URL)
+        }
+        return response(200, `{"code":"Success","data":{"list":[{"uuid":"gone","status":"released"}]}}`)
+    })
+    p, err := f.Open(t.Context(), "demo", account("standard"), "standard")
+    if err != nil {
+        t.Fatal(err)
+    }
+    instance, err := p.Get(t.Context(), ref("standard", "gone"))
+    if err != nil || instance.Status != "released" {
+        t.Fatal(instance, err)
+    }
+}
+
+func TestAutoDLInstanceMetadataIsAllowlistedAndExact(t *testing.T) {
+    f := factory(t, func(r *http.Request) *http.Response {
+        if r.URL.Path != "/api/v1/instance" {
+            t.Fatal(r.URL)
+        }
+        return response(200, `{"code":"Success","data":{"list":[
+            {"uuid":"full","status":"running","name":"training","machine_alias":"physical-machine",
+             "snapshot_gpu_alias_name":"RTX 4090","req_gpu_amount":2,"payg_price":4307,
+             "charge_type":"payg","start_mode":"non_gpu","root_password":"private-password","jupyter_token":"private-token"},
+            {"uuid":"minimal","status":"shutdown"},
+            {"uuid":"unknown-price","status":"running","price":4307,"price_unit":"unknown","payg_price":0}
+        ]}}`)
+    })
+    p, err := f.Open(t.Context(), "demo", account("standard"), "standard")
+    if err != nil {
+        t.Fatal(err)
+    }
+    page, err := p.List(t.Context(), 10)
+    if err != nil || len(page.Instances) != 3 {
+        t.Fatal(page, err)
+    }
+    full := page.Instances[0]
+    if full.Name != "training" || full.GPUModel != "RTX 4090" || full.GPUCount != 2 || full.PayMode != "payg" || !full.NoGPU || full.HourlyPrice == nil || *full.HourlyPrice != (cloud.Money{Amount: "4.307", Currency: "CNY"}) {
+        t.Fatal(full)
+    }
+    raw, err := json.Marshal(full)
+    if err != nil || strings.Contains(string(raw), "private-") || strings.Contains(string(raw), "physical-machine") {
+        t.Fatal(string(raw), err)
+    }
+    for _, row := range page.Instances[1:] {
+        raw, err := json.Marshal(row)
+        if err != nil {
+            t.Fatal(err)
+        }
+        for _, key := range []string{"name", "gpu_model", "gpu_count", "pay_mode", "no_gpu", "hourly_price"} {
+            if strings.Contains(string(raw), `"`+key+`":`) {
+                t.Errorf("%s unexpectedly contains %s: %s", row.Ref.ID, key, raw)
+            }
+        }
+    }
+}
+
+func TestWebProInfoRetainsDetailsWhenStatusComesFromList(t *testing.T) {
+    f := factory(t, func(r *http.Request) *http.Response {
+        switch r.URL.Path {
+        case "/api/v1/instance/pro/snapshot":
+            return response(200, `{"code":"Success","data":{"snapshot_gpu_alias_name":"PRO 6000","payg_price":1970}}`)
+        case "/api/v1/instance/pro":
+            return response(200, `{"code":"Success","data":{"list":[{"uuid":"pro-fixture","status":"running","name":"train","req_gpu_amount":1,"charge_type":"payg","start_mode":"gpu"}]}}`)
+        default:
+            t.Fatal(r.URL)
+            return nil
+        }
+    })
+    acc := account("pro")
+    acc.Credential.Mode = "session"
+    p, err := f.Open(t.Context(), "demo", acc, "pro")
+    if err != nil {
+        t.Fatal(err)
+    }
+    got, err := p.Get(t.Context(), ref("pro", "pro-fixture"))
+    if err != nil || got.Status != "running" || got.Name != "train" || got.GPUModel != "PRO 6000" || got.GPUCount != 1 || got.PayMode != "payg" || got.NoGPU || got.HourlyPrice == nil || got.HourlyPrice.Amount != "1.970" {
+        t.Fatal(got, err)
+    }
+}
+
 func TestProductsUseSeparateHostsAndContracts(t *testing.T) {
     for _, product := range []string{"standard", "pro"} {
         calls := []string{}

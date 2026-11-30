@@ -23,9 +23,9 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
             result.Queue = canceled
             result.Status = "stopped"
             result.Reason = "QUEUE_CANCELED"
-            result.ObservedAt = time.Now().UTC()
-            now := result.ObservedAt
+            now := time.Now().UTC()
             result.CompletedAt = &now
+            result.markObserved(now)
             if remErr := s.remember(ctx, ref, result, nil); remErr != nil {
                 return result, recordStateError(&result, remErr)
             }
@@ -49,13 +49,17 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
         millis := int64((*grace + time.Millisecond - 1) / time.Millisecond)
         req.GraceMillis = &millis
     }
-    submitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+    // A live supervisor acknowledges immediately. With an orphaned group the
+    // runner confirms termination itself, honoring any previously saved grace.
+    submitCtx, cancel := context.WithTimeout(ctx, wire.MaxStopGrace+20*time.Second)
     record, err := s.Remote.Control(submitCtx, ref.Connection, prepared.Runner, req, batch)
     cancel()
     if record != nil && matching(ref, record) {
         result = view(ref, record)
         if wire.Terminal(result.Status) {
-            return result, nil
+            result.markObserved(time.Now().UTC())
+            saveErr := recordStateError(&result, s.remember(ctx, ref, result, nil))
+            return result, saveErr
         }
     } else if record != nil {
         return result, unconfirmedStop(fault.New("BAD_RESPONSE", "run_query", nil))
@@ -86,7 +90,6 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     observer := s
     observer.Runner = func(context.Context, config.Target, string, bool) (string, error) { return prepared.Runner, nil }
     observed, observeErr := observer.Observe(ctx, ref, budget, 0, batch)
-    observed.Log = nil
     if observed.StopGraceMillis == nil {
         observed.StopGraceMillis = result.StopGraceMillis
     }

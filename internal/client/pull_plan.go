@@ -61,6 +61,17 @@ type PullPreview struct {
     failure           *PullBatch
 }
 
+// pullRunOutputs shares Pull's destination validation and --into resolution
+// without changing the single-run result or error embedded in run and wait.
+func (c *Projects) pullRunOutputs(ctx context.Context, id string, into *string, policy CallPolicy, emit ProgressFunc) (*sources.PullResult, error) {
+    result, err := c.Pull(ctx, PullInput{IDs: []string{id}, Into: into, Policy: policy}, emit)
+    if result.Batch != nil && result.Batch.Completed+result.Batch.Failed == 1 {
+        row := result.Batch.Runs[0]
+        return &row.Result, row.Error
+    }
+    return result.Single, err
+}
+
 func pullOptions(in PullInput) (multi bool, concurrency int, err error) {
     multi, concurrency = len(in.IDs) > 1 || in.Into != nil, 1
     if in.Concurrency != nil {

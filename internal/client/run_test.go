@@ -4,11 +4,13 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "maps"
     "net/http"
     "net/http/httptest"
     "os"
     "path/filepath"
     "slices"
+    "strings"
     "sync/atomic"
     "testing"
     "time"
@@ -55,6 +57,117 @@ func TestRunPreviewResolvesAbsentAndZeroWithoutWritingState(t *testing.T) {
     }
     if _, err := os.Stat(state.Path); !errors.Is(err, os.ErrNotExist) {
         t.Fatalf("preview created local state: %v", err)
+    }
+}
+
+type privateExecutionRemote struct {
+    autoStopFakeRemote
+    request wire.Request
+}
+
+func (r *privateExecutionRemote) Control(ctx context.Context, t config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
+    r.request = req
+    return r.autoStopFakeRemote.Control(ctx, t, runner, req, batch)
+}
+
+func (r *privateExecutionRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+    req.Env = r.request.Env // Even a private transport response is not a View.
+    return wire.Observation{
+        Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "failed"},
+        Log:    wire.LogChunk{Text: strings.Repeat("failed command\n", 120)},
+    }, nil
+}
+
+type verifiedRunCheck struct{ dir string }
+
+func (c verifiedRunCheck) Check(context.Context, config.Target, string, bool) (ssh.Report, error) {
+    return ssh.Report{Arch: "x86_64", RemoteDir: c.dir, RunnerPath: "/verified/runner", RunnerVerified: true}, nil
+}
+
+func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
+    remote := &privateExecutionRemote{}
+    provider := &m4MockProvider{}
+    c, _ := cloudRunFixture(t, provider, remote)
+    cfg := "target='gpu'\n[run]\ncommand='true'\n[run.env]\nTOKEN='project-private-token'\nKEEP='project-only-value'\n"
+    if err := os.WriteFile(filepath.Join(c.CWD, "loaf.toml"), []byte(cfg), 0600); err != nil {
+        t.Fatal(err)
+    }
+    c.Runs.Check = verifiedRunCheck{dir: "/remote/project"}
+    c.Runs.Runner = func(context.Context, config.Target, string, bool) (string, error) {
+        t.Fatal("direct run repeated runner verification after preflight")
+        return "", nil
+    }
+    progressEvents := []Progress{}
+    feedback := RunFeedback{Progress: func(p Progress) { progressEvents = append(progressEvents, p) }}
+    in := RunInput{DryRun: true, Env: []string{"TOKEN=old-flag", "TOKEN=private=final", "EMPTY="}}
+    preview, err := c.Run(t.Context(), in, feedback)
+    if err != nil || preview.Preview == nil || !slices.Equal(preview.Preview.EnvironmentKeys, []string{"EMPTY", "KEEP", "TOKEN"}) ||
+        !slices.Equal(preview.Preview.Provenance["environment_keys"], []string{"project", "flag"}) {
+        t.Fatalf("environment preview: %+v %v", preview, err)
+    }
+    in.DryRun = false
+    in.Wait = new("1s")
+    observed, err := c.Run(t.Context(), in, feedback)
+    if err != nil || observed.Run == nil || observed.Run.Ref.Runner != "/verified/runner" || observed.Run.Log == nil ||
+        observed.Run.Log.Text != strings.Repeat("failed command\n", 60) || !observed.Run.Log.Truncated || observed.Run.LogTail != "" {
+        t.Fatal("expected a bounded, nonduplicated run failure from the preflight runner", err)
+    }
+    if !maps.Equal(remote.request.Env, map[string]string{"TOKEN": "private=final", "KEEP": "project-only-value", "EMPTY": ""}) {
+        t.Fatal("launch lost effective environment overrides")
+    }
+    public := []any{preview.Preview, observed.Run, progressEvents}
+    for _, arg := range []string{"no-equals-private-value", "=missing-name", "9TOKEN=invalid", "A-B=invalid", "X=\x00", " A=whitespace"} {
+        var f *fault.Error
+        _, err := c.Run(t.Context(), RunInput{DryRun: true, Env: []string{arg}}, RunFeedback{})
+        if !errors.As(err, &f) || f.Code != "BAD_CONFIG" || f.Message != "invalid_env" || len(f.Params) > 0 || strings.Contains(f.Error(), arg) {
+            t.Fatalf("invalid environment should be rejected without echoing input: %v", err)
+        }
+    }
+
+    // Re-observe a separate, unobserved run for an explicit wait notification.
+    keyed, err := c.Run(t.Context(), RunInput{Env: in.Env, JobKey: new("test/key")}, RunFeedback{})
+    if err != nil || keyed.Run == nil {
+        t.Fatal(keyed, err)
+    }
+    duplicate, err := c.Run(t.Context(), RunInput{JobKey: new("test/key")}, RunFeedback{})
+    var f *fault.Error
+    if !errors.As(err, &f) || f.Code != "JOB_KEY_EXISTS" || f.Params["RunID"] != keyed.Run.ID || duplicate.Run == nil || duplicate.Run.ID != keyed.Run.ID {
+        t.Fatal("job key conflict did not point to the original run", duplicate, err)
+    }
+    // Wait is a separate invocation, so it may prepare the helper for saved work.
+    c.Runs.Runner = nil
+    c.Settings.Notify.AllowInsecureHTTP = true
+    messages := make(chan json.RawMessage, 1)
+    endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        var body json.RawMessage
+        if json.NewDecoder(r.Body).Decode(&body) != nil {
+            w.WriteHeader(http.StatusBadRequest)
+            return
+        }
+        messages <- body
+        w.WriteHeader(http.StatusNoContent)
+    }))
+    defer endpoint.Close()
+    waited, err := c.Wait(t.Context(), WaitInput{
+        IDs: []string{keyed.Run.ID}, Timeout: time.Second, FailFast: true, AutoStop: true, Webhook: &endpoint.URL,
+    }, nil)
+    if err != nil || !waited.FailedFast || waited.Completed != 1 || len(waited.AutoStops) != 0 || len(provider.stopped) != 0 {
+        t.Fatalf("fail-fast should not power off even when all runs are terminal: %+v %v", waited, err)
+    }
+    select {
+    case body := <-messages:
+        public = append(public, waited, body)
+    default:
+        t.Fatal("explicit terminal notification was not sent")
+    }
+    encoded, err := json.Marshal(public)
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, secret := range []string{"project-private-token", "project-only-value", "old-flag", "private=final"} {
+        if strings.Contains(string(encoded), secret) {
+            t.Fatal("private environment appeared in a public result, diagnostic, or webhook")
+        }
     }
 }
 
@@ -148,12 +261,13 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
         t.Fatal(err)
     }
     projDir := t.TempDir()
+    remote := &launchCapture{Remote: autoStopFakeRemote{}, cancelErr: errors.New("could not contact runner")}
     runs := &execution.Service{
         Index: state, Metadata: state, Observations: state,
         Check:  autoStopFakeCheck{},
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
         Send:   autoStopFakeSender{},
-        Remote: autoStopFakeRemote{},
+        Remote: remote,
     }
     pullErr := errors.New("pull disk full")
     projects := &Projects{
@@ -163,10 +277,15 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     target := "gpu"
     wait := "1m"
     res, err := projects.Run(context.Background(), RunInput{
-        Target: &target, Wait: &wait, Pull: true, AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
+        Target: &target, Wait: &wait, Pull: true, Into: new("downloads"), AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
     }, RunFeedback{})
-    if !errors.Is(err, pullErr) || len(p.stopped) != 0 || (res.Run != nil && res.Run.AutoStop != nil) {
+    if !errors.Is(err, pullErr) || len(p.stopped) != 0 || res.Run == nil || res.Run.AutoStop != nil {
         t.Fatalf("failed pull must skip foreground cloud stop: err=%v stopped=%v autoStop=%+v", err, p.stopped, res.Run)
+    }
+    if remote.request.Action != wire.ActionCancelAutoStop || remote.request.RunID != res.Run.ID ||
+        remote.request.Root != res.Run.Ref.RemoteDir || remote.runner != res.Run.Ref.Runner ||
+        remote.target.Cloud == nil || remote.target.Cloud.Ref != oldBinding.Ref {
+        t.Fatalf("did not cancel fallback on the frozen runner after pull failure: %+v", remote.request)
     }
 
     // When pull is not requested (or succeeds) and cloud stop fails, stopErr is returned cleanly.
@@ -187,7 +306,6 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     if !errors.As(err, &f) || f.Code != "CLOUD_UNCONFIRMED" || res2.Run == nil || res2.Run.AutoStop == nil || res2.Run.AutoStop.Error != "CLOUD_UNCONFIRMED" {
         t.Fatalf("expected cloud stop error returned cleanly: res=%+v err=%v", res2.Run, err)
     }
-    _ = oldBinding
 }
 
 type failingStopProvider struct {
@@ -333,11 +451,17 @@ func TestWaitWebhookMustBeExplicitAndDoesNotReplayTerminalRuns(t *testing.T) {
 
 type launchCapture struct {
     execution.Remote
-    request wire.Request
+    request   wire.Request
+    target    config.Target
+    runner    string
+    cancelErr error
 }
 
 func (r *launchCapture) Control(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
-    r.request = req
+    r.request, r.target, r.runner = req, target, runner
+    if req.Action == wire.ActionCancelAutoStop && r.cancelErr != nil {
+        return nil, r.cancelErr
+    }
     return r.Remote.Control(ctx, target, runner, req, batch)
 }
 
@@ -390,10 +514,68 @@ func TestRunAutoStopRejectsConfiguredQueueModeButAllowsExplicitDirect(t *testing
     }
 }
 
+type stoppedRunRemote struct {
+    autoStopFakeRemote
+    reason string
+}
+
+func (r stoppedRunRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+    return wire.Observation{Record: &wire.RunRecord{
+        FormatVersion: wire.FormatVersion, Request: req, Status: "stopped", Reason: r.reason, Phase: "command", SupervisorPID: 123,
+    }}, nil
+}
+
+func TestRunAndWaitAutoStopOnRuntimeLimitButNotManualStop(t *testing.T) {
+    for _, reason := range []string{"MAX_RUNTIME_EXCEEDED", "USER_STOPPED"} {
+        t.Run(reason, func(t *testing.T) {
+            provider := &m4MockProvider{}
+            projects, binding := cloudRunFixture(t, provider, stoppedRunRemote{reason: reason})
+            result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Wait: new("1m"), AutoStop: true, Args: []string{"true"}}, RunFeedback{})
+            eligible := reason == "MAX_RUNTIME_EXCEEDED"
+            if err != nil || result.Run == nil || result.Run.Reason != reason || (result.Run.AutoStop != nil) != eligible {
+                t.Fatalf("direct run eligibility did not match terminal reason: %+v %v", result.Run, err)
+            }
+            if eligible && !slices.Equal(provider.stopped, []cloud.Ref{binding.Ref}) || !eligible && len(provider.stopped) != 0 {
+                t.Fatalf("unexpected direct auto-stop: %v", provider.stopped)
+            }
+            provider.stopped = nil
+            waited, err := projects.Wait(t.Context(), WaitInput{IDs: []string{result.Run.ID}, Timeout: time.Second, AutoStop: true}, nil)
+            if err != nil || waited.Completed != 1 || (len(waited.AutoStops) == 1) != eligible {
+                t.Fatalf("wait eligibility did not match terminal reason: %+v %v", waited, err)
+            }
+            if eligible && !slices.Equal(provider.stopped, []cloud.Ref{binding.Ref}) || !eligible && len(provider.stopped) != 0 {
+                t.Fatalf("unexpected wait auto-stop: %v", provider.stopped)
+            }
+        })
+    }
+}
+
 type stopQueueProbe func(config.Target, string, wire.Request) (queue.Result, error)
 
 func (p stopQueueProbe) QueueControl(_ context.Context, target config.Target, runner string, request wire.Request, _ bool) (queue.Result, error) {
     return p(target, runner, request)
+}
+
+func TestRunAutoStopSkipsBusyQueueAndDisarmsFallback(t *testing.T) {
+    provider := &m4MockProvider{}
+    remote := &launchCapture{Remote: autoStopFakeRemote{}}
+    projects, binding := cloudRunFixture(t, provider, remote)
+    probes := 0
+    NewQueueService(projects, stopQueueProbe(func(target config.Target, runner string, req wire.Request) (queue.Result, error) {
+        probes++
+        if target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != "/remote/runner" || req.Queue.Action != "status" {
+            t.Fatalf("queue guard did not use frozen run: %+v %s %+v", target, runner, req.Queue)
+        }
+        return queue.Result{Status: &queue.Status{TargetID: "target-test", Queued: 1}}, nil
+    }))
+    result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Wait: new("1m"), AutoStop: true, Args: []string{"true"}}, RunFeedback{})
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Code != "QUEUE_NOT_IDLE" || probes != 1 || len(provider.stopped) != 0 ||
+        result.Run == nil || result.Run.AutoStop == nil || result.Run.AutoStop.Status != "skipped" ||
+        remote.request.Action != wire.ActionCancelAutoStop || remote.request.RunID != result.Run.ID {
+        t.Fatalf("did not block both shutdown paths: %+v, probes=%d, cloud stops=%v, last action=%q, err=%v",
+            result.Run, probes, provider.stopped, remote.request.Action, err)
+    }
 }
 
 func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {

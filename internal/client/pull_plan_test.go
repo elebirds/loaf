@@ -120,6 +120,79 @@ func TestUXFPullPreviewMatchesEffectivePolicyAndExactDestinations(t *testing.T) 
     }
 }
 
+func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
+    c, _ := cloudRunFixture(t, &m4MockProvider{}, autoStopFakeRemote{})
+    c.Puller = &uxFPuller{}
+    cwd, err := filepath.EvalSymlinks(c.CWD)
+    if err != nil {
+        t.Fatal(err)
+    }
+    launched, err := c.Run(t.Context(), RunInput{
+        Target: new("gpu"), Wait: new("1m"), Pull: true, Into: new("run-downloads"), Args: []string{"true"},
+    }, RunFeedback{})
+    if err != nil || launched.Run == nil || launched.Run.Pull == nil {
+        t.Fatalf("run pull failed: %+v %v", launched.Run, err)
+    }
+    id := launched.Run.ID
+    if got, want := launched.Run.Pull.Destination, filepath.Join(cwd, "run-downloads", id); got != want {
+        t.Fatalf("run --into: got %q, want %q", got, want)
+    }
+    waited, err := c.Wait(t.Context(), WaitInput{
+        IDs: []string{id}, Timeout: time.Second, Pull: true, Into: new("wait-downloads"),
+    }, nil)
+    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil {
+        t.Fatalf("wait pull failed: %+v %v", waited, err)
+    }
+    if got, want := waited.Runs[0].Pull.Destination, filepath.Join(cwd, "wait-downloads", id); got != want {
+        t.Fatalf("wait --into: got %q, want %q", got, want)
+    }
+}
+
+type concurrentWaitPull struct {
+    first string
+    peer  chan struct{}
+}
+
+func (p concurrentWaitPull) Pull(ctx context.Context, ref task.RunRef, dest string, paths []string, policy config.PullPolicy, _ bool) (sources.PullResult, error) {
+    if ref.ID == p.first {
+        select {
+        case <-p.peer:
+        case <-ctx.Done():
+            return sources.PullResult{}, ctx.Err()
+        }
+    } else {
+        close(p.peer)
+    }
+    return sources.PullResult{RunID: ref.ID, Destination: dest, Paths: paths, Policy: policy}, nil
+}
+
+func TestWaitPullBatchesSuccessfulRunsAndMapsRows(t *testing.T) {
+    for _, into := range []*string{nil, new("../wait-results")} {
+        c, refs, _ := uxFProject(t)
+        t.Cleanup(func() { c.State.Close() })
+        c.Runs.Remote = autoStopFakeRemote{}
+        c.Puller = concurrentWaitPull{first: refs[0].ID, peer: make(chan struct{})}
+        ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+        waited, err := c.Wait(ctx, WaitInput{
+            IDs: []string{refs[0].ID, refs[1].ID}, Timeout: time.Second, Pull: true, Into: into, Policy: CallPolicy{Batch: true},
+        }, nil)
+        cancel()
+        if err != nil || waited.Completed != 2 {
+            t.Fatalf("wait did not batch its pulls: %+v %v", waited, err)
+        }
+        base := "project-results"
+        if into != nil {
+            base = "wait-results"
+        }
+        for i, v := range waited.Runs {
+            dest := filepath.Join(filepath.Dir(c.CWD), base, refs[i].ID)
+            if v.Pull == nil || v.Pull.RunID != refs[i].ID || v.Pull.Destination != dest {
+                t.Fatalf("pull row %d: got %+v, want %q", i, v.Pull, dest)
+            }
+        }
+    }
+}
+
 func TestUXFPullDefaultsIndependentLayersAndExplicitFalse(t *testing.T) {
     c, refs, _ := uxFProject(t)
     root := filepath.Dir(c.CWD)

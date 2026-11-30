@@ -219,6 +219,28 @@ other = "Cannot update the remote cache. Check directory permissions and availab
 other = "Choose a separate empty remote_dir or the directory already owned by this project. Loaf will not take over existing files."
 [sync_short]
 other = "Synchronize working sources to the managed remote cache."
+[upload_short]
+other = "Upload a local file or directory contents to a declared shared directory."
+[upload_local_path_arg]
+other = "Local file or directory to upload."
+[upload_shared_dir_arg]
+other = "Destination listed in the project's shared_dirs."
+[flag_upload_dry_run]
+other = "Check the local selection and size without connecting or saving state."
+[flag_upload_allow_large]
+other = "Allow the upload to exceed configured file and total size limits."
+[upload_progress]
+other = "Uploading {{.Count}} file(s) to {{.Target}}…"
+[upload_preview]
+other = "Upload preview: {{.Path}} → {{.Destination}}"
+[upload_done]
+other = "Uploaded to {{.Target}}:{{.Path}}."
+[upload_local_path]
+other = "Choose an accessible local file or directory to upload."
+[upload_undeclared_shared_dir]
+other = "Choose an upload destination listed in shared_dirs in loaf.toml."
+[upload_unsafe_link]
+other = "Upload symlinks must be relative and resolve to existing entries inside the selected directory."
 [flag_dry_run]
 other = "Preview local selection and exclusion reasons, without connecting or saving state."
 [sync_start]
@@ -310,6 +332,12 @@ other = "Provide argv after run --, or set a nonempty project run.command. Argum
 
 [run_env]
 other = "Project environment names must be valid identifiers and values must not contain NUL."
+
+[flag_run_env]
+other = "Set or override a run environment variable (KEY=VALUE). Repeat before --."
+
+[invalid_env]
+other = "Use --env KEY=VALUE with a valid environment variable name."
 
 [run_progress_checking]
 other = "Checking execution prerequisites and the bundled runner…"
@@ -409,6 +437,15 @@ other = "stopped before command start"
 [run_reason_SUPERVISOR_LOST]
 other = "supervisor identity lost"
 
+[run_reason_SUPERVISOR_LOST_CHILD_ALIVE]
+other = "supervisor lost; the workload is still running"
+
+[run_reason_HOST_REBOUND]
+other = "queue request closed when the host binding was reset"
+
+[run_reason_USER_STOPPED]
+other = "stopped by request"
+
 [run_reason_SUBMISSION_UNCONFIRMED]
 other = "submission not yet confirmed"
 
@@ -428,7 +465,19 @@ other = "stop request could not be read safely"
 other = "process-group termination not confirmed"
 
 [stop_short]
-other = "Stop a saved run and wait for its confirmed result."
+other = "Stop the latest run, specific run IDs, or runs matching all given tags."
+
+[stop_selection]
+other = "Use distinct run IDs or exact tags, not both. Omit both to stop the latest run."
+
+[stop_batch_summary]
+other = "Selected {{.Selected}} · stopped {{.Completed}} · already terminal {{.Total}} · failed {{.Failed}}"
+
+[stop_batch_partial]
+other = "Some stops failed or remain unconfirmed. Check the affected run IDs with loaf status."
+
+[stop_not_examined]
+other = "No stop was sent for this run before the operation was canceled."
 
 [flag_stop_grace]
 other = "Time between TERM and KILL (0s to 5m); overrides project/user stop.grace."
@@ -725,6 +774,24 @@ other = "Stop a whole instance, not just a Loaf experiment"
 [cloud_search_short]
 other = "Read inventory once and filter/rank matching offers"
 
+[cloud_flag_show_rejected]
+other = "Include per-offer rejection reasons in JSON, in addition to reason counts."
+
+[cloud_flag_acquire_webhook]
+other = "Webhook URL for the acquisition result. Pass an empty value to disable the configured webhook."
+
+[cloud_instance_gpu_count]
+other = "GPU count: {{.Count}}"
+
+[cloud_instance_pay_mode]
+other = "Payment: {{.Mode}}"
+
+[cloud_instance_no_gpu]
+other = "No-GPU mode"
+
+[cloud_ssh_key_authorized]
+other = "Authorized your default local SSH public key."
+
 [cloud_watch_short]
 other = "Monitor inventory in the foreground without renting"
 
@@ -916,6 +983,9 @@ other = "accepted; completion not observed"
 
 [cloud_status_completed]
 other = "completed"
+
+[cloud_status_released]
+other = "released"
 
 [cloud_status_rejected]
 other = "rejected"
@@ -1318,6 +1388,15 @@ other = "Wait for selected tasks to finish."
 [flag_wait_timeout]
 other = "Foreground observation budget, greater than 0s and at most 24h; never stops tasks."
 
+[flag_wait_fail_fast]
+other = "End observation when a run is first confirmed failed or lost. Other runs keep going."
+
+[wait_failed_fast]
+other = "Stopped waiting after a run failed or was lost. No runs were stopped."
+
+[run_duration]
+other = "duration: {{.Value}}"
+
 [wait_selection]
 other = "Select 1–1000 distinct task IDs or exact tags, not both; the selection must not be empty."
 
@@ -1560,6 +1639,12 @@ other = "Machines and foreground operations:"
 
 [group_resources]
 other = "Cloud resources:"
+
+[group_cloud_lifecycle]
+other = "Common cloud commands:"
+
+[group_cloud_advanced]
+other = "Advanced cloud commands:"
 
 [group_diagnostics]
 other = "Diagnostics and help:"
@@ -2368,10 +2453,28 @@ other = "Machine alias to bind"
 other = "Maximum hourly price (CNY/h)"
 [cloud_step_clone_source]
 other = "Select the source machine to clone"
+[cloud_step_clone_gpu]
+other = "GPU selection for the clone"
+[cloud_clone_gpu_keep]
+other = "Keep current GPU selection ({{.Value}})"
+[cloud_clone_gpu_models]
+other = "Choose different GPU models"
+[cloud_step_clone_models]
+other = "Select replacement GPU models (leave empty to keep current models)"
+[cloud_clone_gpu_pool]
+other = "Use a GPU priority pool"
+[cloud_clone_gpu_count]
+other = "Change GPU count only"
+[cloud_clone_gpu_catalog_empty]
+other = "No GPU models were listed. Use --gpu-model or --pool to choose a replacement."
+[cloud_step_clone_pool]
+other = "GPU priority pool"
+[cloud_step_clone_pool_hint]
+other = "List tiers in priority order, e.g. RTX 4090<=2.60,RTX 4090D<=2.20 (CNY/h)."
 [cloud_step_gpu]
 other = "Select GPU models (leave empty for any)"
 [cloud_step_gpu_count]
-other = "GPU count (1-8)"
+other = "GPU count (1–{{.Max}})"
 [cloud_step_image]
 other = "Select base image"
 [cloud_step_mode]
@@ -2459,7 +2562,7 @@ other = "Send a webhook to this URL for runs newly observed to finish during thi
 [health_autodl_tmp]
 other = "AutoDL data disk (/root/autodl-tmp): available"
 [health_disk]
-other = "Remote disk: {{.Value}} GB free / {{.Total}} GB total"
+other = "Remote disk: {{.Value}} GiB free / {{.Total}} GiB total"
 [health_gpu]
 other = "GPU {{.Count}}: {{.Name}} ({{.Value}} / {{.Total}} MiB used, {{.Matched}}% util, {{.Pending}} proc)"
 [invalid_shared_dir]

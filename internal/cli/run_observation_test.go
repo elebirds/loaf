@@ -5,6 +5,7 @@ import (
     "encoding/json"
     "strings"
     "testing"
+    "time"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -125,6 +126,55 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
             if err != nil || ref.Submission != "submitted" || ref.ID != remote.req.RunID {
                 t.Fatal(ref, err)
             }
+        }
+    }
+}
+
+type failFastWaitCLI struct {
+    execution.Remote
+    failedID    string
+    completedAt time.Time
+}
+
+func (r failFastWaitCLI) Observe(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+    if req.RunID != r.failedID {
+        <-ctx.Done()
+        return wire.Observation{}, ctx.Err()
+    }
+    return wire.Observation{Record: &wire.RunRecord{
+        FormatVersion: wire.FormatVersion, Request: req, Status: "failed",
+        CompletedAt: &r.completedAt, ExitCode: new(7),
+    }}, nil
+}
+
+func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
+    o, _, refs := psFixture(t)
+    failed, pending := refs[0].ID, refs[1].ID
+    o.Runs.Remote = failFastWaitCLI{failedID: failed, completedAt: refs[0].CreatedAt.Add(65 * time.Second)}
+    args := []string{"wait", failed, pending, "--fail-fast", "--timeout=2s"}
+    code, out, stderr := run(t, o, append(args, "--json")...)
+    var response struct {
+        OK   bool
+        Data execution.WaitResult
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || !response.OK ||
+        !response.Data.FailedFast || response.Data.TimedOut || response.Data.Completed != 1 || response.Data.Pending != 1 ||
+        len(response.Data.Runs) != 2 || response.Data.Runs[0].ID != failed ||
+        deref(response.Data.Runs[0].DurationMillis) != 65000 || response.Data.Runs[1].ID != pending ||
+        response.Data.Runs[1].Status != "unknown" {
+        t.Fatal(code, out, stderr)
+    }
+    for _, tc := range []struct{ lang, note, duration string }{
+        {"en", "Stopped waiting after a run failed or was lost.", "duration: 1m05s"},
+        {"zh-Hans", "已因任务失败或丢失提前结束等待", "耗时：1m05s"},
+    } {
+        code, out, stderr = run(t, o, append([]string{"--lang", tc.lang}, args...)...)
+        if code != 0 || !strings.Contains(out, tc.note) || !strings.Contains(out, tc.duration) || !strings.Contains(out, pending) {
+            t.Fatal(code, out, stderr)
+        }
+        code, out, stderr = run(t, o, "--lang", tc.lang, "status", failed)
+        if code != 0 || stderr != "" || !strings.Contains(out, tc.duration) || strings.Contains(out, tc.note) {
+            t.Fatal(code, out, stderr)
         }
     }
 }

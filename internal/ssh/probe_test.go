@@ -3,6 +3,7 @@ package ssh
 import (
     "context"
     "encoding/json"
+    "fmt"
     "os"
     "path/filepath"
     "runtime"
@@ -10,6 +11,7 @@ import (
     "testing"
 
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 func TestResourceProbePreservesUnitsAndUnknowns(t *testing.T) {
@@ -43,6 +45,7 @@ func TestProbeScriptProducesStructuredObservationAndMinimalSkipsGPU(t *testing.T
     }
     ssh := write("ssh", `if [ "$1" = -V ]; then echo fixture-ssh >&2; exit 0; fi
 for arg do command=$arg; done
+echo "remote" >> "$LOAF_TEST_PROBE_CALLS"
 exec /bin/sh -c "$command"
 `)
     write("uname", `case "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac
@@ -50,7 +53,11 @@ exec /bin/sh -c "$command"
     write("rsync", "echo 'rsync fixture'\n")
     write("getconf", "echo 16\n")
     calls := filepath.Join(t.TempDir(), "gpu-calls")
+    requests := filepath.Join(t.TempDir(), "ssh-calls")
+    t.Setenv("LOAF_TEST_PROBE_CALLS", requests)
     t.Setenv("LOAF_TEST_GPU_CALLS", calls)
+    home := t.TempDir()
+    t.Setenv("HOME", home)
     write("nvidia-smi", `echo call >> "$LOAF_TEST_GPU_CALLS"
 case "$1" in
 --version) echo driver-fixture ;;
@@ -78,6 +85,37 @@ esac
     }
     if _, err := os.Stat(calls); !os.IsNotExist(err) {
         t.Fatal("minimal preflight invoked GPU probe", err)
+    }
+    if report.RunnerPath != "" || report.RunnerVerified {
+        t.Fatalf("reported a runner when none existed: %+v", report)
+    }
+    runner := filepath.Join(home, ".local/share/loaf/bin", wire.Version, "loaf-runner")
+    if err := os.MkdirAll(filepath.Dir(runner), 0700); err != nil {
+        t.Fatal(err)
+    }
+    request, err := json.Marshal(runnerVersionRequest(wire.Version))
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, version := range []string{"other", wire.Version} {
+        response, err := json.Marshal(wire.Response{FormatVersion: wire.FormatVersion, Version: version, OK: true})
+        if err != nil {
+            t.Fatal(err)
+        }
+        script := fmt.Sprintf("#!/bin/sh\nIFS= read -r line\ntest \"$line\" = %s || exit 2\nprintf '%%s' %s\n", Quote(string(request)), Quote(string(response)))
+        if err := os.WriteFile(runner, []byte(script), 0700); err != nil {
+            t.Fatal(err)
+        }
+        if err := os.Remove(requests); err != nil {
+            t.Fatal(err)
+        }
+        report, err := c.Preflight(t.Context(), target, root, true)
+        if err != nil || report.RunnerPath != runner || report.RunnerVerified != (version == wire.Version) {
+            t.Fatalf("preflight with %s runner: %+v %v", version, report, err)
+        }
+        if data, err := os.ReadFile(requests); err != nil || string(data) != "remote\n" {
+            t.Fatalf("runner verification didn't share the preflight SSH call: %q %v", data, err)
+        }
     }
 }
 

@@ -138,14 +138,7 @@ func (q *Queues) target(ctx context.Context, override *string) (string, config.T
 }
 
 func (q *Queues) prepareConnection(ctx context.Context, machine config.Target, directory string, batch bool) (ssh.Report, string, error) {
-    preflight, cancel := context.WithTimeout(ctx, 30*time.Second)
-    defer cancel()
-    report, err := q.Projects.Runs.Check.Check(preflight, machine, directory, batch)
-    if err != nil {
-        return report, "", err
-    }
-    runner, err := q.Projects.Runs.Runner(preflight, machine, report.Arch, batch)
-    return report, runner, err
+    return q.Projects.Runs.Preflight(ctx, machine, directory, batch)
 }
 
 func queueHostBinding(machine config.Target) string {
@@ -156,7 +149,7 @@ func queueHostBinding(machine config.Target) string {
     return strings.Join([]string{ref.Provider, ref.Product, ref.ID}, ":")
 }
 
-func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Command, batch bool) (queue.Result, error) {
+func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Command, batch bool, runIDs ...string) (queue.Result, error) {
     if q.Remote == nil {
         return queue.Result{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
@@ -164,7 +157,7 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Comman
         return queue.Result{}, queueFailure("VERSION_MISMATCH", nil)
     }
     command.HostBinding = queueHostBinding(ref.Connection)
-    request := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "queue", Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Queue: &command}
+    request := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "queue", Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, RunIDs: runIDs, Queue: &command}
     bounded, cancel := context.WithTimeout(ctx, 25*time.Second)
     defer cancel()
     result, err := q.Remote.QueueControl(bounded, ref.Connection, ref.Runner, request, batch)
@@ -186,7 +179,7 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Comman
         return result, queueFailure(remote.Code, err)
     }
     switch command.Action {
-    case "list", "show", "status":
+    case "list", "show", "status", wire.QueueActionListRuns:
         return result, err
     case "enqueue":
         // Typed rejections can also be returned by adapters. SSH transport
@@ -488,37 +481,86 @@ func (q *Queues) loadBinding(ctx context.Context, id, projectID string) (queueBi
 // ObserveQueue uses the already prepared control helper and the saved queue
 // identity. It does not recheck today's machine alias or wake the Coordinator.
 func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    binding, err := q.loadBinding(ctx, ref.QueueRequestID, ref.ProjectID)
+    binding, err := q.observationBinding(ctx, ref)
     if err != nil {
-        return nil, fault.At(err, "local_state")
-    }
-    if binding.Run.ID != ref.ID || binding.Run.RemoteDir != ref.RemoteDir {
-        return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
+        return nil, err
     }
     result, err := q.call(ctx, ref, queue.Command{Action: "show", ID: ref.QueueRequestID, TargetID: binding.Request.TargetID}, batch)
     if err != nil {
         return nil, err
     }
     req := result.Request
-    if req == nil || req.ProjectID != ref.ProjectID || req.FormatVersion != queue.Version {
+    if req == nil || !validAdmission(*req, binding.Request) {
         return nil, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
+    }
+    return req, nil
+}
+
+func (q *Queues) observationBinding(ctx context.Context, ref task.RunRef) (queueBinding, error) {
+    binding, err := q.loadBinding(ctx, ref.QueueRequestID, ref.ProjectID)
+    if err != nil {
+        return queueBinding{}, fault.At(err, "local_state")
+    }
+    if binding.Run.ID != ref.ID || binding.Run.RemoteDir != ref.RemoteDir || binding.Request.TargetID == "" {
+        return queueBinding{}, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
+    }
+    return binding, nil
+}
+
+func validAdmission(req, saved queue.Request) bool {
+    if req.FormatVersion != queue.Version || req.ID != saved.ID || req.RunID != saved.RunID || req.ProjectID != saved.ProjectID || req.TargetID != saved.TargetID {
+        return false
     }
     attempted := req.AttemptedAt != nil && !req.AttemptedAt.IsZero()
     switch req.State {
     case "dispatching":
-        if req.AttemptedAt == nil || attempted {
-            return req, nil
-        }
+        return req.AttemptedAt == nil || attempted
     case "preparing", "queued", "canceled":
-        if req.AttemptedAt == nil {
-            return req, nil
+        return req.AttemptedAt == nil
+    case "unconfirmed", "submitted":
+        return attempted
+    case "completed":
+        return attempted || req.AttemptedAt == nil && req.ReasonCode != ""
+    default:
+        return false
+    }
+}
+
+// ListQueue reads admission state in one RPC for runs grouped by their frozen
+// connection. Entries with other or unreadable bindings require a per-run read.
+func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) (map[string]queue.Request, error) {
+    var first task.RunRef
+    var targetID string
+    ids := make([]string, 0, len(refs))
+    saved := make(map[string]queue.Request, len(refs))
+    for _, ref := range refs {
+        binding, err := q.observationBinding(ctx, ref)
+        if err != nil {
+            continue
         }
-    case "unconfirmed", "submitted", "completed":
-        if attempted {
-            return req, nil
+        if targetID == "" {
+            first, targetID = ref, binding.Request.TargetID
+            first.ID = "" // This request targets the frozen ledger, not one run.
+        }
+        if binding.Request.TargetID == targetID && ref.ProjectID == first.ProjectID {
+            ids = append(ids, ref.ID)
+            saved[ref.ID] = binding.Request
         }
     }
-    return nil, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
+    if len(ids) == 0 {
+        return nil, nil
+    }
+    result, err := q.call(ctx, first, queue.Command{Action: wire.QueueActionListRuns, TargetID: targetID}, batch, ids...)
+    if err != nil {
+        return nil, err
+    }
+    requests := make(map[string]queue.Request, len(ids))
+    for _, req := range result.Requests {
+        if binding, ok := saved[req.RunID]; ok && validAdmission(req, binding) {
+            requests[req.RunID] = req
+        }
+    }
+    return requests, nil
 }
 
 // CancelQueuedRun durably cancels a queued/preparing run before dispatch, or returns

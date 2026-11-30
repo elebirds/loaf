@@ -25,7 +25,7 @@ loaf machine add lab --ssh lab-gpu
 loaf machine add autodl --ssh "ssh -p 12345 root@example.com"
 loaf machine use lab
 
-# 检查连通性、磁盘余量与每张 GPU 显存／利用率
+# 检查连通性和可用算力资源
 loaf check
 ```
 
@@ -50,8 +50,8 @@ loaf check --runner
 loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
 ```
 
-- `loaf check` 检查 SSH 连通性、平台、本地／远端工具以及实时健康状态（`free_disk_gb`、`total_disk_gb`、`has_autodl_tmp`，以及来自 `nvidia-smi` 的逐卡显存、利用率与进程数）。
-- `--runner` 显式上传并校验内置 Linux helper。
+- `loaf check` 检查 SSH、平台和工具，每台机器只显示一组 CPU、内存、磁盘和逐卡 GPU 数据。磁盘和 GPU 优先采用已安装 Runner 的读数（含 GPU 进程数），否则采用 SSH 探针；读不到的数值显示为未知。[JSON](json.md) 仍分别保留两种读数。
+- `--runner` 校验内置 Linux Runner，必要时才部署。不加此选项的 `check` 不安装 Runner。
 - `--targets` 并发检查 1–32 个别名（批量模式最多 4 并发）。
 - `--report` 原子写入脱敏 `0600` 白名单诊断报告（不含别名、地址、路径、命令与凭据）。
 
@@ -60,19 +60,20 @@ loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagno
 ## 运行实验
 
 ```bash
-loaf run --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json -- python3 train.py --lr 1e-4
 ```
 
 `loaf run` 自动完成前置检查、校验缓存的 Linux helper、按护栏同步工作代码、在项目锁下使用 CoW（`FICLONE`）创建独立工作副本、挂载 `shared_dirs`，并启动事件驱动的后台 Supervisor，无需事先 `init`、`check` 或 `sync`。
 
 `loaf run` 核心参数：
 - `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和批量等待（`loaf wait --tag sweep`）。
-- `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 及原任务视图而非重复运行，可用 `loaf inspect --job-key <key> --json` 离线查询。
+- `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。可用 `loaf inspect --job-key <key> --json` 离线查询原任务。
+- `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
 - `--queue` / `--direct`：单次强制走队列或直连（覆盖 `loaf machine set <alias> --run-mode`）。
 - `--wait <时长>` + `--pull [--into <目录>]`：等待最多指定时长（0s–24h），若以 `succeeded` 结束则自动拉回输出并在同一 JSON 中返回 `data.pull`。
 - `--max-runtime <时长>`：限制直连或排队任务的远端执行时长（默认 `0s`，不限；上限 `168h`）。与 `--wait` 不同，运行超限时 Supervisor 会停止任务，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。可用 `[run] max_runtime` 设置默认值。
 - `--allow-large`：本次放行默认 50 MiB／单文件与 200 MiB 总量同步护栏。
-- `--auto-stop`：授权在直连任务以 `succeeded` 或 `failed` 结束后停机。前台云任务拉取后优先调用云 API，并保留远端 60 秒关机兜底。队列任务拒绝此参数，请改用 `queue enable --idle-shutdown` 或 `wait --auto-stop`，详见[关机规则](async.md)。
+- `--auto-stop`：授权在直连任务成功、失败或达到 `--max-runtime` 后停机。队列任务拒绝此参数，请改用 `queue enable --idle-shutdown` 或 `wait --auto-stop`，详见[关机规则](async.md)。
 - `--webhook <url>`：单次覆盖 `[notify] webhook` 接收终态通知。
 - `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**及逐字段来源。
 
@@ -95,7 +96,19 @@ EXPERIMENT_NAME = "baseline"
 
 - **持久 `shared_dirs`：** 只填写顶层目录名，不得与 `outputs.paths` 重叠。每个共享目录在远端 `<remote-project>/shared/<dir>` 创建，并以相对软链挂载到任务的 `runs/<run-id>/work/<dir>`，让 `.venv`、`data/` 等不必重复上传或拷贝。并发任务访问的是同一个实时目录，运行期间应只读。
 - **统一 `setup` 串联：** 配置 `[run] setup` 时，Loaf 使用 `bash`（无则回退 `/bin/sh`）自动加载已存在的 `conda.sh`，以 `set -e` 执行 `setup`，再通过 `exec "$@"` 衔接主命令。`conda activate`、`export`、`cd` 延续到训练进程，但 `setup` 及其加载的脚本不会收到任务的位置参数；`loaf run --` 后的字面 argv 仅传给主命令。
-- **零配置 PATH 与共享缓存：** 除非 `[run.env]` 显式覆盖，Loaf 自动将已存在的 `<project>/shared/.venv/bin`、`~/.local/bin`、Conda（`/root/miniconda3/bin`、`/opt/conda/bin`、`~/miniconda3/bin`、`~/anaconda3/bin`）与 `/usr/local/cuda/bin` 前置到 `PATH`，默认注入 `PYTHONUNBUFFERED=1`。`UV_CACHE_DIR`、`PIP_CACHE_DIR`、`HF_HOME`、`TORCH_HOME` 默认位于远端项目父目录的 `.cache/`（须由当前用户拥有且可写）；父目录不适合共享时改用 `<remote-project>/shared/.cache/`。
+- **默认 PATH 与共享缓存：** 除非用 `[run.env]` 或 `-e` 显式覆盖，Loaf 自动将已存在的 `<project>/shared/.venv/bin`、`~/.local/bin`、Conda（`/root/miniconda3/bin`、`/opt/conda/bin`、`~/miniconda3/bin`、`~/anaconda3/bin`）与 `/usr/local/cuda/bin` 前置到 `PATH`，默认注入 `PYTHONUNBUFFERED=1`。`UV_CACHE_DIR`、`PIP_CACHE_DIR`、`HF_HOME`、`TORCH_HOME` 默认位于远端项目父目录的 `.cache/`（须由当前用户拥有且可写）；父目录不适合共享时改用 `<remote-project>/shared/.cache/`。
+
+### 上传一次，供多次运行使用
+
+在 `loaf.toml` 声明 `shared_dirs = ["data"]` 后，先把数据集上传到目标机器，再启动使用它的任务：
+
+```bash
+loaf upload ./prepared-dataset data --dry-run
+loaf upload ./prepared-dataset data
+loaf run -- python3 train.py --input data/train.csv
+```
+
+`upload <本地路径> <共享目录>` 按文件名复制单个文件，或将目录的**内容**合并到已声明的共享目录。匹配的文件按需更新，其他文件不会被删除。沿用同步大小限制（可用 `--allow-large` 放行），支持 `--checksum`；`--dry-run` 仅读取并校验本地选择，不连 SSH、不写入。请在读取这些共享文件的任务启动前完成上传。
 
 可试用 [CPU 示例](../../examples/cpu/)、[准备命令示例](../../examples/setup/) 或 [PyTorch GPU 示例](../../examples/torch/)。Coding Agent 用 [loaf](../../skills/loaf/SKILL.md) 提交和取回任务；需要管理 AutoDL 实例时再使用 [loaf-cloud](../../skills/loaf-cloud/SKILL.md)。
 
@@ -111,14 +124,15 @@ loaf inspect --job-key lr-1e-4 --json       # 按 job key 离线反查
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
 loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
 loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动拉回产物
+loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
-- **失败自动内联 `log_tail`：** 当 `status <id>`、`wait` 或 `run --wait` 观察到 `failed` 或 `lost` 任务时，自动附带最后 60 行（≤ 32 KiB）到 `data.log_tail`。
+- **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
 - **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
-- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`）。可用 `--pull [--into dir]` 自动下载成功产物。显式传 `--webhook URL` 才会通知本次新观测到的终态。取消 `wait` 或 `logs -f` 不会停止远端任务。
+- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`）。`--fail-fast` 在首次确认 `failed` 或 `lost` 时返回当前批次（`data.failed_fast`），其他任务继续运行。可用 `--pull [--into dir]` 拉回成功产物。显式传 `--webhook URL` 才会通知本次新观测到的终态。取消 `wait` 或 `logs -f` 不会停止远端任务。
 
 ## 前台机器操作、交互 SSH 与端口转发
 
@@ -138,11 +152,14 @@ loaf forward 6006 --local-port 16006
 ```bash
 loaf stop                    # 当前项目最近一次提交／排队的任务
 loaf stop <run-id> --grace 30s --json
+loaf stop r_A r_B --json
+loaf stop --tag sweep --json
 ```
 
-`loaf stop` 统一覆盖两种状态：
+可指定多个任务 ID，或重复传 `--tag` 匹配当前项目中带有全部给定标签的任务。批量停止会先固定任务集合，再逐个报告结果：
 - 若任务仍在排队尚未派发，原子取消排队请求（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）。
 - 若任务已在运行，通过 `SIGUSR1` 立即唤醒事件驱动 Supervisor，向子进程组发 `SIGTERM`，等待 `--grace`（默认 `10s`，0s–5m）后必要时升级 `SIGKILL`。
+- 若 Supervisor 已退出，但同一次开机的子进程组仍存活，状态是 `unknown / SUPERVISOR_LOST_CHILD_ALIVE`，队列槽位仍保留。用 `stop <run-id>` 校验进程组归属并终止它；确认退出后记为 `stopped / USER_STOPPED` 并释放槽位。
 - 丢失确认返回 `STOP_UNCONFIRMED`（退出码 3）；请查询原 `run_id`。
 
 ## 浏览与取回实验输出
@@ -154,7 +171,7 @@ loaf pull <run-id> --path outputs --path checkpoints --to ./export
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
-- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`，下载到 `<project>/loaf-results/<run-id>/`（或 `[pull] base_dir`），可用 `--to`（单任务）或 `--into`（批量）覆盖。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`，以项目下的 `loaf-results`（或 `[pull] base_dir`）为下载根目录。`pull`、`run --pull`、`wait --pull` 的 `--into <目录>` 都写入 `<目录>/<run-id>`，单个任务也一样。`pull` 指定多个 ID 必须传 `--into`；单任务用 `--to` 时直接写入该目录。
 - **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
 - 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径返回 `OUTPUT_MISSING`（退出码 1），同时保留已下载成功的路径。
 
@@ -172,7 +189,7 @@ loaf clean <run-id> --force -y --json
 - **未启动准备任务与已取消排队任务：** 原子写入持久 `no_start_at` 围栏防止迟到请求启动，再删除 `runs/<run-id>/` 准备数据。
 - **机器已销毁或失联（`--force`）：** 无法访问远端时可在本地记录强制清理，保留此前已核实的终态、退出码和原因。
 
-清理绝不触碰 `cache/`、`shared/`、其他任务或本地 `loaf-results/` 下载目录。
+清理绝不触碰 `cache/`、`shared/`、其他任务或本地 `loaf-results/` 下载目录。同一次开机的任务进程组仍存活时，`clean --force` 也返回 `CLEAN_BUSY`；先停止任务。
 
 ## 同步工作代码
 

@@ -68,13 +68,17 @@ func TestExactMoneyAndRequiredUnknowns(t *testing.T) {
 
 func TestSelectRanksAndPreservesCoverage(t *testing.T) {
     p, _ := Resolve(Ceiling{})
-    page := InventoryPage{Examined: 3, Complete: false, Offers: []Offer{
+    page := InventoryPage{Examined: 4, Complete: false, Offers: []Offer{
         {ID: "z", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.5", Currency: "CNY"}},
         {ID: "a", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.499", Currency: "CNY"}},
         {ID: "bad", GPUCount: 1},
+        {ID: "bad-count", GPUCount: 2},
     }}
     r := Select(page, p)
-    if len(r.Matches) != 2 || r.Matches[0].ID != "a" || len(r.Rejected["bad"]) != 1 || r.Complete || r.Examined != 3 {
+    if len(r.Matches) != 2 || r.Matches[0].ID != "a" || len(r.Rejected["bad"]) != 1 || !reflect.DeepEqual(r.Rejected["bad-count"], []string{"availability_unknown", "gpu_count"}) || r.Complete || r.Examined != 4 {
         t.Fatal(r)
+    }
+    if want := (map[string]int{"availability_unknown": 2, "gpu_count": 1}); !reflect.DeepEqual(r.RejectedSummary, want) {
+        t.Fatalf("rejection summary: got %v, want %v", r.RejectedSummary, want)
     }
 }

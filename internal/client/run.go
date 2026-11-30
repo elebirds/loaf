@@ -15,6 +15,7 @@ import (
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/webhook"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 // RunInput retains explicit overrides separately from configuration defaults.
@@ -23,6 +24,7 @@ type RunInput struct {
     Wait       *string
     MaxRuntime *string
     Args       []string
+    Env        []string
     Name       string
     Tags       []string
     JobKey     *string
@@ -143,7 +145,7 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
             }
         }
     }
-    p.execution, err = execution.ResolveExecution(p.file, in.Args)
+    p.execution, err = execution.ResolveExecution(p.file, in.Args, in.Env...)
     if err != nil {
         return p, err
     }
@@ -214,7 +216,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     }
     if p.existing.ID != "" {
         existing := execution.SavedView(p.existing)
-        return RunResult{Run: &existing}, task.JobKeyExists()
+        return RunResult{Run: &existing}, task.JobKeyExistsWithRunID(p.existing.ID)
     }
     if in.DryRun {
         preview := c.previewRun(in, p)
@@ -245,6 +247,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         RemoteDir:                remote,
         Plan:                     p.source,
         Args:                     in.Args,
+        Env:                      in.Env,
         Metadata:                 p.metadata,
         Batch:                    in.Policy.Batch,
         JobKey:                   value(in.JobKey),
@@ -254,7 +257,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         WebhookBearer:            p.webhook.BearerToken,
         WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
     }
-    if in.AutoStop && p.wait > 0 && p.machine.Cloud != nil && c.Cloud != nil {
+    if in.AutoStop && p.wait > 0 && (in.Pull || p.machine.Cloud != nil && c.Cloud != nil) {
         // Give foreground pull and cloud power-off priority. The Supervisor
         // still owns the fallback if the client times out or disconnects.
         submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
@@ -272,23 +275,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     if err != nil || p.wait == 0 {
         return result, err
     }
-    result.Observed = true
-    if feedback.Log == nil {
-        observed, obsErr := c.Runs.Observe(ctx, submitted.Ref, p.wait, p.tail, in.Policy.Batch)
-        result.Run = &observed
-        if obsErr != nil {
-            return result, obsErr
-        }
-        return c.finalizeRun(ctx, result, p.machine, in, feedback.Progress)
-    }
-    progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: submitted.ID})
-    observed, obsErr := c.Runs.Follow(ctx, submitted.Ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
-    observed.Log = nil // The sink already consumed the log; do not repeat it in the final view.
-    result.Run = &observed
-    if obsErr != nil {
-        return result, obsErr
-    }
-    return c.finalizeRun(ctx, result, p.machine, in, feedback.Progress)
+    return c.observeSubmitted(ctx, result, p, in, feedback)
 }
 
 func (c *Projects) runQueued(ctx context.Context, p runPlan, in RunInput, feedback RunFeedback) (RunResult, error) {
@@ -309,44 +296,76 @@ func (c *Projects) runQueued(ctx context.Context, p runPlan, in RunInput, feedba
     if err != nil || p.wait == 0 {
         return result, err
     }
-    result.Observed = true
-    if feedback.Log == nil {
-        observed, obsErr := c.Runs.ObserveLifecycle(ctx, submitted.Run.Ref, p.wait, p.tail, in.Policy.Batch)
-        result.Run = &observed
-        if obsErr != nil {
-            return result, obsErr
-        }
-        return c.finalizeRun(ctx, result, p.machine, in, feedback.Progress)
-    }
-    progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: submitted.Run.ID})
-    observed, obsErr := c.Runs.Follow(ctx, submitted.Run.Ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
-    observed.Log = nil
-    result.Run = &observed
-    if obsErr != nil {
-        return result, obsErr
-    }
-    return c.finalizeRun(ctx, result, p.machine, in, feedback.Progress)
+    return c.observeSubmitted(ctx, result, p, in, feedback)
 }
 
-func (c *Projects) finalizeRun(ctx context.Context, result RunResult, machine config.Target, in RunInput, emit ProgressFunc) (RunResult, error) {
-    result, pullErr := c.maybeAutoPull(ctx, result, in, emit)
-    if pullErr != nil {
-        return result, pullErr
+func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, p runPlan, in RunInput, feedback RunFeedback) (RunResult, error) {
+    // This invocation has already verified the exact runner in the new binding.
+    service := *c.Runs
+    service.Runner = nil
+    result.Observed = true
+    ref := result.Run.Ref
+    var observed execution.View
+    var err error
+    if feedback.Log == nil {
+        observed, err = service.ObserveLifecycle(ctx, ref, p.wait, p.tail, in.Policy.Batch)
+        observed.CapFailureLog()
+    } else {
+        progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: ref.ID})
+        observed, err = service.Follow(ctx, ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
+        observed.Log = nil // The sink already consumed the log.
     }
-    if !in.AutoStop || result.Run == nil || (result.Run.Status != "succeeded" && result.Run.Status != "failed") {
+    result.Run = &observed
+    if err != nil {
+        return result, err
+    }
+    return c.finalizeRun(ctx, result, in, feedback.Progress)
+}
+
+func (c *Projects) finalizeRun(ctx context.Context, result RunResult, in RunInput, emit ProgressFunc) (RunResult, error) {
+    run := result.Run
+    if run == nil {
         return result, nil
     }
-    if machine.Cloud != nil && c.Cloud != nil {
-        stopRes, stopErr := c.stopCloudInstance(ctx, result.Run.Target, *machine.Cloud)
-        result.Run.AutoStop = &stopRes
+    if in.Pull && run.Status == "succeeded" {
+        pulled, err := c.pullRunOutputs(ctx, run.ID, in.Into, in.Policy, emit)
+        run.Pull = pulled
+        if err != nil {
+            if in.AutoStop {
+                _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
+            }
+            return result, err
+        }
+    }
+    if !in.AutoStop || !wire.AutoStopEligible(run.Status, run.Reason) {
+        return result, nil
+    }
+    if run.Ref.Connection.Cloud != nil && c.Cloud != nil {
+        stopRes, stopErr := c.stopCloudIfIdle(ctx, run.Ref, in.Policy.Batch)
+        run.AutoStop = &stopRes
+        if stopRes.Status == "skipped" {
+            _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
+        }
         return result, stopErr
     }
-    result.Run.AutoStop = &execution.AutoStopResult{
-        Target: result.Run.Target,
+    run.AutoStop = &execution.AutoStopResult{
+        Target: run.Target,
         Method: "remote_shutdown",
         Status: "scheduled",
     }
     return result, nil
+}
+
+func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch bool) (execution.AutoStopResult, error) {
+    binding := *ref.Connection.Cloud
+    if c.queues != nil {
+        if blocked := c.queues.autoStopBlocker(ctx, ref, batch); blocked != nil {
+            return execution.AutoStopResult{
+                Target: ref.Target, Instance: binding.Ref.ID, Method: "cloud_api", Status: "skipped", Error: blocked.Code,
+            }, blocked
+        }
+    }
+    return c.stopCloudInstance(ctx, ref.Target, binding)
 }
 
 func (c *Projects) stopCloudInstance(ctx context.Context, target string, binding cloud.Binding) (execution.AutoStopResult, error) {
@@ -376,17 +395,6 @@ func (c *Projects) stopCloudInstance(ctx context.Context, target string, binding
         res.Status = "accepted"
     }
     return res, nil
-}
-
-func (c *Projects) maybeAutoPull(ctx context.Context, result RunResult, in RunInput, emit ProgressFunc) (RunResult, error) {
-    if !in.Pull || result.Run == nil || result.Run.Status != "succeeded" {
-        return result, nil
-    }
-    pulled, pullErr := c.Pull(ctx, PullInput{IDs: []string{result.Run.ID}, To: in.Into, Policy: in.Policy}, emit)
-    if pulled.Single != nil {
-        result.Run.Pull = pulled.Single
-    }
-    return result, pullErr
 }
 
 func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
@@ -428,8 +436,11 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         "sync.exclude":           {"default"}, "outputs": source(false, len(f.Outputs.Paths) > 0, false),
         "pull.base_dir": source(false, f.Pull.BaseDir != "", g.Pull.BaseDir != ""),
         "pull.checksum": source(false, f.Pull.Checksum != nil, g.Pull.Checksum != nil),
-        "setup":         source(false, f.Run.Setup != "", false), "environment_keys": source(false, len(keys) > 0, false),
+        "setup":         source(false, f.Run.Setup != "", false), "environment_keys": source(len(in.Env) > 0, len(f.Run.Env) > 0, false),
         "remote_directory": source(false, f.RemoteDir != "", false),
+    }
+    if len(in.Env) > 0 && len(f.Run.Env) > 0 {
+        provenance["environment_keys"] = []string{"project", "flag"}
     }
     if len(p.execution.SharedDirs) > 0 {
         provenance["shared_dirs"] = []string{"project"}

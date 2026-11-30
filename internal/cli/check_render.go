@@ -1,10 +1,10 @@
 package cli
 
 import (
-    "context"
     "fmt"
     "io"
     "strings"
+    "time"
     "unicode"
 
     "github.com/charmbracelet/x/ansi"
@@ -12,26 +12,6 @@ import (
     "github.com/elebirds/loaf/internal/i18n"
     "github.com/elebirds/loaf/internal/ssh"
 )
-
-func (c *invocation) check(ctx context.Context) (any, error) {
-    v := c.grammar.Check
-    var result client.CheckOutcome
-    err := c.input.WithNative(ctx, func() error {
-        var callErr error
-        result, callErr = c.app.Machines.Check(ctx, client.CheckInput{
-            Target: c.grammar.Target, Targets: v.Targets.Values,
-            Timeout: v.Timeout, Runner: v.Runner, Report: v.Report, Policy: c.policy,
-        })
-        return callErr
-    })
-    if result.Single != nil {
-        return c.output.check(*result.Single), err
-    }
-    if result.Batch != nil {
-        return c.output.checks(*result.Batch), err
-    }
-    return nil, err
-}
 
 func checkState(row checkResult, l *i18n.Localizer) string {
     if row.Error != nil {
@@ -82,38 +62,7 @@ func printCheck(out io.Writer, row checkResult, l *i18n.Localizer) {
             fmt.Fprintf(&body, "%s: %s\n", l.Text(group.label), strings.Join(tools, ", "))
         }
     }
-    resources := row.Report.Resources
-    if resources == nil {
-        resources = &ssh.ResourceObservation{}
-    }
-    printResourceObservation(&body, resources, l)
-    if len(resources.GPUs) == 0 {
-        fmt.Fprintf(&body, "%s: %s\n", l.Text("gpu"), l.Text("probe_unknown"))
-    }
-    if row.Report.OS != "" {
-        fmt.Fprintf(&body, "%s: %.2f GiB\n", l.Text("disk"), float64(row.Report.DiskAvailableBytes)/(1<<30))
-    }
-    if row.Health != nil {
-        if row.Health.TotalDiskGB > 0 || row.Health.FreeDiskGB > 0 {
-            fmt.Fprintln(&body, l.Text("health_disk", map[string]any{
-                "Value": fmt.Sprintf("%.1f", row.Health.FreeDiskGB),
-                "Total": fmt.Sprintf("%.1f", row.Health.TotalDiskGB),
-            }))
-        }
-        if row.Health.HasAutoDLTmp {
-            fmt.Fprintln(&body, l.Text("health_autodl_tmp"))
-        }
-        for _, gpu := range row.Health.GPUs {
-            fmt.Fprintln(&body, l.Text("health_gpu", map[string]any{
-                "Count":   gpu.Index,
-                "Name":    gpu.Name,
-                "Value":   gpu.MemoryUsedMB,
-                "Total":   gpu.MemoryTotalMB,
-                "Matched": gpu.Utilization,
-                "Pending": gpu.Processes,
-            }))
-        }
-    }
+    printCheckResources(&body, client.SummarizeCheckResources(row.Report, row.Health), l)
     for _, issue := range row.Report.Issues {
         fmt.Fprintln(&body, "• "+l.TextOrFallback(issue, issue))
     }
@@ -123,6 +72,70 @@ func printCheck(out io.Writer, row checkResult, l *i18n.Localizer) {
     if text := checkDisplay(strings.TrimSpace(body.String())); text != "" {
         fmt.Fprintln(out, text)
     }
+}
+
+func printCheckResources(out io.Writer, summary client.CheckResourceSummary, l *i18n.Localizer) {
+    probe := summary.Probe
+    if !probe.ObservedAt.IsZero() {
+        fmt.Fprintln(out, l.Text("probe_observed", map[string]any{"Value": probe.ObservedAt.Format(time.RFC3339)}))
+    }
+    fmt.Fprintln(out, l.Text("probe_cpu", map[string]any{"Count": probeValue(probe.CPUCount, l)}))
+    fmt.Fprintln(out, l.Text("probe_memory", map[string]any{"Total": probeGiB(probe.MemoryTotalBytes, l), "Bytes": probeGiB(probe.MemoryAvailableBytes, l)}))
+    if summary.DiskTotalGiB > 0 {
+        fmt.Fprintln(out, l.Text("health_disk", map[string]any{
+            "Value": fmt.Sprintf("%.2f", summary.DiskAvailableGiB),
+            "Total": fmt.Sprintf("%.2f", summary.DiskTotalGiB),
+        }))
+    } else if summary.DiskObserved {
+        fmt.Fprintf(out, "%s: %.2f GiB\n", l.Text("disk"), summary.DiskAvailableGiB)
+    }
+    if summary.HasAutoDLTmp {
+        fmt.Fprintln(out, l.Text("health_autodl_tmp"))
+    }
+    for _, gpu := range summary.RunnerGPUs {
+        fmt.Fprintln(out, l.Text("health_gpu", map[string]any{
+            "Count":   gpu.Index,
+            "Name":    gpu.Name,
+            "Value":   gpu.MemoryUsedMB,
+            "Total":   gpu.MemoryTotalMB,
+            "Matched": gpu.Utilization,
+            "Pending": gpu.Processes,
+        }))
+    }
+    for _, gpu := range probe.GPUs {
+        utilization := l.Text("probe_unknown")
+        if gpu.UtilizationPercent != nil {
+            utilization = fmt.Sprintf("%.1f", *gpu.UtilizationPercent)
+        }
+        fmt.Fprintln(out, l.Text("probe_gpu_stats", map[string]any{
+            "Count": gpu.Index, "Value": gpu.Model,
+            "Bytes": probeGiB(gpu.MemoryUsedBytes, l), "Total": probeGiB(gpu.MemoryTotalBytes, l), "Matched": utilization,
+        }))
+    }
+    if len(probe.GPUs)+len(summary.RunnerGPUs) == 0 {
+        fmt.Fprintf(out, "%s: %s\n", l.Text("gpu"), l.Text("probe_unknown"))
+    }
+    if len(probe.Unavailable) > 0 {
+        labels := make([]string, 0, len(probe.Unavailable))
+        for _, component := range probe.Unavailable {
+            labels = append(labels, l.TextOrFallback("probe_component_"+component, component))
+        }
+        fmt.Fprintln(out, l.Text("probe_unavailable", map[string]any{"Value": strings.Join(labels, ", ")}))
+    }
+}
+
+func probeValue(value *int, l *i18n.Localizer) string {
+    if value == nil {
+        return l.Text("probe_unknown")
+    }
+    return fmt.Sprint(*value)
+}
+
+func probeGiB(value *int64, l *i18n.Localizer) string {
+    if value == nil {
+        return l.Text("probe_unknown")
+    }
+    return fmt.Sprintf("%.2f", float64(*value)/(1<<30))
 }
 
 func printCheckBatch(out io.Writer, batch checkBatch, l *i18n.Localizer) {

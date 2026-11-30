@@ -1,11 +1,8 @@
-// Package queue defines admission and policy contracts independently of process
+// Package queue defines admission contracts independently of process
 // supervision. A queue request and its eventual Run retain linked identities.
 package queue
 
-import (
-    "errors"
-    "time"
-)
+import "time"
 
 const Version = 1
 
@@ -41,40 +38,6 @@ type Status struct {
     Queued             int      `json:"queued"`
     Paused             bool     `json:"paused"`
     CoordinatorRunning bool     `json:"coordinator_running"`
-}
-
-// Candidate has already passed admission checks before policy selection.
-type Candidate struct {
-    ID       string
-    Sequence uint64
-}
-
-// Policy orders or chooses eligible work; it cannot perform side effects.
-type Policy interface {
-    Select(candidates []Candidate, availableSlots int) ([]string, error)
-}
-
-var ErrSelection = errors.New("invalid queue policy selection")
-
-// ValidateSelection prevents policy implementations from bypassing admission.
-func ValidateSelection(candidates []Candidate, slots int, selected []string) error {
-    if slots < 0 || len(selected) > slots {
-        return ErrSelection
-    }
-    eligible := make(map[string]bool, len(candidates))
-    for _, c := range candidates {
-        if c.ID == "" || eligible[c.ID] {
-            return ErrSelection
-        }
-        eligible[c.ID] = true
-    }
-    for _, id := range selected {
-        if !eligible[id] {
-            return ErrSelection
-        }
-        delete(eligible, id)
-    }
-    return nil
 }
 
 // Execution is private input for a queue-owned prepared Run, not a public view.

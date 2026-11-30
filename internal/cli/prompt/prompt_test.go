@@ -57,6 +57,42 @@ func TestPlainInteractivePrimitives(t *testing.T) {
     }
 }
 
+func TestPlainChoicePromptsKeepMatchingAndRetryBehavior(t *testing.T) {
+    choices := []Choice{{Label: "Same label", Value: "2"}, {Label: "Same label", Value: "second"}, {Label: "Third", Value: "third"}}
+    out := &bytes.Buffer{}
+    s := New(Options{In: strings.NewReader("invalid\n 2 \nSame label, Same label, 2,3,invalid\n"), Err: out, Interactive: true})
+    got, err := s.Select(t.Context(), "Pick one", "Hint", choices, "2")
+    if err != nil || got != "second" {
+        t.Fatal(got, err)
+    }
+    const selectMenu = "Hint\nPick one\n  * 1) Same label\n    2) Same label\n    3) Third\n> "
+    if out.String() != selectMenu+selectMenu {
+        t.Fatalf("select menu or retry changed: %q", out.String())
+    }
+    out.Reset()
+    multi, err := s.MultiSelect(t.Context(), "Pick many", "Hint", choices, []string{"2"})
+    if err != nil || !reflect.DeepEqual(multi, []string{"2", "second", "third"}) {
+        t.Fatal(multi, err)
+    }
+    if out.String() != "Hint\nPick many\n  [x] 1) Same label\n  [ ] 2) Same label\n  [ ] 3) Third\n> " {
+        t.Fatalf("multiselect menu changed: %q", out.String())
+    }
+}
+
+func TestPlainInputRetainsWhitespaceAndRepeatsValidationPrompt(t *testing.T) {
+    out := &bytes.Buffer{}
+    s := New(Options{In: strings.NewReader(" gpu \n\n"), Err: out, Interactive: true})
+    got, err := s.Input(t.Context(), "Alias", "Hint", "", "gpu", func(text string) error {
+        if text == "gpu" {
+            return nil
+        }
+        return errors.New("Use gpu")
+    })
+    if err != nil || got != "gpu" || out.String() != "Hint\nAlias [gpu]: Use gpu\nHint\nAlias [gpu]: " {
+        t.Fatal(got, err, out.String())
+    }
+}
+
 func TestReadSecretLineAndWithNative(t *testing.T) {
     s := New(Options{In: strings.NewReader("secret-token\r\n"), Interactive: false})
     val, err := s.ReadSecretLine(context.Background(), 64)

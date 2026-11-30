@@ -6,6 +6,7 @@ import (
     "io"
     "os"
     "path/filepath"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -227,6 +228,34 @@ func TestCheckPopulatesMachineHealthWhenAvailable(t *testing.T) {
     }
     if outcome.Single.Report.DiskAvailableBytes != 80<<30 || outcome.Single.Report.Resources == nil || len(outcome.Single.Report.Resources.GPUs) != 1 {
         t.Fatalf("expected raw report stats preserved: %+v", outcome.Single.Report)
+    }
+}
+
+func TestSummarizeCheckResourcesSelectsObservedFacts(t *testing.T) {
+    probe := &ssh.ResourceObservation{
+        CPUCount: new(16), MemoryTotalBytes: new(int64(64 << 30)),
+        GPUs:        []ssh.GPUObservation{{Index: 0, Model: "shell GPU"}},
+        Unavailable: []string{"gpu_memory", "memory_available", "gpu_utilization"},
+    }
+    report := ssh.Report{OS: "Linux", DiskAvailableBytes: 42 << 30, Resources: probe}
+    health := &wire.MachineHealth{
+        TotalDiskGB: 100, HasAutoDLTmp: true,
+        GPUs: []wire.GPUInfo{{Index: 0, Name: "runner GPU", Processes: 2}},
+    }
+    got := SummarizeCheckResources(report, health)
+    if !got.DiskObserved || got.DiskAvailableGiB != 0 || got.DiskTotalGiB != 100 || !got.HasAutoDLTmp ||
+        len(got.Probe.GPUs) != 0 || !slices.Equal(got.RunnerGPUs, health.GPUs) ||
+        got.Probe.CPUCount != probe.CPUCount || got.Probe.MemoryTotalBytes != probe.MemoryTotalBytes ||
+        !slices.Equal(got.Probe.Unavailable, []string{"memory_available"}) {
+        t.Fatalf("unexpected merged summary: %+v", got)
+    }
+    for _, health := range []*wire.MachineHealth{nil, {HasAutoDLTmp: true}} {
+        fallback := SummarizeCheckResources(report, health)
+        if !fallback.DiskObserved || fallback.DiskAvailableGiB != 42 || fallback.DiskTotalGiB != 0 ||
+            len(fallback.RunnerGPUs) != 0 || !slices.Equal(fallback.Probe.GPUs, []ssh.GPUObservation{{Index: 0, Model: "shell GPU"}}) ||
+            !slices.Equal(fallback.Probe.Unavailable, []string{"gpu_memory", "memory_available", "gpu_utilization"}) {
+            t.Fatalf("missing runner facts changed the shell observations: %+v", fallback)
+        }
     }
 }
 

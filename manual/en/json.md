@@ -31,7 +31,7 @@ explicit queries such as `loaf machine list --json`, `loaf status --json`, and
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
 `name`, `tags`, `submission`, `queue_request_id`, `queue`, `phase`,
-`completed_at`, `signal`, `reason`, `query_error`, `state_error`, `log`,
+`completed_at`, `duration_millis`, `signal`, `reason`, `query_error`, `state_error`, `log`,
 `log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
 `cleanup_pending`, `last_observation`, `last_query_failure`, `observed_at`, and
 `query_interrupted`.
@@ -44,12 +44,21 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
     stopped the run at its remote execution limit, not that a wait expired.
   - `lost` (with `reason: "HOST_REBOOTED"`) is a confirmed terminal state set
     automatically when the remote host's `boot_id` changed.
+  - `unknown` with `reason: "SUPERVISOR_LOST_CHILD_ALIVE"` means the child
+    group is still alive on the same boot. Stop it before attempting cleanup.
 - `submission`: `preparing`, `queued`, `uncertain`, or `submitted`. Confirmed
   acceptance survives later observation failures.
 - `exit_code`: `null` when no confirmed process exit exists; `0` is a real exit
   code.
-- `log_tail`: automatically populated with up to the last 60 lines (<= 32 KiB)
-  when `status` is `failed` or `lost` in `status <id>`, `wait`, and `run --wait`.
+- `duration_millis`: elapsed time from `created_at` to `completed_at` for
+  terminal runs, or to `observed_at` otherwise. It is omitted if an endpoint
+  timestamp is unknown and clamped to zero if clocks disagree. It is not
+  the workload's `--max-runtime` counter.
+- `log` and `log_tail`: `log` has `text`, `offset` (bytes), and `truncated`.
+  Status and wait can attach a failure excerpt as `log_tail` (last 60 lines,
+  at most 32 KiB). Finite `run --wait --json` puts an available `failed` or
+  `lost` excerpt in `log.text` with the same cap and omits a duplicate
+  `log_tail`. Use `logs` to request more.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
 - `auto_stop`: populated when `run --auto-stop` reports post-run shutdown
@@ -81,7 +90,8 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 
 | Command | Finite `data` shape |
 | --- | --- |
-| `run`, `status ID`, `stop`, `logs` | Task `View` (finite `logs` uses `data.log`; failures inline `data.log_tail`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` includes `data.auto_stop`) |
+| `run`, `status ID`, `stop [ID]`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
+| `stop ID1 ID2 …`, `stop --tag TAG` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `inspect ID`, `inspect --job-key KEY`, `status ID --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination` |
 | `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook`, and per-field `provenance` |
@@ -90,19 +100,22 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `machine set` | `target` and `run_mode` (`direct` or `queue`) |
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
 | `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
+| `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
 | `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
 | `pull` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
-| Batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts |
-| `check` | Single target report including optional `health` (`remote_dir`, `free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, `gpus[]`); batch uses `checks[]` + counts |
-| `wait` | `runs[]` (each with inline `log_tail` on failure and `pull` when `--pull` succeeded), optional `auto_stops[]` (`target`, `method`, `status`, `instance_id`, `request_id`, `error`), plus `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out` |
+| `pull ID --into DIR`, batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts; each destination is `DIR/<run-id>` |
+| `check` | `report` (SSH probe, including `resources`) and optional `health` (runner: `remote_dir`, `free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, `gpus[]`); batch uses `checks[]` + counts |
+| `wait` | `runs[]` (each with available failure `log_tail` or a confirmed `pull`), `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out`, `failed_fast: true` if a confirmed failure ended the wait, and optional `auto_stops[]` (same fields as `View.auto_stop`) |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
 | `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
-| `cloud search` | Frozen `plan` (with `requirements.pool` tiers), `matches`, `rejected`, `observed_at`, and pagination coverage |
+| `cloud search` | `plan`, `matches[]`, `offers: null`, `examined`, `complete`, `observed_at`, optional `scan_offset`/`next_offset`/`has_more`; optional `rejected_summary` (reason → count) and, with `--show-rejected`, `rejected` (offer ID → reason array) |
 | `cloud catalog gpu/region/image` | Account/product, canonical `items`, `examined`/`complete` coverage, and `observed_at` |
 | `cloud profile list/show/save/remove` | Profile names/scopes and merged `plan` with field sources |
 | `cloud acquire --dry-run` | Local account/target/`plan`, field sources, pending live checks, and optional pending clone inheritance |
-| `cloud acquire/bind` | Stage-dependent plan/receipt/binding (including `remote_base`, `clone_data_status`, and `source_release` when `--release-source` was used), retaining known request/instance IDs on failure |
-| `cloud list/info/requests` | Bounded instance page, single instance, receipt list, or single receipt |
+| `cloud acquire/bind` | Stage-dependent plan, receipt or `CloudBinding`; known request/instance IDs survive failure |
+| `cloud list` | `account`, `product`, `instances[]` (each an instance object), `examined`, `complete` |
+| `cloud info` | One instance object |
+| `cloud requests [ID]` | `requests[]` or a single receipt |
 | `cloud start/stop/release/reconcile` | Saved resource identity and durable `receipt` |
 | `cloud account/login/logout/credentials` | Account/login result or connection info (`credentials` redacts passwords unless `--show-password`) |
 | `version`, `--version` | Build, format, platform, Go version, revision, and nullable `modified` state |
@@ -110,7 +123,24 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 Lists preserve partial success. In `status`, `limit` bounds eligible entries
 examined, not matches; unresolved rows stay visible. For `OUTPUT_MISSING`,
 inspect `downloaded_paths` and `missing_paths`. `changed_files` is omitted when
-transfer completion is unverified.
+transfer completion is unverified. An upload preview omits all transfer fields.
+`wait --fail-fast` retains the full selection, including pending rows. It
+reports a workload outcome; exit 0 with `failed_fast: true` is valid.
+
+### Cloud query and binding fields
+
+- Search omits empty rejection maps. A single offer can count under several
+  reasons in `rejected_summary`. Use `matches` for offers that passed the plan.
+- Instance objects contain `instance` (`provider`, `product`, `account`, `id`),
+  `status`, `native_status`, `observed_at`, and optional `aliases`, `name`,
+  `region`, `clone_data_status`, `gpu_model` (string), `gpu_count` (integer),
+  `hourly_price` (e.g. `{"amount":"2.50","currency":"CNY"}`), `pay_mode` (string),
+  and `no_gpu: true` when the provider reports maintenance boot. Missing GPU or
+  billing fields are not zeros.
+- `CloudBinding` contains `target`, `instance` (same reference object), and
+  `status`; optional fields are `remote_base`, `clone_data_status`, `request`
+  (receipt), `observation` (search result), `source_release` (receipt), and
+  `ssh_key_authorized: true` when the default local public key is in place.
 
 ## Common error codes
 
@@ -118,7 +148,8 @@ transfer completion is unverified.
   `help_command`, optional `location` and `issues[]`).
 - **Sync / job keys (exit 1):** `SYNC_TOO_LARGE` (error `detail` lists the
   top-5 largest files against the 50 MiB/file and 200 MiB total limits),
-  `JOB_KEY_EXISTS` (includes existing `data` run view), `JOB_KEY_NOT_FOUND`,
+  `JOB_KEY_EXISTS` (`error.existing_run_id` and the original run in `data`),
+  `JOB_KEY_NOT_FOUND`,
   `OUTPUT_MISSING`, `RUN_CLEANED`, `RUN_NOT_FOUND`, `QUERY_PARTIAL`,
   `WAIT_TIMEOUT`, `CHECK_PARTIAL`, `EXEC_FAILED`.
 - **Cloud batch shutdown skipped (exit 1):** `QUEUE_NOT_IDLE` or
@@ -130,6 +161,8 @@ transfer completion is unverified.
 - **Unconfirmed mutations (exit 3):** `SUBMISSION_UNKNOWN`, `STOP_UNCONFIRMED`,
   `EXEC_UNCONFIRMED`, `CLEAN_UNCONFIRMED`, `CLOUD_UNCONFIRMED`,
   `QUEUE_*_UNCONFIRMED`. Never auto-replay; observe or reconcile the original ID.
+  When a pending cloud receipt blocks the operation, use the optional
+  `error.blocking_request_id` to find that receipt.
 
 ## Structured help and input errors
 

@@ -47,6 +47,44 @@ type CheckResult struct {
     FailureKind       string
 }
 
+// CheckResourceSummary selects one observation for each resource while keeping
+// the two raw reports available to JSON consumers.
+type CheckResourceSummary struct {
+    Probe                          ssh.ResourceObservation
+    RunnerGPUs                     []wire.GPUInfo
+    DiskAvailableGiB, DiskTotalGiB float64
+    DiskObserved, HasAutoDLTmp     bool
+}
+
+// SummarizeCheckResources prefers runner disk and GPU facts when present.
+func SummarizeCheckResources(report ssh.Report, health *wire.MachineHealth) CheckResourceSummary {
+    summary := CheckResourceSummary{
+        DiskAvailableGiB: float64(report.DiskAvailableBytes) / (1 << 30),
+        DiskObserved:     report.OS != "",
+    }
+    if report.Resources != nil {
+        summary.Probe = *report.Resources
+    }
+    if health == nil {
+        return summary
+    }
+    if health.TotalDiskGB > 0 || health.FreeDiskGB > 0 {
+        summary.DiskAvailableGiB, summary.DiskTotalGiB = health.FreeDiskGB, health.TotalDiskGB
+        summary.DiskObserved = true
+    }
+    summary.HasAutoDLTmp = health.HasAutoDLTmp
+    // Only the runner reports GPU process counts. Keep the shell probe's CPU
+    // and RAM, and its GPU readings if the runner did not observe any cards.
+    if len(health.GPUs) > 0 {
+        summary.RunnerGPUs = health.GPUs
+        summary.Probe.GPUs = nil
+        summary.Probe.Unavailable = slices.DeleteFunc(slices.Clone(summary.Probe.Unavailable), func(component string) bool {
+            return component == "gpu" || component == "gpu_memory" || component == "gpu_utilization"
+        })
+    }
+    return summary
+}
+
 // CheckBatch preserves completed, failed and unexamined rows.
 type CheckBatch struct {
     Checks                                  []CheckResult

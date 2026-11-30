@@ -3,18 +3,61 @@
 package run
 
 import (
+    "bytes"
     "context"
+    "debug/elf"
     "errors"
     "testing"
 
+    "github.com/elebirds/loaf/internal/bundle"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
 )
 
+type recordingDeployment struct {
+    compressed []byte
+    size       int
+}
+
+func (d *recordingDeployment) DeployRunner(_ context.Context, _ config.Target, _ string, compressed []byte, size int, _ bool) (string, error) {
+    d.compressed, d.size = compressed, size
+    return "/fixture/loaf-runner", nil
+}
+
+func TestBootstrapSendsPackagedGzipAndReportsUncompressedSize(t *testing.T) {
+    for _, tc := range []struct {
+        machine, arch string
+        elfMachine    elf.Machine
+    }{
+        {"x86_64", "amd64", elf.EM_X86_64},
+        {"aarch64", "arm64", elf.EM_AARCH64},
+    } {
+        t.Run(tc.arch, func(t *testing.T) {
+            remote := &recordingDeployment{}
+            info, err := (Bootstrap{Remote: remote}).Verify(t.Context(), config.Target{}, tc.machine, true)
+            if err != nil {
+                t.Fatal(err)
+            }
+            raw, err := bundle.Runner(tc.arch)
+            if err != nil {
+                t.Fatal(err)
+            }
+            binary, err := elf.NewFile(bytes.NewReader(raw))
+            if err != nil || binary.Machine != tc.elfMachine {
+                t.Fatalf("wrong ELF for %s: %v %v", tc.arch, binary, err)
+            }
+            binary.Close()
+            if !bytes.HasPrefix(remote.compressed, []byte{0x1f, 0x8b}) || len(remote.compressed) >= len(raw) || remote.size != len(raw) || info.Bytes != len(raw) {
+                t.Fatalf("sent %d compressed bytes, expected %d raw bytes (deploy=%d, report=%d)", len(remote.compressed), len(raw), remote.size, info.Bytes)
+            }
+        })
+    }
+}
+
 type failingDeployment struct{ err error }
 
-func (d failingDeployment) DeployRunner(context.Context, config.Target, string, []byte, bool) (string, error) {
+func (d failingDeployment) DeployRunner(context.Context, config.Target, string, []byte, int, bool) (string, error) {
     return "", d.err
 }
 

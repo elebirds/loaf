@@ -82,7 +82,7 @@ func TestCommandScopedCloudConnections(t *testing.T) {
             }
             target := config.Target{Cloud: binding, RemoteBase: "~/projects"}
             var resolutions atomic.Int32
-            client := &ssh.Client{Binary: "ssh", AskpassExecutable: os.Getenv("LOAF_BIN"), SensitiveEnv: []string{tokenEnv}}
+            client := &ssh.Client{Binary: "ssh", RsyncBinary: "rsync", AskpassExecutable: os.Getenv("LOAF_BIN"), SensitiveEnv: []string{tokenEnv}}
             client.Resolve = func(_ context.Context, saved config.Target) (config.Target, string, error) {
                 resolutions.Add(1)
                 if saved.Cloud.Ref.ID != "saved-instance" {

@@ -278,6 +278,29 @@ done
     }
 }
 
+func TestSupervisorStartFailureDoesNotLogPrivatePath(t *testing.T) {
+    private := filepath.Join(t.TempDir(), "private-execution-path")
+    if err := os.Mkdir(private, 0700); err != nil {
+        t.Fatal(err)
+    }
+    const program = "not-a-program"
+    if err := os.WriteFile(filepath.Join(private, program), []byte("invalid executable format"), 0700); err != nil {
+        t.Fatal(err)
+    }
+    dir, _ := supervisorFixture(t, wire.Request{Args: []string{program}, Env: map[string]string{"PATH": private}})
+    if err := Supervise(dir); err != nil {
+        t.Fatal(err)
+    }
+    record, err := read(dir)
+    if err != nil || record.Status != "failed" || record.Reason != "EXEC_FAILED" {
+        t.Fatalf("unexpected run outcome: %+v %v", record, err)
+    }
+    log, err := os.ReadFile(filepath.Join(dir, "output.log"))
+    if err != nil || strings.Contains(string(log), private) || !strings.Contains(string(log), program+": exec format error") {
+        t.Fatalf("start diagnostic must identify the command and errno without its resolved path: %q %v", log, err)
+    }
+}
+
 func TestValidateExecutionChecksArgsEnvAndSharedDirs(t *testing.T) {
     good := wire.Request{
         Args:       []string{"python", "train.py"},
@@ -385,6 +408,39 @@ func TestWaitBeforeAutoStopUsesDelayOverride(t *testing.T) {
     waitBeforeAutoStop(dir, delay)
     if elapsed := time.Since(start); elapsed < delay {
         t.Fatalf("delay override ignored: elapsed=%v, want at least %v", elapsed, delay)
+    }
+}
+
+func TestCancelAutoStopWireActionDisarmsDelayedFallback(t *testing.T) {
+    t.Setenv("HOME", t.TempDir())
+    dir, run := supervisorFixture(t, wire.Request{Args: []string{"/bin/true"}, AutoStop: true})
+    request := run.Request
+    request.Action = wire.ActionCancelAutoStop
+    _, err := Handle(request)
+    expectCode(t, err, "BAD_REQUEST")
+    if autoStopCanceled(dir) {
+        t.Fatal("canceled auto-stop before there was a terminal result")
+    }
+
+    now := time.Now().UTC()
+    run.Status, run.Reason, run.CompletedAt = "stopped", "MAX_RUNTIME_EXCEEDED", &now
+    if err := save(dir, run); err != nil {
+        t.Fatal(err)
+    }
+    shutdowns := 0
+    shutdown := func() { shutdowns++ }
+    runAutoStop(dir, time.Millisecond, shutdown)
+    if shutdowns != 1 {
+        t.Fatal("fallback was lost without a foreground client")
+    }
+    for range 2 {
+        if _, err := Handle(request); err != nil {
+            t.Fatal(err)
+        }
+    }
+    runAutoStop(dir, time.Millisecond, shutdown)
+    if shutdowns != 1 {
+        t.Fatal("canceled fallback still invoked shutdown")
     }
 }
 

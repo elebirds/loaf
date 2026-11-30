@@ -3,12 +3,14 @@ package ssh
 import (
     "bytes"
     "context"
+    "encoding/json"
     "io"
     "strconv"
     "strings"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 // Client invokes a specific system SSH executable. Streams are supplied by the caller.
@@ -89,6 +91,8 @@ type Report struct {
     Remote             map[string]Tool      `json:"remote_tools"`
     GPU                string               `json:"gpu,omitempty"`
     Resources          *ResourceObservation `json:"resources,omitempty"`
+    RunnerPath         string               `json:"runner_path,omitempty"`
+    RunnerVerified     bool                 `json:"runner_verified,omitempty"`
     Issues             []string             `json:"issues"`
 }
 
@@ -134,12 +138,17 @@ func (c *Client) check(ctx context.Context, target config.Target, remoteDir stri
     if minimal {
         script = "minimal=yes\n" + script
     }
-    out, err := c.executeRead(ctx, target, "/bin/sh -s -- "+Quote(remoteDir), []byte(script), noninteractive)
+    version, err := json.Marshal(runnerVersionRequest(wire.Version))
+    if err != nil {
+        return r, err
+    }
+    command := "/bin/sh -s -- " + Quote(remoteDir) + " " + Quote(wire.Version) + " " + Quote(string(version))
+    out, err := c.executeRead(ctx, target, command, []byte(script), noninteractive)
     if err != nil {
         return r, fault.At(err, "preflight")
     }
     fields := strings.Split(string(out), "\x00")
-    if len(fields) != 22 || fields[0] != "loaf-probe-2" {
+    if len(fields) != 24 || fields[0] != "loaf-probe-3" {
         return r, fault.New("SSH_FAILED", "probe_failed", nil)
     }
     r.OS, r.Arch, r.RemoteDir = fields[1], fields[2], fields[3]
@@ -153,6 +162,12 @@ func (c *Client) check(ctx context.Context, target config.Target, remoteDir stri
         r.Remote[name] = Tool{fields[6+2*i], fields[7+2*i]}
     }
     r.GPU = fields[16]
+    if validRunnerPath(fields[21]) {
+        r.RunnerPath = fields[21]
+        var response wire.Response
+        r.RunnerVerified = json.Unmarshal([]byte(fields[22]), &response) == nil &&
+            response.OK && response.Error == nil && response.FormatVersion == wire.FormatVersion && response.Version == wire.Version
+    }
     if !minimal {
         r.Resources = parseResourceObservation(fields[17:21])
     }
@@ -184,10 +199,16 @@ writable=no
 if [ -d "$existing" ] && [ -w "$existing" ] && [ -x "$existing" ]; then writable=yes; fi
 available=$(df -Pk "$existing" | awk 'END {print $4}')
 emit() { printf '%s\000' "$1"; }
-emit loaf-probe-2
+emit loaf-probe-3
 emit "$(uname -s)"; emit "$(uname -m)"; emit "$remote"; emit "$writable"; emit "$available"
 rsync=$(command -v rsync || true); emit "$rsync"; emit "$(if [ -n "$rsync" ]; then "$rsync" --version | head -n 1; fi)"
-if [ "${minimal:-no}" = yes ]; then i=0; while [ "$i" -lt 13 ]; do emit ""; i=$((i+1)); done; exit 0; fi
+probe_runner() {
+  runner="$HOME/.local/share/loaf/bin/$2/loaf-runner"
+  if [ ! -f "$runner" ]; then emit ""; emit ""; return; fi
+  emit "$runner"
+  if [ -x "$runner" ] && response=$(printf '%s\n' "$3" | "$runner" 2>/dev/null); then emit "$response"; else emit ""; fi
+}
+if [ "${minimal:-no}" = yes ]; then i=0; while [ "$i" -lt 13 ]; do emit ""; i=$((i+1)); done; probe_runner "$@"; exit 0; fi
 for d in "$HOME/.local/bin" "$HOME/miniconda3/bin" "$HOME/anaconda3/bin" /opt/conda/bin /usr/local/cuda/bin; do
   if [ -d "$d" ]; then case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac; fi
 done
@@ -200,4 +221,5 @@ emit "$(if command -v getconf >/dev/null 2>&1; then getconf _NPROCESSORS_ONLN 2>
 emit "$(if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo; fi)"
 emit "$(if [ -r /proc/meminfo ]; then awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo; fi)"
 emit "$(if [ -n "$gpu" ]; then "$gpu" --query-gpu=index,name,memory.total,memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null || true; fi)"
+probe_runner "$@"
 `

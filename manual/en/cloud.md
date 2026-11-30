@@ -16,10 +16,17 @@ loaf cloud acquire -i
 `loaf cloud acquire -i` opens a concise 4-step inline interactive flow for
 choosing GPUs, environments, and budgets (or cloning an existing cloud alias).
 Other operations execute directly with explicit arguments and single
-confirmations when needed. Bare `loaf cloud`, with or without `-i`, shows
-offline help. Use `--json` for automation; it cannot combine with `-i`.
+confirmations when needed. `loaf cloud --help` groups common commands
+(`list`, `search`, `acquire`, lifecycle operations) separately from advanced
+commands such as `catalog`, `profile`, `requests` and `reconcile`. Bare
+`loaf cloud`, with or without `-i`, shows the same offline help. Use `--json`
+for automation; it cannot combine with `-i`.
 Give agents the [loaf-cloud Skill](../../skills/loaf-cloud/SKILL.md) for
 discovery and explicitly authorized instance changes.
+
+`cloud list` and `cloud info` show the GPU model and count, hourly instance
+price, payment mode, and a no-GPU indicator when the provider reports them.
+A no-GPU boot can still show the instance's configured GPU model and count.
 
 ## Rent or clone a GPU interactively (`-i`)
 
@@ -34,7 +41,8 @@ steps already supplied by flags or a `--profile`):
    (skipped if `--clone-from` is set or no cloud aliases exist yet).
 2. **Compute & budget:** Search GPU models, card count, regions (grouped by
    data center), hourly compute price cap, and waiting mode (`--continuous` or
-   finite `--wait`).
+   finite `--wait`). When cloning, keep the inherited GPU spec or change the
+   model, card count, or ordered price pool. The source region and image stay fixed.
 3. **Environment & alias:** Pick a base or private image (skipped in clone
    mode), choose the target alias, and optionally confirm `--replace` /
    `--release-source`.
@@ -80,20 +88,25 @@ loaf cloud acquire gpu --profile train --dry-run --json
 
 # Get a bounded, read-only stock and price snapshot first.
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --show-rejected --json
 
 # Multi-tier priority pool sniping (prefers RTX 4090 <= 2.6, else RTX 4090D <= 2.2):
 loaf cloud acquire gpu \
   --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
   --region northwest,neimeng \
   --image IMAGE_UUID \
-  --continuous -y
+  --continuous --webhook https://hooks.example/loaf -y
 
 # Pin an exact offer returned by `cloud search` (never substitutes another host):
 loaf cloud acquire gpu --offer OFFER_ID \
   --image IMAGE_UUID --max-compute-hourly-price 2.50 -y --json
 ```
 
-How fast acquisition works in v1.0:
+`cloud search --json` returns counts by rejection reason in
+`rejected_summary`. Add `--show-rejected` to include reasons by offer ID in
+`rejected`; the counts remain available and empty maps are omitted.
+
+How acquisition works:
 - **Priority pool matching:** Tiers in `--pool` are evaluated in order; within
   the highest-priority tier that has stock, offers are ranked by hourly compute
   price ascending. `--pool` cannot combine with `--gpu-model` in the same layer.
@@ -105,6 +118,10 @@ How fast acquisition works in v1.0:
 - **Direct ordering without redundant rescans:** Loaf writes a durable local
   intent receipt, performs one exact pre-creation quote check on the winning
   offer, and submits immediately without a second full-page rescan.
+- **Concurrent polling for different aliases:** Independently authorized
+  acquisitions can poll concurrently, even on the same account. Loaf allows
+  one acquisition per alias at a time and serializes paid attempts per account;
+  a competing attempt can return `CLOUD_BUSY`. Each command may buy one instance.
 - **High-frequency jittered polling:** `poll_interval` defaults to **`2s`**
   (configurable down to `1s`, up to `10m`) with jitter and automatic backoff on
   429/5xx responses. `--continuous` waits until matched or canceled; `--wait`
@@ -113,6 +130,12 @@ How fast acquisition works in v1.0:
   overnight `--continuous` sniping and a login digest is saved, Loaf silently
   reauthenticates and updates the local credential store (failing immediately on
   `AUTH_CHALLENGE_REQUIRED` without looping).
+
+Use `cloud acquire --webhook URL` for a foreground result notification:
+`cloud.acquire.ready` on success or `cloud.acquire.failed` with a reason code
+when available. It uses the user `[notify]` default if omitted; use
+`--webhook ''` to disable it for that call. Delivery does not change the
+acquisition result or start a workload. See [webhook rules](async.md).
 
 ## Accounts and credentials
 
@@ -181,11 +204,14 @@ loaf ssh --target gpu                           # Passwordless via memory askpas
   `id_ecdsa.pub`, `id_rsa.pub`. It adds the line to the remote user's
   `~/.ssh/authorized_keys` only if absent. Native clients with the
   corresponding private key can then log in without the instance password.
-  Binding can still succeed if no public key is available or the append fails.
+  Binding can still succeed if no public key is available or the append fails;
+  `ssh_key_authorized: true` confirms the key is in place.
 - **Export native SSH hosts:** `loaf machine ssh-config --write` writes
   `~/.ssh/config.d/loaf` and adds its `Include` to `~/.ssh/config` once. Native
   `ssh`/`scp`, VS Code Remote, and Cursor resolve the live instance through
-  `loaf __ssh-proxy <alias>`. `machine remove <alias>` removes the matching
+  `loaf __ssh-proxy <alias>`, which caches the host, port, and user for 30s
+  per instance without storing passwords. If dialing a cached endpoint fails,
+  Loaf looks up the endpoint again. `machine remove <alias>` removes the matching
   `Host` block from an existing export without touching the instance.
 - **Private ControlMaster:** Unix/macOS/WSL2 reuse one command-scoped private
   OpenSSH master per target across probes, runner RPCs, and rsync.
@@ -231,14 +257,13 @@ currency = "CNY"
 
 ## Clone in place, boot without GPU, and release instances
 
-### In-place clone & revive (`--clone-from --replace --release-source`)
+### Clone in place without touching the source (`--clone-from --replace`)
 
 When a stopped AutoDL instance cannot start because its host has no free GPU,
 clone its system and data disks onto an available host in the same region:
 
 ```bash
-loaf cloud acquire gpu --clone-from gpu \
-  --replace --release-source \
+loaf cloud acquire gpu --clone-from gpu --replace \
   --max-compute-hourly-price 3.00 --ready-timeout 30m -y
 ```
 
@@ -246,20 +271,22 @@ loaf cloud acquire gpu --clone-from gpu \
   `gpu_model`, `gpu_count`, `region`, image, and data-disk expansion unless you
   explicitly override GPU model/count/pool or increase `--expand-data-disk`.
 - **In-place takeover (`--replace`):** Rebinds the `gpu` alias to the new
-  instance upon readiness while older runs keep their original frozen instance
-  bindings.
+  instance only after disk copy and SSH readiness. Loaf then refreshes a
+  writable managed `~/.ssh/config.d/loaf` export if one already exists.
+  Older runs keep their original bindings. If readiness fails, the alias
+  stays unchanged.
 - **Automatic source cleanup (`--release-source`):** Permanently releases the
   old source instance **only after** the clone's data-disk copy finishes and
-  SSH readiness succeeds, returning the release receipt in `source_release`.
+  SSH readiness succeeds. Use it only with separate approval for destruction;
+  the result includes the release receipt in `source_release`.
 - **Large data-disk support:** Clone `--ready-timeout` accepts up to **`2h`**
   (default `30m` when `--clone-from` is set, vs `5m` for new instances; pass
   e.g. `1h` for very large disks) and separates `starting`, `copying` (with
   stall detection), and `connecting` stages. If observation times out, resume
   with `loaf cloud bind gpu --request <request-id> --ready-timeout 1h`.
-- After cloning, `loaf queue list` can automatically rebind an empty queue
-  ledger. Use `queue enable` if the ledger has queued or preparing requests
-  but no reservations; use `queue reset` only to clear stale reservations
-  from the old host. See [queue rebinding](async.md).
+- After cloning, `queue list` or `queue enable` can adopt a ledger only if it
+  has no unfinished work. Use `queue reset` on the clone to close unfinished
+  donor requests rather than running them again. See [queue rebinding](async.md).
 
 ### Out-of-stock rescue (`--no-gpu`), power control, and release
 
@@ -304,7 +331,17 @@ loaf cloud reconcile <request-id> --no-instance -y --json
 ```
 
 Receipts are committed in local SQLite before paid, power, or release requests.
-Ambiguous failures return `CLOUD_UNCONFIRMED` (exit 3) and block further
-acquisitions on that account until reconciled—Loaf never silently buys a
-replacement. Verify the instance in the AutoDL console and reconcile the
-original request ID.
+Ambiguous failures return `CLOUD_UNCONFIRMED` (exit 3). An unresolved allocation
+blocks further paid attempts on that account; an unresolved power or release
+request blocks further lifecycle changes to that instance. If a saved receipt
+blocks a request, inspect `error.blocking_request_id`. Verify the outcome in
+the AutoDL console and reconcile the original request.
+
+An acquisition receipt in `created` has a known instance but is not yet
+bound. It blocks reuse of that alias, even on another account. Bind it with
+`cloud bind --request REQUEST` if you intend to keep it. If release is
+authorized, use the **instance ID** from the receipt and its account/product
+(the alias may still point to an older instance). A confirmed release settles
+the acquisition receipt as `released`. If it was removed outside Loaf,
+`loaf cloud reconcile REQUEST --json` verifies that the saved instance is gone
+and marks it `released`; an instance that still exists stays `created`.

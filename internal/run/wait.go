@@ -22,6 +22,7 @@ type WaitResult struct {
     QueryErrors int              `json:"query_errors"`
     StateErrors int              `json:"state_errors"`
     TimedOut    bool             `json:"timed_out"`
+    FailedFast  bool             `json:"failed_fast,omitempty"`
     AutoStops   []AutoStopResult `json:"auto_stops,omitempty"`
 }
 
@@ -89,11 +90,28 @@ func waitComplete(v View) bool {
     return v.QueryError == "" && (wire.Terminal(v.Status) || v.QueueCanceled())
 }
 
+type WaitOptions struct {
+    Timeout  time.Duration
+    Batch    bool
+    FailFast bool
+}
+
 // Wait is foreground observation only. Query failures remain pending, and
 // cancellation never sends a stop.
 func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Duration, batch bool, changed func(View)) (WaitResult, error) {
+    return s.WaitWithOptions(ctx, refs, WaitOptions{Timeout: timeout, Batch: batch}, changed)
+}
+
+func observedFailure(item historyObservation) bool {
+    return item.examined && !item.interrupted && item.view.QueryError == "" &&
+        (item.err == nil || item.view.StateError != "") && (item.view.Status == "failed" || item.view.Status == "lost")
+}
+
+// WaitWithOptions may end observation at the first confirmed failure or loss.
+// It only cancels in-flight reads, leaving every accepted run alone.
+func (s Service) WaitWithOptions(ctx context.Context, refs []task.RunRef, opts WaitOptions, changed func(View)) (WaitResult, error) {
     result := WaitResult{Runs: []View{}, Selected: len(refs)}
-    if len(refs) == 0 || len(refs) > 1000 || timeout <= 0 || timeout > 24*time.Hour {
+    if len(refs) == 0 || len(refs) > 1000 || opts.Timeout <= 0 || opts.Timeout > 24*time.Hour {
         return result, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
     }
     for _, ref := range refs {
@@ -101,8 +119,12 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
     }
     seen := make([]bool, len(refs))
     refs = slices.Clone(refs)
-    waiting, cancel := context.WithTimeout(ctx, timeout)
+    waiting, cancel := context.WithTimeout(ctx, opts.Timeout)
     defer cancel()
+    var stopWhen func(historyObservation) bool
+    if opts.FailFast {
+        stopWhen = observedFailure
+    }
     rotation := 0
     for {
         pending, indices := []task.RunRef{}, []int{}
@@ -118,16 +140,19 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
             indices = append(indices[n:], indices[:n]...)
         }
         round, stop := context.WithTimeout(waiting, 20*time.Second)
-        observations := s.observeBounded(round, pending, batch, true, 20*time.Second, s.ObserveLifecycle)
+        observations := s.observeBounded(round, pending, opts.Batch, true, 20*time.Second, stopWhen, s.ObserveLifecycle)
         stop()
         rotation++
+        result.FailedFast = opts.FailFast && slices.ContainsFunc(observations, observedFailure)
         for j, item := range observations {
             if !item.examined {
                 continue
             }
             i := indices[j]
-            if item.interrupted && seen[i] {
-                result.Runs[i].QueryInterrupted = true
+            if item.interrupted && (seen[i] || result.FailedFast) {
+                if seen[i] {
+                    result.Runs[i].QueryInterrupted = true
+                }
                 continue
             }
             seen[i] = true
@@ -165,7 +190,7 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
         }
         result.Pending = result.Selected - result.Completed
         result.Unexamined = result.Selected - result.Examined
-        if result.Pending == 0 {
+        if result.FailedFast || result.Pending == 0 {
             if result.StateErrors > 0 {
                 return result, fault.New("STATE_PARTIAL", "run_state_partial", nil)
             }

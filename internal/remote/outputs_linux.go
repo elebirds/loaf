@@ -293,7 +293,7 @@ func sendOutputs(in io.Reader, out, diagnostic io.Writer, args []string) error {
     cmd.Dir = filepath.Join(dir, "work")
     cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diagnostic
     // If the wrapper dies first, native rsync retains the shared data lock.
-    cmd.ExtraFiles = []*os.File{dataLock}
+    cmd.ExtraFiles = dataLock.files()
     cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
     cmd.Cancel = func() error {
         err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

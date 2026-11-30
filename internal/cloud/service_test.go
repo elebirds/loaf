@@ -6,6 +6,7 @@ import (
     "errors"
     "os"
     "path/filepath"
+    "sync"
     "sync/atomic"
     "testing"
     "time"
@@ -68,6 +69,15 @@ func errorCode(err error) string {
     return ""
 }
 
+func blockingRequestID(err error) string {
+    var f *fault.Error
+    if errors.As(err, &f) && f.Code == "CLOUD_UNCONFIRMED" {
+        id, _ := f.Params["BlockingRequestID"].(string)
+        return id
+    }
+    return ""
+}
+
 func TestAcquireIntentBeforeChargeAndUnknownNeverReplays(t *testing.T) {
     for _, cause := range []error{&APIError{Code: "TRANSPORT", Unconfirmed: true}, &APIError{Code: "INVALID_RESPONSE", HTTPStatus: 500, Unconfirmed: true}, context.Canceled} {
         p := &fakeProvider{}
@@ -85,7 +95,7 @@ func TestAcquireIntentBeforeChargeAndUnknownNeverReplays(t *testing.T) {
         }
         // Neither a new alias nor a second command may evade the account guard.
         in.Target = "replacement"
-        if _, err := s.Acquire(context.Background(), in, nil); errorCode(err) != "CLOUD_UNCONFIRMED" || p.creates != 1 {
+        if _, err := s.Acquire(context.Background(), in, nil); blockingRequestID(err) != r.ID || p.creates != 1 {
             t.Fatal(err, p.creates)
         }
         saved, err := s.Receipts.Load(r.ID)
@@ -139,6 +149,11 @@ func TestProPriceAndUnknownHardwareRejectBeforeCharge(t *testing.T) {
         t.Fatal(err)
     }
     in.Plan.Requirements.MaxComputeHourlyPrice = nil
+    in.Plan.Requirements.MaxStorageDailyPrice = &cap
+    if _, err := s.Acquire(context.Background(), in, nil); errorCode(err) != "PRICE_UNVERIFIABLE" || p.creates != 0 {
+        t.Fatal(err)
+    }
+    in.Plan.Requirements.MaxStorageDailyPrice = nil
     in.Plan.Requirements.MinGPUMemoryGiB = 24
     if _, err := s.Acquire(context.Background(), in, nil); err == nil || p.creates != 0 {
         t.Fatal(err)
@@ -147,6 +162,103 @@ func TestProPriceAndUnknownHardwareRejectBeforeCharge(t *testing.T) {
     in.AllowUnquoted = false
     if _, err := s.Acquire(context.Background(), in, nil); errorCode(err) != "BAD_CONFIG" || p.creates != 0 {
         t.Fatal(err)
+    }
+}
+
+func TestCloudReleaseSettlesOnlyMatchingCreatedAcquisitions(t *testing.T) {
+    ctx := t.Context()
+    p := &lifecycleProvider{fakeProvider: &fakeProvider{}}
+    s, in := serviceFixture(t, p)
+    in.Replace = true
+    acquired, err := s.Acquire(ctx, in, nil)
+    if err != nil || acquired.Status != "created" || acquired.Instance == nil || !acquired.Replace {
+        t.Fatal(acquired, err)
+    }
+    ref := *acquired.Instance
+    for _, otherRef := range []Ref{
+        {Provider: ref.Provider, Product: "standard", Account: ref.Account, ID: ref.ID},
+        {Provider: ref.Provider, Product: ref.Product, Account: "other", ID: ref.ID},
+        {Provider: ref.Provider, Product: ref.Product, Account: ref.Account, ID: "other-id"},
+    } {
+        other := acquired
+        other.Account, other.Plan.Product, other.Instance, other.Target = otherRef.Account, otherRef.Product, &otherRef, "other-gpu"
+        other, err := s.Receipts.New(other)
+        if err != nil {
+            t.Fatal(err)
+        }
+        if err := s.Receipts.Save(other); err != nil {
+            t.Fatal(err)
+        }
+    }
+    b := Binding{Ref: ref, Settings: in.Settings}
+    released, err := s.Release(ctx, b)
+    if err != nil || released.Status != "completed" || p.releases != 1 {
+        t.Fatal(released, err, p.releases)
+    }
+    rows, err := s.Receipts.List()
+    if err != nil || len(rows) != 5 {
+        t.Fatal(rows, err)
+    }
+    for _, r := range rows {
+        if r.Operation != "acquire" {
+            continue
+        }
+        want := "created"
+        if r.ID == acquired.ID {
+            want = "released"
+        }
+        if r.Status != want || !r.Replace {
+            t.Fatalf("request %s: got status=%q replace=%v, want %q and original replace", r.ID, r.Status, r.Replace, want)
+        }
+    }
+    p.create = func() (Ref, error) {
+        ref.ID = "replacement"
+        return ref, nil
+    }
+    if next, err := s.Acquire(ctx, in, nil); err != nil || next.Instance == nil || next.Instance.ID != "replacement" || p.creates != 2 {
+        t.Fatal("released receipt still blocks its alias", next, err, p.creates)
+    }
+}
+
+func TestCloudReconcileCreatedAcquisitionChecksTheFrozenInstance(t *testing.T) {
+    for _, gone := range []string{"INSTANCE_NOT_FOUND", "released"} {
+        t.Run(gone, func(t *testing.T) {
+            ctx := t.Context()
+            p := &lifecycleProvider{fakeProvider: &fakeProvider{}, status: "stopped"}
+            s, in := serviceFixture(t, p)
+            r, err := s.Acquire(ctx, in, nil)
+            if err != nil || r.Instance == nil {
+                t.Fatal(r, err)
+            }
+            if _, err := s.Reconcile(ctx, r.ID, "different", false); errorCode(err) != "BAD_CONFIG" {
+                t.Fatal("allowed reconciliation to switch instance", err)
+            }
+            if _, err := s.Reconcile(ctx, r.ID, "", true); errorCode(err) != "BAD_CONFIG" {
+                t.Fatal("allowed manual absence for an identified instance", err)
+            }
+            if live, err := s.Reconcile(ctx, r.ID, r.Instance.ID, false); err != nil || live.Status != "created" || live.Instance == nil || *live.Instance != *r.Instance {
+                t.Fatal(live, err)
+            }
+            if _, err := s.Acquire(ctx, in, nil); blockingRequestID(err) != r.ID || p.creates != 1 {
+                t.Fatal("live, unbound instance no longer blocks its alias", err, p.creates)
+            }
+            p.getErr = &APIError{Code: "TRANSPORT", Transient: true}
+            if observed, err := s.Reconcile(ctx, r.ID, "", false); err == nil || observed.Status != "created" {
+                t.Fatal("transport failure was treated as confirmed absence", observed, err)
+            }
+            p.getErr = nil
+            p.status = gone
+            if gone == "INSTANCE_NOT_FOUND" {
+                p.getErr = &APIError{Code: gone}
+            }
+            settled, err := s.Reconcile(ctx, r.ID, "", false)
+            if err != nil || settled.Status != "released" || settled.Instance == nil || *settled.Instance != *r.Instance {
+                t.Fatal(settled, err)
+            }
+            if saved, err := s.Receipts.Load(r.ID); err != nil || saved.Status != "released" || p.creates != 1 || p.releases != 0 {
+                t.Fatal(saved, err, p.creates, p.releases)
+            }
+        })
     }
 }
 
@@ -233,6 +345,128 @@ func TestConcurrentAcquireHasOneOwner(t *testing.T) {
     }
     close(release)
     <-done
+}
+
+type pollingStock struct {
+    Provider
+    search func(context.Context) (InventoryPage, error)
+}
+
+func (p pollingStock) Search(ctx context.Context, _ Plan, _, _ int) (InventoryPage, error) {
+    return p.search(ctx)
+}
+
+func TestConcurrentAcquirePollsDifferentAliasesWithoutOwningTheAccount(t *testing.T) {
+    ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+    var wg sync.WaitGroup
+    defer func() { cancel(); wg.Wait() }()
+    searching, sleeping := make(chan struct{}, 2), make(chan struct{}, 2)
+    finishSearch := make(chan struct{})
+    p := pollingStock{Provider: &fakeProvider{}, search: func(ctx context.Context) (InventoryPage, error) {
+        select {
+        case searching <- struct{}{}:
+        case <-ctx.Done():
+            return InventoryPage{}, ctx.Err()
+        }
+        select {
+        case <-finishSearch:
+            return InventoryPage{Complete: true}, nil
+        case <-ctx.Done():
+            return InventoryPage{}, ctx.Err()
+        }
+    }}
+    s, in := serviceFixture(t, p)
+    s.Wait = func(ctx context.Context, _ time.Duration) error {
+        sleeping <- struct{}{}
+        <-ctx.Done()
+        return ctx.Err()
+    }
+    in.Plan.WaitTimeout = "1m"
+    in.Target = "gpu-a"
+    done := make(chan error, 2)
+    start := func(in AcquireInput) {
+        wg.Go(func() { _, err := s.Acquire(ctx, in, nil); done <- err })
+    }
+    entered := func(stage string, event <-chan struct{}) {
+        t.Helper()
+        select {
+        case <-event:
+        case err := <-done:
+            t.Fatalf("acquisition returned before %s: %v", stage, err)
+        case <-ctx.Done():
+            t.Fatalf("acquisition did not reach %s: %v", stage, ctx.Err())
+        }
+    }
+    other := in
+    other.Target = "gpu-b"
+    start(in)
+    start(other)
+    entered("first provider search", searching)
+    entered("second provider search", searching)
+    for _, account := range []string{in.Account, "another-account"} {
+        same := in
+        same.Account = account
+        if _, err := s.Acquire(ctx, same, nil); errorCode(err) != "CLOUD_BUSY" {
+            t.Fatalf("same alias admitted for account %s: %v", account, err)
+        }
+    }
+    close(finishSearch)
+    entered("first poll delay", sleeping)
+    entered("second poll delay", sleeping)
+    if err := s.Receipts.Lock(ctx, "allocate-"+in.Account, func() error { return nil }); err != nil {
+        t.Fatal("poll delay held the allocation lock", err)
+    }
+    cancel()
+    for range 2 {
+        if err := <-done; !errors.Is(err, context.Canceled) {
+            t.Fatal("poll did not stop on cancellation", err)
+        }
+    }
+}
+
+func TestAcquireRechecksAccountConflictsAfterSearch(t *testing.T) {
+    ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+    var wg sync.WaitGroup
+    defer func() { cancel(); wg.Wait() }()
+    started, proceed := make(chan struct{}), make(chan struct{})
+    var searches atomic.Int32
+    provider := &fakeProvider{create: func() (Ref, error) {
+        return Ref{}, &APIError{Code: "TRANSPORT", Unconfirmed: true}
+    }}
+    p := pollingStock{Provider: provider, search: func(ctx context.Context) (InventoryPage, error) {
+        if searches.Add(1) == 1 {
+            close(started)
+            select {
+            case <-proceed:
+            case <-ctx.Done():
+                return InventoryPage{}, ctx.Err()
+            }
+        }
+        return InventoryPage{Complete: true, Offers: []Offer{{ID: "machine", GPUCount: 1, Available: ptr(true)}}}, nil
+    }}
+    s, in := serviceFixture(t, p)
+    type outcome struct {
+        Receipt
+        err error
+    }
+    done := make(chan outcome, 1)
+    wg.Go(func() { r, err := s.Acquire(ctx, in, nil); done <- outcome{r, err} })
+    select {
+    case <-started:
+    case <-ctx.Done():
+        t.Fatal("first search did not start", ctx.Err())
+    }
+    other := in
+    other.Target = "gpu-b"
+    pending, err := s.Acquire(ctx, other, nil)
+    close(proceed)
+    if pending.ID == "" || pending.Status != "uncertain" || errorCode(err) != "CLOUD_UNCONFIRMED" {
+        t.Fatal(pending, err)
+    }
+    got := <-done
+    if blockingRequestID(got.err) != pending.ID || got.Attempts != 0 || provider.creates != 1 {
+        t.Fatal("the later receipt did not fence the first purchase", got, provider.creates)
+    }
 }
 
 func TestReceiptUnknownFormatIsPreserved(t *testing.T) {

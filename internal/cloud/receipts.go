@@ -31,6 +31,7 @@ type Receipt struct {
     Target             string    `json:"target,omitempty"`
     RemoteBase         string    `json:"remote_base,omitempty"`
     RemoteBaseExplicit bool      `json:"remote_base_explicit,omitempty"`
+    Replace            bool      `json:"replace,omitempty"`
     Plan               Plan      `json:"plan"`
     AllowUnquoted      bool      `json:"allow_unquoted"`
     CreatedAt          time.Time `json:"created_at"`
@@ -65,7 +66,7 @@ func (r Receipt) validate() error {
         return invalid()
     }
     switch r.Status {
-    case "intent", "uncertain", "created", "ready", "accepted", "completed", "rejected", "no_stock", "not_created", "not_applied":
+    case "intent", "uncertain", "created", "ready", "accepted", "completed", "rejected", "no_stock", "not_created", "not_applied", "released":
     default:
         return invalid()
     }
@@ -97,7 +98,7 @@ func (s Receipts) New(r Receipt) (Receipt, error) {
 
 func isSettledReceiptStatus(status string) bool {
     switch status {
-    case "ready", "completed", "rejected", "no_stock", "not_created", "not_applied":
+    case "ready", "completed", "rejected", "no_stock", "not_created", "not_applied", "released":
         return true
     }
     return false
@@ -251,7 +252,22 @@ func (s Receipts) Lock(ctx context.Context, scope string, fn func() error) error
     return fn()
 }
 
+// Aliases are global to the user config. An unresolved purchase for the alias
+// blocks a duplicate even if the next command selects a different account.
+func (s Receipts) pendingTarget(target string) error {
+    return s.checkPending(func(r Receipt) bool {
+        return r.Operation == "acquire" && r.Target == target && (r.Status == "intent" || r.Status == "uncertain" || r.Status == "created")
+    })
+}
+
 func (s Receipts) pending(account, instance string) error {
+    return s.checkPending(func(r Receipt) bool {
+        relevant := r.Operation == "acquire" && instance == "" || instance != "" && r.Operation != "acquire" && r.Instance != nil && r.Instance.ID == instance
+        return relevant && r.Account == account && (r.Status == "intent" || r.Status == "uncertain")
+    })
+}
+
+func (s Receipts) checkPending(blocks func(Receipt) bool) error {
     rows, err := s.List()
     if errors.Is(err, errReceiptLimit) {
         if pruneErr := s.pruneSettled(context.Background()); pruneErr == nil {
@@ -262,11 +278,47 @@ func (s Receipts) pending(account, instance string) error {
         return err
     }
     for _, r := range rows {
-        relevant := r.Operation == "acquire" && instance == "" || instance != "" && r.Operation != "acquire" && r.Instance != nil && r.Instance.ID == instance
-        if relevant && r.Account == account && (r.Status == "intent" || r.Status == "uncertain") {
-            f := fault.New("CLOUD_UNCONFIRMED", "cloud_pending", map[string]any{"ID": r.ID})
+        if blocks(r) {
+            f := fault.New("CLOUD_UNCONFIRMED", "cloud_pending", map[string]any{"ID": r.ID, "BlockingRequestID": r.ID})
             f.Hint = "cloud_reconcile_hint"
             return f
+        }
+    }
+    return nil
+}
+
+func (r Receipt) unboundAcquisitionOf(ref Ref) bool {
+    return r.Operation == "acquire" && r.Status == "created" && r.Instance != nil && *r.Instance == ref
+}
+
+// markReleased shares the receipt lock with MarkReady and only settles an
+// acquisition that still blocks its target.
+func (s Receipts) markReleased(ctx context.Context, r Receipt, ref Ref) (Receipt, error) {
+    err := s.Lock(ctx, "receipt-"+r.ID, func() error {
+        current, err := s.Load(r.ID)
+        if err != nil {
+            return err
+        }
+        r = current
+        if !r.unboundAcquisitionOf(ref) {
+            return nil
+        }
+        r.Status = "released"
+        return s.Save(r)
+    })
+    return r, err
+}
+
+func (s Receipts) settleReleasedAcquisitions(ctx context.Context, ref Ref) error {
+    rows, err := s.List()
+    if err != nil {
+        return err
+    }
+    for _, r := range rows {
+        if r.unboundAcquisitionOf(ref) {
+            if _, err := s.markReleased(ctx, r, ref); err != nil {
+                return err
+            }
         }
     }
     return nil

@@ -34,6 +34,8 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.check(ctx)
     case "sync":
         return c.syncProject(ctx, c.syncInput())
+    case "upload":
+        return c.upload(ctx)
     case "run":
         return c.run(ctx)
     case "status":
@@ -70,15 +72,23 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         }
         return result, err
     case "stop":
-        return c.app.Projects.Stop(ctx, client.StopInput{ID: g.Stop.ID, Grace: g.Stop.Grace, Policy: c.policy}, c.progress)
+        v := g.Stop
+        result, err := c.app.Projects.StopMany(ctx, client.StopInput{IDs: v.IDs, Tags: v.Tag, Grace: v.Grace, Policy: c.policy}, c.progress)
+        if result.Single != nil {
+            return *result.Single, err
+        }
+        if result.Batch != nil {
+            return p.stops(*result.Batch), err
+        }
+        return nil, err
     case "wait":
         v := g.Wait
         var changed func(execution.View)
         if !p.json {
-            changed = func(view execution.View) { printRun(p.err, view, p.locale) }
+            changed = func(view execution.View) { printRunDetail(p.err, view, p.locale, true) }
         }
         return c.app.Projects.Wait(ctx, client.WaitInput{
-            IDs: v.IDs, Tags: v.Tag, Timeout: v.Timeout,
+            IDs: v.IDs, Tags: v.Tag, Timeout: v.Timeout, FailFast: v.FailFast,
             Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Webhook: v.Webhook, Policy: c.policy,
         }, changed)
     case "logs":

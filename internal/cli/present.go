@@ -47,6 +47,15 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         fmt.Fprintln(out, l.Text("selected", map[string]any{"Root": r.Root, "Target": r.Target}))
     case syncResult:
         printSync(out, r, l)
+    case client.UploadResult:
+        printUpload(out, r, l, ok)
+    case stopBatch:
+        fmt.Fprintln(out, l.Text("stop_batch_summary", map[string]any{"Selected": r.Selected, "Completed": r.Stopped, "Total": r.AlreadyTerminal, "Failed": r.Failed}))
+        for _, row := range r.Runs {
+            if row.Error != nil {
+                fmt.Fprintf(out, "  %s: %s (%s)\n", row.Result.ID, row.Error.Message, row.Error.Code)
+            }
+        }
     case pullBatch:
         for _, row := range r.Runs {
             printPull(out, row.Result, l, row.Error == nil)
@@ -69,10 +78,13 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printRun(out, r, l)
     case execution.WaitResult:
         for _, v := range r.Runs {
-            printRun(out, v, l)
+            printRunDetail(out, v, l, true)
         }
         if r.TimedOut {
             fmt.Fprintln(out, l.Text("wait_timed_out"))
+        }
+        if r.FailedFast {
+            fmt.Fprintln(out, l.Text("wait_failed_fast"))
         }
         if r.StateErrors > 0 || r.Unexamined > 0 {
             fmt.Fprintln(out, l.Text("batch_state_errors", map[string]any{"Count": r.StateErrors, "Total": r.Unexamined}))

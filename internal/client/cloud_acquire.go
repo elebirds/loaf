@@ -8,6 +8,7 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/webhook"
 )
 
 func (c *Resources) resourcePlan(ctx context.Context, in CloudPlanInput, defaults ...cloud.Profile) (cloud.Plan, error) {
@@ -32,6 +33,10 @@ func (c *Resources) populateImageCompatibility(ctx context.Context, name string,
     if plan == nil || plan.Clone != nil || plan.AutoDL.Compatibility != nil {
         return nil
     }
+    // Pro's developer API takes a concrete image UUID and has no image catalog.
+    if plan.Product == "pro" && a.Credential.Mode == "developer" {
+        return nil
+    }
     kind, id := "base", plan.AutoDL.Image
     if plan.AutoDL.PrivateImageUUID != "" {
         kind, id = "private", plan.AutoDL.PrivateImageUUID
@@ -40,12 +45,6 @@ func (c *Resources) populateImageCompatibility(ctx context.Context, name string,
         return nil
     }
     if provider == nil {
-        if a.Credential.Mode == "developer" {
-            if requireCatalog {
-                return fault.New("UNSUPPORTED_CAPABILITY", "cloud_catalog_unsupported", nil)
-            }
-            return nil
-        }
         var err error
         provider, err = c.Cloud.Open(ctx, name, a, plan.Product)
         if err != nil {
@@ -209,11 +208,14 @@ func (c *Resources) CloudClonePlan(ctx context.Context, in CloudAcquireInput) (s
 
 // CloudAcquire coordinates authorization, durable allocation, binding and readiness.
 // A failed readiness check keeps the same resource and receipt; it never allocates a replacement.
-func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, approve ApproveCloud, emit func(cloud.Event) error) (AcquisitionResult, error) {
-    result := AcquisitionResult{}
+func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, approve ApproveCloud, emit func(cloud.Event) error) (result AcquisitionResult, err error) {
     if in.DryRun {
         preview, err := c.CloudPreview(ctx, in)
         result.Preview = &preview
+        return result, err
+    }
+    notify, err := resolveWebhook(c.Settings.Notify, config.ProjectNotifySettings{}, in.Webhook, nil)
+    if err != nil {
         return result, err
     }
     if in.ReleaseSource && in.CloneFrom == nil {
@@ -269,6 +271,23 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
     if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "acquire", Plan: &plan, Account: name, Product: plan.Product, Target: in.Name, Replace: in.Replace, ReleaseSource: in.ReleaseSource}); err != nil {
         return result, err
     }
+    if notify.URL != "" {
+        defer func() {
+            payload := webhook.Payload{Event: "cloud.acquire.ready", Target: in.Name, Status: "ready"}
+            if err != nil {
+                payload.Event, payload.Status = "cloud.acquire.failed", "failed"
+                var f *fault.Error
+                if errors.As(err, &f) {
+                    payload.Reason = f.Code
+                }
+            }
+            // The foreground command still gets one bounded delivery attempt
+            // when the acquisition context was canceled.
+            send, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+            defer cancel()
+            _ = webhook.Send(send, nil, notify, payload)
+        }()
+    }
     if plan.Clone == nil {
         explicitImage := in.Plan.Explicit.AutoDL.Image != nil || in.Plan.Explicit.AutoDL.PrivateImageUUID != nil
         if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, false, explicitImage); err != nil {
@@ -290,7 +309,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         }
         return nil
     }
-    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{Account: name, Settings: a, Target: in.Name, RemoteBase: remoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
+    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{Account: name, Settings: a, Target: in.Name, RemoteBase: remoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Replace: in.Replace, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
     result.Acquisition = &CloudAcquisition{Receipt: r, Observation: observation}
     if err != nil {
         if plan.Clone != nil {

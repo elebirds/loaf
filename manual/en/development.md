@@ -33,20 +33,21 @@ own settings after an explicit save.
   the hidden `__ssh-proxy` helper for `machine ssh-config`). `internal/cli`
   converts declared arguments into typed requests and renders finite results,
   NDJSON streams, stderr progress lines, or native streams. `internal/cli/prompt`
-  exposes thin inline `huh` and plain-terminal primitives (`Select`,
-  `MultiSelect`, `Input`, `Confirm`, `ConfirmTypedYes`, `PlainText`, `Secret`,
-  `ReadSecretLine`, and `WithNative` stdin serialization); forms and progress
-  use stderr, and JSON never prompts.
+  supplies inline `huh` and plain-terminal input; forms and progress use
+  stderr, and JSON never prompts. `command_display.go` only POSIX-quotes
+  public argv for display and rejects control bytes; it neither expands shell
+  syntax nor reparses the CLI grammar at runtime. Use the argv array in JSON.
 - `internal/client` owns complete local workflows: **Projects** plans, submits,
-  observes, pulls, and cleans runs; **Machines** manages aliases, run modes,
-  `ssh-config`, checks, and foreground operations; **Queues** coordinates
+  observes, stops, pulls, and cleans runs, and handles shared uploads;
+  **Machines** manages aliases, run modes, `ssh-config`, checks, and
+  foreground operations; **Queues** coordinates
   optional machine queues; **Resources** handles AutoDL discovery, acquisition,
   cloning, binding, power, release, and authentication.
 - `internal/run` owns execution semantics, `ResolveExecution` (command, `setup`,
   `env`, `shared_dirs`, outputs), cached terminal history, and unified
   stop/clean. `internal/cloud` owns resource requirements, `--pool` priority
-  tiers, lifecycle intents, and provider capabilities. `internal/queue` owns
-  FIFO admission/policy contracts; `internal/webhook` sends stateless terminal
+  tiers, lifecycle intents, and provider capabilities. `internal/queue` defines
+  admission and dispatch contracts; `internal/webhook` sends stateless terminal
   JSON HTTP POSTs; `internal/sync` owns selection, `!pattern` negation, and
   size guardrails (`SYNC_TOO_LARGE`). Consumer-owned interfaces isolate real
   side effects.
@@ -67,6 +68,21 @@ own settings after an explicit save.
   unified stop/clean. It does not depend on CLI, local configuration, or cloud
   accounts. `cmd/loaf-runner` dispatches control requests, Supervisors, and
   Coordinators.
+
+### Deploy or reuse the Linux runner
+
+`scripts/build.sh` builds Linux amd64 and arm64 runners, compresses them into
+`internal/bundle/assets/loaf-runner-linux-*.gz`, and embeds those gzip streams
+in the CLI. First deployment streams gzip over SSH, checks the decompressed
+length, publishes the executable atomically at its versioned remote path,
+and verifies its identity. Loaf sends the raw binary only if the remote
+explicitly reports that `gzip` is unavailable.
+
+On a warm target, `run`, queue setup, `sync` and `upload` use the
+`loaf-probe-3` shell response to check prerequisites and verify the installed
+runner's exact version in one SSH round trip. A verified path skips a
+separate deployment probe; rsync, launch, and health reads are separate
+operations.
 
 ### Submission, state schemas, and cleanup
 
@@ -90,11 +106,16 @@ SQLite layouts in v1.0:
   `queue_requests`), with `FileControlPersistWAL`.
 
 SQL transactions cover short metadata updates only; they never span SSH, HTTP,
-file copying, or process lifetimes. OS locks own sync/copy, Supervisor
-lifetimes, and payload deletion. Unified `Clean` verifies ownership and no live
-Supervisor (`owner.lock`, `boot_id`, `uid`), records a tombstone or `no_start_at`
-fence while erasing private request data, and deletes only `runs/<id>` via
-`os.OpenRoot`.
+file copying, or process lifetimes. `internal/state/queue.Store.Reserve`
+computes free capacity, selects queued rows in FIFO order
+(`ORDER BY sequence, id LIMIT ?`), assigns free GPU slots, and persists
+reservations in a single SQLite transaction. The Coordinator launches
+after commit.
+
+OS locks own sync/copy, Supervisor lifetimes, and payload deletion.
+`Clean` verifies ownership, no live Supervisor, and no live same-boot child
+group. It records a tombstone or `no_start_at` fence while erasing private
+request data, and deletes only `runs/<id>` via `os.OpenRoot`.
 
 ### Formal release compatibility
 
@@ -119,7 +140,7 @@ preemption, DAGs, multi-node scheduling, or a central control daemon.
 go run ./scripts/format.go    # Four-space Go formatting (never standalone gofmt)
 go tool depguard ./...        # Package dependency boundaries (depguard.toml)
 bash scripts/check.sh         # Format, depguard, unit tests, vet, race, govulncheck, diff check
-bash scripts/build.sh         # Sole complete build (embeds Linux amd64/arm64 runners)
+bash scripts/build.sh         # Sole complete build (embeds gzipped Linux runners)
 bash scripts/integration.sh   # Isolated Docker SSH/Linux/credential integration suite
 bash scripts/integration.sh -run TestProjectRunWaitSetupAndRecovery
 LOAF_V1_COMPAT=1 bash scripts/integration.sh  # Include formal v1 upgrade acceptance
@@ -136,10 +157,10 @@ go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumenta
 The integration fixture runs isolated Docker SSH containers with temporary keys
 and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup` argv
 isolation, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
-assignment, Supervisor loss and runtime limits, `boot_id` recovery,
-`wait --pull`, inline failure `log_tail`,
-`machine ssh-config`, `check` health, and simulated AutoDL flows without
-touching real servers or paid accounts.
+assignment, orphan stop and runtime limits, `boot_id` recovery, shared
+uploads with `run -e`, `wait --pull` and `--fail-fast`, `stop --tag`, native
+SSH config, health summaries, gzip deployment and warm runner reuse.
+AutoDL flows use simulated providers.
 
 Maintainers publish by pushing a `vX.Y.Z` or prerelease tag; the release
 workflow runs CI and SSH checks, calls `scripts/build.sh`, attests archives,

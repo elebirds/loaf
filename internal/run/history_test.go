@@ -6,11 +6,13 @@ import (
     "fmt"
     "slices"
     "sync"
+    "sync/atomic"
     "testing"
     "time"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
@@ -287,5 +289,74 @@ func TestHistoryBatchNoPerRunFallbackSeparatesConnectionsAndPropagatesStateError
     res3, err := service3.History(context.Background(), "project", HistoryFilters{}, 20, true)
     if !errors.As(err, &f) || f.Code != "STATE_PARTIAL" || res3.StateErrors != 3 {
         t.Fatalf("batch remember error swallowed: res=%+v err=%v", res3, err)
+    }
+}
+
+type statusRecordsRemote struct {
+    Remote
+    records map[string]*wire.RunRecord
+    ids     []string
+}
+
+func (r *statusRecordsRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    r.ids = slices.Clone(req.RunIDs)
+    return r.records, nil, nil
+}
+
+type historyQueue struct {
+    QueueObserver
+    listed []task.RunRef
+    shows  atomic.Int32
+    found  map[string]queue.Request
+}
+
+func (q *historyQueue) ListQueue(_ context.Context, refs []task.RunRef, _ bool) (map[string]queue.Request, error) {
+    q.listed = append(q.listed, refs...)
+    return q.found, nil
+}
+
+func (q *historyQueue) ObserveQueue(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
+    q.shows.Add(1)
+    return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: "queued"}, nil
+}
+
+func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
+    refs := historyRefs()[:6]
+    for i := range refs {
+        refs[i].Submission, refs[i].QueueRequestID = "queued", fmt.Sprintf("queue-%d", i)
+    }
+    refs[0].Submission = "submitted"
+    now := time.Now().UTC()
+    records := map[string]*wire.RunRecord{
+        refs[0].ID: {FormatVersion: wire.FormatVersion, Request: request(refs[0], 0, 0), Status: "running", SupervisorPID: 123},
+        refs[1].ID: {FormatVersion: wire.FormatVersion, Request: request(refs[1], 0, 0), Status: "running", SupervisorPID: 123},
+        refs[2].ID: {FormatVersion: wire.FormatVersion, Request: request(refs[2], 0, 0), Status: "preparing", Phase: "prepared"},
+    }
+    records[refs[0].ID].Request.QueueRequestID = refs[0].QueueRequestID
+    records[refs[1].ID].Request.QueueRequestID = refs[1].QueueRequestID
+    records[refs[1].ID].Request.AttemptedAt = &now
+    pending := func(i int, state, reason string) queue.Request {
+        ref := refs[i]
+        return queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: state, ReasonCode: reason, UpdatedAt: now}
+    }
+    remote := &statusRecordsRemote{records: records}
+    admissions := &historyQueue{found: map[string]queue.Request{
+        refs[2].ID: pending(2, "queued", ""),
+        refs[3].ID: pending(3, "canceled", ""),
+        refs[4].ID: pending(4, "completed", "START_FAILED"),
+        // The final missing row must fall back to its bound show, once.
+    }}
+    s := Service{Index: historyIndex{refs}, Remote: remote, Queue: admissions}
+    result, err := s.History(t.Context(), "project", HistoryFilters{}, len(refs), true)
+    if err != nil || result.Examined != len(refs) || len(remote.ids) != len(refs) || len(admissions.listed) != 4 || admissions.shows.Load() != 1 {
+        t.Fatalf("status batch=%v queue list=%d queue shows=%d history=%+v err=%v", remote.ids, len(admissions.listed), admissions.shows.Load(), result, err)
+    }
+    for i, status := range []string{"running", "running", "queued", "stopped", "failed", "queued"} {
+        if got := result.Runs[i]; got.ID != refs[i].ID || got.Status != status || got.QueryError != "" {
+            t.Fatalf("row %d: %+v", i, got)
+        }
+    }
+    if result.Runs[1].Submission != "submitted" || result.Runs[1].Ref.AttemptedAt == nil || result.Runs[4].Reason != "START_FAILED" {
+        t.Fatal("batch did not preserve dispatch or rejection facts", result.Runs)
     }
 }

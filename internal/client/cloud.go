@@ -198,6 +198,9 @@ func (c *Resources) CloudSearch(ctx context.Context, in CloudSearchInput) (cloud
     }
     plan.QuoteLimit = min(in.Limit, 25)
     result, err := c.Cloud.SearchWindow(ctx, p, plan, in.Limit, in.Offset)
+    if !in.ShowRejected {
+        result.Rejected = nil
+    }
     return result, cloud.Failure(err)
 }
 

@@ -142,7 +142,7 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     if err != nil {
         return nil, err
     }
-    if req.Action == "status" || req.Action == "stop" || req.Action == "launch" {
+    if req.Action == "status" || req.Action == "stop" || req.Action == "launch" || req.Action == wire.ActionCancelAutoStop {
         if err := cleanedAvailability(req, dir); err != nil {
             return nil, err
         }
@@ -154,6 +154,8 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
         return status(dir)
     case "stop":
         return stop(req, dir)
+    case wire.ActionCancelAutoStop:
+        return nil, cancelAutoStop(dir)
     default:
         return nil, errors.New("BAD_ACTION")
     }
@@ -316,7 +318,7 @@ func runPath(req wire.Request) (string, error) {
         return "", err
     }
     runs := filepath.Join(root, "runs")
-    if req.Action != "status" && req.Action != "stop" {
+    if req.Action != "status" && req.Action != "stop" && req.Action != wire.ActionCancelAutoStop {
         if err := os.MkdirAll(runs, 0700); err != nil {
             return "", errors.New("WRITE_FAILED")
         }
@@ -414,6 +416,11 @@ func launch(req wire.Request, dir string) (*wire.RunRecord, error) {
     if r.Request.Version != req.Version {
         return r, errors.New("RUN_EXISTS")
     }
+    activity, err := lockMachineActivity(false)
+    if err != nil {
+        return r, errors.New("START_FAILED")
+    }
+    defer activity.Close()
     if err := QueueRunGuard(req, true); err != nil {
         return r, err
     }
@@ -529,42 +536,82 @@ func status(dir string) (*wire.RunRecord, error) {
 }
 
 func evaluateLiveStatus(dir string, r *wire.RunRecord) *wire.RunRecord {
-    return evaluateLiveStatusOpts(dir, r, true, false)
-}
-
-func evaluateLiveStatusOpts(dir string, r *wire.RunRecord, persist, ownerKnownFree bool) *wire.RunRecord {
-    if terminal(r.Status) || r.Status == "unknown" {
+    r, loss := checkLiveStatus(dir, r, false)
+    if loss == "" {
         return r
     }
-    if r.SupervisorPID == 0 {
-        r.Reason = "SUBMISSION_UNCONFIRMED"
-        return r
-    }
-    currentBoot, _ := readBootID()
-    if r.BootID != "" && currentBoot != "" && currentBoot != r.BootID {
-        markRunLost(dir, r, "HOST_REBOOTED", persist)
-        return r
-    }
-    identity, procErr := process(r.SupervisorPID)
-    owned := false
-    if !ownerKnownFree {
-        if f, lockErr := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0); lockErr == nil {
-            lockErr = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-            owned = errors.Is(lockErr, unix.EWOULDBLOCK)
-            if lockErr == nil {
-                _ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-            }
-            f.Close()
+    // Serialize loss publication with stop, without blocking status while an
+    // orphaned group is draining. An accepted stop owns the terminal result.
+    lock, err := cleanupLock(filepath.Join(dir, "control.lock"), true)
+    if err != nil {
+        // A missing payload cannot contain an in-flight stop's control lock.
+        if _, statErr := os.Lstat(dir); !errors.Is(statErr, os.ErrNotExist) {
+            return r
         }
     }
-    if procErr != nil || identity.uid != uint32(os.Geteuid()) || identity.start != r.SupervisorStart || !owned {
-        // Re-read once in case the supervisor finished and committed right before unlocking.
-        if fresh, err := read(dir); err == nil && terminal(fresh.Status) {
-            return fresh
+    defer closeLock(lock)
+    if fresh, err := read(dir); err == nil {
+        r, loss = checkLiveStatus(dir, fresh, false)
+        if loss != "" {
+            markRunLost(dir, r, loss, true)
         }
-        markRunLost(dir, r, "SUPERVISOR_LOST", persist)
     }
     return r
+}
+
+// checkLiveStatus reports a newly inferred loss separately from retained state.
+// A dead supervisor on this boot does not prove its workload is dead.
+func checkLiveStatus(dir string, r *wire.RunRecord, ownerKnownFree bool) (*wire.RunRecord, string) {
+    if terminal(r.Status) {
+        return r, ""
+    }
+    currentBoot, _ := readBootID()
+    if differentBoot(r, currentBoot) {
+        return r, "HOST_REBOOTED"
+    }
+    if r.SupervisorPID == 0 {
+        if r.Status != "unknown" {
+            r.Reason = "SUBMISSION_UNCONFIRMED"
+        }
+        return r, ""
+    }
+    if !ownerKnownFree && supervisorProcessAlive(r) && supervisorOwnsRun(dir) {
+        return r, ""
+    }
+    // The owner may have recorded the child PGID or a terminal result since
+    // this snapshot was loaded, immediately before releasing owner.lock.
+    fresh, err := read(dir)
+    if err != nil {
+        r.Status, r.Reason = "unknown", "SUPERVISOR_LOST"
+        return r, ""
+    }
+    r = fresh
+    if terminal(r.Status) {
+        return r, ""
+    }
+    if r.ChildPID > 0 && groupAlive(r.ChildPID) {
+        r.Status, r.Reason = "unknown", "SUPERVISOR_LOST_CHILD_ALIVE"
+        return r, ""
+    }
+    return r, "SUPERVISOR_LOST"
+}
+
+func differentBoot(r *wire.RunRecord, boot string) bool {
+    return boot != "" && r.BootID != "" && boot != r.BootID
+}
+
+func supervisorProcessAlive(r *wire.RunRecord) bool {
+    if r.SupervisorPID <= 1 {
+        return false
+    }
+    identity, err := process(r.SupervisorPID)
+    return err == nil && identity.uid == uint32(os.Geteuid()) && identity.start == r.SupervisorStart && identity.live()
+}
+
+func supervisorOwnsRun(dir string) bool {
+    lock, err := cleanupLock(filepath.Join(dir, "owner.lock"), false)
+    closeLock(lock)
+    return err != nil && err.Error() == "CLEAN_BUSY"
 }
 
 func markRunLost(dir string, r *wire.RunRecord, reason string, persist bool) {
@@ -601,10 +648,12 @@ var readBootID = func() (string, error) {
 }
 
 type processInfo struct {
-    state, start string
-    group        int
-    uid          uint32
+    state, start   string
+    group, session int
+    uid            uint32
 }
+
+func (p processInfo) live() bool { return p.state != "Z" && p.state != "X" }
 
 func process(pid int) (processInfo, error) {
     var owner unix.Stat_t
@@ -623,9 +672,10 @@ func process(pid int) (processInfo, error) {
     if len(fields) < 20 {
         return processInfo{}, errors.New("BAD_PROCESS")
     }
-    var group int
-    if _, err := fmt.Sscan(fields[2], &group); err != nil {
-        return processInfo{}, err
+    group, groupErr := strconv.Atoi(fields[2])
+    session, sessionErr := strconv.Atoi(fields[3])
+    if groupErr != nil || sessionErr != nil {
+        return processInfo{}, errors.New("BAD_PROCESS")
     }
-    return processInfo{fields[0], fields[19], group, owner.Uid}, nil
+    return processInfo{fields[0], fields[19], group, session, owner.Uid}, nil
 }

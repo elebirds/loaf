@@ -2,6 +2,7 @@ package cli
 
 import (
     "context"
+    "encoding/csv"
     "errors"
     "fmt"
     "slices"
@@ -59,6 +60,7 @@ func (c *invocation) acquireInput() (client.CloudAcquireInput, error) {
         ReadyTimeoutExplicit: readyExplicit,
         OfferID:              offer,
         DryRun:               v.DryRun,
+        Webhook:              v.Webhook,
     }, err
 }
 
@@ -161,30 +163,9 @@ func (c *invocation) acquireInteractiveFlow(ctx context.Context, in client.Cloud
         in.Name = nextCloudAlias(r.Settings.Targets)
     }
     preview, previewErr := r.CloudPreview(ctx, in)
-    if in.CloneFrom != nil {
-        account, plan, err := r.CloudClonePlan(ctx, in)
-        if err != nil {
-            return in, preview, false, err
-        }
-        in.Select.Account = cloudPointer(account)
-        preview.Account = account
-        preview.Plan = plan
-        if plan.Clone != nil {
-            in.Plan.Explicit.GPUVendor = cloudPointer(plan.Clone.Vendor)
-            in.Plan.Explicit.Regions = append([]string{}, plan.Requirements.Regions...)
-            in.Plan.Explicit.AutoDL.ExpandDataDiskGB = cloudPointer(plan.AutoDL.ExpandDataDiskGB)
-            in.Plan.Compatibility = &cloud.ImageCompatibility{Vendor: plan.Clone.Vendor, Architecture: plan.Clone.Architecture, CUDA: plan.Clone.CUDA}
-        }
-    }
-    if in.Select.Product == nil && preview.Plan.Product != "" {
-        in.Select.Product = cloudPointer(preview.Plan.Product)
-    }
-    // Complete CLI/profile inputs skip Steps 1-3 and go directly to Step 4 review.
-    if previewErr == nil && preview.Plan.HasComputeBudget() {
-        return in, preview, false, nil
-    }
+    complete := previewErr == nil && preview.Plan.HasComputeBudget()
     // Step 1: New instance vs Clone from existing cloud machine.
-    if in.CloneFrom == nil {
+    if !complete && in.CloneFrom == nil {
         cloudTargets := cloudTargetAliases(r.Settings.Targets)
         if len(cloudTargets) > 0 {
             mode, err := c.input.Select(ctx, l.Text("cloud_step_mode"), "", []prompt.Choice{
@@ -208,22 +189,38 @@ func (c *invocation) acquireInteractiveFlow(ctx context.Context, in client.Cloud
                 if !in.ReadyTimeoutExplicit {
                     in.ReadyTimeout = client.DefaultCloneReadyTimeout
                 }
-                account, plan, err := r.CloudClonePlan(ctx, in)
-                if err != nil {
-                    return in, preview, true, err
-                }
-                in.Select.Account = cloudPointer(account)
-                preview.Account, preview.Plan = account, plan
-                if plan.Clone != nil {
-                    in.Plan.Explicit.GPUVendor = cloudPointer(plan.Clone.Vendor)
-                    in.Plan.Explicit.Regions = append([]string{}, plan.Requirements.Regions...)
-                    in.Plan.Explicit.AutoDL.ExpandDataDiskGB = cloudPointer(plan.AutoDL.ExpandDataDiskGB)
-                    in.Plan.Compatibility = &cloud.ImageCompatibility{Vendor: plan.Clone.Vendor, Architecture: plan.Clone.Architecture, CUDA: plan.Clone.CUDA}
-                }
             }
         }
     }
     // Step 2: GPU / Region / Budget & wait policy.
+    if in.CloneFrom == nil && in.Select.Product == nil && preview.Plan.Product != "" {
+        in.Select.Product = cloudPointer(preview.Plan.Product)
+    }
+    if in.CloneFrom != nil {
+        account, plan, err := r.CloudClonePlan(ctx, in)
+        if err != nil {
+            return in, preview, true, err
+        }
+        in.Select.Account = cloudPointer(account)
+        if in.Select.Product == nil {
+            in.Select.Product = cloudPointer(plan.Product)
+        }
+        live := preview
+        live.Account, live.Plan = account, plan
+        changed, err := c.acquireCloneGPU(ctx, &in, &live)
+        if err != nil {
+            return in, live, true, err
+        }
+        if complete {
+            if changed {
+                preview, err = r.CloudPreview(ctx, in)
+            }
+            return in, preview, changed, err
+        }
+        preview = live
+    } else if complete {
+        return in, preview, false, nil
+    }
     if err := c.acquireStepCompute(ctx, &in, &preview); err != nil {
         return in, preview, true, err
     }
@@ -338,69 +335,11 @@ func (c *invocation) ensureCloudAccount(ctx context.Context, in *client.CloudAcq
 }
 
 func (c *invocation) acquireStepCompute(ctx context.Context, in *client.CloudAcquireInput, preview *client.CloudPreview) error {
-    r, l := c.app.Resources, c.output.locale
-    fmt.Fprintln(c.output.err, l.Text("cloud_loading_catalog"))
-    var gpuPage, regionPage cloud.CatalogPage
-    var err error
-    if in.CloneFrom != nil {
-        regionPage, err = r.CloudCloneCatalog(ctx, in.Select, *in.CloneFrom, cloud.CatalogInput{Category: "region", Limit: 1000})
-    } else {
-        gpuPage, err = r.CloudCatalog(ctx, in.Select, cloud.CatalogInput{Category: "gpu", Limit: 1000})
-        if err == nil {
-            regionPage, err = r.CloudCatalog(ctx, in.Select, cloud.CatalogInput{Category: "region", Limit: 1000})
-        }
-    }
-    if err != nil {
-        return err
-    }
-    c.output.regionCatalog = regionPage.Items
-    if in.CloneFrom == nil && in.Plan.Explicit.GPUModels == nil && len(preview.Plan.Requirements.GPUModels) == 0 && len(gpuPage.Items) > 0 {
-        choices := make([]prompt.Choice, 0, len(gpuPage.Items))
-        for _, item := range gpuPage.Items {
-            label := item.Name
-            if label == "" {
-                label = item.ID
-            }
-            choices = append(choices, prompt.Choice{Label: label, Value: item.ID})
-        }
-        picked, err := c.input.MultiSelect(ctx, l.Text("cloud_step_gpu"), "", choices, nil)
-        if err != nil {
+    l := c.output.locale
+    if in.CloneFrom == nil {
+        if err := c.acquireNewGPUAndRegion(ctx, in, preview); err != nil {
             return err
         }
-        in.Plan.Explicit.GPUModels = picked
-    }
-    if in.Plan.Explicit.GPUCount == nil && in.CloneFrom == nil {
-        defaultCount := "1"
-        if preview.Plan.Requirements.GPUCount > 0 {
-            defaultCount = strconv.Itoa(preview.Plan.Requirements.GPUCount)
-        }
-        raw, err := c.input.Input(ctx, l.Text("cloud_step_gpu_count"), "", defaultCount, defaultCount, func(v string) error {
-            n, parseErr := parseCloudInteger(v)
-            if parseErr != nil || n < 1 || n > 8 {
-                return errors.New(l.Text("cloud_config"))
-            }
-            return nil
-        })
-        if err != nil {
-            return err
-        }
-        n, _ := parseCloudInteger(raw)
-        in.Plan.Explicit.GPUCount = cloudPointer(n)
-    }
-    if in.CloneFrom == nil && in.Plan.Explicit.Regions == nil && len(regionPage.Items) > 0 {
-        var current []string
-        if src := preview.Sources["regions"]; src != "" && src != "builtin" {
-            current = preview.Plan.Requirements.Regions
-            if current == nil {
-                current = []string{}
-            }
-        }
-        menu := newRegionMenu(regionPage.Items, current, l)
-        picked, err := c.input.MultiSelect(ctx, l.Text("cloud_step_region"), "", menu.choices, menu.selected)
-        if err != nil {
-            return err
-        }
-        in.Plan.Explicit.Regions = menu.expand(picked)
     }
     if in.Plan.Explicit.MaxComputeHourlyPrice == nil && !preview.Plan.HasComputeBudget() {
         raw, err := c.input.Input(ctx, l.Text("cloud_step_budget"), "", "3.00", "", func(v string) error {
@@ -432,6 +371,159 @@ func (c *invocation) acquireStepCompute(ctx context.Context, in *client.CloudAcq
         }
     }
     return nil
+}
+
+func (c *invocation) acquireNewGPUAndRegion(ctx context.Context, in *client.CloudAcquireInput, preview *client.CloudPreview) error {
+    r, l := c.app.Resources, c.output.locale
+    fmt.Fprintln(c.output.err, l.Text("cloud_loading_catalog"))
+    gpuPage, err := r.CloudCatalog(ctx, in.Select, cloud.CatalogInput{Category: "gpu", Limit: 1000})
+    if err != nil {
+        return err
+    }
+    regionPage, err := r.CloudCatalog(ctx, in.Select, cloud.CatalogInput{Category: "region", Limit: 1000})
+    if err != nil {
+        return err
+    }
+    c.output.regionCatalog = regionPage.Items
+    req, explicit := preview.Plan.Requirements, &in.Plan.Explicit
+    if explicit.GPUModels == nil && len(req.GPUModels) == 0 && len(req.Pool) == 0 && len(explicit.Pool) == 0 && len(gpuPage.Items) > 0 {
+        explicit.GPUModels, err = c.chooseGPUModels(ctx, "cloud_step_gpu", gpuPage.Items, nil)
+        if err != nil {
+            return err
+        }
+    }
+    if explicit.GPUCount == nil {
+        explicit.GPUCount, err = c.chooseGPUCount(ctx, req.GPUCount, 8)
+        if err != nil {
+            return err
+        }
+    }
+    if explicit.Regions == nil && len(regionPage.Items) > 0 {
+        var current []string
+        if src := preview.Sources["regions"]; src != "" && src != "builtin" {
+            current = req.Regions
+            if current == nil {
+                current = []string{}
+            }
+        }
+        menu := newRegionMenu(regionPage.Items, current, l)
+        picked, err := c.input.MultiSelect(ctx, l.Text("cloud_step_region"), "", menu.choices, menu.selected)
+        if err != nil {
+            return err
+        }
+        explicit.Regions = menu.expand(picked)
+    }
+    return nil
+}
+
+func (c *invocation) acquireCloneGPU(ctx context.Context, in *client.CloudAcquireInput, preview *client.CloudPreview) (bool, error) {
+    if in.OfferID != "" {
+        return false, nil
+    }
+    l := c.output.locale
+    req, explicit := &preview.Plan.Requirements, &in.Plan.Explicit
+    inherited := func(field string) bool {
+        switch preview.Sources[field] {
+        case "", "builtin", "clone_source (pending)":
+            return true
+        }
+        return false
+    }
+    chooseModel := explicit.GPUModels == nil && explicit.Pool == nil && len(req.Pool) == 0 && inherited("gpu_models")
+    chooseCount := explicit.GPUCount == nil && inherited("gpu_count")
+    if !chooseModel && !chooseCount {
+        return false, nil
+    }
+    models := req.GPUModels
+    if len(req.Pool) > 0 {
+        models = cloudPoolStrings(req.Pool)
+    }
+    spec := cloudGPUSpec(l, strings.Join(models, " / "), req.GPUCount)
+    choices := []prompt.Choice{{Label: l.Text("cloud_clone_gpu_keep", map[string]any{"Value": spec}), Value: "keep"}}
+    if chooseModel {
+        choices = append(choices,
+            prompt.Choice{Label: l.Text("cloud_clone_gpu_models"), Value: "models"},
+            prompt.Choice{Label: l.Text("cloud_clone_gpu_pool"), Value: "pool"})
+    }
+    if chooseCount {
+        choices = append(choices, prompt.Choice{Label: l.Text("cloud_clone_gpu_count"), Value: "count"})
+    }
+    mode, err := c.input.Select(ctx, l.Text("cloud_step_clone_gpu"), "", choices, "keep")
+    if err != nil || mode == "keep" {
+        return false, err
+    }
+    switch mode {
+    case "models":
+        fmt.Fprintln(c.output.err, l.Text("cloud_loading_catalog"))
+        page, err := c.app.Resources.CloudCloneCatalog(ctx, in.Select, *in.CloneFrom, cloud.CatalogInput{Category: "gpu", Limit: 1000})
+        if err != nil {
+            return false, err
+        }
+        if len(page.Items) == 0 {
+            return false, fault.Invalid("--gpu-model", "missing_argument", "cloud_clone_gpu_catalog_empty")
+        }
+        picked, err := c.chooseGPUModels(ctx, "cloud_step_clone_models", page.Items, req.GPUModels)
+        if err != nil {
+            return false, err
+        }
+        if len(picked) != 0 {
+            explicit.GPUModels = picked
+        }
+    case "pool":
+        var tiers []cloud.PoolTier
+        _, err := c.input.Input(ctx, l.Text("cloud_step_clone_pool"), l.Text("cloud_step_clone_pool_hint"), "", "", func(raw string) error {
+            entries, err := csv.NewReader(strings.NewReader(raw)).Read()
+            if err == nil {
+                tiers, err = cloud.ParsePool(entries)
+            }
+            if err != nil {
+                return errors.New(l.Text("cloud_config"))
+            }
+            return nil
+        })
+        if err != nil {
+            return false, err
+        }
+        explicit.Pool = cloudPoolStrings(tiers)
+        req.Pool = tiers // The budget step can use caps just entered here.
+    }
+    if chooseCount {
+        explicit.GPUCount, err = c.chooseGPUCount(ctx, req.GPUCount, 64)
+        if err != nil {
+            return false, err
+        }
+    }
+    return explicit.GPUModels != nil || explicit.Pool != nil || chooseCount, nil
+}
+
+func (c *invocation) chooseGPUModels(ctx context.Context, label string, items []cloud.CatalogItem, defaults []string) ([]string, error) {
+    choices := make([]prompt.Choice, 0, len(items))
+    for _, item := range items {
+        label := item.Name
+        if label == "" {
+            label = item.ID
+        }
+        choices = append(choices, prompt.Choice{Label: label, Value: item.ID})
+    }
+    return c.input.MultiSelect(ctx, c.output.locale.Text(label), "", choices, defaults)
+}
+
+func (c *invocation) chooseGPUCount(ctx context.Context, count, maxCount int) (*int, error) {
+    initial := strconv.Itoa(max(count, 1))
+    var chosen int
+    title := c.output.locale.Text("cloud_step_gpu_count", map[string]any{"Max": maxCount})
+    _, err := c.input.Input(ctx, title, "", initial, initial, func(v string) error {
+        n, err := parseCloudInteger(v)
+        if err != nil || n < 1 || n > maxCount {
+            return errors.New(c.output.locale.Text("cloud_config"))
+        }
+        chosen = n
+        return nil
+    })
+    if err != nil {
+        return nil, err
+    }
+    return &chosen, nil
 }
 
 func (c *invocation) acquireStepImage(ctx context.Context, in *client.CloudAcquireInput) error {
@@ -493,8 +585,11 @@ func recentCloudImages(r *client.Resources) []string {
     if err != nil {
         return recent
     }
-    for i := len(receipts) - 1; i >= 0 && len(recent) < 3; i-- {
-        img := receipts[i].Plan.AutoDL.Image
+    for _, receipt := range receipts {
+        if len(recent) == 3 {
+            break
+        }
+        img := receipt.Plan.AutoDL.Image
         if img != "" && !seen[img] {
             seen[img] = true
             recent = append(recent, img)

@@ -90,7 +90,18 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     }
     command := req.Queue
     machineQuery := command.Action == "status" || command.Action == "list"
-    write := !machineQuery && command.Action != "show"
+    runQuery := command.Action == "show" || command.Action == wire.QueueActionListRuns
+    write := !machineQuery && !runQuery
+    if command.Action == wire.QueueActionListRuns {
+        if command.TargetID == "" || !identifier.MatchString(req.ProjectID) || len(req.RunIDs) == 0 || len(req.RunIDs) > 1000 {
+            return result, errors.New("QUEUE_BAD_REQUEST")
+        }
+        for _, id := range req.RunIDs {
+            if !identifier.MatchString(id) {
+                return result, errors.New("QUEUE_BAD_REQUEST")
+            }
+        }
+    }
     path := filepath.Join(root, "state.sqlite3")
     if command.Action != "enable" && command.Action != "reset" {
         if _, err = os.Lstat(path); err != nil {
@@ -169,7 +180,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, err
         }
     case "reset":
-        status, resetErr := store.Reset(ctx, identity)
+        status, resetErr := resetQueue(ctx, root, store, identity)
         result.Status = &status
         if resetErr != nil {
             return result, resetErr
@@ -191,6 +202,11 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = validateQueueExecution(*command.Request, e); err != nil {
             return result, err
         }
+        activity, err := lockMachineActivity(false)
+        if err != nil {
+            return result, errors.New("QUEUE_CAPACITY_BUSY")
+        }
+        defer activity.Close()
         q := *command.Request
         q.TargetID = store.TargetID
         prepared, prepareErr := store.Prepare(ctx, q, e)
@@ -251,6 +267,21 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, entryErr
         }
         request(e)
+    case wire.QueueActionListRuns:
+        result.Requests = []queue.Request{}
+        for _, id := range req.RunIDs {
+            e, err := store.Run(ctx, id)
+            if errors.Is(err, sql.ErrNoRows) {
+                continue
+            }
+            if err != nil {
+                return queue.Result{}, err
+            }
+            if e.Request.ProjectID == req.ProjectID {
+                result.Requests = append(result.Requests, e.Request)
+            }
+        }
+        return result, nil
     case "cancel":
         var e queuestate.Entry
         var cancelErr error
@@ -298,6 +329,93 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     result.Status = &status
     return result, statusErr
 }
+
+func resetQueue(ctx context.Context, root string, store *queuestate.Store, identity queuestate.Identity) (queue.Status, error) {
+    // Serialize the liveness check and reset with reservation and launch, not
+    // the Coordinator's entire lifetime (it can be alive with stale rows).
+    lock, err := queueLock(root, "dispatch.lock", true)
+    if errors.Is(err, unix.EWOULDBLOCK) {
+        return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
+    }
+    if err != nil {
+        return queue.Status{}, err
+    }
+    defer lock.Close()
+    changed, err := store.HostChanged(ctx, identity)
+    if err != nil {
+        return queue.Status{}, err
+    }
+    if !changed {
+        rows, err := store.Active(ctx)
+        if err != nil {
+            return queue.Status{}, err
+        }
+        for _, e := range rows {
+            if err := verifyInactiveRun(e); err != nil {
+                return queue.Status{}, err
+            }
+        }
+    }
+    return store.Reset(ctx, identity)
+}
+
+func verifyInactiveRun(e queuestate.Entry) error {
+    dir, err := runPath(queuedExecution(e, "status"))
+    if err == nil {
+        var r *wire.RunRecord
+        r, err = read(dir)
+        if err == nil {
+            boot, bootErr := readBootID()
+            if bootErr != nil {
+                return errors.New("QUEUE_CAPACITY_BUSY")
+            }
+            if !differentBoot(r, boot) && (supervisorProcessAlive(r) ||
+                r.ChildPID > 0 && groupAlive(r.ChildPID) ||
+                r.SupervisorPID == 0 && !terminal(r.Status) && r.Phase == "starting") {
+                return errors.New("QUEUE_CAPACITY_BUSY")
+            }
+            return nil
+        }
+    }
+    if errors.Is(err, os.ErrNotExist) || err.Error() == "RUN_NOT_FOUND" {
+        return nil
+    }
+    return err
+}
+
+// All Loaf projects for this SSH user share this inode, even across custom
+// remote roots and before queue enable. No queue state is needed for a transfer.
+func lockMachineActivity(exclusive bool) (*os.File, error) {
+    home, err := os.UserHomeDir()
+    if err != nil || !filepath.IsAbs(home) {
+        return nil, errors.New("UNSAFE_PATH")
+    }
+    f, err := os.OpenFile(home, os.O_RDONLY|unix.O_DIRECTORY, 0)
+    if err != nil {
+        return nil, err
+    }
+    mode := unix.LOCK_SH
+    if exclusive {
+        mode = unix.LOCK_EX
+    }
+    if err := unix.Flock(int(f.Fd()), mode|unix.LOCK_NB); err != nil {
+        f.Close()
+        return nil, err
+    }
+    return f, nil
+}
+
+type activityLock struct {
+    *os.File
+    machine *os.File
+}
+
+func (l *activityLock) Close() error {
+    defer l.machine.Close()
+    return l.File.Close()
+}
+
+func (l *activityLock) files() []*os.File { return []*os.File{l.File, l.machine} }
 
 func detectGPUIDs(ctx context.Context) []string {
     probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -583,13 +701,22 @@ func Coordinate(root string) error {
         }
     }
 
-    engine := coordinator.Coordinator{Store: store, Policy: queue.FIFO{}, Runs: queueRuns{}}
+    engine := coordinator.Coordinator{Store: store, Runs: queueRuns{}}
     var idleSince time.Time
     timer := time.NewTimer(time.Second)
     defer timer.Stop()
 
     for {
-        if err = engine.Tick(ctx); err != nil && ctx.Err() == nil {
+        dispatch, lockErr := queueLock(root, "dispatch.lock", true)
+        if lockErr == nil {
+            err = engine.Tick(ctx)
+            dispatch.Close()
+        } else if !errors.Is(lockErr, unix.EWOULDBLOCK) {
+            err = lockErr
+        } else {
+            err = nil // A reset is in progress.
+        }
+        if err != nil && ctx.Err() == nil {
             queueDiagnostic(root, queuestate.ErrorCode(err).Error())
         }
         status, statusErr := store.Status(ctx)
@@ -607,9 +734,11 @@ func Coordinate(root string) error {
                 if status.IdleShutdownMillis > 0 && !status.Paused {
                     targetIdle := time.Duration(status.IdleShutdownMillis) * time.Millisecond
                     if idleFor >= targetIdle {
-                        sendIdleShutdownWebhook(root, targetIdle)
-                        triggerRemoteShutdown()
-                        return nil
+                        if shutdownIdleQueue(ctx, root, engine, idleFor, triggerRemoteShutdown) {
+                            return nil
+                        }
+                        idleSince = time.Time{}
+                        idleFor = 0
                     }
                     remaining := targetIdle - idleFor
                     nextInterval = min(5*time.Second, max(200*time.Millisecond, remaining))
@@ -635,6 +764,48 @@ func Coordinate(root string) error {
         case <-timer.C:
         }
     }
+}
+
+func shutdownIdleQueue(ctx context.Context, root string, engine coordinator.Coordinator, idle time.Duration, shutdown func()) bool {
+    lock, err := lockMachineActivity(true)
+    if err != nil {
+        return false
+    }
+    defer lock.Close()
+    threshold, err := engine.IdleShutdownReady(ctx, idle)
+    if err != nil || threshold == 0 {
+        return false
+    }
+    sendIdleShutdownWebhook(root, threshold)
+    if ready, err := engine.IdleShutdownReady(ctx, idle); err != nil || ready == 0 {
+        return false
+    }
+    shutdown()
+    return true
+}
+
+// Fallback shutdown must respect work on the machine even when no local
+// client remains to do the cloud queue check.
+func queueIdleForAutoStop(ctx context.Context) bool {
+    root, err := QueueDirectory()
+    if err != nil {
+        return false
+    }
+    path := filepath.Join(root, "state.sqlite3")
+    if _, err := os.Lstat(path); err != nil {
+        return errors.Is(err, os.ErrNotExist)
+    }
+    identity, err := queueIdentity("")
+    if err != nil {
+        return false
+    }
+    store, err := queuestate.Open(ctx, path, identity, false)
+    if err != nil {
+        return false
+    }
+    defer store.Close()
+    hasWork, err := store.HasUnfinished(ctx)
+    return err == nil && !hasWork
 }
 
 func sendIdleShutdownWebhook(root string, idle time.Duration) {
@@ -727,11 +898,15 @@ func queueOutcome(e queuestate.Entry, r *wire.RunRecord) coordinator.Outcome {
 }
 
 func queueOwnerLock(root string, create bool) (*os.File, error) {
+    return queueLock(root, "coordinator.lock", create)
+}
+
+func queueLock(root, name string, create bool) (*os.File, error) {
     flags := os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK
     if create {
         flags |= os.O_CREATE
     }
-    file, err := os.OpenFile(filepath.Join(root, "coordinator.lock"), flags, 0600)
+    file, err := os.OpenFile(filepath.Join(root, name), flags, 0600)
     if err != nil {
         return nil, err
     }

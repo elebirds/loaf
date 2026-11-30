@@ -72,7 +72,7 @@ func TestCloudReadinessRetriesOnlyTransientAndSameBindingIsIdempotent(t *testing
             if err != nil || result.Status != "ready" {
                 t.Fatal("same binding was not idempotent", result, err)
             }
-        } else if err == nil || result.Status != "bound" || waits != 0 {
+        } else if err == nil || result.Status != "not_bound" || waits != 0 {
             t.Fatal(result, err, waits)
         }
     }
@@ -86,14 +86,18 @@ func TestCloudDirectBindingRecoveryKeepsNewAliasAndOriginalIdentity(t *testing.T
     app := readinessApp(t, o, settings)
     input := client.CloudBindInput{Name: "new-alias", Instance: "original-instance", ReadyTimeout: 0}
     binding, err := app.Resources.CloudBind(context.Background(), input)
-    if err == nil || binding.Status != "bound" {
+    if err == nil || binding.Status != "not_bound" {
         t.Fatal(binding, err)
+    }
+    current, err := o.Config.Load()
+    if _, exists := current.Targets[input.Name]; err != nil || exists {
+        t.Fatal("failed SSH probe persisted the alias", current.Targets, err)
     }
     binding, err = app.Resources.CloudBind(context.Background(), input)
     if err != nil || binding.Status != "ready" || p.observed.ID != "original-instance" || p.creates != 0 {
         t.Fatal(binding, err, p.observed)
     }
-    current, _ := o.Config.Load()
+    current, _ = o.Config.Load()
     target := current.Targets["new-alias"]
     changed := *target.Cloud
     changed.Ref.ID = "replacement"

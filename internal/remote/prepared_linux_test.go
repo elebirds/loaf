@@ -12,7 +12,7 @@ import (
 func TestPreparedCopyUsesTheReceivingLockAndNeverReadsLaterCache(t *testing.T) {
     root := managedRoot(t)
     req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "prepared"}
-    err := updateCache(root, "project", func(cache string, _ *os.File) error {
+    err := updateCache(root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "source", "first")
         return nil
     }, func(root string) error {

@@ -4,16 +4,112 @@ package ssh
 
 import (
     "bytes"
+    "compress/gzip"
     "context"
     "encoding/json"
     "fmt"
     "os"
+    "os/exec"
     "path/filepath"
     "testing"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+func gzipRunner(t *testing.T, raw []byte) []byte {
+    t.Helper()
+    var out bytes.Buffer
+    writer := gzip.NewWriter(&out)
+    if _, err := writer.Write(raw); err != nil {
+        t.Fatal(err)
+    }
+    if err := writer.Close(); err != nil {
+        t.Fatal(err)
+    }
+    return out.Bytes()
+}
+
+func TestUploadRunnerGzipAndFallback(t *testing.T) {
+    raw := bytes.Repeat([]byte("runner executable"), 1<<12)
+    compressed := gzipRunner(t, raw)
+    for _, tc := range []struct {
+        name     string
+        hasGzip  bool
+        size     int
+        wantFail bool
+    }{
+        {"gzip", true, len(raw), false},
+        {"without_gzip", false, len(raw), false},
+        {"wrong_size", true, len(raw) + 1, true},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            home, remoteBin := t.TempDir(), t.TempDir()
+            t.Setenv("HOME", home)
+            tools := []string{"mkdir", "mktemp", "wc", "chmod", "ln", "rm", "cat"}
+            if tc.hasGzip {
+                tools = append(tools, "gzip")
+            }
+            for _, name := range tools {
+                path, err := exec.LookPath(name)
+                if err != nil {
+                    t.Fatal(err)
+                }
+                if err := os.Symlink(path, filepath.Join(remoteBin, name)); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            fake := filepath.Join(t.TempDir(), "ssh")
+            script := `#!/bin/sh
+set -eu
+for argument do command=$argument; done
+input="$HOME/first"
+if [ -e "$input" ]; then input="$HOME/fallback"; fi
+cat >"$input"
+PATH=` + Quote(remoteBin) + ` exec /bin/sh -c "$command" <"$input"
+`
+            if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+                t.Fatal(err)
+            }
+            client := &Client{Binary: fake}
+            got, err := client.uploadRunner(t.Context(), config.Target{Destination: "fixture"}, wire.Version, compressed, tc.size, true, false)
+            dir := filepath.Join(home, ".local/share/loaf/bin", wire.Version)
+            target := filepath.Join(dir, "loaf-runner")
+            if data, err := os.ReadFile(filepath.Join(home, "first")); err != nil || !bytes.Equal(data, compressed) {
+                t.Fatal("first upload did not send the packaged gzip stream", err)
+            }
+            fallback, readErr := os.ReadFile(filepath.Join(home, "fallback"))
+            if tc.hasGzip {
+                if !os.IsNotExist(readErr) {
+                    t.Fatal("retried upload even though gzip was available", readErr)
+                }
+            } else if readErr != nil || !bytes.Equal(fallback, raw) {
+                t.Fatal("missing gzip did not trigger a raw upload", readErr)
+            }
+            if tc.wantFail {
+                if err == nil {
+                    t.Fatal("accepted a runner with the wrong byte count")
+                }
+                if _, err := os.Stat(target); !os.IsNotExist(err) {
+                    t.Fatal("published a runner with the wrong byte count", err)
+                }
+                if files, err := filepath.Glob(filepath.Join(dir, ".upload.*")); err != nil || len(files) != 0 {
+                    t.Fatal("upload temporary file leaked", files, err)
+                }
+                return
+            }
+            if err != nil || got != target {
+                t.Fatal(got, err)
+            }
+            if data, err := os.ReadFile(got); err != nil || !bytes.Equal(data, raw) {
+                t.Fatal("installed bytes do not match the runner", err)
+            }
+            if info, err := os.Stat(got); err != nil || info.Mode().Perm() != 0700 {
+                t.Fatal("runner is not a private executable", info, err)
+            }
+        })
+    }
+}
 
 func TestInterruptedUploadDoesNotPublishRunner(t *testing.T) {
     home := t.TempDir()
@@ -25,7 +121,8 @@ func TestInterruptedUploadDoesNotPublishRunner(t *testing.T) {
         t.Fatal(err)
     }
     c := &Client{Binary: fake}
-    _, err := c.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, bytes.Repeat([]byte("x"), 1<<16), true)
+    raw := bytes.Repeat([]byte("x"), 1<<16)
+    _, err := c.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, gzipRunner(t, raw), len(raw), true)
     if err == nil {
         t.Fatal("partial upload accepted")
     }
@@ -68,8 +165,9 @@ func TestRunnerVersionMismatchUpdatesAtomically(t *testing.T) {
     }
     defer opened.Close()
     current := runner(wire.Version)
+    compressed := gzipRunner(t, current)
     client := &Client{Binary: fake}
-    got, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, current, true)
+    got, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, compressed, len(current), true)
     data, readErr := os.ReadFile(target)
     retained := make([]byte, len(old))
     n, retainedErr := opened.Read(retained)
@@ -78,7 +176,7 @@ func TestRunnerVersionMismatchUpdatesAtomically(t *testing.T) {
     }
     // A matching executable is left alone, not republished on every query.
     candidate := append(append([]byte(nil), current...), []byte("# unnecessary replacement\n")...)
-    if _, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, candidate, true); err != nil {
+    if _, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, gzipRunner(t, candidate), len(candidate), true); err != nil {
         t.Fatal(err)
     }
     if data, err := os.ReadFile(target); err != nil || !bytes.Equal(data, current) {
@@ -89,7 +187,7 @@ func TestRunnerVersionMismatchUpdatesAtomically(t *testing.T) {
     if err := os.WriteFile(target, invalid, 0700); err != nil {
         t.Fatal(err)
     }
-    if _, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, current, true); err != nil {
+    if _, err := client.DeployRunner(context.Background(), config.Target{Destination: "fixture"}, wire.Version, compressed, len(current), true); err != nil {
         t.Fatal("incompatible handshake was not replaced", err)
     }
 }

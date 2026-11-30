@@ -26,6 +26,19 @@ func commandNodes(node *kong.Node) []*kong.Node {
     return nodes
 }
 
+func TestREADMEInstallVersionAppliesToShell(t *testing.T) {
+    beforeCurl := regexp.MustCompile(`LOAF_VERSION=[^|\r\n]*\bcurl\b`)
+    for _, name := range []string{"README.md", "README.zh-Hans.md"} {
+        data, err := os.ReadFile(filepath.Join("..", "..", name))
+        if err != nil {
+            t.Fatal(err)
+        }
+        if beforeCurl.Match(data) {
+            t.Errorf("%s: put LOAF_VERSION on the installer shell, not on curl", name)
+        }
+    }
+}
+
 // LOAF_UPDATE_MANUAL=1 regenerates just the command reference from the grammar.
 // Ordinary tests compare without writing. Workflows and examples remain prose.
 func TestCommandReferenceAndExamples(t *testing.T) {
@@ -48,49 +61,70 @@ func TestCommandReferenceAndExamples(t *testing.T) {
         for _, flag := range helpData(parser.Model.Node, l).Flags {
             fmt.Fprintf(&out, "| `--%s` | `%s` | %s |\n", flag.Name, flag.Type, strings.ReplaceAll(flag.Description, "|", "\\|"))
         }
-        for _, group := range []string{"experiments", "machines", "resources", "diagnostics"} {
-            fmt.Fprintf(&out, "\n## %s\n\n", strings.TrimRight(l.Text("group_"+group), ":："))
+        writeSection := func(level, group string) {
+            fmt.Fprintf(&out, "\n%s %s\n\n", level, strings.TrimRight(l.Text("group_"+group), ":："))
             if lang == "en" {
                 out.WriteString("| Command | Minimal call | Purpose |\n| --- | --- | --- |\n")
             } else {
                 out.WriteString("| 命令 | 最简调用 | 用途 |\n| --- | --- | --- |\n")
             }
+        }
+        writeCommand := func(node *kong.Node) {
+            h := helpData(node, l)
+            if len(h.Examples) == 0 {
+                t.Fatalf("no minimal example: %s", node.FullPath())
+            }
+            for _, argv := range h.Examples {
+                if _, err := uxJCommandDisplay(argv); err != nil {
+                    t.Fatalf("unsafe example for %s: %v", node.FullPath(), err)
+                }
+                g := &grammar{}
+                p, err := newParser(g)
+                if err != nil {
+                    t.Fatal(err)
+                }
+                if _, err := parse(p, g, argv[1:], bootstrap(p.Model, argv[1:])); err != nil {
+                    t.Fatalf("invalid example %v: %v", argv, err)
+                }
+            }
+            display, err := uxJCommandDisplay(h.Examples[0])
+            if err != nil {
+                t.Fatal(err)
+            }
+            fmt.Fprintf(&out, "| `%s` | `%s` | %s |\n", node.FullPath(), display, strings.ReplaceAll(l.Text(node.Help), "|", "\\|"))
+        }
+        for _, group := range helpCommandGroups(parser.Model.Node) {
+            writeSection("##", group)
             for _, root := range parser.Model.Children {
-                if root.Tag.Group != group {
+                if root.Hidden || root.Tag.Group != group {
                     continue
                 }
-                for _, node := range commandNodes(root) {
-                    h := helpData(node, l)
-                    if len(h.Examples) == 0 {
-                        t.Fatalf("no minimal example: %s", node.FullPath())
+                subgroups := helpCommandGroups(root)
+                if len(subgroups) == 0 {
+                    for _, node := range commandNodes(root) {
+                        writeCommand(node)
                     }
-                    for _, argv := range h.Examples {
-                        if _, err := uxJCommandDisplay(argv); err != nil {
-                            t.Fatalf("unsafe example for %s: %v", node.FullPath(), err)
-                        }
-                        g := &grammar{}
-                        p, err := newParser(g)
-                        if err != nil {
-                            t.Fatal(err)
-                        }
-                        if _, err := parse(p, g, argv[1:], bootstrap(p.Model, argv[1:])); err != nil {
-                            t.Fatalf("invalid example %v: %v", argv, err)
+                    continue
+                }
+                writeCommand(root)
+                for _, subgroup := range subgroups {
+                    writeSection("###", subgroup)
+                    for _, child := range root.Children {
+                        if !child.Hidden && child.Tag.Group == subgroup {
+                            for _, node := range commandNodes(child) {
+                                writeCommand(node)
+                            }
                         }
                     }
-                    display, err := uxJCommandDisplay(h.Examples[0])
-                    if err != nil {
-                        t.Fatal(err)
-                    }
-                    fmt.Fprintf(&out, "| `%s` | `%s` | %s |\n", node.FullPath(), display, strings.ReplaceAll(l.Text(node.Help), "|", "\\|"))
                 }
             }
         }
         if lang == "en" {
-            out.WriteString("\n## Parameters and constraints\n\nUse `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges and examples; `loaf help COMMAND --json` adds machine-readable argument and flag metadata. The same declarations produce this list and the help interface. [Argument construction](guide.md#construct-arguments-without-guessing) covers literal argv, repeated flags, CSV, false/zero/empty values and Shell boundaries. [Configuration](configuration.md) explains effective precedence. [JSON](json.md) explains result types and errors.\n\nCommands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.\n\n`logs`, `stop`, `outputs` and `pull` select the latest submitted or uncertain task when their ID is omitted. `wait` needs explicit IDs or tags; `clean` always needs explicit IDs. Additional common calls:\n\n")
+            out.WriteString("\n## Parameters and constraints\n\nUse `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges and examples; `loaf help COMMAND --json` adds machine-readable argument and flag metadata. The same declarations produce this list and the help interface. [Argument construction](guide.md#construct-arguments-without-guessing) covers literal argv, repeated flags, CSV, false/zero/empty values and Shell boundaries. [Configuration](configuration.md) explains effective precedence. [JSON](json.md) explains result types and errors.\n\nCommands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.\n\n`logs`, `outputs` and `pull` select the latest submitted or uncertain task when its ID is omitted. `stop` defaults to the same selection unless given run IDs or tags. `wait` needs explicit IDs or tags; `clean` always needs explicit IDs. Additional common calls:\n\n")
         } else {
-            out.WriteString("\n## 参数与条件\n\n使用 `loaf help COMMAND` 查看参数描述、内置默认值、范围及示例；`loaf help COMMAND --json` 增加结构化参数元数据。清单与帮助来自同一命令声明。[参数构造](guide.md#准确构造参数)说明原样 argv、重复选项、CSV、false/零/空值和 Shell 边界。[配置参考](configuration.md)解释生效优先级，[JSON](json.md)说明结果与错误。\n\n命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。\n\n`logs`、`stop`、`outputs`、`pull` 不带 ID 时选择最近已提交或未确认任务。`wait` 必须明确 ID 或标签，`clean` 必须明确 ID。其他常用调用：\n\n")
+            out.WriteString("\n## 参数与条件\n\n使用 `loaf help COMMAND` 查看参数描述、内置默认值、范围及示例；`loaf help COMMAND --json` 增加结构化参数元数据。清单与帮助来自同一命令声明。[参数构造](guide.md#准确构造参数)说明原样 argv、重复选项、CSV、false/零/空值和 Shell 边界。[配置参考](configuration.md)解释生效优先级，[JSON](json.md)说明结果与错误。\n\n命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。\n\n`logs`、`outputs`、`pull` 不带 ID 时选择最近已提交或未确认的任务。`stop` 不指定 ID 或标签时也使用此默认选择。`wait` 必须明确 ID 或标签，`clean` 必须明确 ID。其他常用调用：\n\n")
         }
-        out.WriteString("```bash\nloaf run\nloaf status ID\nloaf logs ID -f\nloaf wait ID1 ID2\nloaf pull ID1 ID2 --into ./comparison\nloaf check --targets a,b\nloaf cloud acquire gpu-copy --clone-from old-gpu\nloaf cloud bind gpu --request REQUEST\nloaf cloud requests REQUEST\n```\n")
+        out.WriteString("```bash\nloaf run\nloaf run -e MODE=pilot -- python3 train.py\nloaf status ID\nloaf logs ID -f\nloaf stop ID1 ID2\nloaf wait ID1 ID2 --fail-fast\nloaf pull ID1 ID2 --into ./comparison\nloaf upload ./weights checkpoints --dry-run\nloaf check --targets a,b\nloaf cloud search --show-rejected --json\nloaf cloud acquire gpu-copy --clone-from old-gpu -i\nloaf cloud bind gpu --request REQUEST\nloaf cloud requests REQUEST\n```\n")
         expected := out.String()
         file := filepath.Join("..", "..", "manual", lang, "commands.md")
         if os.Getenv("LOAF_UPDATE_MANUAL") == "1" {

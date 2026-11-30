@@ -3,6 +3,7 @@ package ssh
 import (
     "bytes"
     "context"
+    "io"
     "io/fs"
     "net/url"
     "path"
@@ -32,6 +33,13 @@ type SyncInput struct {
     Paths                 []string
 }
 
+// UploadInput identifies one shared mount. Unlike sync, the sender never
+// requests deletion or updates a prepared run.
+type UploadInput struct {
+    Root, ProjectID, SharedDir string
+    Directory, Checksum        bool
+}
+
 // Transfer counts transferred file contents and changed link targets, excluding
 // directory and timestamp/permission-only updates. It does not estimate bytes.
 type Transfer struct {
@@ -43,43 +51,15 @@ type Transfer struct {
 
 // Sync mirrors or updates selected working files. Only rsync carries the payload.
 func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root string, input SyncInput, batch bool) (result Transfer, err error) {
-    var trace *Trace
-    if r.Client != nil {
-        trace = r.Client.Trace
-    }
-    finish := trace.stage("sync")
-    defer func() { finish(err) }()
     defer func() { err = fault.At(err, "sync") }()
-    if r.Client == nil || r.Client.Binary == "" {
-        return result, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    if r.Binary == "" {
-        return result, fault.New("SYNC_FAILED", "sync_rsync_missing", nil)
-    }
-    session, err := r.Client.prepare(ctx, target, batch)
-    if err != nil {
+    if err := r.senderAvailable(); err != nil {
         return result, err
     }
-    defer session.close()
-    target, batch = session.target, session.batch
     filters, err := sourceFilters(input.Paths)
     if err != nil {
         return result, err
     }
-    shell, destination := r.remoteShell(target, batch)
-    words := []string{runner, "__receive", wire.Version, input.Root, input.ProjectID}
-    if input.RunID != "" {
-        words = append(words, "--run", input.RunID)
-    }
-    receiver, err := r.receiverCommand(ctx, words)
-    if err != nil {
-        return result, err
-    }
-    flags := "-rlpt"
-    if input.Checksum {
-        flags = "-rlptc"
-    }
-    args := []string{flags, "--safe-links", "--from0", "--include-from=-", "--exclude=*", "--out-format=LOAF_CHANGE:%i", "--rsync-path=" + receiver, "-e", shell}
+    args := []string{"--from0", "--include-from=-", "--exclude=*"}
     switch input.Mode {
     case "mirror":
         args = append(args, "--delete", "--delete-excluded")
@@ -87,14 +67,66 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     default:
         return result, fault.New("BAD_CONFIG", "sync_mode", nil)
     }
-    local, err := r.Client.localTransferPath(ctx, root)
+    words := []string{runner, "__receive", wire.Version, input.Root, input.ProjectID}
+    if input.RunID != "" {
+        words = append(words, "--run", input.RunID)
+    }
+    return r.send(ctx, target, root, "cache", "sync", words, args, strings.NewReader(filters), true, input.Checksum, batch)
+}
+
+// Upload sends the selected path through the dedicated no-delete receiver.
+func (r Rsync) Upload(ctx context.Context, target config.Target, runner, local string, input UploadInput, batch bool) (result Transfer, err error) {
+    defer func() { err = fault.At(err, "upload") }()
+    if err := r.senderAvailable(); err != nil {
+        return result, err
+    }
+    if !wire.ValidSharedDir(input.SharedDir) || strings.ContainsRune(input.SharedDir, '\\') {
+        return Transfer{}, fault.Invalid("shared-dir", "invalid_value", "invalid_shared_dir")
+    }
+    words := []string{runner, "__upload_receive", wire.Version, input.Root, input.ProjectID, input.SharedDir, "--"}
+    return r.send(ctx, target, local, "shared", "upload", words, nil, nil, input.Directory, input.Checksum, batch)
+}
+
+func (r Rsync) senderAvailable() error {
+    if r.Client == nil || r.Client.Binary == "" {
+        return fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
+    if r.Binary == "" {
+        return fault.New("SYNC_FAILED", "sync_rsync_missing", nil)
+    }
+    return nil
+}
+
+func (r Rsync) send(ctx context.Context, target config.Target, local, remote, stage string, words, args []string, input io.Reader, contents, checksum, batch bool) (result Transfer, err error) {
+    finish := r.Client.Trace.stage(stage)
+    defer func() { finish(err) }()
+    session, err := r.Client.prepare(ctx, target, batch)
     if err != nil {
         return result, err
     }
-    args = append(args, "--", local+"/", destination+":cache")
+    defer session.close()
+    target, batch = session.target, session.batch
+    shell, destination := r.remoteShell(target, batch)
+    receiver, err := r.receiverCommand(ctx, words)
+    if err != nil {
+        return result, err
+    }
+    flags := "-rlpt"
+    if checksum {
+        flags = "-rlptc"
+    }
+    args = append(args, flags, "--safe-links", "--out-format=LOAF_CHANGE:%i", "--rsync-path="+receiver, "-e", shell)
+    local, err = r.Client.localTransferPath(ctx, local)
+    if err != nil {
+        return result, err
+    }
+    if contents && !strings.HasSuffix(local, "/") {
+        local += "/"
+    }
+    args = append(args, "--", local, destination+":"+remote)
     cmd := commandContext(ctx, r.Binary, args...)
     cmd.Env = session.env
-    cmd.Stdin = strings.NewReader(filters)
+    cmd.Stdin = input
     var counter changeCounter
     var diagnostic diagnosticTail
     cmd.Stdout, cmd.Stderr = &counter, &diagnostic

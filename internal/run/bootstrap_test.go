@@ -13,7 +13,7 @@ import (
 
 type unexpectedDeploy struct{ t *testing.T }
 
-func (f unexpectedDeploy) DeployRunner(context.Context, config.Target, string, []byte, bool) (string, error) {
+func (f unexpectedDeploy) DeployRunner(context.Context, config.Target, string, []byte, int, bool) (string, error) {
     f.t.Fatal("deployed a development stub")
     return "", nil
 }

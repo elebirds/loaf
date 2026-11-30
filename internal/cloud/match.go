@@ -218,19 +218,23 @@ func Match(o Offer, r Requirements) []string {
 
 // SearchResult keeps rejection and pagination coverage beside selected offers.
 type SearchResult struct {
-    Plan     Plan                `json:"plan"`
-    Matches  []Offer             `json:"matches"`
-    Rejected map[string][]string `json:"rejected"`
+    Plan            Plan                `json:"plan"`
+    Matches         []Offer             `json:"matches"`
+    Rejected        map[string][]string `json:"rejected,omitempty"`
+    RejectedSummary map[string]int      `json:"rejected_summary,omitempty"`
     InventoryPage
 }
 
 func Select(page InventoryPage, plan Plan) SearchResult {
-    r := SearchResult{Plan: plan, Matches: []Offer{}, Rejected: map[string][]string{}, InventoryPage: page}
+    r := SearchResult{Plan: plan, Matches: []Offer{}, Rejected: map[string][]string{}, RejectedSummary: map[string]int{}, InventoryPage: page}
     // Offers are already represented by matches/rejections; avoid duplicate JSON.
     r.Offers = nil
     for _, o := range page.Offers {
         if reasons := Match(o, plan.Requirements); len(reasons) > 0 {
             r.Rejected[o.ID] = reasons
+            for _, reason := range reasons {
+                r.RejectedSummary[reason]++
+            }
         } else {
             r.Matches = append(r.Matches, o)
         }

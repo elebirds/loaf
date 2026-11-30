@@ -5,6 +5,7 @@ import (
     "io"
     "os"
     "path"
+    "path/filepath"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -106,11 +107,7 @@ func (c *Machines) SSHConfig(ctx context.Context, write bool) (SSHConfigResult, 
     if err := ctx.Err(); err != nil {
         return SSHConfigResult{}, fault.Wrap("OPERATION_CANCELED", "operation_canceled", err)
     }
-    loafBin, err := os.Executable()
-    if err != nil || loafBin == "" {
-        loafBin = "loaf"
-    }
-    content := ssh.RenderConfig(c.Settings.Targets, loafBin)
+    content := renderSSHConfig(c.Settings.Targets)
     result := SSHConfigResult{
         Content: content,
         Targets: len(c.Settings.Targets),
@@ -130,6 +127,30 @@ func (c *Machines) SSHConfig(ctx context.Context, write bool) (SSHConfigResult, 
     result.Written = true
     result.IncludeAdded = includeAdded
     return result, nil
+}
+
+func renderSSHConfig(targets map[string]config.Target) string {
+    loafBin, err := os.Executable()
+    if err != nil || loafBin == "" {
+        loafBin = "loaf"
+    }
+    return ssh.RenderConfig(targets, loafBin)
+}
+
+// Refresh only an export the user has already opted into. The saved target
+// remains authoritative if the optional native SSH export cannot be written.
+func refreshManagedSSHConfig(store *config.Store, homeOverride string) {
+    home, err := sshHomeDir(homeOverride)
+    if err != nil {
+        return
+    }
+    info, err := os.Lstat(filepath.Join(home, ".ssh", "config.d", "loaf"))
+    if err != nil || !info.Mode().IsRegular() {
+        return
+    }
+    if settings, err := store.Load(); err == nil {
+        _, _, _ = ssh.WriteConfig(home, renderSSHConfig(settings.Targets))
+    }
 }
 
 func sshHomeDir(override string) (string, error) {

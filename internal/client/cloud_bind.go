@@ -133,15 +133,12 @@ func (c *Resources) CloudBind(ctx context.Context, in CloudBindInput) (CloudBind
         if in.Name == "" {
             in.Name = saved.Target
         }
-        if saved.Instance == nil || saved.Operation != "acquire" || saved.Target != in.Name {
+        if saved.Instance == nil || saved.Operation != "acquire" || saved.Target != in.Name || saved.Status != "created" && saved.Status != "ready" {
             return CloudBinding{}, cloudConfigError()
         }
         b = cloud.Binding{Ref: *saved.Instance, Settings: saved.Settings}
         if in.RemoteBase == nil && saved.RemoteBase != "" {
             remote = saved.RemoteBase
-        }
-        if target, ok := c.Settings.Targets[in.Name]; ok && target.Cloud != nil && *target.Cloud == b {
-            in.Replace = true
         }
     } else {
         b, err = c.binding(in.Select, in.Instance)
@@ -202,7 +199,6 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
     if saved, ok := current.Targets[name]; ok {
         if saved.Cloud != nil && *saved.Cloud == b {
             target.Args = append([]string{}, saved.Args...)
-            replace = true
         } else if !replace {
             return result, fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": name})
         }
@@ -272,20 +268,6 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                     stoppedWhileCopying = 0
                 }
             }
-            if result.Status == "not_bound" {
-                if err := c.Config.Add(ctx, name, target, replace); err != nil {
-                    return result, err
-                }
-                result.Status = "bound"
-                result.RemoteBase = target.RemoteBase
-                if c.Settings.Targets == nil {
-                    c.Settings.Targets = map[string]config.Target{}
-                }
-                if prev, ok := c.Settings.Targets[name]; ok && (prev.Cloud == nil || prev.Cloud.Ref != b.Ref) {
-                    delete(c.Settings.RunModes, name)
-                }
-                c.Settings.Targets[name] = target
-            }
         }
         stage := "starting"
         if clone != nil {
@@ -320,14 +302,29 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
             if failure == nil {
                 if autoDetect && b.Ref.Provider == "autodl" && hasMarkerLine(probeOut.String(), autoDLTmpMarker) {
                     target.RemoteBase = AutoDLRemoteBase
-                    if err := c.Config.Add(ctx, name, target, true); err != nil {
-                        return result, err
-                    }
-                    c.Settings.Targets[name] = target
-                    result.RemoteBase = target.RemoteBase
                 }
+                // The alias may have changed during the wait. An idempotent
+                // rebind may only replace the same binding without --replace.
+                latest, err := c.Config.Load()
+                if err != nil {
+                    return result, err
+                }
+                prev, exists := latest.Targets[name]
+                sameBinding := prev.Cloud != nil && *prev.Cloud == b
+                if err := c.Config.Add(ctx, name, target, replace || sameBinding); err != nil {
+                    return result, err
+                }
+                if exists {
+                    if prev.Cloud == nil || prev.Cloud.Ref != b.Ref {
+                        delete(latest.RunModes, name)
+                    }
+                    refreshManagedSSHConfig(c.Config, c.HomeDir)
+                }
+                latest.Targets[name] = target
+                c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
+                result.RemoteBase = target.RemoteBase
                 result.Status = "ready"
-                c.authorizeDefaultSSHKey(deadline, target)
+                result.SSHKeyAuthorized = c.authorizeDefaultSSHKey(deadline, target)
                 return result, nil
             }
             if !retry {
@@ -360,23 +357,24 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
 
 // Authorizing a public key helps native SSH clients that cannot use Loaf's
 // askpass. The authenticated readiness probe remains sufficient for binding.
-func (c *Resources) authorizeDefaultSSHKey(ctx context.Context, target config.Target) {
+func (c *Resources) authorizeDefaultSSHKey(ctx context.Context, target config.Target) bool {
     if ctx.Err() != nil {
-        return
+        return false
     }
     home, err := sshHomeDir(c.HomeDir)
     if err != nil {
-        return
+        return false
     }
     key := defaultSSHPublicKey(home)
     if key == "" {
-        return
+        return false
     }
     attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
     defer cancel()
-    _, _ = c.Operations.Exec(attempt, target, ssh.ExecInput{
+    result, err := c.Operations.Exec(attempt, target, ssh.ExecInput{
         Args: []string{"/bin/sh", "-c", authorizeSSHKeyScript}, Batch: true,
     }, strings.NewReader(key+"\n"), io.Discard, io.Discard)
+    return err == nil && result.Status == "succeeded"
 }
 
 func defaultSSHPublicKey(home string) string {

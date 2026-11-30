@@ -53,6 +53,12 @@ type QueueObserver interface {
     CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 
+// QueueBatchObserver reads selected admission facts on one frozen target
+// without waking or rebinding its queue. Missing rows fall back to per-run reads.
+type QueueBatchObserver interface {
+    ListQueue(context.Context, []task.RunRef, bool) (map[string]queue.Request, error)
+}
+
 // Service composes existing SSH, native source transfer and private run locators.
 type Service struct {
     Index        RunIndex
@@ -75,6 +81,7 @@ type SubmitInput struct {
     RemoteDir                string
     Plan                     sources.Plan
     Args                     []string
+    Env                      []string
     Batch                    bool
     Metadata                 task.RunMetadata
     JobKey                   string
@@ -112,6 +119,7 @@ type View struct {
     Phase            string              `json:"phase,omitempty"`
     CreatedAt        time.Time           `json:"created_at"`
     CompletedAt      *time.Time          `json:"completed_at,omitempty"`
+    DurationMillis   *int64              `json:"duration_millis,omitempty"`
     ExitCode         *int                `json:"exit_code"`
     Signal           string              `json:"signal,omitempty"`
     Reason           string              `json:"reason,omitempty"`
@@ -143,6 +151,37 @@ func (v View) QueueCanceled() bool {
         return v.Queue.State == "canceled" && v.Queue.AttemptedAt == nil
     }
     return v.QueueRequestID != "" && v.Status == "stopped" && v.Reason == "QUEUE_CANCELED"
+}
+
+func (v *View) updateDuration() {
+    v.DurationMillis = nil
+    end := v.ObservedAt
+    if wire.Terminal(v.Status) {
+        if v.CompletedAt == nil {
+            return
+        }
+        end = *v.CompletedAt
+    }
+    if !v.CreatedAt.IsZero() && !end.IsZero() {
+        v.DurationMillis = new(max(int64(0), end.Sub(v.CreatedAt).Milliseconds()))
+    }
+}
+
+func (v *View) markObserved(at time.Time) {
+    v.ObservedAt = at
+    v.updateDuration()
+}
+
+// CapFailureLog bounds the finite run outcome without changing the explicit
+// log field or the cursor used by callers of logs.
+func (v *View) CapFailureLog() {
+    if v.Log != nil && (v.Status == "failed" || v.Status == "lost") {
+        chunk := *v.Log
+        if text := appendFailureTail("", chunk.Text); text != chunk.Text {
+            chunk.Text, chunk.Truncated = text, true
+        }
+        v.Log, v.LogTail = &chunk, ""
+    }
 }
 
 // SavedView reports the saved locator without inferring a live state.
@@ -186,12 +225,15 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
         }
         v.CleanedAt = ref.Cleanup.CleanedAt
         v.CleanupPending = v.CleanedAt == nil
+        v.updateDuration()
         return v
     }
     if r != nil {
         v.Status = r.Status
         v.Phase = r.Phase
-        v.CreatedAt = r.CreatedAt
+        if !r.CreatedAt.IsZero() {
+            v.CreatedAt = r.CreatedAt
+        }
         v.CompletedAt = r.CompletedAt
         v.ExitCode = r.ExitCode
         v.Signal = r.Signal
@@ -201,6 +243,7 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
             v.Status = "unknown"
             v.Reason = "SUBMISSION_UNCONFIRMED"
         }
+        v.updateDuration()
     }
     return v
 }
@@ -222,7 +265,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if (metadata.Name != "" || len(metadata.Tags) > 0) && s.Metadata == nil {
         return View{}, fault.New("BAD_CONFIG", "run_metadata_unavailable", nil)
     }
-    spec, err := ResolveExecution(in.File, in.Args)
+    spec, err := ResolveExecution(in.File, in.Args, in.Env...)
     if err != nil {
         return View{}, err
     }
@@ -249,14 +292,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         }
     }
     notify("checking")
-    preflight, cancel := context.WithTimeout(ctx, 30*time.Second)
-    report, err := s.Check.Check(preflight, in.Connection, in.RemoteDir, in.Batch)
-    if err != nil {
-        cancel()
-        return View{}, err
-    }
-    runner, err := s.Runner(preflight, in.Connection, report.Arch, in.Batch)
-    cancel()
+    report, runner, err := s.Preflight(ctx, in.Connection, in.RemoteDir, in.Batch)
     if err != nil {
         return View{}, err
     }
@@ -349,7 +385,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return view(ref, record), remoteFault(err)
         }
         recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-        query := req
+        query := request(ref, 0, 0)
         query.Action = "status"
         recovered, recoveryErr := s.Remote.Control(recovery, ref.Connection, ref.Runner, query, true)
         cancel()
@@ -396,6 +432,27 @@ func accepted(ref task.RunRef, r *wire.RunRecord) bool {
     return matching(ref, r) && (ref.QueueRequestID == "" || ref.QueueRequestID == r.Request.QueueRequestID) && (r.SupervisorPID > 0 || wire.Terminal(r.Status) && r.Phase != "copying")
 }
 
+func queueAttemptAccepted(ref task.RunRef, r *wire.RunRecord) bool {
+    return ref.QueueRequestID != "" && accepted(ref, r) && r.Request.AttemptedAt != nil && !r.Request.AttemptedAt.IsZero()
+}
+
+func (s Service) confirmObservation(ctx context.Context, v *View, r *wire.RunRecord) error {
+    ref := v.Ref
+    queued := queueAttemptAccepted(ref, r)
+    if !(ref.Submission == "uncertain" && v.Status != "unknown" && accepted(ref, r) ||
+        queued && ref.Submission != "submitted") {
+        return nil
+    }
+    ref.Submission = "submitted"
+    if queued {
+        ref.AttemptedAt = new(r.Request.AttemptedAt.UTC())
+    }
+    v.Ref, v.Submission = ref, ref.Submission
+    saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+    defer cancel()
+    return recordStateError(v, s.Index.SaveRun(saved, ref))
+}
+
 // Select resolves an ID only within the current project. Ambiguity never falls
 // back to an older, successful run.
 func (s Service) Select(projectID, id string) (task.RunRef, error) {
@@ -434,8 +491,18 @@ func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {
     return wire.Request{FormatVersion: wire.FormatVersion, Version: ref.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, WaitMillis: int64((wait + time.Millisecond - 1) / time.Millisecond), Tail: tail}
 }
 
-// cachedTerminalView returns a locally saved terminal outcome if available.
-func (s Service) cachedTerminalView(ref task.RunRef) (View, bool) {
+// CancelAutoStop disarms the fallback on the exact runner that accepted the Run.
+func (s Service) CancelAutoStop(ctx context.Context, ref task.RunRef, batch bool) error {
+    ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+    defer cancel()
+    req := request(ref, 0, 0)
+    req.Action = wire.ActionCancelAutoStop
+    _, err := s.Remote.Control(ctx, ref.Connection, ref.Runner, req, batch)
+    return err
+}
+
+// CachedTerminalView returns a locally saved terminal outcome if available.
+func (s Service) CachedTerminalView(ref task.RunRef) (View, bool) {
     if ref.Cleanup != nil {
         return view(ref, nil), true
     }
@@ -453,10 +520,12 @@ func (s Service) cachedTerminalView(ref task.RunRef) (View, bool) {
     v.Signal = obs.Last.Signal
     v.Reason = obs.Last.Reason
     v.StopGraceMillis = obs.Last.StopGraceMillis
-    v.LogTail = obs.Last.LogTail
+    v.LogTail = appendFailureTail("", obs.Last.LogTail)
     v.CompletedAt = obs.Last.CompletedAt
-    v.ObservedAt = obs.Last.ObservedAt
-    v.LastObservation = obs.Last
+    v.markObserved(obs.Last.ObservedAt)
+    last := *obs.Last
+    last.LogTail = v.LogTail
+    v.LastObservation = &last
     v.LastQueryFailure = obs.Failure
     return v, true
 }
@@ -517,19 +586,12 @@ func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline ti
             result.QueryError = failure.Code
             return result, failure
         }
-        result.Queue = admission
+        result = queueSnapshot(ref, admission, time.Now().UTC())
         step := time.Second
         switch admission.State {
         case "queued", "preparing":
-            result.Status = admission.State
         case "dispatching":
-            result.Status = "queued"
             step = 200 * time.Millisecond
-        case "canceled":
-            result.Status = "stopped"
-            result.Reason = "QUEUE_CANCELED"
-            result.ObservedAt = time.Now().UTC()
-            return result, nil
         default:
             return result, nil
         }
@@ -555,8 +617,32 @@ func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline ti
     }
 }
 
+func queueSnapshot(ref task.RunRef, admission *queue.Request, now time.Time) View {
+    v := view(ref, nil)
+    v.Queue = admission
+    switch admission.State {
+    case "queued", "preparing":
+        v.Status = admission.State
+    case "dispatching":
+        v.Status = "queued"
+    case "canceled":
+        v.Status, v.Reason = "stopped", "QUEUE_CANCELED"
+        if !admission.UpdatedAt.IsZero() {
+            v.CompletedAt = &admission.UpdatedAt
+        }
+        v.markObserved(now)
+    }
+    return v
+}
+
 func dispatchReady(admission *queue.Request) bool {
-    if admission == nil || admission.AttemptedAt == nil {
+    if admission == nil {
+        return false
+    }
+    if admission.State == "completed" && admission.ReasonCode != "" {
+        return true
+    }
+    if admission.AttemptedAt == nil {
         return false
     }
     switch admission.State {
@@ -564,6 +650,35 @@ func dispatchReady(admission *queue.Request) bool {
         return true
     }
     return false
+}
+
+// A durable queue rejection is a terminal outcome even if dispatch failed
+// before it could create the Run record. Other query failures stay pending.
+func (s Service) missingQueuedRun(ctx context.Context, ref task.RunRef, admission *queue.Request, err error, batch bool) (View, bool) {
+    if ctx.Err() != nil || errorCode(err) != "RUN_NOT_FOUND" || ref.QueueRequestID == "" || s.Queue == nil {
+        return View{}, false
+    }
+    if admission == nil || admission.State != "completed" {
+        snapshot, err := s.awaitDispatch(ctx, ref, time.Time{}, false, batch)
+        if err != nil {
+            return View{}, false
+        }
+        admission = snapshot.Queue
+    }
+    return queueRejection(ref, admission, time.Now().UTC())
+}
+
+func queueRejection(ref task.RunRef, admission *queue.Request, now time.Time) (View, bool) {
+    if admission == nil || admission.State != "completed" || admission.ReasonCode == "" {
+        return View{}, false
+    }
+    result := view(ref, nil)
+    result.Queue, result.Status, result.Reason = admission, "failed", admission.ReasonCode
+    if !admission.UpdatedAt.IsZero() {
+        result.CompletedAt = &admission.UpdatedAt
+    }
+    result.markObserved(now)
+    return result, true
 }
 
 func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, lifecycle, refresh bool) (result View, resultErr error) {
@@ -580,7 +695,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         return view(ref, nil), nil
     }
     if !refresh && wait == 0 && tail == 0 {
-        if cached, ok := s.cachedTerminalView(ref); ok {
+        if cached, ok := s.CachedTerminalView(ref); ok {
             return cached, nil
         }
     }
@@ -642,6 +757,12 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     }
     result.Queue = admission
     if err != nil {
+        if lifecycle && observed.Record == nil {
+            if failed, ok := s.missingQueuedRun(ctx, ref, admission, err, batch); ok {
+                failed.Ref = bound
+                return failed, nil
+            }
+        }
         if ctx.Err() != nil {
             return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
         }
@@ -659,31 +780,14 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         result.QueryError = errorCode(queryErr)
         return result, queryErr
     }
-    result.ObservedAt = time.Now().UTC()
+    result.markObserved(time.Now().UTC())
     if tail > 0 {
         result.Log = &observed.Log
+    } else if result.Status == "failed" || result.Status == "lost" {
+        result.LogTail = appendFailureTail("", observed.Log.Text)
     }
-    if (result.Status == "failed" || result.Status == "lost") && observed.Log.Text != "" {
-        result.LogTail = trimTailBytes(observed.Log.Text, maxFailureLogTailBytes)
-    }
-    queueAccepted := ref.QueueRequestID != "" && accepted(ref, observed.Record) && observed.Record.Request.AttemptedAt != nil && !observed.Record.Request.AttemptedAt.IsZero()
-    if ref.Submission == "uncertain" && result.Status != "unknown" && accepted(ref, observed.Record) || queueAccepted && (ref.Submission == "preparing" || ref.Submission == "queued" || ref.Submission == "uncertain") {
-        bound.Submission = "submitted"
-        if queueAccepted {
-            attempted := observed.Record.Request.AttemptedAt.UTC()
-            bound.AttemptedAt = &attempted
-        }
-        result.Ref = bound
-        result.Submission = bound.Submission
-        saved, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-        saveErr := s.Index.SaveRun(saved, bound)
-        cancelSave()
-        if saveErr != nil {
-            saveErr = recordStateError(&result, saveErr)
-            return result, saveErr
-        }
-    }
-    return result, nil
+    saveErr := s.confirmObservation(ctx, &result, observed.Record)
+    return result, saveErr
 }
 
 func trimTailBytes(s string, maxBytes int) string {
@@ -722,10 +826,16 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration
     var queryErr error
     var streamedTail string
     defer func() {
-        if (last.Status == "failed" || last.Status == "lost") && last.LogTail == "" {
-            last.LogTail = streamedTail
+        snapshot := last
+        if last.Status == "failed" || last.Status == "lost" {
+            if last.Log == nil || last.Log.Text == "" {
+                last.Log = nil
+                last.LogTail = streamedTail
+            }
+            snapshot.Log = nil
+            snapshot.LogTail = streamedTail
         }
-        if err := s.remember(ctx, ref, last, queryErr); err != nil {
+        if err := s.remember(ctx, ref, snapshot, queryErr); err != nil {
             resultErr = errors.Join(resultErr, recordStateError(&last, err))
         }
     }()
@@ -791,29 +901,16 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration
         next := view(bound, event.Record)
         next.Queue = admission
         next.Log = &event.Log
-        next.ObservedAt = time.Now().UTC()
+        next.markObserved(time.Now().UTC())
         streamedTail = appendFailureTail(streamedTail, event.Log.Text)
-        queueAccepted := ref.QueueRequestID != "" && accepted(ref, event.Record) && event.Record.Request.AttemptedAt != nil && !event.Record.Request.AttemptedAt.IsZero()
-        confirm := ref.Submission == "uncertain" && next.Status != "unknown" && accepted(ref, event.Record) || queueAccepted && (ref.Submission == "preparing" || ref.Submission == "queued" || ref.Submission == "uncertain")
-        if confirm {
-            bound.Submission, ref.Submission = "submitted", "submitted"
-            if queueAccepted {
-                attempted := event.Record.Request.AttemptedAt.UTC()
-                bound.AttemptedAt, ref.AttemptedAt = &attempted, &attempted
-            }
-            next.Submission, next.Ref = "submitted", bound
-        }
+        saveErr := s.confirmObservation(ctx, &next, event.Record)
+        bound = next.Ref
         consumedLog := last.Log
         last = next
         last.Log = consumedLog
-        if confirm {
-            saved, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-            saveErr := s.Index.SaveRun(saved, bound)
-            cancelSave()
-            if saveErr != nil {
-                localErr = recordStateError(&last, saveErr)
-                return localErr
-            }
+        if saveErr != nil {
+            localErr = saveErr
+            return localErr
         }
         if localErr = emitLog(next, event.Type); localErr != nil {
             return localErr
@@ -826,6 +923,12 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration
     }
     if err == nil {
         return last, nil
+    }
+    if last.ObservedAt.IsZero() {
+        if failed, ok := s.missingQueuedRun(ctx, ref, admission, err, batch); ok {
+            failed.Ref = bound
+            return failed, emitLog(failed, "end")
+        }
     }
     if ctx.Err() != nil {
         return last, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())

@@ -387,8 +387,10 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
             t.Fatal(err)
         }
         t.Cleanup(func() {
-            _ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
-            _ = child.Wait()
+            if child.ProcessState == nil {
+                _ = child.Process.Kill()
+                _ = child.Wait()
+            }
         })
         childPGID := child.Process.Pid
         if !groupAlive(childPGID) {
@@ -428,8 +430,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
             t.Fatal("rebooted run directory remained")
         }
 
-        // On the SAME boot, a live SupervisorPID returns CLEAN_BUSY, and a dead supervisor
-        // with a still-alive ChildPID process group returns CLEAN_NOT_TERMINAL unless --force.
+        // On the same boot, either a live Supervisor or a live workload blocks cleanup.
         sameReq, sameDir := cleanFixture(t)
         sr, err := read(sameDir)
         if err != nil {
@@ -453,11 +454,20 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
             t.Fatal(err)
         }
         _, err = Clean(ctx, sameReq, false)
-        expectCode(t, err, "CLEAN_NOT_TERMINAL")
+        expectCode(t, err, "CLEAN_BUSY")
         sameReq.Force = true
+        _, err = Clean(ctx, sameReq, false)
+        expectCode(t, err, "CLEAN_BUSY")
+        if !groupAlive(childPGID) {
+            t.Fatal("force-clean interfered with the live group")
+        }
+        if err := child.Process.Kill(); err != nil {
+            t.Fatal(err)
+        }
+        _ = child.Wait()
         receipt, err = Clean(ctx, sameReq, false)
         if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
-            t.Fatalf("force clean with live child group failed: receipt=%+v err=%v", receipt, err)
+            t.Fatalf("force clean after child exit failed: receipt=%+v err=%v", receipt, err)
         }
     })
 

@@ -55,10 +55,11 @@ type CloudReleaseInput struct {
 
 // CloudSearchInput freezes resource/profile selection for search or watch.
 type CloudSearchInput struct {
-    Offset int
-    Select CloudSelect
-    Plan   CloudPlanInput
-    Limit  int
+    Offset       int
+    Select       CloudSelect
+    Plan         CloudPlanInput
+    Limit        int
+    ShowRejected bool
 }
 
 // CloudAcquireInput requests at most one resource and subsequent explicit binding.
@@ -77,6 +78,7 @@ type CloudAcquireInput struct {
     RemoteBaseExplicit   bool
     ReadyTimeout         time.Duration
     ReadyTimeoutExplicit bool
+    Webhook              *string
 }
 
 // CloudBindInput binds an existing instance or saved acquisition request.
@@ -117,14 +119,15 @@ type CloudReceipts struct {
 
 // CloudBinding reports binding and readiness independently of allocation.
 type CloudBinding struct {
-    Target          string              `json:"target"`
-    Instance        cloud.Ref           `json:"instance"`
-    Status          string              `json:"status"`
-    RemoteBase      string              `json:"remote_base,omitempty"`
-    CloneDataStatus string              `json:"clone_data_status,omitempty"`
-    Request         *cloud.Receipt      `json:"request,omitempty"`
-    Observation     *cloud.SearchResult `json:"observation,omitempty"`
-    SourceRelease   *cloud.Receipt      `json:"source_release,omitempty"`
+    Target           string              `json:"target"`
+    Instance         cloud.Ref           `json:"instance"`
+    Status           string              `json:"status"`
+    RemoteBase       string              `json:"remote_base,omitempty"`
+    CloneDataStatus  string              `json:"clone_data_status,omitempty"`
+    SSHKeyAuthorized bool                `json:"ssh_key_authorized,omitempty"`
+    Request          *cloud.Receipt      `json:"request,omitempty"`
+    Observation      *cloud.SearchResult `json:"observation,omitempty"`
+    SourceRelease    *cloud.Receipt      `json:"source_release,omitempty"`
 }
 
 // CloudAcquisition retains the durable receipt and last read-only observation.

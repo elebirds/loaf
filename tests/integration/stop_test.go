@@ -180,7 +180,7 @@ func TestPublicStopWorkflow(t *testing.T) {
         t.Fatal(err)
     }
     wait(t, 5*time.Second, func() bool {
-        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `test ! -e "/proc/$1/stat" && kill -0 "$(cat "$2/runs/$3/work/worker.pid")"`, "--", fmt.Sprint(record.ChildPID), orphaned.RemoteDir, orphaned.ID).Run() == nil
+        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `{ test ! -e "/proc/$1/stat" || test "$(awk '{print $3}' "/proc/$1/stat")" = Z; } && kill -0 "$(cat "$2/runs/$3/work/worker.pid")"`, "--", fmt.Sprint(record.ChildPID), orphaned.RemoteDir, orphaned.ID).Run() == nil
     })
     stopped = runCLI(t, project, "stop", orphaned.ID, "--grace", "0s", "--json")
     if stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 7 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
@@ -253,31 +253,58 @@ func TestCanceledStopKeepsAcceptedRequest(t *testing.T) {
     }
 }
 
-func TestPublicStopRefusesLostSupervisor(t *testing.T) {
+func TestStopOrphanChildGroupAfterSupervisorLoss(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    started := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "echo ready >ready; while :; do sleep .05; done")
-    waitRunFile(t, f, started, "work/ready")
+    started := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
+        `sleep 60 & printf '%s\n' "$!" >worker.pid; wait`)
+    waitRunFile(t, f, started, "work/worker.pid")
     var record wire.RunRecord
     if err := json.Unmarshal([]byte(f.remoteRecord(started.RemoteDir, started.ID)), &record); err != nil {
         t.Fatal(err)
     }
-    f.shell(`kill -KILL "$1"`, fmt.Sprint(record.SupervisorPID))
+    if record.SupervisorPID <= 1 || record.ChildPID <= 1 || record.BootID == "" {
+        t.Fatalf("missing process identity: %+v", record)
+    }
+    child := fmt.Sprint(record.ChildPID)
+    worker := f.shell(`cat "$1/runs/$2/work/worker.pid"`, started.RemoteDir, started.ID)
+    f.shell(`set -eu; test "$(cat /proc/sys/kernel/random/boot_id)" = "$1"; kill -KILL "$2"`,
+        record.BootID, fmt.Sprint(record.SupervisorPID))
     wait(t, 5*time.Second, func() bool {
         observed := runCLI(t, project, "status", started.ID, "--json")
-        return observed.Status == "lost" && observed.Reason == "SUPERVISOR_LOST"
+        if observed.Status == "lost" {
+            t.Fatalf("reported terminal loss while the workload was alive: %+v", observed)
+        }
+        return observed.Status == "unknown" && observed.Reason == "SUPERVISOR_LOST_CHILD_ALIVE"
     })
-    code, out := cli(t, project, "stop", started.ID, "--json")
-    if code != 0 || !bytes.Contains(out, []byte(`"status":"lost"`)) || !bytes.Contains(out, []byte(`"reason":"SUPERVISOR_LOST"`)) {
-        t.Fatal(code, string(out))
+
+    code, out := cli(t, project, "clean", started.ID, "--force", "--yes", "--json")
+    if code != 1 || !bytes.Contains(out, []byte(`"code":"CLEAN_BUSY"`)) {
+        t.Fatalf("force clean did not protect the live group: exit=%d %s", code, out)
     }
-    if f.remoteSQL(started.RemoteDir, "SELECT count(*) FROM runs WHERE run_id='"+started.ID+"' AND stop_requested_grace IS NOT NULL") != "0" {
-        t.Fatal("stop accepted for a lost supervisor")
+    f.shell(`set -eu
+test -s "$1/runs/$2/work/worker.pid"
+for pid in "$3" "$4"; do
+    awk -v pgid="$3" '$3 != "Z" && $5 == pgid { live=1 } END { exit !live }' "/proc/$pid/stat"
+done`, started.RemoteDir, started.ID, child, worker)
+
+    stopped := runCLI(t, project, "stop", started.ID, "--grace", "100ms", "--json")
+    if stopped.Status != "stopped" || stopped.Reason != "USER_STOPPED" || stopped.CompletedAt == nil {
+        t.Fatalf("orphan stop did not confirm group exit: %+v", stopped)
     }
-    f.shell(`kill -0 "$1"`, fmt.Sprint(record.ChildPID))
+    f.shell(`set -eu
+for pid do
+    if stat=$(cat "/proc/$pid/stat" 2>/dev/null); then
+        test "$(printf '%s\n' "$stat" | awk '{print $3}')" = Z
+    fi
+done`, child, worker)
+    observed := runCLI(t, project, "status", started.ID, "--refresh", "--json")
+    if observed.Status != "stopped" || observed.Reason != "USER_STOPPED" {
+        t.Fatalf("orphan stop was not persisted: %+v", observed)
+    }
 }
 
 func TestLostStopConfirmationQueriesWithoutReplaying(t *testing.T) {

@@ -27,14 +27,15 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m -
   rejected. If `slots * gpus_per_slot <= len(gpus)`, slots get disjoint GPU
   sets. Otherwise the assignment wraps around the GPU list in round-robin
   order to balance sharing. Each run gets a free `slot_index` (`0..slots-1`)
-  and its slot's `CUDA_VISIBLE_DEVICES`, unless `[run.env]` explicitly sets it.
+  and its slot's `CUDA_VISIBLE_DEVICES`, unless `[run.env]` or `run -e` sets it.
   On CPU-only machines the queue only limits concurrency.
 - `--idle-shutdown <duration>` optionally shuts down the remote machine after
   the queue has been empty with zero active runs for that duration (useful for
-  overnight cloud batches). If a webhook is configured, the Coordinator posts an
-  alert before shutting down. Pass `queue enable --idle-shutdown 0s` to disable
-  the timer, or `queue enable --webhook ""` to clear the saved queue webhook
-  without changing the timer.
+  overnight cloud batches). Unfinished admissions and Loaf activity locks
+  also block shutdown, including direct Supervisors, sync and upload work
+  outside the queue. The Coordinator sends any configured webhook, rechecks
+  queue eligibility, then shuts down. Use `queue enable --idle-shutdown 0s` to
+  disable the timer or `queue enable --webhook ""` to clear only the webhook.
 
 Projects and aliases pointing at the same SSH user/host share that machine's
 capacity ledger. Direct runs (`loaf run --direct`) and external SSH processes
@@ -71,7 +72,10 @@ Queued tasks are first-class runs:
 - `loaf status`, `loaf status <run-id> --wait 5m`, and `loaf inspect <run-id>`
   (or `--job-key <key>`) all show queued and dispatched runs directly.
 - `loaf wait --tag sweep --pull --json` waits through queuing and execution,
-  auto-pulls outputs for succeeded runs, and inlines `log_tail` on failure.
+  auto-pulls outputs for succeeded runs, and inlines `log_tail` if available.
+  If the queue records a definitive dispatch failure before a run record
+  exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
+  and no exit code. A query failure or unconfirmed dispatch stays pending.
 - `loaf run --queue --wait 30m --pull` works identically to direct `run --wait`.
 - `loaf logs`, `loaf pull`, `loaf stop`, and `loaf clean` accept the same run ID.
   Before dispatch, finite `logs --json` reports `status: "queued"` rather than
@@ -101,9 +105,15 @@ loaf queue reset --target gpu
   machine-queue `status` probe) starts a missing Coordinator if
   `queued > 0` and the queue is not paused. Per-run status and logs never wake it.
 - On a cloned host, those same machine-level queries can rebind the ledger
-  automatically when there are no reserved, queued, or preparing requests.
-  `queue enable` can rebind a clone with no reservations. Use `queue reset`
-  to adopt a cloned ledger that still contains stale reservations.
+  automatically only if there are no reservations, queued or preparing
+  requests. The same condition applies to `queue enable`; otherwise expect
+  `QUEUE_IDENTITY_MISMATCH`. Run `queue reset` on the **clone** to adopt the
+  ledger explicitly. It closes donor reservations and cancels queued or
+  preparing donor requests with `reason_code: "HOST_REBOUND"`; it keeps
+  history and never dispatches those requests on the clone.
+- On the **same host**, `queue reset` keeps queued and preparing work. It
+  refuses with `QUEUE_CAPACITY_BUSY` when dispatch is in progress or there
+  is a live Supervisor, live workload group, or unconfirmed startup.
 
 ## Cancel queued runs and clean up
 
@@ -140,20 +150,24 @@ loaf wait --tag sweep1 --pull --auto-stop
 loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py
 ```
 
-- **Direct cloud `run --wait --auto-stop`:** After `succeeded` or `failed` and
-  any requested pull, Loaf uses local credentials to call the provider's
-  `power_off` API. The Supervisor also keeps a remote shutdown fallback: it
-  waits 60s after completion and any terminal webhook, then lets active pulls
-  drain before invoking `shutdown` if the host is still up. This covers an
-  expired wait, disconnection, or failed pull. A run stopped manually or for
-  exceeding its runtime cap does not trigger this shutdown.
-- **`wait --auto-stop`:** When the selection finishes with only `succeeded` or
-  `failed` results and any requested pulls succeed, Loaf checks each frozen
-  cloud target's queue. It skips provider shutdown if the queue has reserved
+- **Eligible outcomes:** A run must have succeeded, failed, or stopped for
+  `MAX_RUNTIME_EXCEEDED`. User stops, canceled admissions and lost runs
+  do not qualify.
+- **Direct cloud `run --wait --auto-stop`:** After an eligible outcome and
+  any successful requested pull, Loaf uses local credentials to call the
+  provider's `power_off` API if the machine queue is idle. To cover an expired
+  wait or disconnect, the Supervisor keeps a 60s remote fallback after saving
+  the outcome and sending any terminal webhook; it waits for active pulls to
+  drain and checks machine activity before shutting down. If a foreground
+  pull fails, Loaf skips provider shutdown and attempts to cancel the remote
+  fallback. If it cannot reach the runner, that cancellation is unconfirmed.
+- **`wait --auto-stop`:** When every selected run has an eligible outcome
+  and requested pulls succeed, Loaf checks each frozen cloud target's queue.
+  It skips provider shutdown if the queue has reserved
   or queued work (`QUEUE_NOT_IDLE`) or cannot be confirmed idle
   (`QUEUE_STATUS_UNAVAILABLE`). Both report `auto_stops[].status: "skipped"`
-  with the reason in `error`. An absent queue is safe. A canceled or expired
-  wait never schedules remote shutdown on its own.
+  with the reason in `error`. An absent queue does not block shutdown.
+  Fail-fast, canceled or expired waits do not initiate shutdown.
 - **Detached direct runs and idle queues:** A direct run without `--wait` uses
   remote `shutdown` after completion, any terminal webhook, and a short pull
   grace period. An idle queue uses the Coordinator's configured timer and

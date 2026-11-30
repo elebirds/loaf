@@ -2,7 +2,6 @@ package main
 
 import (
     "context"
-    "fmt"
     "os"
     "os/signal"
     "path/filepath"
@@ -178,40 +177,4 @@ type executionCheck struct{ client *ssh.Client }
 
 func (c executionCheck) Check(ctx context.Context, target config.Target, dir string, batch bool) (ssh.Report, error) {
     return c.client.Preflight(ctx, target, dir, batch)
-}
-
-// runSSHProxy serves OpenSSH ProxyCommand by piping stdin/stdout to the target's
-// resolved TCP endpoint without emitting any text to stdout.
-func runSSHProxy(alias string) int {
-    home, err := os.UserHomeDir()
-    if err != nil {
-        fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: %v\n", err)
-        return 1
-    }
-    store := config.NewUser(home)
-    settings, err := store.Load()
-    if err != nil {
-        fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: %v\n", err)
-        return 1
-    }
-    target, ok := settings.Targets[alias]
-    if !ok {
-        fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: unknown machine %q\n", alias)
-        return 1
-    }
-    authentication := &cloud.Authentication{Keyring: credentials.Keyring{}, Files: credentials.File{Dir: filepath.Join(store.StateDir, "credentials")}}
-    factory := autodl.Factory{
-        LookupEnv:   os.LookupEnv,
-        ReadSession: authentication.Read,
-        SaveSession: authentication.UpdateSession,
-    }
-    authentication.Authenticate = factory.Login
-    client := &ssh.Client{Resolve: cloudConnection(factory.Open)}
-    ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    defer cancel()
-    if err := client.Proxy(ctx, target, os.Stdin, os.Stdout); err != nil {
-        fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: %v\n", err)
-        return 1
-    }
-    return 0
 }

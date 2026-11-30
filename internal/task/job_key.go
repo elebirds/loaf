@@ -17,5 +17,14 @@ func ValidateJobKey(key string) error {
 }
 
 func JobKeyExists() error {
-    return fault.New("JOB_KEY_EXISTS", "job_key_exists", nil)
+    return JobKeyExistsWithRunID("")
+}
+
+// JobKeyExistsWithRunID identifies the original run when its claim is known.
+func JobKeyExistsWithRunID(id string) error {
+    var params map[string]any
+    if id != "" {
+        params = map[string]any{"RunID": id}
+    }
+    return fault.New("JOB_KEY_EXISTS", "job_key_exists", params)
 }

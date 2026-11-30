@@ -7,5 +7,11 @@ import "errors"
 
 // Runner reports missing generated assets in ordinary development builds.
 func Runner(arch string) ([]byte, error) {
-    return nil, errors.New("RUNNER_NOT_EMBEDDED: run bash scripts/build.sh")
+    data, _, err := RunnerGzip(arch)
+    return data, err
+}
+
+// RunnerGzip reports missing generated assets in ordinary development builds.
+func RunnerGzip(arch string) ([]byte, int, error) {
+    return nil, 0, errors.New("RUNNER_NOT_EMBEDDED: run bash scripts/build.sh")
 }

@@ -5,25 +5,21 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 
 # Loaf execution
 
-- Pass `--json`, never `-i`. Keep all Loaf flags before `--`; what follows is literal program argv. Discover options with `loaf help COMMAND --json`.
-- Check `data.status` and `data.exit_code`, even on `ok: true`. Read outputs at `data.pull.destination` and failure context in `data.log_tail`.
-- Never replay exit `3` or `submission: "uncertain"`. Keep the original run ID; use `status` or find the ID with `inspect --job-key KEY`.
-- Never run destructive `clean -y` without explicit user authorization. Preview with `clean ID --dry-run --json`. Canceling observation does not stop a run.
+- Use `--json`, not `-i`. Keep Loaf flags before `--`; everything after it is literal workload argv. Discover options with `loaf help COMMAND --json`.
+- Check `data.status` and `data.exit_code` even on `ok: true`. Outputs are at `data.pull.destination`; read failure context from `data.log.text` or `data.log_tail`.
+- On `JOB_KEY_EXISTS`, use `error.existing_run_id` rather than submitting again. For exit 3 or `submission: "uncertain"`, observe the original ID with `loaf status ID --json`; recover it offline with `loaf inspect --job-key KEY --json`.
 
-## Workflows
-- Preflight: `loaf check --target lab --json`. Probe without sync or a run ID: `loaf exec --target lab --json -- nvidia-smi` (NDJSON).
-- Direct: `loaf run --target lab --job-key KEY --max-runtime 2h --wait 30m --pull --json -- python3 train.py`. The remote runtime cap defaults to unlimited (`0s`); it is separate from the wait budget.
-- Queue: `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. Use `queue list` to see FIFO positions, `queue pause`/`queue resume` to control dispatch, and `queue reset` only to recover a stale ledger; pass `--target lab --json`.
-- Sweep: `loaf run --target lab --queue --tag sweep --job-key KEY --json -- python3 train.py` per run (distinct key), then `loaf wait --tag sweep --pull --json` in the submitting project.
-- Follow up by ID: `loaf status ID --json`, `loaf logs ID --json`, `loaf inspect --job-key KEY --json`, `loaf stop ID --json`, or authorized `loaf clean ID -y --json`.
+## Submit and retrieve work
 
-| Exit | Action |
-| --- | --- |
-| `0` | CLI succeeded; check the workload result. |
-| `1` | Operation failed or was partial; read `error.code` and any `hint`/`detail`. |
-| `2` | Correct invalid arguments or configuration. |
-| `3` | Outcome unconfirmed; observe the original ID. |
+- Check a target with `loaf check --target lab --json`. For a one-off command without sync or a run ID, use `loaf exec --target lab --json -- nvidia-smi` (NDJSON).
+- Direct run: `loaf run --target lab --job-key KEY -e MODE=pilot --max-runtime 2h --wait 30m --pull --json -- python3 train.py`. Repeat `-e/--env KEY=VALUE` to override `[run.env]` for this run. The remote runtime limit is separate from the local wait budget.
+- Shared data: declare top-level names in `shared_dirs` in `loaf.toml`, outside `outputs.paths`. Use `loaf upload <local> <shared-dir> --json` (or preview with `--dry-run`). The upload merges without deleting siblings; finish it before starting readers.
+- FIFO: `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. Submit with `run --queue --tag sweep --job-key KEY` using a distinct key per job; `queue list --target lab --json` shows positions.
+- Wait in the submitting project: `loaf wait --tag sweep --fail-fast --pull --json`. `failed_fast: true` ends observation, not sibling runs. `--into DIR` downloads to `DIR/<run-id>` on `pull`, `run --pull` and `wait --pull`.
 
-In `loaf.toml`, put `shared_dirs = [".venv", "data"]` at the top level. Use only top-level directory names, keep `outputs.paths` outside them, and treat shared dirs as read-only during concurrent runs.
+## Observe, stop, or reclaim by ID
 
-For authorized AutoDL cloud operations, use [loaf-cloud](../loaf-cloud/SKILL.md).
+- Read `loaf status ID --json` or `loaf logs ID --json`. Use `loaf stop ID --json` for one run, or `loaf stop --tag sweep --json` for an authorized batch. Check each row's `outcome`; canceling a wait or log stream never stops work.
+- For `SUPERVISOR_LOST_CHILD_ALIVE`, stop the original ID; even force cleanup refuses the live group. Preview `loaf clean ID --dry-run --json`; delete with `-y` only after explicit authorization.
+
+See the [Loaf guide](../../manual/en/guide.md), [JSON contract](../../manual/en/json.md), or [loaf-cloud](../loaf-cloud/SKILL.md) for AutoDL.

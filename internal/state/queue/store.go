@@ -91,8 +91,7 @@ func Open(ctx context.Context, path string, identity Identity, write bool) (*Sto
     return open(ctx, path, identity, write, rebindNever)
 }
 
-// OpenAutoRebind allows automatically rebinding host identity when a cloned container
-// starts fresh with no active jobs. Active jobs require an explicit queue reset.
+// OpenAutoRebind allows automatically adopting a cloned ledger with no unfinished work.
 func OpenAutoRebind(ctx context.Context, path string, identity Identity, write bool) (*Store, error) {
     return open(ctx, path, identity, write, rebindIfIdle)
 }
@@ -207,7 +206,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if identity.Version != "" && !wire.CompatibleVersion(identity.Version, savedVersion) {
         return fail(errors.New("VERSION_MISMATCH"))
     }
-    hostChanged := (identity.Host != "" && savedHost != identity.Host) || (identity.Binding != "" && savedBinding != "" && identity.Binding != savedBinding)
+    hostChanged := differentHost(savedHost, savedBinding, identity)
     if hostChanged && (!write || rebind == rebindNever) {
         return fail(errors.New("QUEUE_IDENTITY_MISMATCH"))
     }
@@ -235,22 +234,41 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
         }
     }
     if hostChanged && (rebind == rebindIfIdle || rebind == rebindIfEmpty) {
-        if err = s.rebindIfIdle(ctx, identity, rebind == rebindIfEmpty); err != nil {
+        if err = s.rebindIfIdle(ctx, identity); err != nil {
             return fail(err)
         }
     }
     return s, nil
 }
 
-func (s *Store) rebindIfIdle(ctx context.Context, identity Identity, requireEmpty bool) error {
+func differentHost(host, binding string, identity Identity) bool {
+    return (identity.Host != "" && host != identity.Host) || (identity.Binding != "" && binding != "" && binding != identity.Binding)
+}
+
+// HostChanged distinguishes clone adoption from a same-host reset.
+func (s *Store) HostChanged(ctx context.Context, identity Identity) (bool, error) {
+    var host, binding string
+    err := s.database.QueryRowContext(ctx, "SELECT host_identity,host_binding FROM queue_owner WHERE singleton=1").Scan(&host, &binding)
+    return differentHost(host, binding, identity), err
+}
+
+const unfinishedQuery = "SELECT EXISTS(SELECT 1 FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted','preparing','queued'))"
+
+// HasUnfinished includes inputs still being prepared, not just admitted Runs.
+func (s *Store) HasUnfinished(ctx context.Context) (bool, error) {
+    var busy bool
+    err := s.database.QueryRowContext(ctx, unfinishedQuery).Scan(&busy)
+    return busy, err
+}
+
+func (s *Store) rebindIfIdle(ctx context.Context, identity Identity) error {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
         return err
     }
     defer tx.Rollback()
     var busy bool
-    if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM queue_requests
-        WHERE state IN('dispatching','unconfirmed','submitted') OR (? AND state IN('preparing','queued')))`, requireEmpty).Scan(&busy); err != nil {
+    if err = tx.QueryRowContext(ctx, unfinishedQuery).Scan(&busy); err != nil {
         return err
     }
     if busy {
@@ -269,12 +287,18 @@ func (s *Store) rebindIdentity(ctx context.Context, identity Identity) error {
         return err
     }
     defer tx.Rollback()
+    var host, binding string
+    if err = tx.QueryRowContext(ctx, "SELECT host_identity,host_binding FROM queue_owner WHERE singleton=1").Scan(&host, &binding); err != nil {
+        return err
+    }
+    hostChanged := differentHost(host, binding, identity)
     if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=? WHERE singleton=1",
         identity.Host, identity.Binding, identity.Version); err != nil {
         return err
     }
-    // Any rows previously in dispatching/submitted on the old host cannot be alive after clone/migration.
-    rows, err := tx.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')")
+    // A clone may retain history but must never submit its donor's backlog.
+    rows, err := tx.QueryContext(ctx, `SELECT public,execution,attempted FROM queue_requests
+        WHERE state IN('dispatching','unconfirmed','submitted') OR (? AND state IN('preparing','queued'))`, hostChanged)
     if err != nil {
         return err
     }
@@ -294,7 +318,12 @@ func (s *Store) rebindIdentity(ctx context.Context, identity Identity) error {
     rows.Close()
     now := time.Now().UTC()
     for _, e := range stale {
-        e.Request.State = "completed"
+        switch e.Request.State {
+        case "preparing", "queued":
+            e.Request.State = "canceled"
+        default:
+            e.Request.State = "completed"
+        }
         e.Request.ReasonCode = "HOST_REBOUND"
         e.Request.SlotIndex = nil
         e.Request.GPUIDs = nil
@@ -392,7 +421,7 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         }
         curGPUsPerSlot = gpusPerSlot
     }
-    if len(effectiveGPUs) > 0 && curGPUsPerSlot > len(effectiveGPUs) {
+    if len(effectiveGPUs) > 0 && curGPUsPerSlot > 1 && slots*curGPUsPerSlot > len(effectiveGPUs) {
         return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
     }
     if idleShutdownMillis != nil {
@@ -576,8 +605,8 @@ func (s *Store) Admit(ctx context.Context, id string) (Entry, error) {
     return e, err
 }
 
-// Reserve validates the policy decision and assigns free slot indices (and GPU slices if configured).
-func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, error) {
+// Reserve assigns the oldest queued requests to free slots in one transaction.
+func (s *Store) Reserve(ctx context.Context) ([]Entry, error) {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
         return nil, err
@@ -614,7 +643,8 @@ func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, erro
         return nil, err
     }
     activeRows.Close()
-    if reserved >= slots {
+    availableSlots := slots - reserved
+    if availableSlots <= 0 {
         return []Entry{}, nil
     }
     var gpus []string
@@ -623,59 +653,48 @@ func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, erro
             return nil, errors.New("QUEUE_BAD_SCHEMA")
         }
     }
-    freeSlots := make([]int, 0, slots-reserved)
-    for i := 0; i < slots && len(freeSlots) < slots-reserved; i++ {
+    freeSlots := make([]int, 0, availableSlots)
+    for i := 0; i < slots && len(freeSlots) < availableSlots; i++ {
         if !usedSlots[i] {
             freeSlots = append(freeSlots, i)
         }
     }
-    rows, err := tx.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state='queued' ORDER BY sequence,id LIMIT 1000")
+    rows, err := tx.QueryContext(ctx, `SELECT public,execution,attempted FROM queue_requests
+        WHERE state='queued' ORDER BY sequence ASC, id ASC LIMIT ?`, availableSlots)
     if err != nil {
         return nil, err
     }
-    entries := map[string]Entry{}
-    candidates := []queue.Candidate{}
+    selected := make([]Entry, 0, availableSlots)
     for rows.Next() {
         e, err := entry(rows)
         if err != nil {
             rows.Close()
             return nil, err
         }
-        entries[e.Request.ID] = e
-        candidates = append(candidates, queue.Candidate{ID: e.Request.ID, Sequence: e.Request.Sequence})
+        selected = append(selected, e)
     }
     err = rows.Err()
     rows.Close()
     if err != nil {
         return nil, err
     }
-    ids, err := policy.Select(slices.Clone(candidates), slots-reserved)
-    if err != nil {
-        return nil, err
-    }
-    if err = queue.ValidateSelection(candidates, slots-reserved, ids); err != nil {
-        return nil, err
-    }
-    selected := make([]Entry, 0, len(ids))
-    for i, id := range ids {
-        e := entries[id]
+    now := time.Now().UTC()
+    for i := range selected {
+        e := &selected[i]
+        slot := freeSlots[i]
         e.Request.State = "dispatching"
-        e.Request.UpdatedAt = time.Now().UTC()
-        if i < len(freeSlots) {
-            slot := freeSlots[i]
-            e.Request.SlotIndex = &slot
-            if len(gpus) > 0 && gpusPerSlot > 0 && gpusPerSlot <= len(gpus) {
-                assigned := make([]string, gpusPerSlot)
-                for k := range assigned {
-                    assigned[k] = gpus[(slot*gpusPerSlot+k)%len(gpus)]
-                }
-                e.Request.GPUIDs = assigned
+        e.Request.UpdatedAt = now
+        e.Request.SlotIndex = &slot
+        if gpusPerSlot > 0 && gpusPerSlot <= len(gpus) {
+            assigned := make([]string, gpusPerSlot)
+            for k := range assigned {
+                assigned[k] = gpus[(slot*gpusPerSlot+k)%len(gpus)]
             }
+            e.Request.GPUIDs = assigned
         }
-        if err = saveEntry(ctx, tx, &e); err != nil {
+        if err = saveEntry(ctx, tx, e); err != nil {
             return nil, err
         }
-        selected = append(selected, e)
     }
     if err = tx.Commit(); err != nil {
         return nil, err
@@ -782,6 +801,9 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
     if err != nil {
         return e, err
     }
+    if terminal && e.Request.State == "completed" {
+        return e, nil
+    }
     switch e.Request.State {
     case "dispatching", "unconfirmed", "submitted":
     default:
@@ -880,9 +902,6 @@ func ErrorCode(err error) error {
     switch err.Error() {
     case "BAD_FORMAT", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_BUSY", "SYNC_INCOMPLETE", "RUN_NOT_FOUND", "RUN_EXISTS", "WRITE_FAILED", "CLEAN_BUSY", "CLEAN_UNSAFE", "VERSION_MISMATCH", "QUEUE_IDENTITY_MISMATCH", "QUEUE_UNSAFE_STATE", "QUEUE_BAD_SCHEMA", "QUEUE_WRITE_FAILED", "QUEUE_INVALID_SLOTS", "QUEUE_CAPACITY_BUSY", "QUEUE_BAD_REQUEST", "QUEUE_REQUEST_EXISTS", "QUEUE_NOT_PREPARING", "QUEUE_NOT_ACTIVE", "QUEUE_NOT_CANCELABLE", "QUEUE_DISPATCH_ALREADY_ATTEMPTED", "QUEUE_INPUT_NOT_PREPARED", "QUEUE_COORDINATOR_UNCONFIRMED", "QUEUE_CLEAN_UNCONFIRMED", "QUEUE_NO_START":
         return err
-    }
-    if errors.Is(err, queue.ErrSelection) {
-        return errors.New("QUEUE_INVALID_SELECTION")
     }
     return errors.New("QUEUE_WRITE_FAILED")
 }

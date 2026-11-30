@@ -284,7 +284,8 @@ func TestClaimJobReturnsClaimedRunWithJobKey(t *testing.T) {
         t.Fatalf("ClaimJob returned %+v err=%v", claimed, err)
     }
     dup, err := store.ClaimJob(ctx, "exp-key-1", reference(11), nil)
-    if err == nil || dup.ID != ref.ID || dup.JobKey != "exp-key-1" {
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Code != "JOB_KEY_EXISTS" || failure.Params["RunID"] != ref.ID || dup.ID != ref.ID || dup.JobKey != "exp-key-1" {
         t.Fatalf("duplicate ClaimJob returned %+v err=%v", dup, err)
     }
 }

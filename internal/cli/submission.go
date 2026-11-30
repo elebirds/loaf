@@ -17,6 +17,7 @@ func (c *invocation) runInput() (client.RunInput, error) {
         Wait:       v.Wait,
         MaxRuntime: v.MaxRuntime,
         Args:       args,
+        Env:        v.Env,
         Name:       v.Name,
         Tags:       v.Tag,
         JobKey:     v.JobKey,

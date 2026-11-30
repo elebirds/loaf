@@ -23,13 +23,14 @@
 | `loaf run` | `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
 | `loaf status` | `loaf status` | 查询指定任务或列出当前项目最近的任务。 |
 | `loaf logs` | `loaf logs` | 读取有限日志尾部或持续查看任务日志。 |
-| `loaf stop` | `loaf stop` | 停止已保存的任务，并等待确认结果。 |
+| `loaf stop` | `loaf stop` | 停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。 |
 | `loaf inspect` | `loaf inspect --job-key pilot/a/1` | 离线查看已保存任务的详情。 |
 | `loaf outputs` | `loaf outputs` | 查看任务的输出文件。 |
 | `loaf wait` | `loaf wait --tag experiment` | 等待选定任务完成。 |
 | `loaf pull` | `loaf pull` | 下载已保存任务的选定输出。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync` | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
+| `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
 | `loaf queue` | `loaf queue` | 将任务加入可选的单机 FIFO 队列。 |
 | `loaf queue list` | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
 | `loaf queue enable` | `loaf queue enable --slots 1` | 显式启用固定并发额度的 FIFO 派发。 |
@@ -58,6 +59,25 @@
 | 命令 | 最简调用 | 用途 |
 | --- | --- | --- |
 | `loaf cloud` | `loaf cloud` | 查询和管理云资源。 |
+
+### 常用云命令
+
+| 命令 | 最简调用 | 用途 |
+| --- | --- | --- |
+| `loaf cloud login` | `loaf cloud login main` | 通过 AutoDL 主账号或子账号密码登录 |
+| `loaf cloud list` | `loaf cloud list` | 分页查看此账号的实例 |
+| `loaf cloud info` | `loaf cloud info instance-id` | 查看实例信息，不暴露凭据 |
+| `loaf cloud start` | `loaf cloud start instance-id` | 明确授权后启动整个已有实例 |
+| `loaf cloud stop` | `loaf cloud stop instance-id` | 关闭整个实例，而不只是 Loaf 实验 |
+| `loaf cloud release` | `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
+| `loaf cloud search` | `loaf cloud search` | 只读查询一次库存并筛选排序 |
+| `loaf cloud acquire` | `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |
+| `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | 绑定已有实例并验证 SSH 身份认证 |
+
+### 高级云命令
+
+| 命令 | 最简调用 | 用途 |
+| --- | --- | --- |
 | `loaf cloud catalog` | `loaf cloud catalog gpu` | 查找 GPU、地区和镜像选项。 |
 | `loaf cloud catalog gpu` | `loaf cloud catalog gpu` | 列出平台 GPU 型号。 |
 | `loaf cloud catalog region` | `loaf cloud catalog region` | 按名称和标识列出地区。 |
@@ -67,18 +87,9 @@
 | `loaf cloud profile show` | `loaf cloud profile show train` | 查看模板的有效资源条件。 |
 | `loaf cloud profile save` | `loaf cloud profile save train` | 离线保存生效的资源偏好 |
 | `loaf cloud profile remove` | `loaf cloud profile remove train --yes` | 删除个人资源模板 |
-| `loaf cloud login` | `loaf cloud login main` | 通过 AutoDL 主账号或子账号密码登录 |
 | `loaf cloud logout` | `loaf cloud logout main` | 清除所选账号保存的会话和登录摘要 |
-| `loaf cloud list` | `loaf cloud list` | 分页查看此账号的实例 |
-| `loaf cloud info` | `loaf cloud info instance-id` | 查看实例信息，不暴露凭据 |
 | `loaf cloud credentials` | `loaf cloud credentials instance-id` | 获取当前 SSH 连接信息，默认隐藏密码 |
-| `loaf cloud start` | `loaf cloud start instance-id` | 明确授权后启动整个已有实例 |
-| `loaf cloud stop` | `loaf cloud stop instance-id` | 关闭整个实例，而不只是 Loaf 实验 |
-| `loaf cloud release` | `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
-| `loaf cloud search` | `loaf cloud search` | 只读查询一次库存并筛选排序 |
 | `loaf cloud watch` | `loaf cloud watch --wait 10m` | 前台只读监测库存，不租用实例 |
-| `loaf cloud acquire` | `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |
-| `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | 绑定已有实例并验证 SSH 身份认证 |
 | `loaf cloud requests` | `loaf cloud requests` | 查看本地租用及开关机操作凭据 |
 | `loaf cloud reconcile` | `loaf cloud reconcile request-id --instance instance-id` | 核对未确认请求，不重放创建或开关机操作 |
 | `loaf cloud account` | `loaf cloud account` | 管理用户私有的云账号凭据引用 |
@@ -101,16 +112,20 @@
 
 命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。
 
-`logs`、`stop`、`outputs`、`pull` 不带 ID 时选择最近已提交或未确认任务。`wait` 必须明确 ID 或标签，`clean` 必须明确 ID。其他常用调用：
+`logs`、`outputs`、`pull` 不带 ID 时选择最近已提交或未确认的任务。`stop` 不指定 ID 或标签时也使用此默认选择。`wait` 必须明确 ID 或标签，`clean` 必须明确 ID。其他常用调用：
 
 ```bash
 loaf run
+loaf run -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
-loaf wait ID1 ID2
+loaf stop ID1 ID2
+loaf wait ID1 ID2 --fail-fast
 loaf pull ID1 ID2 --into ./comparison
+loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b
-loaf cloud acquire gpu-copy --clone-from old-gpu
+loaf cloud search --show-rejected --json
+loaf cloud acquire gpu-copy --clone-from old-gpu -i
 loaf cloud bind gpu --request REQUEST
 loaf cloud requests REQUEST
 ```

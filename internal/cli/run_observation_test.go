@@ -1,6 +1,7 @@
 package cli
 
 import (
+    "bytes"
     "context"
     "encoding/json"
     "strings"
@@ -9,6 +10,7 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
@@ -130,27 +132,19 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
     }
 }
 
-type failFastWaitCLI struct {
-    execution.Remote
-    failedID    string
-    completedAt time.Time
-}
-
-func (r failFastWaitCLI) Observe(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-    if req.RunID != r.failedID {
-        <-ctx.Done()
-        return wire.Observation{}, ctx.Err()
-    }
-    return wire.Observation{Record: &wire.RunRecord{
-        FormatVersion: wire.FormatVersion, Request: req, Status: "failed",
-        CompletedAt: &r.completedAt, ExitCode: new(7),
-    }}, nil
-}
-
 func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
     o, _, refs := psFixture(t)
     failed, pending := refs[0].ID, refs[1].ID
-    o.Runs.Remote = failFastWaitCLI{failedID: failed, completedAt: refs[0].CreatedAt.Add(65 * time.Second)}
+    completedAt := refs[0].CreatedAt.Add(65 * time.Second)
+    o.Runs.Remote = remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+        if req.RunID != failed {
+            <-ctx.Done()
+            return wire.Observation{}, ctx.Err()
+        }
+        return wire.Observation{Record: &wire.RunRecord{
+            FormatVersion: wire.FormatVersion, Request: req, Status: "failed", CompletedAt: &completedAt, ExitCode: new(7),
+        }}, nil
+    }}
     args := []string{"wait", failed, pending, "--fail-fast", "--timeout=2s"}
     code, out, stderr := run(t, o, append(args, "--json")...)
     var response struct {
@@ -175,6 +169,88 @@ func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
         code, out, stderr = run(t, o, "--lang", tc.lang, "status", failed)
         if code != 0 || stderr != "" || !strings.Contains(out, tc.duration) || strings.Contains(out, tc.note) {
             t.Fatal(code, out, stderr)
+        }
+    }
+}
+
+func TestWaitCLIAndOfflineObservations(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    o.Runs.Observations = o.State
+    remote.failID = refs[0].ID
+    code, out, stderr := run(t, o, "wait", refs[0].ID, refs[1].ID, "--timeout", "20ms", "--json")
+    if code != 1 || stderr != "" || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"query_errors":1`) {
+        t.Fatal(code, out, stderr)
+    }
+    o.Runs = nil
+    code, out, stderr = run(t, o, "inspect", refs[1].ID, "--json")
+    if code != 0 || stderr != "" || !strings.Contains(out, `"last_observation"`) || !strings.Contains(out, `"status":"unknown"`) {
+        t.Fatal(code, out, stderr)
+    }
+    for _, lang := range []string{"en", "zh-Hans"} {
+        code, out, stderr = run(t, o, "status", "--local", "--lang", lang)
+        if code != 0 || stderr != "" || out == "" {
+            t.Fatal(code, out, stderr)
+        }
+    }
+}
+
+func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
+    for _, language := range []string{"en", "zh-Hans"} {
+        locale, _ := i18n.New(language, nil)
+        for _, tc := range []struct {
+            phase, status, reason string
+            exit                  int
+        }{
+            {phase: "command", status: "succeeded", exit: 0},
+            {phase: "command", status: "failed", exit: 7},
+            {phase: "setup", status: "failed", reason: "EXEC_FAILED", exit: 126},
+            {phase: "setup", status: "stopped", exit: 143},
+            {phase: "copying", status: "failed", reason: "COPY_FAILED", exit: 1},
+            {phase: "starting", status: "failed", reason: "SUPERVISOR_START_FAILED", exit: 1},
+            {phase: "command", status: "lost", reason: "HOST_REBOOTED"},
+        } {
+            action := "loaf logs r_terminal"
+            if tc.status == "succeeded" {
+                action = "loaf pull r_terminal"
+            }
+            phase := locale.Text("run_phase_" + tc.phase)
+            var exitPtr *int
+            if tc.status != "lost" {
+                exit := tc.exit
+                exitPtr = &exit
+            }
+            view := execution.View{ID: "r_terminal", Target: "lab", Status: tc.status, Submission: "submitted", Phase: tc.phase, Reason: tc.reason, ExitCode: exitPtr}
+            out, diagnostic := &bytes.Buffer{}, &bytes.Buffer{}
+            p := &presenter{command: "run", locale: locale, out: out, err: diagnostic}
+            if code := p.finish(view, nil); code != 0 || diagnostic.Len() != 0 || !strings.Contains(out.String(), localizedRunState(tc.status, locale)) || !strings.Contains(out.String(), phase) || !strings.Contains(out.String(), action) {
+                t.Fatal(code, out, diagnostic)
+            }
+            if tc.reason != "" && !strings.Contains(out.String(), locale.Text("run_reason_"+tc.reason)) {
+                t.Fatal("terminal result lost its reason", tc, out)
+            }
+            out.Reset()
+            printRunRow(out, view, locale)
+            if !strings.Contains(out.String(), phase) {
+                t.Fatal(out)
+            }
+            for _, active := range []string{"running command", "running setup", "copying source", "starting supervisor", "执行命令", "准备环境", "复制源码", "启动监督进程"} {
+                if strings.Contains(phase, active) {
+                    t.Fatal("terminal stage claims active execution", tc, phase)
+                }
+            }
+        }
+        out := &bytes.Buffer{}
+        printRun(out, execution.View{
+            ID: "r_fail", Target: "lab", Status: "failed", ExitCode: new(1),
+            LogTail: "Traceback:\nRuntimeError: CUDA OOM\n",
+        }, locale)
+        if !strings.Contains(out.String(), "CUDA OOM") || !strings.Contains(out.String(), locale.Text("run_log_tail")) {
+            t.Fatal(language, out)
+        }
+        out.Reset()
+        printRun(out, execution.View{ID: "r_preparing", Status: "unknown", Submission: "preparing", Phase: "prepared", Reason: "COPY_FAILED"}, locale)
+        if !strings.Contains(out.String(), locale.Text("run_phase_prepared")) || !strings.Contains(out.String(), locale.Text("run_reason_COPY_FAILED")) {
+            t.Fatal("preparation failure lost its stage", out)
         }
     }
 }

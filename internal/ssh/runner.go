@@ -17,6 +17,16 @@ import (
 )
 
 var versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,100}$`)
+var errBadResponse = errors.New("BAD_RESPONSE")
+
+// RemoteError distinguishes a runner's response from an interrupted transport.
+type RemoteError struct {
+    Code    string
+    Path    string
+    version *string
+}
+
+func (e *RemoteError) Error() string { return e.Code }
 
 func runnerVersionRequest(version string) wire.Request {
     return wire.Request{FormatVersion: wire.FormatVersion, Version: version, Action: "version"}
@@ -136,8 +146,11 @@ func (c *Client) Control(ctx context.Context, target config.Target, runner strin
 }
 
 // ControlResponse retains all structured partial results from a finite request.
-// New queue/event callers share the original version checks and mutation safety.
-func (c *Client) ControlResponse(ctx context.Context, target config.Target, runner string, request wire.Request, noninteractive bool) (response wire.Response, err error) {
+func (c *Client) ControlResponse(ctx context.Context, target config.Target, runner string, request wire.Request, noninteractive bool) (wire.Response, error) {
+    return c.controlResponse(ctx, target, Quote(runner), request, noninteractive)
+}
+
+func (c *Client) controlResponse(ctx context.Context, target config.Target, command string, request wire.Request, noninteractive bool) (response wire.Response, err error) {
     stage := request.Action
     if stage == "version" {
         stage = "runner_verify"
@@ -146,7 +159,7 @@ func (c *Client) ControlResponse(ctx context.Context, target config.Target, runn
     defer func() { finish(err) }()
     defer func() { err = fault.At(err, stage) }()
     if !wire.CompatibleVersion(wire.Version, request.Version) {
-        return response, &RemoteError{Code: "VERSION_MISMATCH"}
+        return response, &RemoteError{Code: "VERSION_MISMATCH", version: &request.Version}
     }
     data, err := json.Marshal(request)
     if err != nil {
@@ -155,27 +168,27 @@ func (c *Client) ControlResponse(ctx context.Context, target config.Target, runn
     var out []byte
     var sshErr error
     if readOnlyControl(request) {
-        out, sshErr = c.executeRead(ctx, target, Quote(runner), data, noninteractive)
+        out, sshErr = c.executeRead(ctx, target, command, data, noninteractive)
     } else {
-        out, sshErr = c.Execute(ctx, target, Quote(runner), bytes.NewReader(data), noninteractive)
+        out, sshErr = c.Execute(ctx, target, command, bytes.NewReader(data), noninteractive)
     }
     if err := json.Unmarshal(out, &response); err != nil {
         if sshErr != nil {
             return wire.Response{}, sshErr
         }
-        return wire.Response{}, errors.New("BAD_RESPONSE")
+        return wire.Response{}, errBadResponse
     }
     if response.FormatVersion != wire.FormatVersion {
         return wire.Response{}, &RemoteError{Code: "BAD_FORMAT"}
     }
     if !wire.CompatibleVersion(wire.Version, response.Version) {
-        return wire.Response{}, &RemoteError{Code: "VERSION_MISMATCH"}
+        return wire.Response{}, &RemoteError{Code: "VERSION_MISMATCH", version: &response.Version}
     }
     if !response.OK {
         if response.Error == nil {
-            return response, errors.New("BAD_RESPONSE")
+            return response, errBadResponse
         }
-        return response, &RemoteError{response.Error.Code}
+        return response, &RemoteError{Code: response.Error.Code, Path: response.Error.Path}
     }
     if sshErr != nil {
         return response, sshErr
@@ -185,7 +198,7 @@ func (c *Client) ControlResponse(ctx context.Context, target config.Target, runn
 
 func readOnlyControl(request wire.Request) bool {
     switch request.Action {
-    case "version", "status", "status-batch", "machine-health":
+    case "version", "status", "status-batch", "observe", "inventory", "outputs":
         return true
     case "queue":
         if request.Queue != nil {

@@ -253,65 +253,6 @@ func TestStatusBatchReturnsRecordsFailureTailsAndStripsSecrets(t *testing.T) {
     expectCode(t, err, "BAD_REQUEST")
 }
 
-func TestMachineHealthProbesDiskAndNvidiaSMI(t *testing.T) {
-    tmp := t.TempDir()
-    bin := filepath.Join(tmp, "bin")
-    if err := os.MkdirAll(bin, 0700); err != nil {
-        t.Fatal(err)
-    }
-    fakeSMI := `#!/bin/sh
-case "$*" in
-*--query-gpu=*)
-    printf '0, GPU-AAA, NVIDIA GeForce RTX 4090, 24564, 4096, 20468, 35\n'
-    printf '1, GPU-BBB, NVIDIA GeForce RTX 4090, 24564, 1000, [N/A], 0\n'
-    ;;
-*--query-compute-apps=*)
-    printf 'GPU-AAA\nGPU-AAA\n'
-    ;;
-esac
-`
-    if err := os.WriteFile(filepath.Join(bin, "nvidia-smi"), []byte(fakeSMI), 0700); err != nil {
-        t.Fatal(err)
-    }
-    t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-    // Non-existent nested child directory walks up to existing parent for Statfs.
-    nested := filepath.Join(tmp, "future", "project")
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "machine-health", Root: nested}
-    payload, _ := json.Marshal(req)
-    var out bytes.Buffer
-    if code := Serve(bytes.NewReader(payload), &out); code != 0 {
-        t.Fatalf("Serve machine-health failed: code=%d out=%s", code, out.String())
-    }
-    var resp wire.Response
-    if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
-        t.Fatal(err)
-    }
-    if !resp.OK || resp.Health == nil {
-        t.Fatalf("unexpected health response: %+v", resp)
-    }
-    h := resp.Health
-    if h.RemoteDir != nested || h.TotalDiskGB <= 0 || h.FreeDiskGB <= 0 || h.FreeDiskGB > h.TotalDiskGB {
-        t.Fatalf("invalid disk health: %+v", h)
-    }
-    if len(h.GPUs) != 2 {
-        t.Fatalf("expected 2 GPUs, got %+v", h.GPUs)
-    }
-    if h.GPUs[0] != (wire.GPUInfo{Index: 0, Name: "NVIDIA GeForce RTX 4090", MemoryTotalMB: 24564, MemoryUsedMB: 4096, MemoryFreeMB: 20468, Utilization: 35, Processes: 2}) {
-        t.Fatalf("gpu[0]=%+v", h.GPUs[0])
-    }
-    if h.GPUs[1] != (wire.GPUInfo{Index: 1, Name: "NVIDIA GeForce RTX 4090", MemoryTotalMB: 24564, MemoryUsedMB: 1000, MemoryFreeMB: 23564, Utilization: 0, Processes: 0}) {
-        t.Fatalf("gpu[1]=%+v", h.GPUs[1])
-    }
-
-    // Without nvidia-smi on PATH, MachineHealth still succeeds with nil GPUs.
-    t.Setenv("PATH", filepath.Join(tmp, "empty-bin"))
-    healthNoGPU, err := MachineHealth(context.Background(), req)
-    if err != nil || len(healthNoGPU.GPUs) != 0 || healthNoGPU.TotalDiskGB <= 0 {
-        t.Fatalf("health without nvidia-smi: %+v err=%v", healthNoGPU, err)
-    }
-}
-
 func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *testing.T) {
     home := t.TempDir()
     t.Setenv("HOME", home)

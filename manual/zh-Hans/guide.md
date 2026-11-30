@@ -50,7 +50,7 @@ loaf check --runner
 loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
 ```
 
-- `loaf check` 检查 SSH、平台和工具，每台机器只显示一组 CPU、内存、磁盘和逐卡 GPU 数据。磁盘和 GPU 优先采用已安装 Runner 的读数（含 GPU 进程数），否则采用 SSH 探针；读不到的数值显示为未知。[JSON](json.md) 仍分别保留两种读数。
+- `loaf check` 对每台机器执行一次 SSH 探测，检查平台和工具，并报告 CPU、内存、磁盘和逐卡 GPU 数据。AutoDL 数据盘可写时显示其状态，能读取 GPU 计算进程数时一并显示。所有读数位于 [JSON](json.md) 的 `report` 中。
 - `--runner` 校验内置 Linux Runner，必要时才部署。不加此选项的 `check` 不安装 Runner。
 - `--targets` 并发检查 1–32 个别名（批量模式最多 4 并发）。
 - `--report` 原子写入脱敏 `0600` 白名单诊断报告（不含别名、地址、路径、命令与凭据）。

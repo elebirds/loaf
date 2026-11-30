@@ -1,6 +1,7 @@
 package integration
 
 import (
+    "bytes"
     "context"
     "encoding/json"
     "errors"
@@ -8,10 +9,12 @@ import (
     "os/exec"
     "path/filepath"
     "runtime"
+    "slices"
     "strings"
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
@@ -354,4 +357,118 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
         record, err := f.client.Control(ctx, f.target, runner.Path, existing, true)
         return err == nil && record.Status == "failed" && record.ExitCode != nil && *record.ExitCode == 7
     })
+}
+
+func TestSyncGuardrailsAndExcludeNegation(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    remoteRoot := "/home/researcher/sync-guardrails"
+    sourceFile(t, project, "loaf.toml", "remote_dir = '"+remoteRoot+"'\n[sync]\nmode = 'mirror'\nexclude = ['*.bin', '!keep.bin']\n")
+    sourceFile(t, project, "train.py", "print('ok')\n")
+    sourceFile(t, project, "drop.bin", "should-be-excluded")
+    sourceFile(t, project, "keep.bin", "negated-keep")
+    sourceFile(t, project, ".env", "SECRET_KEY=never-synced")
+
+    // Create a >50 MiB file to trigger the default SYNC_TOO_LARGE guardrail.
+    hugePath := filepath.Join(project, "huge.dat")
+    hugeFile, err := os.Create(hugePath)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := hugeFile.Truncate(51 << 20); err != nil {
+        hugeFile.Close()
+        t.Fatal(err)
+    }
+    if err := hugeFile.Close(); err != nil {
+        t.Fatal(err)
+    }
+
+    code, out := cli(t, project, "sync", "--json")
+    if code != 1 || !bytes.Contains(out, []byte(`"code":"SYNC_TOO_LARGE"`)) || !bytes.Contains(out, []byte("huge.dat")) {
+        t.Fatalf("large file was not rejected with SYNC_TOO_LARGE: code=%d out=%s", code, string(out))
+    }
+    f.shell(`test ! -e "$1"`, remoteRoot)
+
+    code, out = cli(t, project, "sync", "--allow-large", "--json")
+    if code != 0 {
+        t.Fatalf("sync --allow-large failed: code=%d out=%s", code, string(out))
+    }
+    f.shell(`set -eu
+test -f "$1/cache/train.py"
+test "$(cat "$1/cache/keep.bin")" = negated-keep
+test -f "$1/cache/huge.dat"
+test ! -e "$1/cache/drop.bin"
+test ! -e "$1/cache/loaf.toml"
+test ! -e "$1/cache/.env"`, remoteRoot)
+}
+
+func TestSyncUploadPreservesSharedFilesAndRunEnvironmentPrivacy(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t) // Isolates HOME and USERPROFILE for every CLI invocation.
+    project := stopProject(t, f)
+    sourceFile(t, project, "loaf.toml", "shared_dirs = ['data']\n[run.env]\nINPUT_FILE = 'unused-default'\n")
+    f.shell(`mkdir -p "$HOME/.local/bin"
+cat >"$HOME/.local/bin/nvidia-smi" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$HOME/nvidia-probe.log"
+EOF
+chmod 755 "$HOME/.local/bin/nvidia-smi"`)
+    sibling := t.TempDir()
+    sourceFile(t, sibling, "keep.txt", "keep")
+    if code, out := cli(t, project, "upload", filepath.Join(sibling, "keep.txt"), "data", "--json"); code != 0 {
+        t.Fatalf("upload sibling: exit=%d %s", code, out)
+    }
+
+    const file, contents = "private=fixture input.txt", "uploaded"
+    input := t.TempDir()
+    sourceFile(t, input, file, contents)
+    code, out := cli(t, project, "upload", input, "undeclared", "--json")
+    if code != 2 || !strings.Contains(string(out), `"argument":"shared-dir"`) {
+        t.Fatalf("undeclared upload destination: exit=%d %s", code, out)
+    }
+    code, out = cli(t, project, "upload", input, "data", "--json")
+    var upload struct {
+        Data client.UploadResult `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &upload) != nil || upload.Data.DryRun || upload.Data.Target != "lab" ||
+        upload.Data.SharedDir != "data" || !strings.HasSuffix(upload.Data.RemoteDir, "/shared/data") ||
+        upload.Data.SelectedFiles != 1 || upload.Data.SelectedBytes != int64(len(contents)) ||
+        upload.Data.ChangedFiles == nil || *upload.Data.ChangedFiles != 1 {
+        t.Fatalf("upload directory: exit=%d %s", code, out)
+    }
+    f.shell(`test ! -e "$1/../undeclared"`, upload.Data.RemoteDir)
+    if code, out := cli(t, project, "sync", "--json"); code != 0 {
+        t.Fatalf("sync: exit=%d %s", code, out)
+    }
+    f.shell(`test ! -e "$HOME/nvidia-probe.log"`)
+
+    const program = `set -eu
+test "$(cat "data/$INPUT_FILE")" = uploaded
+test "$(cat data/keep.txt)" = keep
+printf 'read uploaded input and retained sibling\n'`
+    args := []string{"-e", "INPUT_FILE=unused-flag", "--env", "INPUT_FILE=" + file, "--", "/bin/sh", "-c", program}
+    code, out = cli(t, project, append([]string{"run", "--dry-run", "--json"}, args...)...)
+    var preview struct {
+        Data execution.RunPreview `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &preview) != nil || !preview.Data.DryRun ||
+        !slices.Equal(preview.Data.EnvironmentKeys, []string{"INPUT_FILE"}) || strings.Contains(string(out), file) {
+        t.Fatalf("environment preview: exit=%d %s", code, out)
+    }
+    code, out = cli(t, project, append([]string{"run", "--wait", "10s", "--json"}, args...)...)
+    var run struct {
+        Data execution.View `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &run) != nil || run.Data.Status != "succeeded" || strings.Contains(string(out), file) {
+        t.Fatalf("run did not read the shared inputs privately: exit=%d %s", code, out)
+    }
+    logs := runCLI(t, project, "logs", run.Data.ID, "--json")
+    if logs.Log == nil || logs.Log.Text != "read uploaded input and retained sibling\n" {
+        t.Fatalf("unexpected workload log: %+v", logs.Log)
+    }
 }

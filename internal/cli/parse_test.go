@@ -4,9 +4,13 @@ import (
     "bytes"
     "context"
     "errors"
+    "os"
+    "reflect"
     "slices"
     "strings"
     "testing"
+
+    execution "github.com/elebirds/loaf/internal/run"
 )
 
 func TestBundledHelpNeverDispatchesDestructiveCommands(t *testing.T) {
@@ -161,5 +165,83 @@ func TestParsedHelpAndVersionFlagsAreCheckedAfterBootstrap(t *testing.T) {
         if err != nil || parsed.path != tc.path || parsed.help != tc.help {
             t.Fatalf("%q: parsed=%+v err=%v", tc.args, parsed, err)
         }
+    }
+}
+
+func TestInputFailureCopiesParameters(t *testing.T) {
+    parsed := parseTestArgv(t, []string{"cloud", "acquire"})
+    params := map[string]any{"Value": "int"}
+    before := map[string]any{"Value": "int"}
+    first := inputFailure("invalid_type", "--limit", "input_invalid_type", params, parsed.node)
+    second := inputFailure("invalid_type", "--tail", "input_invalid_type", params, parsed.node)
+    if !reflect.DeepEqual(params, before) || first.Params["Argument"] != "--limit" || second.Params["Argument"] != "--tail" {
+        t.Fatal("diagnostics share mutable caller parameters", params, first, second)
+    }
+}
+
+func TestLocalArgumentErrorsNeverPromptOrWriteState(t *testing.T) {
+    tests := [][]string{
+        {"machine", "add", "fixture"}, {"machine", "add"}, {"machine", "use"}, {"machine", "show"}, {"machine", "remove"},
+        {"cloud", "acquire"}, {"run"}, {"sync"}, {"exec", "--"}, {"run", "--wait=PRIVATE", "--", "program"},
+        {"status", "--limit=0"}, {"logs", "--tail=-1"}, {"pull", "r_one", "r_two"}, {"clean"}, {"queue", "enable", "--slots=bad"},
+    }
+    for _, input := range tests {
+        for _, language := range []string{"en", "zh-Hans"} {
+            for _, structured := range []bool{false, true} {
+                t.Run(strings.Join(input, "_")+"/"+language+"/"+map[bool]string{false: "human", true: "json"}[structured], func(t *testing.T) {
+                    o := fixture(t)
+                    o.Runs = &execution.Service{Index: o.State}
+                    o.Syncer = &fakeSyncer{}
+                    o.In = noInput{t}
+                    o.Interactive = true
+                    o.Queue = &fakeQueue{}
+                    args := []string{"--lang", language}
+                    if structured {
+                        args = append(args, "--json")
+                    }
+                    args = append(args, input...)
+                    code, out, stderr := run(t, o, args...)
+                    if code != 2 || strings.Contains(out+stderr, "PRIVATE") {
+                        t.Fatal(args, code, out, stderr)
+                    }
+                    if structured {
+                        e := decodeTestEnvelope(t, out)
+                        if stderr != "" || e.OK || e.Error == nil || e.Error.Code != "BAD_CONFIG" {
+                            t.Fatal(out, stderr)
+                        }
+                        if len(input) > 1 || input[0] == "clean" {
+                            if len(e.Error.HelpCommand) == 0 {
+                                t.Fatal("invalid arguments lost their help command", out)
+                            }
+                        }
+                    } else if out != "" || stderr == "" {
+                        t.Fatal(out, stderr)
+                    }
+                    for _, path := range []string{o.Config.ConfigFile, o.State.Path} {
+                        if _, err := os.Stat(path); !os.IsNotExist(err) {
+                            t.Fatal("local input error wrote state", path, err)
+                        }
+                    }
+                })
+            }
+        }
+    }
+}
+
+func TestExplicitInteractiveRequiresTerminalAndConflictsWithJSON(t *testing.T) {
+    o := fixture(t)
+    o.In = noInput{t}
+    for _, terminal := range []bool{false, true} {
+        o.Interactive = terminal
+        code, out, stderr := run(t, o, "-i", "--json")
+        result := decodeTestEnvelope(t, out)
+        if code != 2 || stderr != "" || result.Error == nil || result.Error.Code != "BAD_CONFIG" ||
+            result.Error.Argument != "--interactive/--json" || result.Error.Reason != "conflicting_arguments" {
+            t.Fatal(code, out, stderr)
+        }
+    }
+    o.Interactive = false
+    if code, out, stderr := run(t, o, "machine", "add", "-i"); code != 2 || out != "" || !strings.Contains(stderr, "--interactive") {
+        t.Fatal(code, out, stderr)
     }
 }

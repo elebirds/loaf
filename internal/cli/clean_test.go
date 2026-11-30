@@ -7,6 +7,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/task"
@@ -58,7 +59,7 @@ func TestCleanRequiresExplicitIDsAndNoninteractiveConsent(t *testing.T) {
     for _, language := range []string{"en", "zh-Hans"} {
         code, out, stderr := run(t, o, "--lang", language, "clean", remote.req.RunID, remote.req.RunID, "--dry-run", "--json")
         var response struct {
-            Data cleanBatch `json:"data"`
+            Data client.CleanBatch `json:"data"`
         }
         if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || !response.Data.DryRun || len(response.Data.Runs) != 1 || !response.Data.Runs[0].Eligible || response.Data.Runs[0].Cleaned || cleaner.cleans != 0 {
             t.Fatal(code, out, stderr)
@@ -67,6 +68,10 @@ func TestCleanRequiresExplicitIDsAndNoninteractiveConsent(t *testing.T) {
         if code != 0 || stderr != "" || !strings.Contains(out, "--dry-run") || !strings.Contains(out, "--yes") || strings.Contains(out, "--target") {
             t.Fatal(code, out, stderr)
         }
+    }
+    code, out, stderr := run(t, o, "clean", remote.req.RunID, "--force", "-y", "--json")
+    if code != 0 || stderr != "" || !cleaner.lastForce || cleaner.cleans != 1 {
+        t.Fatal(code, out, stderr, cleaner)
     }
 }
 
@@ -120,7 +125,7 @@ func TestCleanBatchValidatesBeforeDeletionAndRetainsPartialSuccess(t *testing.T)
     cleaner.blockedID, cleaner.unconfirmedID = "", ids[1]
     code, out, stderr = run(t, o, "clean", ids[0], ids[1], "--yes", "--json")
     var response struct {
-        Data cleanBatch `json:"data"`
+        Data client.CleanBatch `json:"data"`
     }
     if code != 3 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || len(response.Data.Runs) != 2 || !response.Data.Runs[0].Cleaned || response.Data.Runs[1].Cleaned || response.Data.Runs[1].ErrorCode != "CLEAN_UNCONFIRMED" || !response.Data.Runs[1].Run.CleanupPending {
         t.Fatal(code, out, stderr)

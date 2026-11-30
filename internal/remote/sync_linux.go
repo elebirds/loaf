@@ -19,11 +19,6 @@ import (
     "golang.org/x/sys/unix"
 )
 
-type cacheState struct {
-    FormatVersion int  `json:"format_version"`
-    Complete      bool `json:"complete"`
-}
-
 // Receive is the rsync-path wrapper. stdin/stdout belong entirely to rsync;
 // only fixed project context is passed in argv, never in the transport stream.
 func Receive(in io.Reader, out, diagnostic io.Writer, args []string) int {
@@ -483,17 +478,13 @@ func lockProject(root string) (*activityLock, error) {
     return &activityLock{File: f, machine: activity}, nil
 }
 
-func loadCacheState(root string) (*cacheState, error) {
+func loadCacheState(root string) (*bool, error) {
     state, err := remotestate.Open(root, false)
     if err != nil {
         return nil, err
     }
     defer state.Close()
-    complete, err := state.Sync()
-    if err != nil || complete == nil {
-        return nil, err
-    }
-    return &cacheState{wire.FormatVersion, *complete}, nil
+    return state.Sync()
 }
 
 func writeCacheState(root string, complete bool) error {

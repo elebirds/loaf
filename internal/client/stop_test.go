@@ -9,13 +9,14 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
 type batchStopRemote struct {
-    autoStopFakeRemote
+    execution.Remote
     t        *testing.T
     controls []string
     failedID string
@@ -37,7 +38,7 @@ func (r *batchStopRemote) Observe(_ context.Context, _ config.Target, _ string, 
 }
 
 func TestStopManyValidatesAllIDsAndKeepsIndependentOutcomes(t *testing.T) {
-    c, refs, _ := uxFProject(t)
+    c, refs, _ := pullPlanFixture(t)
     t.Cleanup(func() { c.State.Close() })
     c.Runs.Observations = c.State
     terminal := refs[0]

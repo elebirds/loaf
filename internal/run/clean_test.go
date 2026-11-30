@@ -156,18 +156,6 @@ func TestRejectedCleanupDoesNotHideAvailableRunData(t *testing.T) {
     }
 }
 
-type confirmedObservation struct {
-    Remote
-    status string
-    err    error
-}
-
-func (r confirmedObservation) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-    created := time.Now().UTC().Add(-time.Second)
-    completed := time.Now().UTC()
-    return wire.Observation{Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: r.status, Phase: "command", CreatedAt: created, CompletedAt: &completed, ExitCode: new(7), SupervisorPID: 123}}, r.err
-}
-
 func TestSuccessfulObservationConfirmsOnlyAcceptedUncertainLocator(t *testing.T) {
     for _, tc := range []struct {
         status string
@@ -186,7 +174,7 @@ func TestSuccessfulObservationConfirmsOnlyAcceptedUncertainLocator(t *testing.T)
                 t.Fatal(submitted, err)
             }
             ref := submitted.Ref
-            runs.Remote = confirmedObservation{status: tc.status, err: tc.err}
+            runs.Remote = observedRun(tc.status, tc.err)
             _, err = runs.Observe(context.Background(), ref, 0, 0, true)
             if (err != nil) != (tc.err != nil) {
                 t.Fatal(err)

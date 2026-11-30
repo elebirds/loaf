@@ -12,7 +12,6 @@ import (
     "path/filepath"
     "reflect"
     "slices"
-    "sync"
     "time"
 
     "github.com/elebirds/loaf/internal/config"
@@ -25,65 +24,19 @@ import (
 // Store owns local state, independently of TOML configuration and credentials.
 // It caches an open SQLite handle across calls within a single CLI invocation.
 type Store struct {
-    Dir, Path string
-
-    mu       sync.Mutex
-    conn     *sql.DB
-    writable bool
-    fileInfo os.FileInfo
+    Dir string
+    db.Pool
 }
 
 // New chooses the current state namespace without creating any files.
 func New(dir string) *Store {
-    return &Store{Dir: dir, Path: filepath.Join(dir, wire.StateNamespace(wire.Version), "state.db")}
-}
-
-// Close releases any pooled SQLite connection held by this Store.
-func (s *Store) Close() error {
-    s.mu.Lock()
-    defer s.mu.Unlock()
-    if s.conn == nil {
-        return nil
-    }
-    err := s.conn.Close()
-    s.conn = nil
-    s.writable = false
-    s.fileInfo = nil
-    return err
-}
-
-func (s *Store) open(ctx context.Context, write bool) (*sql.DB, error) {
-    s.mu.Lock()
-    defer s.mu.Unlock()
-    if s.conn != nil && (s.writable || !write) {
-        if info, err := os.Stat(s.Path); err == nil && s.fileInfo != nil && os.SameFile(info, s.fileInfo) {
-            var version int
-            if s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version) == nil && version == db.SchemaVersion {
-                return s.conn, nil
-            }
-        }
-        _ = s.conn.Close()
-        s.conn = nil
-        s.writable = false
-        s.fileInfo = nil
-    }
-    database, err := db.Open(ctx, s.Path, write)
-    if err != nil {
-        return nil, err
-    }
-    if s.conn != nil {
-        _ = s.conn.Close()
-    }
-    s.conn = database
-    s.writable = write
-    s.fileInfo, _ = os.Stat(s.Path)
-    return database, nil
+    return &Store{Dir: dir, Pool: db.Pool{Path: filepath.Join(dir, wire.StateNamespace(wire.Version), "state.db")}}
 }
 
 // Existing reads a saved personal project choice, or an empty choice.
 func (s *Store) Existing(root string) (config.Project, error) {
     var p config.Project
-    database, err := s.open(context.Background(), false)
+    database, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return p, nil
     }
@@ -103,7 +56,7 @@ func (s *Store) Select(ctx context.Context, root, target string) (config.Project
     if !filepath.IsAbs(root) || (target != "" && !config.ValidName(target)) {
         return p, fault.New("BAD_CONFIG", "invalid_target", nil)
     }
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return p, stateError(err)
     }
@@ -176,7 +129,9 @@ func scanRun(scan func(...any) error) (task.RunRef, error) {
 }
 
 func sameBinding(a, b task.RunRef) bool {
-    return a.ProjectID == b.ProjectID && a.RemoteDir == b.RemoteDir && a.Runner == b.Runner && a.Target == b.Target && a.Version == b.Version && a.QueueRequestID == b.QueueRequestID && reflect.DeepEqual(a.Connection, b.Connection) && slices.Equal(a.Outputs, b.Outputs)
+    return a.ProjectID == b.ProjectID && a.RemoteDir == b.RemoteDir && a.Runner == b.Runner &&
+        a.Target == b.Target && a.Version == b.Version && a.QueueRequestID == b.QueueRequestID && a.QueueTargetID == b.QueueTargetID &&
+        reflect.DeepEqual(a.Connection, b.Connection) && slices.Equal(a.Outputs, b.Outputs)
 }
 
 // SaveRun commits the locator and submission intent before remote side effects.
@@ -184,7 +139,7 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
     if !task.ValidRun(ref) {
         return fault.New("BAD_CONFIG", "run_state", nil)
     }
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
@@ -226,7 +181,7 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
 
 // Run reads one explicit project-scoped identity, including preparation attempts.
 func (s *Store) Run(projectID, id string) (task.RunRef, error) {
-    database, err := s.open(context.Background(), false)
+    database, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
@@ -243,7 +198,7 @@ func (s *Store) Run(projectID, id string) (task.RunRef, error) {
 // Runs returns one project's submitted, uncertain, or queued locators, latest first.
 func (s *Store) Runs(projectID string) ([]task.RunRef, error) {
     result := []task.RunRef{}
-    database, err := s.open(context.Background(), false)
+    database, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return result, nil
     }
@@ -270,7 +225,7 @@ func (s *Store) RecordCleanup(ctx context.Context, ref task.RunRef, cleanup *tas
     if !task.ValidRun(ref) || cleanup != nil && !cleanup.Valid() {
         return fault.New("BAD_CONFIG", "run_state", nil)
     }
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
@@ -307,34 +262,13 @@ func (s *Store) RecordCleanup(ctx context.Context, ref task.RunRef, cleanup *tas
     return stateError(err)
 }
 
-// RunMetadata reads immutable navigation labels for one run.
-func (s *Store) RunMetadata(projectID, id string) (task.RunMetadata, error) {
-    var out task.RunMetadata
-    database, err := s.open(context.Background(), false)
-    if os.IsNotExist(err) {
-        return out, nil
-    }
-    if err != nil {
-        return out, stateError(err)
-    }
-    var data []byte
-    err = database.QueryRow("SELECT metadata FROM runs WHERE project_id=? AND id=?", projectID, id).Scan(&data)
-    if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
-        return out, nil
-    }
-    if err == nil {
-        err = json.Unmarshal(data, &out)
-    }
-    return out, stateError(err)
-}
-
 // SaveRunMetadata binds normalized labels once, before submission.
 func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next task.RunMetadata) error {
     next, err := task.NormalizeRunMetadata(next)
     if err != nil {
         return err
     }
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
@@ -379,7 +313,7 @@ func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next 
 // RunObservation returns dated public facts and the last query failure.
 func (s *Store) RunObservation(projectID, id string) (task.RunObservation, error) {
     var out task.RunObservation
-    database, err := s.open(context.Background(), false)
+    database, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return out, nil
     }
@@ -399,7 +333,7 @@ func (s *Store) RunObservation(projectID, id string) (task.RunObservation, error
 
 // SaveRunObservation merges independent success/failure observations atomically.
 func (s *Store) SaveRunObservation(ctx context.Context, projectID, id string, next task.RunObservation) error {
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }

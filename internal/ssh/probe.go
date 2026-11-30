@@ -27,11 +27,12 @@ type GPUObservation struct {
     MemoryTotalBytes   *int64   `json:"memory_total_bytes"`
     MemoryUsedBytes    *int64   `json:"memory_used_bytes"`
     UtilizationPercent *float64 `json:"utilization_percent"`
+    ProcessCount       *int     `json:"process_count,omitempty"`
 }
 
 func parseResourceObservation(fields []string) *ResourceObservation {
     r := &ResourceObservation{ObservedAt: time.Now().UTC(), GPUs: []GPUObservation{}, Unavailable: []string{}}
-    if len(fields) != 4 {
+    if len(fields) != 5 {
         r.Unavailable = []string{"cpu", "memory", "gpu"}
         return r
     }
@@ -49,13 +50,16 @@ func parseResourceObservation(fields []string) *ResourceObservation {
     if r.MemoryAvailableBytes == nil {
         r.Unavailable = append(r.Unavailable, "memory_available")
     }
-    records, err := csv.NewReader(strings.NewReader(fields[3])).ReadAll()
+    reader := csv.NewReader(strings.NewReader(fields[3]))
+    reader.FieldsPerRecord = -1
+    records, err := reader.ReadAll()
     if err != nil || len(records) == 0 || len(records) > 64 {
         r.Unavailable = append(r.Unavailable, "gpu")
         return r
     }
+    processes := probeProcessCounts(fields[4])
     for _, record := range records {
-        if len(record) != 5 {
+        if len(record) != 6 {
             r.Unavailable = appendMissing(r.Unavailable, "gpu")
             continue
         }
@@ -64,14 +68,17 @@ func parseResourceObservation(fields []string) *ResourceObservation {
             r.Unavailable = appendMissing(r.Unavailable, "gpu")
             continue
         }
-        gpu := GPUObservation{Index: index, Model: strings.TrimSpace(record[1]), MemoryTotalBytes: probeBytes(record[2], 1<<20), MemoryUsedBytes: probeBytes(record[3], 1<<20)}
+        gpu := GPUObservation{Index: index, Model: strings.TrimSpace(record[2]), MemoryTotalBytes: probeBytes(record[3], 1<<20), MemoryUsedBytes: probeBytes(record[4], 1<<20)}
+        if uuid := strings.TrimSpace(record[1]); processes != nil && uuid != "" && !strings.HasPrefix(uuid, "[") {
+            gpu.ProcessCount = new(processes[uuid])
+        }
         if gpu.MemoryTotalBytes == nil {
             r.Unavailable = appendMissing(r.Unavailable, "gpu_memory")
         }
         if gpu.MemoryUsedBytes == nil {
             r.Unavailable = appendMissing(r.Unavailable, "gpu_memory")
         }
-        if utilization, err := strconv.ParseFloat(strings.TrimSpace(record[4]), 64); err == nil && !math.IsNaN(utilization) && utilization >= 0 && utilization <= 100 {
+        if utilization, err := strconv.ParseFloat(strings.TrimSpace(record[5]), 64); err == nil && !math.IsNaN(utilization) && utilization >= 0 && utilization <= 100 {
             gpu.UtilizationPercent = &utilization
         } else {
             r.Unavailable = appendMissing(r.Unavailable, "gpu_utilization")
@@ -79,6 +86,24 @@ func parseResourceObservation(fields []string) *ResourceObservation {
         r.GPUs = append(r.GPUs, gpu)
     }
     return r
+}
+
+func probeProcessCounts(output string) map[string]int {
+    apps, ok := strings.CutPrefix(output, "ok:")
+    if !ok {
+        return nil
+    }
+    counts := make(map[string]int)
+    for line := range strings.SplitSeq(apps, "\n") {
+        uuid := strings.TrimSpace(line)
+        if strings.HasPrefix(uuid, "[") {
+            return nil
+        }
+        if uuid != "" {
+            counts[uuid]++
+        }
+    }
+    return counts
 }
 
 func appendMissing(values []string, value string) []string {

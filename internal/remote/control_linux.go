@@ -8,7 +8,6 @@ import (
     "fmt"
     "io"
     "maps"
-    "math"
     "os"
     "os/exec"
     "os/signal"
@@ -57,16 +56,10 @@ func Serve(in io.Reader, out io.Writer) int {
         response.Records = records
         response.LogTails = tails
         err = batchErr
-    } else if err == nil && req.Action == "machine-health" {
-        ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-        defer cancel()
-        health, healthErr := MachineHealth(ctx, req)
-        response.Health = &health
-        err = healthErr
     } else if err == nil && req.Action == "clean" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
-        response.Cleanup, err = Clean(ctx, req, false)
+        response.Cleanup, err = Clean(ctx, req)
     } else if err == nil && req.Action == "inventory" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
@@ -143,7 +136,7 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
         return nil, err
     }
     if req.Action == "status" || req.Action == "stop" || req.Action == "launch" || req.Action == wire.ActionCancelAutoStop {
-        if err := cleanedAvailability(req, dir); err != nil {
+        if err := preparationAvailability(req); err != nil {
             return nil, err
         }
     }
@@ -210,96 +203,6 @@ func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, map[string]strin
     return records, tails, nil
 }
 
-// MachineHealth probes free disk space, /root/autodl-tmp availability, and GPU occupancy.
-func MachineHealth(ctx context.Context, req wire.Request) (wire.MachineHealth, error) {
-    var health wire.MachineHealth
-    if req.FormatVersion != wire.FormatVersion {
-        return health, errors.New("BAD_FORMAT")
-    }
-    if !wire.CompatibleVersion(wire.Version, req.Version) {
-        return health, errors.New("VERSION_MISMATCH")
-    }
-    target := req.Root
-    home, _ := os.UserHomeDir()
-    if target == "" {
-        target = home
-    } else if strings.HasPrefix(target, "~/") && home != "" {
-        target = filepath.Join(home, target[2:])
-    }
-    health.RemoteDir = target
-    if target != "" {
-        probe := filepath.Clean(target)
-        for {
-            var st unix.Statfs_t
-            if unix.Statfs(probe, &st) == nil {
-                const gib = float64(1 << 30)
-                freeBytes := float64(uint64(st.Bavail) * uint64(st.Bsize))
-                totalBytes := float64(uint64(st.Blocks) * uint64(st.Bsize))
-                health.FreeDiskGB = math.Round(freeBytes/gib*100) / 100
-                health.TotalDiskGB = math.Round(totalBytes/gib*100) / 100
-                break
-            }
-            parent := filepath.Dir(probe)
-            if parent == probe {
-                break
-            }
-            probe = parent
-        }
-    }
-    if info, err := os.Stat("/root/autodl-tmp"); err == nil && info.IsDir() && unix.Access("/root/autodl-tmp", unix.W_OK) == nil {
-        health.HasAutoDLTmp = true
-    }
-    health.GPUs = probeGPUs(ctx)
-    return health, nil
-}
-
-func probeGPUs(ctx context.Context) []wire.GPUInfo {
-    probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-    defer cancel()
-    out, err := exec.CommandContext(probeCtx, "nvidia-smi", "--query-gpu=index,uuid,name,memory.total,memory.used,memory.free,utilization.gpu", "--format=csv,noheader,nounits").Output()
-    if err != nil {
-        return nil
-    }
-    procCounts := map[string]int{}
-    if procOut, procErr := exec.CommandContext(probeCtx, "nvidia-smi", "--query-compute-apps=gpu_uuid", "--format=csv,noheader").Output(); procErr == nil {
-        for _, line := range strings.Split(strings.TrimSpace(string(procOut)), "\n") {
-            if uuid := strings.TrimSpace(line); uuid != "" {
-                procCounts[uuid]++
-            }
-        }
-    }
-    gpus := []wire.GPUInfo{}
-    for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-        line = strings.TrimSpace(line)
-        if line == "" {
-            continue
-        }
-        parts := strings.Split(line, ",")
-        if len(parts) < 7 {
-            continue
-        }
-        idx, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
-        uuid := strings.TrimSpace(parts[1])
-        memTotal, _ := strconv.Atoi(strings.TrimSpace(parts[3]))
-        memUsed, _ := strconv.Atoi(strings.TrimSpace(parts[4]))
-        memFree, freeErr := strconv.Atoi(strings.TrimSpace(parts[5]))
-        if freeErr != nil && memTotal >= memUsed {
-            memFree = memTotal - memUsed
-        }
-        util, _ := strconv.Atoi(strings.TrimSpace(parts[6]))
-        gpus = append(gpus, wire.GPUInfo{
-            Index:         idx,
-            Name:          strings.TrimSpace(parts[2]),
-            MemoryTotalMB: memTotal,
-            MemoryUsedMB:  memUsed,
-            MemoryFreeMB:  memFree,
-            Utilization:   util,
-            Processes:     procCounts[uuid],
-        })
-    }
-    return gpus
-}
-
 func runPath(req wire.Request) (string, error) {
     if !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RunID) {
         return "", errors.New("UNSAFE_PATH")
@@ -339,7 +242,7 @@ func runPath(req wire.Request) (string, error) {
 // copyWork runs with the project lock held by its caller. A copied directory is
 // not executable until its ready record is atomically committed.
 func copyWork(ctx context.Context, req wire.Request, dir string) (*wire.RunRecord, error) {
-    if err := cleanedAvailability(req, dir); err != nil {
+    if err := preparationAvailability(req); err != nil {
         return nil, err
     }
     if err := QueueRunGuard(req, false); err != nil {
@@ -553,7 +456,7 @@ func evaluateLiveStatus(dir string, r *wire.RunRecord) *wire.RunRecord {
     if fresh, err := read(dir); err == nil {
         r, loss = checkLiveStatus(dir, fresh, false)
         if loss != "" {
-            markRunLost(dir, r, loss, true)
+            markRunLost(dir, r, loss)
         }
     }
     return r
@@ -614,7 +517,7 @@ func supervisorOwnsRun(dir string) bool {
     return err != nil && err.Error() == "CLEAN_BUSY"
 }
 
-func markRunLost(dir string, r *wire.RunRecord, reason string, persist bool) {
+func markRunLost(dir string, r *wire.RunRecord, reason string) {
     now := time.Now().UTC()
     if !r.CreatedAt.IsZero() && now.Before(r.CreatedAt) {
         now = r.CreatedAt
@@ -622,9 +525,6 @@ func markRunLost(dir string, r *wire.RunRecord, reason string, persist bool) {
     r.Status = "lost"
     r.Reason = reason
     r.CompletedAt = &now
-    if !persist {
-        return
-    }
     root := filepath.Dir(filepath.Dir(dir))
     if state, err := remotestate.Open(root, true); err == nil {
         _ = state.MarkLost(filepath.Base(dir), reason, now)

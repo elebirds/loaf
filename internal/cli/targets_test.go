@@ -9,6 +9,8 @@ import (
     "strings"
     "testing"
 
+    "github.com/elebirds/loaf/internal/client"
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
 )
 
@@ -30,7 +32,7 @@ func TestTargetsAreLocalReadOnlyAndSorted(t *testing.T) {
     }
     code, out, stderr = run(t, o, "machine", "list", "--json")
     var response struct {
-        Data targetsResult `json:"data"`
+        Data client.TargetsResult `json:"data"`
     }
     if err := json.Unmarshal([]byte(out), &response); err != nil || code != 0 || stderr != "" || len(response.Data.Targets) != 2 || response.Data.Targets[0].Name != "alpha" || response.Data.Project.Target != "" {
         t.Fatal(code, out, stderr, err)
@@ -145,5 +147,90 @@ func TestRemovingSharedChoiceDoesNotCreatePersonalFallback(t *testing.T) {
     }
     if data, err := os.ReadFile(filepath.Join(o.CWD, "loaf.toml")); err != nil || string(data) != original {
         t.Fatal(string(data), err)
+    }
+}
+
+func TestMachineSSHConfigRendersStaticAndCloudTargets(t *testing.T) {
+    o, _ := uxFixture(t)
+    if code, out, stderr := run(t, o, "machine", "add", "lab", "--ssh", "ssh -p 2222 alice@lab.example", "--json"); code != 0 {
+        t.Fatal(code, out, stderr)
+    }
+    cfg, err := o.Config.Load()
+    if err != nil {
+        t.Fatal(err)
+    }
+    binding := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "main", ID: "inst-1"}, Settings: cfg.Cloud.Accounts["main"]}
+    if err := o.Config.Add(context.Background(), "gpu", config.Target{RemoteBase: "/root/autodl-tmp/loaf/projects", Cloud: &binding}, false); err != nil {
+        t.Fatal(err)
+    }
+    code, out, stderr := run(t, o, "machine", "ssh-config")
+    if code != 0 || stderr != "" || !strings.Contains(out, "Host lab") || !strings.Contains(out, "Host gpu") || !strings.Contains(out, "__ssh-proxy gpu") {
+        t.Fatal(code, out, stderr)
+    }
+    code, out, stderr = run(t, o, "machine", "ssh-config", "--json")
+    var env struct {
+        OK   bool                   `json:"ok"`
+        Data client.SSHConfigResult `json:"data"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &env) != nil || !env.OK || env.Data.Targets != 2 || env.Data.Written || !strings.Contains(env.Data.Content, "__ssh-proxy gpu") {
+        t.Fatal(code, out, stderr, env)
+    }
+}
+
+func TestInteractiveMissingMachineNamesDoNotOpenManagementMenus(t *testing.T) {
+    o := fixture(t)
+    o.In, o.Interactive = noInput{t}, true
+    for _, command := range []string{"use", "show", "remove"} {
+        code, out, diagnostic := run(t, o, "-i", "machine", command)
+        if code != 2 || out != "" || diagnostic == "" {
+            t.Fatal(command, code, out, diagnostic)
+        }
+        code, out, diagnostic = run(t, o, "help", "machine", command, "--json")
+        var help struct{ Data helpResult }
+        if code != 0 || diagnostic != "" || json.Unmarshal([]byte(out), &help) != nil || len(help.Data.Arguments) != 1 || !help.Data.Arguments[0].Required {
+            t.Fatal("machine name is not declared required", command, code, out, diagnostic)
+        }
+    }
+    for _, path := range []string{o.Config.ConfigFile, o.State.Path} {
+        if _, err := os.Stat(path); !os.IsNotExist(err) {
+            t.Fatal("missing command input wrote state", path, err)
+        }
+    }
+}
+
+func TestMachineAddInteractiveInputsShareTheDirectWorkflow(t *testing.T) {
+    for _, language := range []string{"en", "zh-Hans"} {
+        o := fixture(t)
+        o.Interactive = true
+        o.In = strings.NewReader("lab\nssh -p 2222 user@host\n")
+        code, out, diagnostic := run(t, o, "--lang", language, "-i", "machine", "add")
+        if code != 0 || !strings.Contains(out, "lab") || strings.Contains(diagnostic, "[y/N]") {
+            t.Fatal(code, out, diagnostic)
+        }
+        settings, err := o.Config.Load()
+        if err != nil || settings.Targets["lab"].Destination != "user@host" {
+            t.Fatal(settings, err)
+        }
+        direct := fixture(t)
+        if code, out, diagnostic := run(t, direct, "machine", "add", "lab", "--ssh", "ssh -p 2222 user@host", "--json"); code != 0 {
+            t.Fatal(code, out, diagnostic)
+        }
+        expected, err := direct.Config.Load()
+        if err != nil || !reflect.DeepEqual(settings.Targets["lab"], expected.Targets["lab"]) {
+            t.Fatal("interactive completion changed the saved connection", settings, expected, err)
+        }
+        before := settings.Targets["lab"]
+        o.In = strings.NewReader("lab\nother-host\n")
+        code, _, _ = run(t, o, "-i", "machine", "add")
+        after, err := o.Config.Load()
+        if code != 2 || err != nil || !reflect.DeepEqual(after.Targets["lab"], before) {
+            t.Fatal("input completion implicitly replaced an alias", code, after, err)
+        }
+        o.In = noInput{t}
+        code, _, diagnostic = run(t, o, "-i", "machine", "add", "lab", "--ssh", "replacement", "--replace")
+        after, err = o.Config.Load()
+        if code != 0 || err != nil || after.Targets["lab"].Destination != "replacement" {
+            t.Fatal(code, after, diagnostic, err)
+        }
     }
 }

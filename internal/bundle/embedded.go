@@ -3,30 +3,14 @@
 package bundle
 
 import (
-    "bytes"
     "compress/gzip"
     "embed"
     "encoding/binary"
     "fmt"
-    "io"
 )
 
 //go:embed assets/loaf-runner-linux-*.gz
 var runners embed.FS
-
-// Runner returns the Linux runner for a supported Go architecture.
-func Runner(arch string) ([]byte, error) {
-    compressed, _, err := RunnerGzip(arch)
-    if err != nil {
-        return nil, err
-    }
-    reader, err := gzip.NewReader(bytes.NewReader(compressed))
-    if err != nil {
-        return nil, err
-    }
-    defer reader.Close()
-    return io.ReadAll(reader)
-}
 
 // RunnerGzip returns the packaged gzip stream and the size of its Linux executable.
 func RunnerGzip(arch string) ([]byte, int, error) {

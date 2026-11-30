@@ -54,6 +54,10 @@ func (s *queueTransfer) Sync(_ context.Context, _ config.Target, _ string, root 
     return ssh.Transfer{}, nil
 }
 
+func (*queueTransfer) Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error) {
+    panic("unexpected upload")
+}
+
 type queueRemote struct {
     store       *queuestate.Store
     order       *[]string
@@ -455,18 +459,6 @@ func TestQueueCloudIdentityIsIndependentOfLocalAccountAliases(t *testing.T) {
     }
 }
 
-type queuedRunObserver struct{ record *wire.RunRecord }
-
-func (r queuedRunObserver) Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error) {
-    return r.record, nil
-}
-func (r queuedRunObserver) Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
-    return wire.Observation{Record: r.record}, nil
-}
-func (r queuedRunObserver) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
-    return nil
-}
-
 func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
     for _, phase := range []string{"prepared", "running", "unknown"} {
         t.Run(phase, func(t *testing.T) {
@@ -511,7 +503,9 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
                     record.Reason = "SUPERVISOR_LOST"
                 }
             }
-            q.Projects.Runs.Remote = queuedRunObserver{record: record}
+            q.Projects.Runs.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+                return wire.Observation{Record: record}, nil
+            }}
             observed, err := q.Projects.Runs.Observe(ctx, ref, 0, 0, true)
             if err != nil || observed.QueryError != "" {
                 t.Fatalf("valid queue-owned Run not observable: %+v %v", observed, err)
@@ -579,11 +573,12 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         yes := true
         wait := "5s"
         shows, follows := 0, 0
-        q.Projects.Runs.Remote = queuedRunObserverFollow{onFollow: func(req wire.Request) {
+        q.Projects.Runs.Remote = remoteStub{follow: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
             follows++
             if shows != 3 || req.WaitMillis <= 0 {
                 t.Fatalf("Follow started before dispatch settled or lost its observation budget: shows=%d wait=%d", shows, req.WaitMillis)
             }
+            return nil
         }}
         remote.onShow = func() {
             shows++
@@ -613,23 +608,6 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
             t.Fatalf("expected one Follow after unconfirmed dispatch: follows=%d err=%v", follows, err)
         }
     })
-}
-
-type queuedRunObserverFollow struct {
-    onFollow func(wire.Request)
-}
-
-func (r queuedRunObserverFollow) Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error) {
-    return nil, nil
-}
-func (r queuedRunObserverFollow) Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
-    return wire.Observation{}, nil
-}
-func (r queuedRunObserverFollow) Follow(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
-    if r.onFollow != nil {
-        r.onFollow(req)
-    }
-    return nil
 }
 
 func TestQueuedLogsSnapshotDoesNotAddARunObservation(t *testing.T) {
@@ -686,11 +664,12 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
                     cancel()
                 }
             }
-            q.Projects.Runs.Remote = queuedRunObserverFollow{onFollow: func(req wire.Request) {
+            q.Projects.Runs.Remote = remoteStub{follow: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
                 follows++
                 if shows < 2 || req.WaitMillis != 0 {
                     t.Fatalf("logs -f must wait for dispatch and follow without a duration cap: shows=%d wait=%d", shows, req.WaitMillis)
                 }
+                return nil
             }}
             logs, err := q.Projects.Logs(ctx, LogsInput{ID: result.Run.ID, Follow: true}, LogsFeedback{Emit: func(v execution.View, kind string) error {
                 if kind != "end" || final != "canceled" || v.Status != "stopped" || v.Reason != "QUEUE_CANCELED" {

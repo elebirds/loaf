@@ -82,3 +82,94 @@ func TestSelectRanksAndPreservesCoverage(t *testing.T) {
         t.Fatalf("rejection summary: got %v, want %v", r.RejectedSummary, want)
     }
 }
+
+func TestPoolResolutionPriorityAndSafetyCeiling(t *testing.T) {
+    plan, err := Resolve(Ceiling{MaxComputeHourlyPrice: "2.40", Currency: "CNY"},
+        Profile{GPUModels: []string{"RTX 3090"}},
+        Profile{Pool: []string{"RTX 4090 <= 2.6", "RTX 4090D<=2.2"}},
+    )
+    if err != nil {
+        t.Fatal(err)
+    }
+    if len(plan.Requirements.GPUModels) != 0 || len(plan.Requirements.Pool) != 2 {
+        t.Fatalf("expected pool to replace inherited GPUModels: %+v", plan)
+    }
+    // Safety ceiling (2.40) caps tier 0 (2.6 -> 2.40) while preserving tier 1 (2.2).
+    if plan.Requirements.Pool[0].MaxComputeHourlyPrice.Amount != "2.40" || plan.Requirements.Pool[1].MaxComputeHourlyPrice.Amount != "2.2" {
+        t.Fatalf("safety ceiling not applied cleanly to pool tiers: %+v", plan.Requirements.Pool)
+    }
+    if !reflect.DeepEqual(plan.QueryGPUModels(), []string{"RTX 4090", "RTX 4090D"}) {
+        t.Fatalf("unexpected query GPU models: %v", plan.QueryGPUModels())
+    }
+    // ProfileFromPlan round-trips Pool cleanly from Requirements.Pool.
+    prof := ProfileFromPlan(plan)
+    if !reflect.DeepEqual(prof.Pool, []string{"RTX 4090<=2.40", "RTX 4090D<=2.2"}) {
+        t.Fatalf("ProfileFromPlan dropped pool: %+v", prof)
+    }
+    if _, err := Resolve(Ceiling{}, prof); err != nil {
+        t.Fatalf("round-trip profile failed: %v", err)
+    }
+
+    // Conflicting GPUModels + Pool in the same layer is rejected.
+    if _, err := Resolve(Ceiling{}, Profile{GPUModels: []string{"RTX 4090"}, Pool: []string{"RTX 4090D<=2.0"}}); err == nil {
+        t.Fatal("accepted conflicting GPUModels and Pool in same layer")
+    }
+    // Invalid pool syntax is rejected.
+    for _, bad := range [][]string{{""}, {"<=2.0"}, {"RTX 4090<=NaN"}, {"RTX 4090<=-1"}} {
+        if _, err := Resolve(Ceiling{}, Profile{Pool: bad}); err == nil {
+            t.Fatalf("accepted invalid pool %v", bad)
+        }
+    }
+
+    // Continuous mode accepts a fully-capped pool without a separate global max price.
+    cont, err := Resolve(Ceiling{}, Profile{
+        Product:    ptr("standard"),
+        Continuous: ptr(true),
+        Pool:       []string{"RTX 4090<=2.6", "RTX 4090D<=2.2"},
+        AutoDL:     AutoDLProfile{Image: ptr("base-img")},
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := ValidateAcquisition(cont, "session"); err != nil {
+        t.Fatalf("continuous fully-capped pool rejected: %v", err)
+    }
+    // Uncapped tier in pool still requires global MaxComputeHourlyPrice in continuous mode.
+    uncapped, err := Resolve(Ceiling{}, Profile{
+        Product:    ptr("standard"),
+        Continuous: ptr(true),
+        Pool:       []string{"RTX 4090", "RTX 4090D<=2.2"},
+        AutoDL:     AutoDLProfile{Image: ptr("base-img")},
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := ValidateAcquisition(uncapped, "session"); err == nil {
+        t.Fatal("accepted uncapped continuous pool without global budget")
+    }
+
+    // Select ranks tier 0 (RTX 4090 @ 2.55) ahead of cheaper tier 1 (RTX 4090D @ 1.90),
+    // and rejects tier 0 over budget (RTX 4090 @ 2.80).
+    selPlan, err := Resolve(Ceiling{}, Profile{Pool: []string{"RTX 4090<=2.6", "RTX 4090D<=2.2"}})
+    if err != nil {
+        t.Fatal(err)
+    }
+    page := InventoryPage{Complete: true, Offers: []Offer{
+        {ID: "tier1-cheap", Model: "RTX 4090D", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "1.90", Currency: "CNY"}},
+        {ID: "tier0-over", Model: "RTX 4090", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.80", Currency: "CNY"}},
+        {ID: "tier0-ok-b", Model: "RTX 4090", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.55", Currency: "CNY"}},
+        {ID: "tier0-ok-a", Model: "RTX 4090", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.45", Currency: "CNY"}},
+        {ID: "other-model", Model: "RTX 3090", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "1.00", Currency: "CNY"}},
+    }}
+    res := Select(page, selPlan)
+    gotIDs := []string{}
+    for _, m := range res.Matches {
+        gotIDs = append(gotIDs, m.ID)
+    }
+    if !reflect.DeepEqual(gotIDs, []string{"tier0-ok-a", "tier0-ok-b", "tier1-cheap"}) {
+        t.Fatalf("unexpected priority ranking: %v (rejected=%v)", gotIDs, res.Rejected)
+    }
+    if !reflect.DeepEqual(res.Rejected["tier0-over"], []string{"price"}) || !reflect.DeepEqual(res.Rejected["other-model"], []string{"gpu_model"}) {
+        t.Fatalf("unexpected rejection reasons: %v", res.Rejected)
+    }
+}

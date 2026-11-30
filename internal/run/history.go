@@ -97,10 +97,6 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
         if filters.Since != nil && ts.Before(*filters.Since) || filters.Until != nil && ts.After(*filters.Until) {
             continue
         }
-        ref, err = s.describe(ref)
-        if err != nil {
-            return result, err
-        }
         if filters.Name != "" && ref.Name != filters.Name {
             continue
         }
@@ -219,8 +215,6 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
     // Batch by frozen binding. Queued runs with no accepted remote record
     // also get one read of their outstanding admission facts.
     var remainingIdx []int
-    batchRemote, hasBatch := s.Remote.(BatchRemote)
-    queueBatch, _ := s.Queue.(QueueBatchObserver)
     type batchKey struct {
         target, connection, runner, remoteDir, projectID, version string
     }
@@ -233,7 +227,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
                 continue
             }
         }
-        if hasBatch && ref.Cleanup == nil && (ref.Submission == "submitted" || ref.QueueRequestID != "" && ref.Visible()) {
+        if s.Remote != nil && ref.Cleanup == nil && (ref.Submission == "submitted" || ref.QueueRequestID != "" && ref.Visible()) {
             connBytes, err := json.Marshal(ref.Connection)
             if err != nil {
                 remainingIdx = append(remainingIdx, i)
@@ -279,7 +273,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             RunIDs:        ids,
             Tail:          DefaultFailureLogTailLines,
         }
-        records, tails, err := batchRemote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
+        records, tails, err := s.Remote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
         if err != nil {
             queryErr := err
             if ctx.Err() == nil {
@@ -324,7 +318,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
         if len(queueIdx) == 0 || ctx.Err() != nil {
             continue
         }
-        if queueBatch == nil {
+        if s.Queue == nil {
             remainingIdx = append(remainingIdx, queueIdx...)
             continue
         }
@@ -334,7 +328,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             ref.Runner = prepared.Runner
             queued = append(queued, ref)
         }
-        admissions, err := queueBatch.ListQueue(ctx, queued, batch)
+        admissions, err := s.Queue.ListQueue(ctx, queued, batch)
         if err != nil {
             remainingIdx = append(remainingIdx, queueIdx...)
             continue

@@ -80,26 +80,6 @@ type RunRecord struct {
     StopGraceMillis *int64     `json:"stop_grace_millis,omitempty"`
 }
 
-// GPUInfo describes one GPU observed on the remote machine.
-type GPUInfo struct {
-    Index         int    `json:"index"`
-    Name          string `json:"name"`
-    MemoryTotalMB int    `json:"memory_total_mb"`
-    MemoryUsedMB  int    `json:"memory_used_mb"`
-    MemoryFreeMB  int    `json:"memory_free_mb"`
-    Utilization   int    `json:"utilization_pct"`
-    Processes     int    `json:"processes"`
-}
-
-// MachineHealth summarizes live remote disk and GPU capacity for preflight checks.
-type MachineHealth struct {
-    RemoteDir    string    `json:"remote_dir,omitempty"`
-    FreeDiskGB   float64   `json:"free_disk_gb"`
-    TotalDiskGB  float64   `json:"total_disk_gb"`
-    HasAutoDLTmp bool      `json:"has_autodl_tmp,omitempty"`
-    GPUs         []GPUInfo `json:"gpus,omitempty"`
-}
-
 // Error is machine-readable; only the local CLI chooses explanatory language.
 type Error struct {
     Code string `json:"code"`
@@ -115,7 +95,6 @@ type Response struct {
     Record        *RunRecord            `json:"record,omitempty"`
     Records       map[string]*RunRecord `json:"records,omitempty"`
     LogTails      map[string]string     `json:"log_tails,omitempty"`
-    Health        *MachineHealth        `json:"health,omitempty"`
     Error         *Error                `json:"error,omitempty"`
     Log           *LogChunk             `json:"log,omitempty"`
     Outputs       *OutputSelection      `json:"outputs,omitempty"`

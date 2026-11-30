@@ -93,15 +93,11 @@ func TestPlainInputRetainsWhitespaceAndRepeatsValidationPrompt(t *testing.T) {
     }
 }
 
-func TestReadSecretLineAndWithNative(t *testing.T) {
+func TestReadSecretLineInBatch(t *testing.T) {
     s := New(Options{In: strings.NewReader("secret-token\r\n"), Interactive: false})
     val, err := s.ReadSecretLine(context.Background(), 64)
     if err != nil || string(val) != "secret-token" {
         t.Fatalf("ReadSecretLine: %q %v", val, err)
-    }
-    ran := false
-    if err := s.WithNative(context.Background(), func() error { ran = true; return nil }); err != nil || !ran {
-        t.Fatalf("WithNative: ran=%v err=%v", ran, err)
     }
 }
 

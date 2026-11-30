@@ -2,7 +2,6 @@ package ssh
 
 import (
     "context"
-    "encoding/json"
     "errors"
 
     "github.com/elebirds/loaf/internal/config"
@@ -15,22 +14,23 @@ func (c *Client) ExistingRunner(ctx context.Context, target config.Target, runne
     if runner == "" {
         return runnerRequired(nil)
     }
-    out, err := c.executeRead(ctx, target, "if test -f "+Quote(runner)+" && test -x "+Quote(runner)+"; then printf ready; else printf missing; fi", nil, batch)
-    if err != nil {
-        return err
+    cmd := `target=` + Quote(runner) + `; if [ -f "$target" ] && [ -x "$target" ]; then exec "$target"; fi`
+    _, err := c.controlResponse(ctx, target, cmd, runnerVersionRequest(wire.Version), batch)
+    if errors.Is(err, errBadResponse) {
+        return runnerRequired(err)
     }
-    if string(out) != "ready" {
-        return runnerRequired(nil)
-    }
-    _, err = c.Control(ctx, target, runner, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "version"}, batch)
-    if err != nil {
-        var remote *RemoteError
-        if errors.As(err, &remote) || err.Error() == "BAD_RESPONSE" {
-            return runnerRequired(err)
+    var remote *RemoteError
+    if errors.As(err, &remote) {
+        if remote.Code == "VERSION_MISMATCH" || remote.Code == "BAD_FORMAT" {
+            failure := pullFailure(remote.Code, err, "")
+            failure.Hint = "outputs_prepare_hint"
+            return failure
         }
+        return runnerRequired(err)
     }
     return err
 }
+
 func runnerRequired(cause error) error {
     f := fault.Wrap("RUNNER_REQUIRED", "outputs_runner_required", cause)
     f.Hint = "outputs_prepare_hint"
@@ -39,42 +39,12 @@ func runnerRequired(cause error) error {
 
 // Inventory requests bounded metadata from an already verified helper.
 func (c *Client) Inventory(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (result wire.OutputInventory, err error) {
-    finish := c.Trace.stage("inventory")
-    defer func() { finish(err) }()
-    defer func() { err = fault.At(err, "inventory") }()
     req.Action = "inventory"
-    data, err := json.Marshal(req)
-    if err != nil {
-        return result, err
-    }
-    out, transportErr := c.executeRead(ctx, target, Quote(runner), data, batch)
-    var response wire.Response
-    if json.Unmarshal(out, &response) != nil {
-        if transportErr != nil {
-            return result, transportErr
-        }
-        return result, pullFailure("BAD_RESPONSE", nil, "")
-    }
-    if response.FormatVersion != wire.FormatVersion {
-        return result, pullFailure("BAD_FORMAT", nil, "")
-    }
-    if !wire.CompatibleVersion(wire.Version, response.Version) || !wire.CompatibleVersion(wire.Version, req.Version) {
-        return result, pullFailure("VERSION_MISMATCH", nil, "")
-    }
+    response, err := c.ControlResponse(ctx, target, runner, req, batch)
     if response.Inventory != nil {
         result = *response.Inventory
+    } else if err == nil {
+        err = errBadResponse
     }
-    if !response.OK {
-        if response.Error == nil {
-            return result, pullFailure("BAD_RESPONSE", nil, "")
-        }
-        return result, pullFailure(response.Error.Code, transportErr, "")
-    }
-    if transportErr != nil {
-        return result, transportErr
-    }
-    if response.Inventory == nil {
-        return result, pullFailure("BAD_RESPONSE", nil, "")
-    }
-    return result, nil
+    return result, outputControlFault(err, req.Action)
 }

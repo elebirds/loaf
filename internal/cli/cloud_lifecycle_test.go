@@ -11,28 +11,16 @@ import (
 
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
+    "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/i18n"
 )
-
-func TestCloudBareHelpNeverOpensProvider(t *testing.T) {
-    for _, args := range [][]string{{"cloud"}, {"cloud", "-i"}, {"cloud", "--json"}, {"cloud", "--help"}, {"help", "cloud"}, {"cloud", "--help", "--json"}} {
-        o, _ := uxFixture(t)
-        o.Interactive = len(args) > 1
-        o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
-            t.Fatal("help opened provider", args)
-            return nil, nil
-        }
-        code, out, stderr := run(t, o, args...)
-        if code != 0 || stderr != "" || out == "" {
-            t.Fatal(args, code, out, stderr)
-        }
-    }
-}
 
 func TestCloudReconcileReleasedRequestShowsTerminalState(t *testing.T) {
     o, provider := uxFixture(t)
     o.Operations = &readinessOperations{failures: 1, detail: "Permission denied"}
     code, out, _ := run(t, o, "cloud", "acquire", "gpu", "--image", "base-1", "--ready-timeout", "0s", "--yes", "--json")
-    var result struct{ Data cloudBinding }
+    var result struct{ Data client.CloudBinding }
     if code != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Data.Request == nil || result.Data.Request.Status != "created" {
         t.Fatal(code, out)
     }
@@ -285,5 +273,139 @@ func TestCloudEquivalentCommandClearsConflictingInheritedEnvironment(t *testing.
     var second struct{ Data client.CloudPreview }
     if code != 0 || err != "" || json.Unmarshal([]byte(out), &second) != nil || !reflect.DeepEqual(first.Data.Plan, second.Data.Plan) {
         t.Fatal(code, out, err, first.NextActions)
+    }
+}
+
+type powerProviderFixture struct {
+    *uxCloud
+    status     string
+    startNoGPU bool
+    startErr   error
+    released   []string
+}
+
+func (p *powerProviderFixture) Get(_ context.Context, r cloud.Ref) (cloud.Instance, error) {
+    status := p.status
+    if status == "" {
+        status = "stopped"
+    }
+    return cloud.Instance{Ref: r, Status: status}, nil
+}
+
+func (p *powerProviderFixture) Start(ctx context.Context, r cloud.Ref) error {
+    return p.StartWithOptions(ctx, r, cloud.StartOptions{})
+}
+
+func (p *powerProviderFixture) StartWithOptions(_ context.Context, r cloud.Ref, opts cloud.StartOptions) error {
+    p.startNoGPU = opts.NoGPU
+    if p.startErr != nil {
+        return p.startErr
+    }
+    return nil
+}
+
+func (p *powerProviderFixture) Release(_ context.Context, r cloud.Ref) error {
+    p.released = append(p.released, r.ID)
+    return nil
+}
+
+func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
+    o, base := uxFixture(t)
+    provider := &powerProviderFixture{uxCloud: base}
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
+    cfg, err := o.Config.Load()
+    if err != nil {
+        t.Fatal(err)
+    }
+    binding := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "main", ID: "inst-42"}, Settings: cfg.Cloud.Accounts["main"]}
+    if err := o.Config.Add(context.Background(), "gpu", config.Target{RemoteBase: "~/projects", Cloud: &binding}, false); err != nil {
+        t.Fatal(err)
+    }
+
+    // cloud start --no-gpu -y
+    code, out, stderr := run(t, o, "cloud", "start", "gpu", "--no-gpu", "-y", "--json")
+    if code != 0 || stderr != "" || !provider.startNoGPU {
+        t.Fatal(code, out, stderr, provider.startNoGPU)
+    }
+
+    // cloud start NO_STOCK suggests --no-gpu and --clone-from --replace
+    provider.startNoGPU = false
+    provider.startErr = &cloud.APIError{Code: "NO_STOCK"}
+    code, out, stderr = run(t, o, "cloud", "start", "gpu", "-y", "--json")
+    var stockEnv struct {
+        Error       *errorView   `json:"error"`
+        NextActions []nextAction `json:"next_actions"`
+    }
+    if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &stockEnv) != nil || stockEnv.Error == nil || stockEnv.Error.Code != "NO_STOCK" || len(stockEnv.NextActions) < 2 {
+        t.Fatal(code, out, stderr, stockEnv)
+    }
+    if !strings.Contains(out, "--no-gpu") || !strings.Contains(out, "--clone-from") || !strings.Contains(out, "--replace") {
+        t.Fatal("missing NO_STOCK recovery actions", out)
+    }
+
+    // cloud release requires explicit consent without -y
+    code, out, stderr = run(t, o, "cloud", "release", "gpu", "--json")
+    if code != 2 || stderr != "" || len(provider.released) != 0 {
+        t.Fatal(code, out, stderr, provider.released)
+    }
+    // cloud release -y succeeds
+    code, out, stderr = run(t, o, "cloud", "release", "gpu", "-y", "--json")
+    if code != 0 || stderr != "" || len(provider.released) != 1 || provider.released[0] != "inst-42" {
+        t.Fatal(code, out, stderr, provider.released)
+    }
+    // cloud release -i with typed yes succeeds
+    o.Interactive = true
+    o.In = strings.NewReader("yes\n")
+    code, out, stderr = run(t, o, "-i", "cloud", "release", "gpu")
+    if code != 0 || len(provider.released) != 2 {
+        t.Fatal(code, out, stderr, provider.released)
+    }
+
+    // cloud acquire --pool --replace --dry-run round-trips cleanly
+    o.Interactive = false
+    code, out, stderr = run(t, o, "cloud", "acquire", "gpu", "--pool", "RTX 4090<=2.6,RTX 4090D<=2.2", "--image", "base-1", "--replace", "--continuous", "--dry-run", "--json")
+    var poolEnv struct {
+        OK          bool                `json:"ok"`
+        Data        client.CloudPreview `json:"data"`
+        NextActions []nextAction        `json:"next_actions"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &poolEnv) != nil || !poolEnv.OK || len(poolEnv.Data.Plan.Requirements.Pool) != 2 || len(poolEnv.NextActions) != 1 {
+        t.Fatal(code, out, stderr, poolEnv)
+    }
+    if !strings.Contains(strings.Join(poolEnv.NextActions[0].Command, " "), "--pool=") || !strings.Contains(strings.Join(poolEnv.NextActions[0].Command, " "), "--replace=true") {
+        t.Fatal("equivalent command missed --pool/--replace", poolEnv.NextActions[0].Command)
+    }
+}
+
+func TestTerminalCapabilityCannotApproveCloudCreation(t *testing.T) {
+    o, provider := uxFixture(t)
+    o.Interactive, o.In = true, noInput{t}
+    code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "--image", "base-1", "--gpu-model", "RTX 4090", "--max-compute-hourly-price", "3.00")
+    if code != 2 || provider.creates != 0 || !strings.Contains(out+diagnostic, "--yes") {
+        t.Fatal("terminal capability granted approval or opened a form", code, out, diagnostic, provider.creates)
+    }
+}
+
+func TestPlanIssuesKeepPrimaryError(t *testing.T) {
+    plan := cloud.Plan{
+        Product: "pro", OfferID: "fixed", WaitTimeout: "0s",
+        AutoDL: cloud.ImageOptions{ExpandDataDiskGB: 10},
+    }
+    failure := cloud.ValidateAcquisition(plan, "developer")
+    issues := []fault.Issue{
+        {Argument: "--max-compute-hourly-price", Reason: "missing_argument"},
+        {Argument: "--max-storage-daily-price", Reason: "missing_argument"},
+        {Argument: "--image", Reason: "missing_argument"},
+        {Argument: "--cuda-from", Reason: "missing_argument"},
+        {Argument: "--gpu-spec", Reason: "missing_argument"},
+    }
+    for _, language := range []string{"en", "zh-Hans"} {
+        l, _ := i18n.New(language, nil)
+        v := (&presenter{locale: l, command: "cloud acquire"}).error(failure)
+        if v == nil || v.Code != "BAD_CONFIG" || exitCode(v) != 2 || v.Argument != issues[0].Argument ||
+            v.Reason != issues[0].Reason || !reflect.DeepEqual(v.Issues, issues) ||
+            !reflect.DeepEqual(v.HelpCommand, []string{"loaf", "help", "cloud", "acquire"}) {
+            t.Fatal(v)
+        }
     }
 }

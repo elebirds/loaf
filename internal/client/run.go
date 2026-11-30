@@ -216,7 +216,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     }
     if p.existing.ID != "" {
         existing := execution.SavedView(p.existing)
-        return RunResult{Run: &existing}, task.JobKeyExistsWithRunID(p.existing.ID)
+        return RunResult{Run: &existing}, task.JobKeyExists(p.existing.ID)
     }
     if in.DryRun {
         preview := c.previewRun(in, p)
@@ -264,7 +264,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     }
     if in.JobKey != nil {
         submit.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
-            return c.State.ClaimJob(ctx, *in.JobKey, ref, nil)
+            return c.State.ClaimJob(ctx, *in.JobKey, ref)
         }
     }
     submitted, err := c.Runs.Submit(ctx, submit, func(stage string) { progress(feedback.Progress, Progress{Stage: "run_" + stage}) })

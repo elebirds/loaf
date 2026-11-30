@@ -37,6 +37,10 @@ func (s *localSender) Sync(_ context.Context, _ config.Target, _, _ string, inpu
     return ssh.Transfer{}, s.err
 }
 
+func (*localSender) Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error) {
+    panic("unexpected upload")
+}
+
 type localRemote struct {
     launches, queries int
     lost, unknown     bool
@@ -67,6 +71,10 @@ func (r *localRemote) Observe(_ context.Context, _ config.Target, _ string, req 
 }
 func (r *localRemote) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
     return nil
+}
+
+func (*localRemote) StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    panic("unexpected batch status")
 }
 
 func executionFixture(t *testing.T) (Service, SubmitInput, *localSender, *localRemote) {
@@ -172,23 +180,10 @@ func TestConfirmedSubmissionRejectionDoesNotReplaceLatest(t *testing.T) {
     }
 }
 
-type failIndex struct {
-    RunIndex
-    saves, failAt int
-}
-
-func (i *failIndex) SaveRun(ctx context.Context, ref task.RunRef) error {
-    i.saves++
-    if i.saves == i.failAt {
-        return fault.New("BAD_CONFIG", "run_state", nil)
-    }
-    return i.RunIndex.SaveRun(ctx, ref)
-}
-
 func TestPersistenceFailureCannotStartAndCommandValidationIsLocal(t *testing.T) {
     for _, failAt := range []int{1, 2} {
         service, input, sender, remote := executionFixture(t)
-        service.Index = &failIndex{RunIndex: service.Index, failAt: failAt}
+        service.Index = failRunSave(service.Index, failAt)
         result, err := service.Submit(context.Background(), input, nil)
         if err == nil || remote.launches != 0 || failAt == 1 && sender.calls != 0 {
             t.Fatal(failAt, err, sender, remote)
@@ -250,7 +245,7 @@ func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T
     input.WebhookURL = "http://10.0.0.5/hook"
     input.WebhookAllowInsecureHTTP = true
     input.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
-        return store.ClaimJob(ctx, "train-exp-42", ref, nil)
+        return store.ClaimJob(ctx, "train-exp-42", ref)
     }
     submitted, err := service.Submit(context.Background(), input, nil)
     if err != nil {
@@ -279,20 +274,6 @@ func TestTrimTailBytesPreservesUTF8Boundaries(t *testing.T) {
     }
 }
 
-type followEventRemote struct {
-    Remote
-    events []wire.LogEvent
-}
-
-func (f followEventRemote) Follow(_ context.Context, _ config.Target, _ string, _ wire.Request, _ bool, emit func(wire.LogEvent) error) error {
-    for _, ev := range f.events {
-        if err := emit(ev); err != nil {
-            return err
-        }
-    }
-    return nil
-}
-
 func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
     service, input, _, _ := executionFixture(t)
     store := service.Index.(*local.Store)
@@ -305,9 +286,9 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
         RemoteDir:      "/remote/project",
         Runner:         "/remote/runner",
         Version:        wire.Version,
-        QueueRequestID: "q_000000000000000000000099",
-        CreatedAt:      now,
-        Submission:     "queued",
+        QueueRequestID: "q_000000000000000000000099", QueueTargetID: "queue-target",
+        CreatedAt:  now,
+        Submission: "queued",
     }
     if err := store.SaveRun(context.Background(), ref); err != nil {
         t.Fatal(err)
@@ -316,13 +297,11 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
     req := request(ref, 0, 100)
     req.QueueRequestID = ref.QueueRequestID
     req.AttemptedAt = &attempted
-    service.Remote = followEventRemote{
-        events: []wire.LogEvent{{
-            Type:   "chunk",
-            Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 456},
-            Log:    wire.LogChunk{Text: "started\n"},
-        }},
-    }
+    service.Remote = remoteStub{follow: followEvents([]wire.LogEvent{{
+        Type:   "chunk",
+        Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 456},
+        Log:    wire.LogChunk{Text: "started\n"},
+    }})}
     got, err := service.Follow(context.Background(), ref, 0, 100, true, nil)
     if err != nil || got.Submission != "submitted" {
         t.Fatalf("Follow did not promote queued run: got=%+v err=%v", got, err)
@@ -354,11 +333,11 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
             }
             ended := *started
             ended.Status = tc.status
-            service.Remote = followEventRemote{events: []wire.LogEvent{
+            service.Remote = remoteStub{follow: followEvents([]wire.LogEvent{
                 {Type: "chunk", Record: started, Log: wire.LogChunk{Text: tc.before}},
                 {Type: "chunk", Record: &ended, Log: wire.LogChunk{Text: tc.after}},
                 {Type: "end", Record: &ended},
-            }}
+            })}
             got, err := service.Follow(t.Context(), submitted.Ref, time.Second, 100, true, nil)
             if err != nil || got.Status != tc.status || got.Log != nil || got.LogTail != tc.want || !utf8.ValidString(got.LogTail) {
                 t.Fatalf("follow %s: tail=%d bytes (want %d) err=%v", got.Status, len(got.LogTail), len(tc.want), err)
@@ -383,9 +362,9 @@ func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
     created := started.Ref.CreatedAt
     record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: request(started.Ref, 0, 0), Status: "running", SupervisorPID: 123, CreatedAt: created}
     log := strings.Repeat("old\n", 40) + strings.Repeat("new\n", 60)
-    s.Remote = observeFuncRemote(func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+    s.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
         return wire.Observation{Record: record, Log: wire.LogChunk{Text: log}}, nil
-    })
+    }}
     v, err := s.Observe(t.Context(), started.Ref, 0, 1, true)
     if err != nil || v.DurationMillis == nil || *v.DurationMillis != v.ObservedAt.Sub(created).Milliseconds() {
         t.Fatalf("live duration: %+v %v", v, err)

@@ -2,6 +2,7 @@ package ssh
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "os"
     "os/exec"
@@ -13,7 +14,33 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestOutputControlPreservesPathAndPartialInventory(t *testing.T) {
+    const path = "outputs/line\nname"
+    response, err := json.Marshal(wire.Response{
+        FormatVersion: wire.FormatVersion, Version: wire.Version,
+        Error: &wire.Error{Code: "UNSAFE_PATH", Path: path}, Inventory: &wire.OutputInventory{Examined: 1},
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    c := &Client{Binary: fixtureProcess(t, processFixture{Stdout: string(response), Exit: 1})}
+    target := config.Target{Destination: "fixture"}
+    req := wire.Request{Version: wire.Version}
+    _, err = c.Outputs(t.Context(), target, "/runner", req, true)
+    var failure *fault.Error
+    var remote *RemoteError
+    if !errors.As(err, &failure) || failure.Code != "UNSAFE_PATH" || failure.Params["Detail"] != `Path: "outputs/line\nname"` ||
+        !errors.As(err, &remote) || remote.Path != path || fault.Stage(err) != "outputs" {
+        t.Fatal(err, failure)
+    }
+    inventory, err := c.Inventory(t.Context(), target, "/runner", req, true)
+    if inventory.Examined != 1 || !errors.As(err, &failure) || failure.Code != "UNSAFE_PATH" || failure.Params["Detail"] != "" || fault.Stage(err) != "inventory" {
+        t.Fatal(inventory, err, failure)
+    }
+}
 
 func nativePullFixture(t *testing.T) (Rsync, string, string, string) {
     t.Helper()

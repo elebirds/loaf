@@ -20,12 +20,7 @@ func (c *invocation) upload(ctx context.Context) (any, error) {
     if in.DryRun {
         return complete(c.app.Projects.Upload(ctx, in, nil))
     }
-    var result client.UploadResult
-    err := c.input.WithNative(ctx, func() error {
-        var err error
-        result, err = c.app.Projects.Upload(ctx, in, c.progress)
-        return err
-    })
+    result, err := c.app.Projects.Upload(ctx, in, c.progress)
     if result.LocalPath == "" {
         return nil, err
     }
@@ -47,7 +42,7 @@ func printUpload(out io.Writer, r client.UploadResult, l *i18n.Localizer, ok boo
     }
 }
 
-func printSync(out io.Writer, r syncResult, l *i18n.Localizer) {
+func printSync(out io.Writer, r client.SyncResult, l *i18n.Localizer) {
     if r.DryRun {
         fmt.Fprintln(out, l.Text("sync_preview"))
     } else {

@@ -7,6 +7,7 @@ import (
     "path/filepath"
     "reflect"
     "strings"
+    "sync"
     "testing"
 
     "github.com/elebirds/loaf/internal/config"
@@ -127,6 +128,37 @@ func TestConfiguredResultBaseIsExcludedBySync(t *testing.T) {
     for _, file := range syncer.Plan.Files {
         if strings.HasPrefix(file.Path, "exports/") {
             t.Fatal("downloaded output selected for upload", file)
+        }
+    }
+}
+
+func TestBatchPullIsolatesDestinationsAndRetainsPartialResults(t *testing.T) {
+    o, _, refs := psFixture(t)
+    var mu sync.Mutex
+    destinations := map[string]string{}
+    o.Puller = pullerStub(func(_ context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, _ bool) (sources.PullResult, error) {
+        mu.Lock()
+        destinations[ref.ID] = destination
+        mu.Unlock()
+        result := sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: paths, Policy: policy}
+        if ref.ID == refs[0].ID {
+            return result, fault.New("OUTPUT_MISSING", "pull_missing", nil)
+        }
+        return result, nil
+    })
+    code, out, stderr := run(t, o, "pull", refs[0].ID, refs[1].ID, "--into", "comparison", "--concurrency", "2", "--json")
+    if code != 1 || stderr != "" || strings.Contains(out, `"message":""`) || !json.Valid([]byte(out)) || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"failed":1`) {
+        t.Fatal(code, out, stderr)
+    }
+    for _, ref := range refs[:2] {
+        if filepath.Base(destinations[ref.ID]) != ref.ID || filepath.Base(filepath.Dir(destinations[ref.ID])) != "comparison" {
+            t.Fatal(destinations)
+        }
+    }
+    for _, args := range [][]string{{"pull", refs[0].ID, refs[1].ID, "--into", "x", "--to", "y"}, {"pull", refs[0].ID, "--concurrency", "2"}, {"pull", "--into", "x"}, {"pull", refs[0].ID, refs[0].ID, "--into", "x"}} {
+        code, out, stderr = run(t, o, append(args, "--json")...)
+        if code != 2 || stderr != "" {
+            t.Fatal(code, out, stderr)
         }
     }
 }

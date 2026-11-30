@@ -74,7 +74,7 @@ or owning state. Command details live in the public guide and nearby tests.
   exit 3; explicit same-ID retries recover the operation.
 - Formal `1.x` local state is `stable-v1/state.db`; development and prereleases
   use `state-v4/state.db`. Keep one pooled `*sql.DB` per store lifecycle.
-  - Local SQLite: schema 5, 5 tables (`meta`, `projects`, `runs`, `job_keys`,
+  - Local SQLite: schema 6, 5 tables (`meta`, `projects`, `runs`, `job_keys`,
     `cloud_requests`).
   - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
     schema 5, 3 tables (`ownership`, `sync_state`, `runs`).

@@ -128,31 +128,19 @@ func TestHistoryRejectsInvalidFiltersBeforeQueries(t *testing.T) {
     }
 }
 
-type blockingHistoryRemote struct {
-    localRemote
-    entered chan struct{}
-    release chan struct{}
-    batches chan bool
-}
-
-func (r blockingHistoryRemote) Observe(ctx context.Context, _ config.Target, _ string, req wire.Request, batch bool) (wire.Observation, error) {
-    r.batches <- batch
-    r.entered <- struct{}{}
-    select {
-    case <-r.release:
-    case <-ctx.Done():
-        return wire.Observation{}, ctx.Err()
-    }
-    return wire.Observation{Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", SupervisorPID: 123}}, nil
-}
-
 func TestHistorySerializesInteractiveAuthentication(t *testing.T) {
     for _, batch := range []bool{false, true} {
         t.Run(fmt.Sprint(batch), func(t *testing.T) {
             ctx, cancel := context.WithCancel(context.Background())
             defer cancel()
-            remote := blockingHistoryRemote{entered: make(chan struct{}, 6), release: make(chan struct{}), batches: make(chan bool, 6)}
-            service := Service{Index: historyIndex{historyRefs()}, Remote: &remote}
+            entered, batches := make(chan struct{}, 6), make(chan bool, 6)
+            remote := remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, _ wire.Request, batch bool) (wire.Observation, error) {
+                batches <- batch
+                entered <- struct{}{}
+                <-ctx.Done()
+                return wire.Observation{}, ctx.Err()
+            }}
+            service := Service{Index: historyIndex{historyRefs()}, Remote: remote}
             done := make(chan struct{})
             var result History
             go func() { defer close(done); result, _ = service.History(ctx, "project", HistoryFilters{}, 20, batch) }()
@@ -162,7 +150,7 @@ func TestHistorySerializesInteractiveAuthentication(t *testing.T) {
             }
             for i := 0; i < workers; i++ {
                 select {
-                case <-remote.entered:
+                case <-entered:
                 case <-time.After(3 * time.Second):
                     t.Fatal("worker did not reach observation")
                 }
@@ -171,11 +159,11 @@ func TestHistorySerializesInteractiveAuthentication(t *testing.T) {
             // closes and prevents additional workers from starting afterward.
             cancel()
             <-done
-            if result.Examined != workers || len(remote.batches) != workers || !result.Truncated {
-                t.Fatal(result, len(remote.batches))
+            if result.Examined != workers || len(batches) != workers || !result.Truncated {
+                t.Fatal(result, len(batches))
             }
-            for len(remote.batches) > 0 {
-                if got := <-remote.batches; got != batch {
+            for len(batches) > 0 {
+                if got := <-batches; got != batch {
                     t.Fatal("changed SSH authentication mode", got, batch)
                 }
             }
@@ -183,27 +171,19 @@ func TestHistorySerializesInteractiveAuthentication(t *testing.T) {
     }
 }
 
-type slowTargetRemote struct {
-    localRemote
-    fastID string
-    cancel context.CancelFunc
-}
-
-func (r *slowTargetRemote) Observe(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-    if req.RunID != r.fastID {
-        <-ctx.Done()
-        return wire.Observation{}, ctx.Err()
-    }
-    r.cancel()
-    return wire.Observation{Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "succeeded", SupervisorPID: 123}}, nil
-}
-
 func TestHistoryDoesNotLetSlowAliasMonopolizeWorkers(t *testing.T) {
     ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
     defer cancel()
     refs := historyRefs()[:5]
     refs[4].Target = "available"
-    remote := &slowTargetRemote{fastID: refs[4].ID, cancel: cancel}
+    remote := remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+        if req.RunID != refs[4].ID {
+            <-ctx.Done()
+            return wire.Observation{}, ctx.Err()
+        }
+        cancel()
+        return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "succeeded", SupervisorPID: 123}}, nil
+    }}
     service := Service{Index: historyIndex{refs}, Remote: remote}
     result, err := service.History(ctx, "project", HistoryFilters{}, 5, true)
     if err == nil || result.Matched != 1 {
@@ -292,34 +272,6 @@ func TestHistoryBatchNoPerRunFallbackSeparatesConnectionsAndPropagatesStateError
     }
 }
 
-type statusRecordsRemote struct {
-    Remote
-    records map[string]*wire.RunRecord
-    ids     []string
-}
-
-func (r *statusRecordsRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
-    r.ids = slices.Clone(req.RunIDs)
-    return r.records, nil, nil
-}
-
-type historyQueue struct {
-    QueueObserver
-    listed []task.RunRef
-    shows  atomic.Int32
-    found  map[string]queue.Request
-}
-
-func (q *historyQueue) ListQueue(_ context.Context, refs []task.RunRef, _ bool) (map[string]queue.Request, error) {
-    q.listed = append(q.listed, refs...)
-    return q.found, nil
-}
-
-func (q *historyQueue) ObserveQueue(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
-    q.shows.Add(1)
-    return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: "queued"}, nil
-}
-
 func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
     refs := historyRefs()[:6]
     for i := range refs {
@@ -339,17 +291,33 @@ func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
         ref := refs[i]
         return queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: state, ReasonCode: reason, UpdatedAt: now}
     }
-    remote := &statusRecordsRemote{records: records}
-    admissions := &historyQueue{found: map[string]queue.Request{
+    var queried []string
+    remote := remoteStub{statusBatch: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+        queried = slices.Clone(req.RunIDs)
+        return records, nil, nil
+    }}
+    found := map[string]queue.Request{
         refs[2].ID: pending(2, "queued", ""),
         refs[3].ID: pending(3, "canceled", ""),
         refs[4].ID: pending(4, "completed", "START_FAILED"),
         // The final missing row must fall back to its bound show, once.
-    }}
+    }
+    var listed []task.RunRef
+    var shows atomic.Int32
+    admissions := queueObserverStub{
+        list: func(_ context.Context, refs []task.RunRef, _ bool) (map[string]queue.Request, error) {
+            listed = append(listed, refs...)
+            return found, nil
+        },
+        observe: func(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
+            shows.Add(1)
+            return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: "queued"}, nil
+        },
+    }
     s := Service{Index: historyIndex{refs}, Remote: remote, Queue: admissions}
     result, err := s.History(t.Context(), "project", HistoryFilters{}, len(refs), true)
-    if err != nil || result.Examined != len(refs) || len(remote.ids) != len(refs) || len(admissions.listed) != 4 || admissions.shows.Load() != 1 {
-        t.Fatalf("status batch=%v queue list=%d queue shows=%d history=%+v err=%v", remote.ids, len(admissions.listed), admissions.shows.Load(), result, err)
+    if err != nil || result.Examined != len(refs) || len(queried) != len(refs) || len(listed) != 4 || shows.Load() != 1 {
+        t.Fatalf("status batch=%v queue list=%d queue shows=%d history=%+v err=%v", queried, len(listed), shows.Load(), result, err)
     }
     for i, status := range []string{"running", "running", "queued", "stopped", "failed", "queued"} {
         if got := result.Runs[i]; got.ID != refs[i].ID || got.Status != status || got.QueryError != "" {

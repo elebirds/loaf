@@ -11,6 +11,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/state/local"
@@ -98,7 +99,7 @@ func TestCloudAcquireBindsOneResourceAndUsesFrozenIdentity(t *testing.T) {
     if code != 0 || diagnostic != "" || p.creates != 1 || !strings.Contains(out, `"status":"ready"`) {
         t.Fatal(code, out, diagnostic)
     }
-    var e struct{ Data cloudBinding }
+    var e struct{ Data client.CloudBinding }
     if err := json.Unmarshal([]byte(out), &e); err != nil {
         t.Fatal(err)
     }

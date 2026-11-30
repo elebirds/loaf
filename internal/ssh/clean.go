@@ -1,9 +1,7 @@
 package ssh
 
 import (
-    "bytes"
     "context"
-    "encoding/json"
     "errors"
 
     "github.com/elebirds/loaf/internal/config"
@@ -13,43 +11,17 @@ import (
 
 // Clean sends one destructive request to the separately deployed current helper.
 // A transport failure is not proof that deletion failed or completed.
-func (c *Client) Clean(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (receipt *wire.CleanupReceipt, err error) {
-    defer func() { err = fault.At(err, "clean") }()
-    if !wire.CompatibleVersion(wire.Version, req.Version) {
-        return nil, cleanVersionError(req.Version)
-    }
+func (c *Client) Clean(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.CleanupReceipt, error) {
     req.Action = "clean"
-    data, err := json.Marshal(req)
-    if err != nil {
-        return nil, err
+    response, err := c.ControlResponse(ctx, target, runner, req, batch)
+    var remote *RemoteError
+    if errors.As(err, &remote) && remote.version != nil {
+        err = cleanVersionError(*remote.version)
     }
-    out, transportErr := c.Execute(ctx, target, Quote(runner), bytes.NewReader(data), batch)
-    var response wire.Response
-    if json.Unmarshal(out, &response) != nil {
-        if transportErr != nil {
-            return nil, transportErr
-        }
-        return nil, errors.New("BAD_RESPONSE")
+    if err == nil && response.Cleanup == nil {
+        err = errBadResponse
     }
-    if response.FormatVersion != wire.FormatVersion {
-        return nil, errors.New("BAD_FORMAT")
-    }
-    if !wire.CompatibleVersion(wire.Version, response.Version) {
-        return nil, cleanVersionError(response.Version)
-    }
-    if !response.OK {
-        if response.Error == nil {
-            return response.Cleanup, errors.New("BAD_RESPONSE")
-        }
-        return response.Cleanup, &RemoteError{response.Error.Code}
-    }
-    if transportErr != nil {
-        return response.Cleanup, transportErr
-    }
-    if response.Cleanup == nil {
-        return nil, errors.New("BAD_RESPONSE")
-    }
-    return response.Cleanup, nil
+    return response.Cleanup, fault.At(err, req.Action)
 }
 
 func cleanVersionError(actual string) *fault.Error {

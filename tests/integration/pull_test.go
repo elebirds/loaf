@@ -331,3 +331,166 @@ func TestInterruptedPullDoesNotStopTrainingOrBlockSyncAndStop(t *testing.T) {
     }
     f.shell(`test ! -e "$1/cache/loaf-results"`, started.RemoteDir)
 }
+
+func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    sourceFile(t, project, "loaf.toml", "shared_dirs = [\"data\", \".venv\"]\n[run]\nsetup = \"export FOO=bar\"\n[outputs]\npaths = [\"outputs\"]\n")
+
+    first := runCLI(t, project, "run", "--wait", "10s", "--json", "--", "/bin/sh", "-c",
+        `set -eu; printf 'FOO=%s|PY=%s\n' "$FOO" "$PYTHONUNBUFFERED"; printf 'persisted-across-runs' > data/cache.txt; printf 'venv-ok' > .venv/marker`)
+    if first.Status != "succeeded" || first.Log == nil || !strings.Contains(first.Log.Text, "FOO=bar|PY=1") {
+        t.Fatalf("first run failed setup/env/shared_dirs: %+v", first)
+    }
+
+    second := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
+        `set -eu; test "$FOO" = bar; test "$PYTHONUNBUFFERED" = 1; test "$(cat data/cache.txt)" = persisted-across-runs; test "$(cat .venv/marker)" = venv-ok; mkdir -p outputs; printf 'symlink-target-payload' > outputs/real.txt; ln -s "$PWD/outputs/real.txt" outputs/abs_link; printf 'second-ok\n'`)
+
+    code, out := cli(t, project, "wait", second.ID, "--pull", "--timeout", "15s", "--json")
+    var waited struct {
+        Data execution.WaitResult `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.Completed != 1 || len(waited.Data.Runs) != 1 {
+        t.Fatalf("wait --pull failed: code=%d out=%s", code, string(out))
+    }
+    runView := waited.Data.Runs[0]
+    if runView.Status != "succeeded" || runView.Pull == nil || runView.Pull.Destination == "" {
+        t.Fatalf("wait --pull missing pull summary: %+v", runView)
+    }
+    data, err := os.ReadFile(filepath.Join(runView.Pull.Destination, "outputs", "real.txt"))
+    if err != nil || string(data) != "symlink-target-payload" {
+        t.Fatalf("pulled file mismatch: %q %v", string(data), err)
+    }
+
+    // Inventory also accepts internal absolute symlinks inside work.
+    code, out = cli(t, project, "outputs", second.ID, "--json")
+    if code != 0 || !strings.Contains(string(out), `"outputs/abs_link"`) {
+        t.Fatalf("outputs inventory rejected internal absolute symlink: code=%d out=%s", code, string(out))
+    }
+
+    // Escaping symlinks outside work remain rejected with UNSAFE_PATH.
+    f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, second.RemoteDir, second.ID)
+    code, out = cli(t, project, "pull", second.ID, "--json")
+    if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
+        t.Fatalf("escaping symlink was not rejected: code=%d out=%s", code, string(out))
+    }
+}
+
+func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs']\n[pull]\nchecksum=true\n")
+    first := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
+    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n[pull]\nchecksum=true\n")
+    second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
+
+    code, out := cli(t, project, "wait", "--tag", "comparison", "--timeout", "10s", "--json")
+    var waited struct {
+        Data execution.WaitResult `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.Completed != 2 || waited.Data.Selected != 2 || waited.Data.Examined != 2 {
+        t.Fatalf("wait for tagged runs: exit=%d %s", code, out)
+    }
+    for _, view := range []execution.View{first, second} {
+        saved := runCLI(t, project, "inspect", view.ID, "--json")
+        if saved.Status != "unknown" || saved.LastObservation == nil || saved.LastObservation.Status != "succeeded" {
+            t.Fatalf("inspect lost the last observed outcome: %+v", saved)
+        }
+    }
+
+    outputs := func(id string, args ...string) (int, execution.OutputListing, []byte) {
+        t.Helper()
+        code, out := cli(t, project, append([]string{"outputs", id, "--limit=200", "--json"}, args...)...)
+        var listing struct {
+            Data execution.OutputListing `json:"data"`
+        }
+        if err := json.Unmarshal(out, &listing); err != nil {
+            t.Fatal(string(out), err)
+        }
+        return code, listing.Data, out
+    }
+    before := f.remoteRecord(first.RemoteDir, first.ID)
+    if code, listing, out := outputs(first.ID, "--depth=1"); code != 0 || !listing.Truncated || listing.DepthLimited == 0 {
+        t.Fatalf("depth-limited inventory: exit=%d %s", code, out)
+    }
+    // Inventory requires an explicit runner deployment after the fixture removes its helper.
+    f.shell(`rm "$HOME/.local/share/loaf/bin/"*/loaf-runner`)
+    if code, _, out := outputs(first.ID); code != 1 || !strings.Contains(string(out), `"code":"RUNNER_REQUIRED"`) {
+        t.Fatalf("inventory without runner: exit=%d %s", code, out)
+    }
+    if code, _, out := outputs(first.ID, "--prepare-runner"); code != 0 {
+        t.Fatalf("inventory with runner preparation: exit=%d %s", code, out)
+    }
+    if after := f.remoteRecord(first.RemoteDir, first.ID); before != after {
+        t.Fatal("inventory changed the run record")
+    }
+
+    // A changed current alias must not redirect either download.
+    if code, out := cli(t, project, "machine", "add", "other", "--ssh", "ssh -p 9 nobody@127.0.0.1", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
+    if code, out := cli(t, project, "machine", "use", "other", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
+    destination := filepath.Join(project, "comparison")
+    code, out = cli(t, project, "pull", first.ID, second.ID, "--into", destination, "--concurrency", "2", "--json")
+    if code != 0 || !strings.Contains(string(out), `"completed":2`) {
+        t.Fatalf("batch download: exit=%d %s", code, out)
+    }
+    for _, row := range []struct{ id, text string }{{first.ID, "first"}, {second.ID, "second"}} {
+        data, err := os.ReadFile(filepath.Join(destination, row.id, "outputs/中文"))
+        if err != nil || string(data) != row.text {
+            t.Fatal(string(data), err)
+        }
+    }
+    if data, err := os.ReadFile(filepath.Join(destination, second.ID, "extra")); err != nil || string(data) != "extra" {
+        t.Fatalf("batch did not use the second run's configured outputs: %q (%v)", data, err)
+    }
+    f.shell(`rm "$1/runs/$2/work/extra"`, second.RemoteDir, second.ID)
+    if code, listing, out := outputs(second.ID, "--depth=1"); code != 1 || !listing.Truncated || listing.DepthLimited == 0 ||
+        len(listing.Missing) != 1 || !strings.Contains(string(out), `"code":"OUTPUT_MISSING"`) {
+        t.Fatalf("partial depth-limited inventory: exit=%d %s", code, out)
+    }
+
+    exact := filepath.Join(project, "exact export")
+    sourceFile(t, exact, "keep.txt", "local extra")
+    one := pullCLI(t, project, 1, first.ID, "--path", "outputs/模型 [1]*?,.txt", "--path", "missing", "--to", exact, "--checksum=false", "--json")
+    canonical, _ := filepath.EvalSymlinks(exact)
+    if one.Destination != canonical || one.Policy.Checksum || len(one.DownloadedPaths) != 1 || len(one.MissingPaths) != 1 || one.ChangedFiles == nil {
+        t.Fatal(one)
+    }
+    if data, err := os.ReadFile(filepath.Join(exact, "outputs/模型 [1]*?,.txt")); err != nil || string(data) != "first" {
+        t.Fatal(string(data), err)
+    }
+    if data, err := os.ReadFile(filepath.Join(exact, "keep.txt")); err != nil || string(data) != "local extra" {
+        t.Fatal(string(data), err)
+    }
+    into := filepath.Join(project, "batch export")
+    code, out = cli(t, project, "pull", first.ID, second.ID, "--path", "outputs/模型 [1]*?,.txt", "--into", into, "--checksum=false", "--json")
+    var batch struct {
+        Data struct {
+            Completed, Failed, Unexamined int
+            Runs                          []struct {
+                Result sources.PullResult `json:"result"`
+                Error  *struct {
+                    Code string `json:"code"`
+                }   `json:"error"`
+            }   `json:"runs"`
+        } `json:"data"`
+    }
+    if code != 1 || json.Unmarshal(out, &batch) != nil || batch.Data.Completed != 1 || batch.Data.Failed != 1 || batch.Data.Unexamined != 0 || len(batch.Data.Runs) != 2 {
+        t.Fatal(code, string(out))
+    }
+    if batch.Data.Runs[1].Error == nil || batch.Data.Runs[1].Error.Code != "OUTPUT_MISSING" || batch.Data.Runs[1].Result.ChangedFiles != nil {
+        t.Fatal(string(out))
+    }
+    if data, err := os.ReadFile(filepath.Join(into, first.ID, "outputs/模型 [1]*?,.txt")); err != nil || string(data) != "first" {
+        t.Fatal(string(data), err)
+    }
+}

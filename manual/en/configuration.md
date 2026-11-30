@@ -113,7 +113,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
   `~/.local/state/loaf/stable-v1/state.db`; development and RC builds use
   `~/.local/state/loaf/state-v4/state.db`. `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` override the configuration and state bases. Local SQLite uses
-  **schema 5** with **5 tables** (`meta`, `projects`, `runs`, `job_keys`,
+  **schema 6** with **5 tables** (`meta`, `projects`, `runs`, `job_keys`,
   `cloud_requests`) and a pooled connection per CLI invocation. Credentials stay
   separate in the selected keyring or private `credentials/` directory.
 - **Native Windows:** Defaults to `%APPDATA%\loaf\config.toml` and

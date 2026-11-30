@@ -95,7 +95,7 @@ func TestUXELogsFollowPreservesBytesAndNDJSONContract(t *testing.T) {
             remote.mode = "bytes"
             c.grammar.Logs.ID, c.grammar.Logs.Follow = id, true
             c.output.json = mode == "json"
-            c.input = prompt.New(prompt.Options{In: uxCoreNoInput{t}})
+            c.input = prompt.New(prompt.Options{In: noInput{t}})
             data, err := c.logs(context.Background())
             if err != nil || data != nil {
                 t.Fatal(data, err)
@@ -128,7 +128,7 @@ func TestUXELogsFollowPreservesBytesAndNDJSONContract(t *testing.T) {
     }
 }
 
-func TestUXENativeOwnershipReleasedAfterRead(t *testing.T) {
+func TestLogsLeaveInputAvailable(t *testing.T) {
     c, _, _, id := uxEFixture(t, "after\n", "en")
     c.grammar.Logs.ID, c.grammar.Logs.Follow = id, true
     if _, err := c.logs(context.Background()); err != nil {
@@ -146,7 +146,7 @@ func TestUXEDirectFullInvocationNeverPrompts(t *testing.T) {
     for _, language := range []string{"en", "zh-Hans"} {
         for _, mode := range []string{"tty", "NO_COLOR", "dumb", "pipe", "json"} {
             _, remote, o, id := uxEFixture(t, "", language)
-            o.In = uxCoreNoInput{t}
+            o.In = noInput{t}
             o.Env["NO_COLOR"], o.Env["TERM"] = "", "xterm-256color"
             if mode == "NO_COLOR" {
                 o.Env["NO_COLOR"] = "1"
@@ -184,7 +184,7 @@ func TestDirectLogCancellationAndConsumerFailureNeverReopenInput(t *testing.T) {
     for _, mode := range []string{"cancel", "consumer"} {
         c, remote, o, id := uxEFixture(t, "", "en")
         c.grammar.Logs.ID, c.grammar.Logs.Follow = id, true
-        c.input = prompt.New(prompt.Options{In: uxCoreNoInput{t}})
+        c.input = prompt.New(prompt.Options{In: noInput{t}})
         if mode == "cancel" {
             remote.mode = "cancel"
         } else {

@@ -5,7 +5,6 @@ import (
     "fmt"
 
     "github.com/elebirds/loaf/internal/client"
-    "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
 )
 
@@ -47,12 +46,7 @@ func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, er
             return writeLog(c.output.out, v)
         }
     }
-    var result client.RunResult
-    err := c.input.WithNative(ctx, func() error {
-        var callErr error
-        result, callErr = c.app.Projects.Run(ctx, in, feedback)
-        return callErr
-    })
+    result, err := c.app.Projects.Run(ctx, in, feedback)
     if result.Preview != nil {
         return *result.Preview, err
     }
@@ -85,24 +79,11 @@ func (c *invocation) syncInput() client.SyncInput {
 
 // syncProject preserves complete sync and target-free dry-run calls.
 func (c *invocation) syncProject(ctx context.Context, in client.SyncInput) (any, error) {
-    var result client.SyncResult
-    var err error
+    emit := c.progress
     if in.DryRun {
-        result, err = c.app.Projects.Sync(ctx, in, nil)
-    } else {
-        entered := false
-        err = c.input.WithNative(ctx, func() error {
-            entered = true
-            var callErr error
-            result, callErr = c.app.Projects.Sync(ctx, in, c.progress)
-            return callErr
-        })
-        if !entered && err != nil && ctx.Err() != nil {
-            canceled := fault.Wrap("SYNC_CANCELED", "sync_canceled", ctx.Err())
-            canceled.Hint = "sync_retry"
-            err = canceled
-        }
+        emit = nil
     }
+    result, err := c.app.Projects.Sync(ctx, in, emit)
     if err != nil {
         return nil, err
     }

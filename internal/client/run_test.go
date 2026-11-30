@@ -9,6 +9,7 @@ import (
     "net/http/httptest"
     "os"
     "path/filepath"
+    "reflect"
     "slices"
     "strings"
     "sync/atomic"
@@ -61,13 +62,13 @@ func TestRunPreviewResolvesAbsentAndZeroWithoutWritingState(t *testing.T) {
 }
 
 type privateExecutionRemote struct {
-    autoStopFakeRemote
+    remoteStub
     request wire.Request
 }
 
 func (r *privateExecutionRemote) Control(ctx context.Context, t config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
     r.request = req
-    return r.autoStopFakeRemote.Control(ctx, t, runner, req, batch)
+    return r.remoteStub.Control(ctx, t, runner, req, batch)
 }
 
 func (r *privateExecutionRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
@@ -78,21 +79,15 @@ func (r *privateExecutionRemote) Observe(_ context.Context, _ config.Target, _ s
     }, nil
 }
 
-type verifiedRunCheck struct{ dir string }
-
-func (c verifiedRunCheck) Check(context.Context, config.Target, string, bool) (ssh.Report, error) {
-    return ssh.Report{Arch: "x86_64", RemoteDir: c.dir, RunnerPath: "/verified/runner", RunnerVerified: true}, nil
-}
-
 func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
-    remote := &privateExecutionRemote{}
-    provider := &m4MockProvider{}
+    remote := &privateExecutionRemote{remoteStub: testRunRemote("succeeded", "")}
+    provider := &cloudProviderFixture{}
     c, _ := cloudRunFixture(t, provider, remote)
     cfg := "target='gpu'\n[run]\ncommand='true'\n[run.env]\nTOKEN='project-private-token'\nKEEP='project-only-value'\n"
     if err := os.WriteFile(filepath.Join(c.CWD, "loaf.toml"), []byte(cfg), 0600); err != nil {
         t.Fatal(err)
     }
-    c.Runs.Check = verifiedRunCheck{dir: "/remote/project"}
+    c.Runs.Check = runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project", RunnerPath: "/verified/runner", RunnerVerified: true})
     c.Runs.Runner = func(context.Context, config.Target, string, bool) (string, error) {
         t.Fatal("direct run repeated runner verification after preflight")
         return "", nil
@@ -243,17 +238,9 @@ func TestAllowLargeFalseOverridesTOML(t *testing.T) {
     }
 }
 
-type stubPuller struct {
-    err error
-}
-
-func (s stubPuller) Pull(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error) {
-    return sources.PullResult{}, s.err
-}
-
 func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T) {
-    p := &m4MockProvider{}
-    r, _, oldBinding := m4ResourcesFixture(t, p, &m4MockOps{})
+    p := &cloudProviderFixture{}
+    r, _, oldBinding := cloudResourcesFixture(t, p, &cloudBindOps{})
     state := local.New(r.Config.StateDir)
     defer state.Close()
     settings, err := r.Config.Load()
@@ -261,18 +248,20 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
         t.Fatal(err)
     }
     projDir := t.TempDir()
-    remote := &launchCapture{Remote: autoStopFakeRemote{}, cancelErr: errors.New("could not contact runner")}
+    remote := &launchCapture{Remote: testRunRemote("succeeded", ""), cancelErr: errors.New("could not contact runner")}
     runs := &execution.Service{
         Index: state, Metadata: state, Observations: state,
-        Check:  autoStopFakeCheck{},
+        Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
-        Send:   autoStopFakeSender{},
+        Send:   sourceSenderStub{sync: acceptSourceSync},
         Remote: remote,
     }
     pullErr := errors.New("pull disk full")
     projects := &Projects{
         Config: r.Config, State: state, Settings: settings, Runs: runs, Cloud: r.Cloud, CWD: projDir,
-        Puller: stubPuller{err: pullErr},
+        Puller: pullerStub(func(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error) {
+            return sources.PullResult{}, pullErr
+        }),
     }
     target := "gpu"
     wait := "1m"
@@ -289,9 +278,8 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     }
 
     // When pull is not requested (or succeeds) and cloud stop fails, stopErr is returned cleanly.
-    p2 := &failingStopProvider{m4MockProvider: &m4MockProvider{}, stopErr: &cloud.APIError{Code: "TRANSPORT", Unconfirmed: true}}
-    r2, _, _ := m4ResourcesFixture(t, p2.m4MockProvider, &m4MockOps{})
-    r2.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return p2, nil }
+    p2 := &cloudProviderFixture{stopErr: &cloud.APIError{Code: "TRANSPORT", Unconfirmed: true}}
+    r2, _, _ := cloudResourcesFixture(t, p2, &cloudBindOps{})
     settings2, err := r2.Config.Load()
     if err != nil {
         t.Fatal(err)
@@ -306,25 +294,6 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     if !errors.As(err, &f) || f.Code != "CLOUD_UNCONFIRMED" || res2.Run == nil || res2.Run.AutoStop == nil || res2.Run.AutoStop.Error != "CLOUD_UNCONFIRMED" {
         t.Fatalf("expected cloud stop error returned cleanly: res=%+v err=%v", res2.Run, err)
     }
-}
-
-type failingStopProvider struct {
-    *m4MockProvider
-    stopErr error
-}
-
-func (p *failingStopProvider) Stop(context.Context, cloud.Ref) error { return p.stopErr }
-
-type runningRemote struct{}
-
-func (runningRemote) Control(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (*wire.RunRecord, error) {
-    return &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", Phase: "command", SupervisorPID: 42}, nil
-}
-func (runningRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-    return wire.Observation{Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", Phase: "command", SupervisorPID: 42}}, nil
-}
-func (runningRemote) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
-    return nil
 }
 
 func TestWaitDoesNotEmitWebhookForNonTerminalTimedOutRuns(t *testing.T) {
@@ -344,10 +313,10 @@ func TestWaitDoesNotEmitWebhookForNonTerminalTimedOutRuns(t *testing.T) {
     }
     runs := &execution.Service{
         Index: state, Metadata: state, Observations: state,
-        Check:  autoStopFakeCheck{},
+        Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
-        Send:   autoStopFakeSender{},
-        Remote: runningRemote{},
+        Send:   sourceSenderStub{sync: acceptSourceSync},
+        Remote: testRunRemote("running", ""),
     }
     projects := &Projects{Config: store, State: state, Settings: settings, Runs: runs, CWD: projDir}
     target := "lab"
@@ -386,7 +355,7 @@ func TestWaitWebhookMustBeExplicitAndDoesNotReplayTerminalRuns(t *testing.T) {
 
             q, _, _, _, cwd := queueClientFixture(t)
             projects := q.Projects
-            projects.Runs.Remote = runningRemote{}
+            projects.Runs.Remote = testRunRemote("running", "")
             switch mode {
             case "global_config", "explicit_empty":
                 projects.Settings.Notify = config.NotifySettings{Webhook: endpoint.URL}
@@ -404,7 +373,7 @@ func TestWaitWebhookMustBeExplicitAndDoesNotReplayTerminalRuns(t *testing.T) {
             if _, err := projects.PS(t.Context(), PSInput{ID: ref.ID}); err != nil {
                 t.Fatal(err)
             }
-            projects.Runs.Remote = autoStopFakeRemote{}
+            projects.Runs.Remote = testRunRemote("succeeded", "")
             wait := WaitInput{IDs: []string{ref.ID}, Timeout: time.Second}
             switch mode {
             case "explicit_empty":
@@ -465,13 +434,13 @@ func (r *launchCapture) Control(ctx context.Context, target config.Target, runne
     return r.Remote.Control(ctx, target, runner, req, batch)
 }
 
-func cloudRunFixture(t *testing.T, p *m4MockProvider, remote execution.Remote) (*Projects, cloud.Binding) {
+func cloudRunFixture(t *testing.T, p *cloudProviderFixture, remote execution.Remote) (*Projects, cloud.Binding) {
     t.Helper()
-    r, _, binding := m4ResourcesFixture(t, p, &m4MockOps{})
+    r, _, binding := cloudResourcesFixture(t, p, &cloudBindOps{})
     state := local.New(r.Config.StateDir)
     t.Cleanup(func() { state.Close() })
     runs := &execution.Service{
-        Index: state, Metadata: state, Observations: state, Check: autoStopFakeCheck{}, Send: autoStopFakeSender{}, Remote: remote,
+        Index: state, Metadata: state, Observations: state, Check: runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}), Send: sourceSenderStub{sync: acceptSourceSync}, Remote: remote,
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
     }
     return &Projects{Config: r.Config, State: state, Settings: r.Settings, Runs: runs, Cloud: r.Cloud, CWD: r.CWD}, binding
@@ -483,8 +452,8 @@ func TestRunAutoStopArmsSupervisorWhenCloudWaitDoesNotReachTerminal(t *testing.T
         wantDelay int64
     }{{"1s", 60000}, {"0s", 0}} {
         t.Run(tc.wait, func(t *testing.T) {
-            provider := &m4MockProvider{}
-            remote := &launchCapture{Remote: runningRemote{}}
+            provider := &cloudProviderFixture{}
+            remote := &launchCapture{Remote: testRunRemote("running", "")}
             projects, _ := cloudRunFixture(t, provider, remote)
             result, err := projects.Run(t.Context(), RunInput{
                 Target: new("gpu"), Wait: &tc.wait, AutoStop: true, Args: []string{"sleep", "60"},
@@ -514,22 +483,11 @@ func TestRunAutoStopRejectsConfiguredQueueModeButAllowsExplicitDirect(t *testing
     }
 }
 
-type stoppedRunRemote struct {
-    autoStopFakeRemote
-    reason string
-}
-
-func (r stoppedRunRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-    return wire.Observation{Record: &wire.RunRecord{
-        FormatVersion: wire.FormatVersion, Request: req, Status: "stopped", Reason: r.reason, Phase: "command", SupervisorPID: 123,
-    }}, nil
-}
-
 func TestRunAndWaitAutoStopOnRuntimeLimitButNotManualStop(t *testing.T) {
     for _, reason := range []string{"MAX_RUNTIME_EXCEEDED", "USER_STOPPED"} {
         t.Run(reason, func(t *testing.T) {
-            provider := &m4MockProvider{}
-            projects, binding := cloudRunFixture(t, provider, stoppedRunRemote{reason: reason})
+            provider := &cloudProviderFixture{}
+            projects, binding := cloudRunFixture(t, provider, remoteStoppingWith(reason))
             result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Wait: new("1m"), AutoStop: true, Args: []string{"true"}}, RunFeedback{})
             eligible := reason == "MAX_RUNTIME_EXCEEDED"
             if err != nil || result.Run == nil || result.Run.Reason != reason || (result.Run.AutoStop != nil) != eligible {
@@ -557,8 +515,8 @@ func (p stopQueueProbe) QueueControl(_ context.Context, target config.Target, ru
 }
 
 func TestRunAutoStopSkipsBusyQueueAndDisarmsFallback(t *testing.T) {
-    provider := &m4MockProvider{}
-    remote := &launchCapture{Remote: autoStopFakeRemote{}}
+    provider := &cloudProviderFixture{}
+    remote := &launchCapture{Remote: testRunRemote("succeeded", "")}
     projects, binding := cloudRunFixture(t, provider, remote)
     probes := 0
     NewQueueService(projects, stopQueueProbe(func(target config.Target, runner string, req wire.Request) (queue.Result, error) {
@@ -592,8 +550,8 @@ func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
         {name: "read_failure", probeError: errors.New("connection lost"), wantCode: "QUEUE_STATUS_UNAVAILABLE"},
     } {
         t.Run(tc.name, func(t *testing.T) {
-            provider := &m4MockProvider{}
-            projects, binding := cloudRunFixture(t, provider, autoStopFakeRemote{})
+            provider := &cloudProviderFixture{}
+            projects, binding := cloudRunFixture(t, provider, testRunRemote("succeeded", ""))
             result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}}, RunFeedback{})
             if err != nil || result.Run == nil {
                 t.Fatal(result, err)
@@ -633,5 +591,68 @@ func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
                 }
             }
         })
+    }
+}
+
+func TestRunAndWaitAutoStopUseCloudPowerOffAPI(t *testing.T) {
+    p := &cloudProviderFixture{}
+    r, _, oldBinding := cloudResourcesFixture(t, p, &cloudBindOps{})
+    state := local.New(r.Config.StateDir)
+    defer state.Close()
+    if err := r.Config.Add(context.Background(), "static", config.Target{Destination: "user@example.com", RemoteBase: "~/projects"}, true); err != nil {
+        t.Fatal(err)
+    }
+    settings, err := r.Config.Load()
+    if err != nil {
+        t.Fatal(err)
+    }
+    projDir := t.TempDir()
+    runs := &execution.Service{
+        Index: state, Metadata: state, Observations: state,
+        Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
+        Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
+        Send:   sourceSenderStub{sync: acceptSourceSync},
+        Remote: testRunRemote("succeeded", ""),
+    }
+    projects := &Projects{
+        Config: r.Config, State: state, Settings: settings, Runs: runs, Cloud: r.Cloud, CWD: projDir,
+        Puller: nil,
+    }
+    target := "gpu"
+    wait := "1m"
+    res, err := projects.Run(context.Background(), RunInput{
+        Target: &target, Wait: &wait, AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
+    }, RunFeedback{})
+    if err != nil || res.Run == nil || res.Run.AutoStop == nil {
+        t.Fatalf("run --wait --auto-stop failed: res=%+v err=%v", res, err)
+    }
+    if res.Run.AutoStop.Method != "cloud_api" || res.Run.AutoStop.Instance != oldBinding.Ref.ID || res.Run.AutoStop.RequestID == "" {
+        t.Fatalf("expected cloud_api auto_stop metadata, got %+v", res.Run.AutoStop)
+    }
+    if !reflect.DeepEqual(p.stopped, []cloud.Ref{oldBinding.Ref}) {
+        t.Fatalf("expected cloud Stop API called once, got %v", p.stopped)
+    }
+
+    // wait --auto-stop calls cloud Stop API once after waited runs finish.
+    p.stopped = nil
+    waitRes, err := projects.Wait(context.Background(), WaitInput{
+        IDs: []string{res.Run.ID}, Timeout: time.Minute, AutoStop: true, Policy: CallPolicy{Batch: true},
+    }, nil)
+    if err != nil || len(waitRes.AutoStops) != 1 || waitRes.AutoStops[0].Method != "cloud_api" || !reflect.DeepEqual(p.stopped, []cloud.Ref{oldBinding.Ref}) {
+        t.Fatalf("wait --auto-stop failed: res=%+v err=%v stopped=%v", waitRes, err, p.stopped)
+    }
+
+    // wait --auto-stop rejects static non-cloud targets upfront.
+    staticTarget := "static"
+    staticRes, err := projects.Run(context.Background(), RunInput{
+        Target: &staticTarget, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
+    }, RunFeedback{})
+    if err != nil || staticRes.Run == nil {
+        t.Fatalf("static run failed: %v", err)
+    }
+    if _, err := projects.Wait(context.Background(), WaitInput{
+        IDs: []string{staticRes.Run.ID}, Timeout: time.Minute, AutoStop: true, Policy: CallPolicy{Batch: true},
+    }, nil); err == nil {
+        t.Fatal("expected wait --auto-stop to reject static non-cloud target")
     }
 }

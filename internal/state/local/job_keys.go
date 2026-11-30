@@ -39,7 +39,7 @@ func (s *Store) FindJob(ctx context.Context, projectID, key string) (task.RunRef
     if projectID == "" {
         return task.RunRef{}, nil
     }
-    database, err := s.open(ctx, false)
+    database, err := s.Open(ctx, false)
     if os.IsNotExist(err) {
         return task.RunRef{}, nil
     }
@@ -50,17 +50,16 @@ func (s *Store) FindJob(ctx context.Context, projectID, key string) (task.RunRef
     return ref, stateError(err)
 }
 
-// ClaimJob atomically establishes the key, Run, metadata, and optional queue binding.
-func (s *Store) ClaimJob(ctx context.Context, key string, ref task.RunRef, queueBinding []byte) (task.RunRef, error) {
+// ClaimJob atomically binds a job key to a prepared run locator.
+func (s *Store) ClaimJob(ctx context.Context, key string, ref task.RunRef) (task.RunRef, error) {
     if err := task.ValidateJobKey(key); err != nil {
         return task.RunRef{}, err
     }
-    if !task.ValidRun(ref) || ref.Submission != "preparing" || ref.AttemptedAt != nil ||
-        (ref.QueueRequestID != "") != (len(queueBinding) > 0) {
+    if !task.ValidRun(ref) || ref.Submission != "preparing" || ref.AttemptedAt != nil {
         return task.RunRef{}, fault.New("BAD_CONFIG", "run_state", nil)
     }
     ref.JobKey = key
-    database, err := s.open(ctx, true)
+    database, err := s.Open(ctx, true)
     if err != nil {
         return task.RunRef{}, stateError(err)
     }
@@ -74,19 +73,15 @@ func (s *Store) ClaimJob(ctx context.Context, key string, ref task.RunRef, queue
         return task.RunRef{}, stateError(err)
     }
     if old.ID != "" {
-        return old, task.JobKeyExistsWithRunID(old.ID)
+        return old, task.JobKeyExists(old.ID)
     }
     data, err := json.Marshal(ref)
     if err != nil {
         return task.RunRef{}, stateError(err)
     }
     created := ref.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
-    var qb any
-    if len(queueBinding) > 0 {
-        qb = queueBinding
-    }
-    _, err = tx.ExecContext(ctx, "INSERT INTO runs(id,project_id,created_at,submission,queue_request_id,data,queue_binding) VALUES(?,?,?,?,?,?,?)",
-        ref.ID, ref.ProjectID, created, ref.Submission, ref.QueueRequestID, data, qb)
+    _, err = tx.ExecContext(ctx, "INSERT INTO runs(id,project_id,created_at,submission,queue_request_id,data) VALUES(?,?,?,?,?,?)",
+        ref.ID, ref.ProjectID, created, ref.Submission, ref.QueueRequestID, data)
     if err == nil {
         _, err = tx.ExecContext(ctx, "INSERT INTO job_keys(project_id,job_key,run_id) VALUES(?,?,?)", ref.ProjectID, key, ref.ID)
     }

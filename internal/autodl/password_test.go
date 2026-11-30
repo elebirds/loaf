@@ -6,8 +6,10 @@ import (
     "encoding/hex"
     "encoding/json"
     "errors"
+    "fmt"
     "net/http"
     "strings"
+    "sync/atomic"
     "testing"
 
     "github.com/elebirds/loaf/internal/cloud"
@@ -233,5 +235,259 @@ func TestLoginFailuresIdentifyStageWithoutReplayingSecrets(t *testing.T) {
                 t.Fatal("replayed login", calls)
             }
         })
+    }
+}
+
+func TestSilentSessionRefreshOn401AndTokenExpired(t *testing.T) {
+    for _, mode := range []string{"http401", "token_expired"} {
+        t.Run(mode, func(t *testing.T) {
+            digest := strings.Repeat("a", 40)
+            savedTokens := []string{}
+            var loginCalls atomic.Int32
+            var quoteCalls atomic.Int32
+
+            f := Factory{
+                HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+                    switch r.URL.Path {
+                    case "/api/v1/user/detail":
+                        tok := r.Header.Get("Authorization")
+                        if tok != "old-token" && tok != "fresh-token" {
+                            return response(401, `{"code":"InvalidToken","data":null}`), nil
+                        }
+                        return response(200, `{"code":"Success","data":{"uuid":"u-1","username":"13800000000"}}`), nil
+                    case "/api/v1/login_failed/count":
+                        return response(200, `{"code":"Success","data":{"sms_2fa":false,"pv":0}}`), nil
+                    case "/api/v1/new_login":
+                        loginCalls.Add(1)
+                        return response(200, `{"code":"Success","data":{"ticket":"t-1","user":{"uuid":"u-1","username":"13800000000"}}}`), nil
+                    case "/api/v1/passport":
+                        return response(200, `{"code":"Success","data":{"token":"fresh-token"}}`), nil
+                    case "/api/v1/user/machine/list":
+                        rows := []string{}
+                        for i := 0; i < 5; i++ {
+                            rows = append(rows, fmt.Sprintf(`{"machine_id":"m-%d","gpu_name":"RTX 4090","chip_corp":"nvidia","gpu_idle_num":1,"region_sign":"west"}`, i))
+                        }
+                        return response(200, `{"code":"Success","data":{"list":[`+strings.Join(rows, ",")+`],"result_total":5}}`), nil
+                    case "/api/v1/order/price/preview":
+                        quoteCalls.Add(1)
+                        if r.Header.Get("Authorization") == "old-token" {
+                            if mode == "http401" {
+                                return response(401, `{"code":"TokenExpired","data":null}`), nil
+                            }
+                            return response(200, `{"code":"TokenExpired","data":null}`), nil
+                        }
+                        if r.Header.Get("Authorization") != "fresh-token" {
+                            return response(401, `{"code":"InvalidToken","data":null}`), nil
+                        }
+                        return response(200, `{"code":"Success","data":{"discount_list":[{"product_type":"instance","origin_price":2100,"total_reduction":0}]}}`), nil
+                    default:
+                        return response(404, `{"code":"NotFound"}`), nil
+                    }
+                })},
+                ReadSession: func(context.Context, cloud.CredentialRef) (cloud.Session, error) {
+                    return cloud.Session{
+                        Identity:  cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+                        Username:  "13800000000",
+                        PhoneArea: "+86",
+                        DeviceID:  "dev-1",
+                        Token:     "old-token",
+                        Digest:    digest,
+                        Standard:  true,
+                    }, nil
+                },
+                SaveSession: func(_ context.Context, _ cloud.Account, s cloud.Session) error {
+                    savedTokens = append(savedTokens, s.Token)
+                    return nil
+                },
+            }
+            a := cloud.Account{
+                Provider:       "autodl",
+                DefaultProduct: "standard",
+                Credential: cloud.CredentialRef{
+                    Mode:     "session",
+                    Key:      "s_1234567890abcdef",
+                    Store:    "keyring",
+                    Identity: cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+                },
+            }
+            p, err := f.Open(context.Background(), "demo", a, "standard")
+            if err != nil {
+                t.Fatal(err)
+            }
+            req := cloud.Plan{Product: "standard", Requirements: cloud.Requirements{GPUCount: 1}, WaitTimeout: "0s", PollInterval: "2s"}
+            page, err := p.(cloud.Inventory).Search(context.Background(), req, 100, 0)
+            if err != nil {
+                t.Fatalf("expected seamless refresh, got %v", err)
+            }
+            if loginCalls.Load() != 1 {
+                t.Fatalf("expected exactly 1 deduplicated login refresh across 5 parallel quotes, got %d", loginCalls.Load())
+            }
+            if len(savedTokens) != 1 || savedTokens[0] != "fresh-token" {
+                t.Fatalf("expected refreshed token persisted once, got %v", savedTokens)
+            }
+            for _, o := range page.Offers {
+                if o.ComputeHourlyPrice == nil || o.ComputeHourlyPrice.Amount != "2.100" {
+                    t.Fatalf("missing quote after refresh: %+v", o)
+                }
+            }
+        })
+    }
+}
+
+func TestSessionRefreshStopsOnChallengeWithoutLooping(t *testing.T) {
+    for _, tc := range []struct {
+        name      string
+        preflight string
+        loginResp string
+        wantCode  string
+        wantLog   int32
+    }{
+        {"sms_2fa", `{"code":"Success","data":{"sms_2fa":true,"pv":0}}`, "", "AUTH_CHALLENGE_REQUIRED", 0},
+        {"captcha_pv", `{"code":"Success","data":{"sms_2fa":false,"pv":3}}`, "", "AUTH_CHALLENGE_REQUIRED", 0},
+        {"login_captcha_code", `{"code":"Success","data":{"sms_2fa":false,"pv":0}}`, `{"code":"NeedCaptcha","data":null}`, "AUTH_CHALLENGE_REQUIRED", 1},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            var preflightCalls, loginCalls, listCalls atomic.Int32
+            f := Factory{
+                HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+                    switch r.URL.Path {
+                    case "/api/v1/user/detail":
+                        return response(200, `{"code":"Success","data":{"uuid":"u-1","username":"13800000000"}}`), nil
+                    case "/api/v1/login_failed/count":
+                        preflightCalls.Add(1)
+                        return response(200, tc.preflight), nil
+                    case "/api/v1/new_login":
+                        loginCalls.Add(1)
+                        return response(200, tc.loginResp), nil
+                    case "/api/v1/instance":
+                        listCalls.Add(1)
+                        return response(401, `{"code":"TokenExpired","data":null}`), nil
+                    default:
+                        return response(404, `{}`), nil
+                    }
+                })},
+                ReadSession: func(context.Context, cloud.CredentialRef) (cloud.Session, error) {
+                    return cloud.Session{
+                        Identity:  cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+                        Username:  "13800000000",
+                        PhoneArea: "+86",
+                        DeviceID:  "dev-1",
+                        Token:     "expired-token",
+                        Digest:    strings.Repeat("b", 40),
+                        Standard:  true,
+                    }, nil
+                },
+            }
+            a := cloud.Account{
+                Provider:       "autodl",
+                DefaultProduct: "standard",
+                Credential: cloud.CredentialRef{
+                    Mode:     "session",
+                    Key:      "s_1234567890abcdef",
+                    Store:    "file",
+                    Identity: cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+                },
+            }
+            p, err := f.Open(context.Background(), "demo", a, "standard")
+            if err != nil {
+                t.Fatal(err)
+            }
+            _, err = p.List(context.Background(), 10)
+            var api *cloud.APIError
+            if !errors.As(err, &api) || api.Code != tc.wantCode || preflightCalls.Load() != 1 || loginCalls.Load() != tc.wantLog || listCalls.Load() != 1 {
+                t.Fatalf("got err=%v preflight=%d login=%d list=%d", err, preflightCalls.Load(), loginCalls.Load(), listCalls.Load())
+            }
+        })
+    }
+}
+
+func TestSessionRefreshTransientAndCancelDoNotPoisonLaterRefresh(t *testing.T) {
+    digest := strings.Repeat("c", 40)
+    var refreshAttempts atomic.Int32
+    var savedCtxErr error
+    saved := 0
+    var activeCancel context.CancelFunc
+
+    f := Factory{
+        HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+            if err := r.Context().Err(); err != nil {
+                return nil, err
+            }
+            switch r.URL.Path {
+            case "/api/v1/user/detail":
+                return response(200, `{"code":"Success","data":{"uuid":"u-1","username":"13800000000"}}`), nil
+            case "/api/v1/login_failed/count":
+                attempt := refreshAttempts.Add(1)
+                if attempt == 1 {
+                    return nil, errors.New("transient network blip")
+                }
+                if attempt == 2 {
+                    if activeCancel != nil {
+                        activeCancel()
+                    }
+                    return nil, context.Canceled
+                }
+                return response(200, `{"code":"Success","data":{"sms_2fa":false,"pv":0}}`), nil
+            case "/api/v1/new_login":
+                return response(200, `{"code":"Success","data":{"ticket":"t-1","user":{"uuid":"u-1","username":"13800000000"}}}`), nil
+            case "/api/v1/passport":
+                return response(200, `{"code":"Success","data":{"token":"fresh-token"}}`), nil
+            case "/api/v1/instance":
+                if r.Header.Get("Authorization") != "fresh-token" {
+                    return response(401, `{"code":"TokenExpired","data":null}`), nil
+                }
+                return response(200, `{"code":"Success","data":{"list":[],"result_total":0}}`), nil
+            default:
+                return response(404, `{}`), nil
+            }
+        })},
+        ReadSession: func(context.Context, cloud.CredentialRef) (cloud.Session, error) {
+            return cloud.Session{
+                Identity:  cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+                Username:  "13800000000",
+                PhoneArea: "+86",
+                DeviceID:  "dev-1",
+                Token:     "expired-token",
+                Digest:    digest,
+                Standard:  true,
+            }, nil
+        },
+        SaveSession: func(ctx context.Context, _ cloud.Account, s cloud.Session) error {
+            saved++
+            savedCtxErr = ctx.Err()
+            return nil
+        },
+    }
+    a := cloud.Account{
+        Provider:       "autodl",
+        DefaultProduct: "standard",
+        Credential: cloud.CredentialRef{
+            Mode:     "session",
+            Key:      "s_1234567890abcdef",
+            Store:    "file",
+            Identity: cloud.Identity{Kind: "main", ID: "u-1", Username: "13800000000"},
+        },
+    }
+    p, err := f.Open(context.Background(), "demo", a, "standard")
+    if err != nil {
+        t.Fatal(err)
+    }
+    // 1. Transient transport error during refresh must NOT poison refreshFailedToken.
+    if _, err := p.List(context.Background(), 10); err == nil {
+        t.Fatal("expected first call to fail on transient refresh error")
+    }
+    // 2. Context cancellation during refresh must NOT poison refreshFailedToken.
+    reqCtx, cancel := context.WithCancel(context.Background())
+    activeCancel = cancel
+    if _, err := p.List(reqCtx, 10); err == nil {
+        t.Fatal("expected canceled refresh call to fail")
+    }
+    activeCancel = nil
+    // 3. Subsequent call succeeds and persists refreshed token.
+    if _, err := p.List(context.Background(), 10); err != nil {
+        t.Fatalf("refresh was poisoned by transient/canceled failure: %v", err)
+    }
+    if refreshAttempts.Load() != 3 || saved != 1 || savedCtxErr != nil {
+        t.Fatalf("expected 3 refresh attempts and 1 live saveSession, got attempts=%d saved=%d err=%v", refreshAttempts.Load(), saved, savedCtxErr)
     }
 }

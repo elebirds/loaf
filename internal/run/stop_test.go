@@ -222,7 +222,7 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
     req := request(ref, 0, 0)
     exitCode := 1
     calls := 0
-    service.Remote = observeFuncRemote(func(_ context.Context, _ config.Target, _ string, r wire.Request, _ bool) (wire.Observation, error) {
+    service.Remote = remoteStub{observe: func(_ context.Context, _ config.Target, _ string, r wire.Request, _ bool) (wire.Observation, error) {
         calls++
         if r.WaitMillis > 300000 {
             t.Fatalf("Observe sent WaitMillis=%d exceeding 5m slice cap", r.WaitMillis)
@@ -236,7 +236,7 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
             Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "failed", Phase: "command", ExitCode: &exitCode, Reason: "OOM"},
             Log:    wire.LogChunk{Text: "Traceback: CUDA out of memory\n"},
         }, nil
-    })
+    }}
     got, err := service.Observe(context.Background(), ref, 30*time.Minute, 0, true)
     if err != nil || calls != 2 || got.Status != "failed" || !strings.Contains(got.LogTail, "CUDA out of memory") {
         t.Fatalf("long wait observe failed: calls=%d got=%+v err=%v", calls, got, err)
@@ -247,31 +247,11 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
     }
 }
 
-type observeFuncRemote func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-
-func (f observeFuncRemote) Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error) {
-    return nil, errors.New("unexpected control")
-}
-func (f observeFuncRemote) Observe(ctx context.Context, t config.Target, r string, req wire.Request, b bool) (wire.Observation, error) {
-    return f(ctx, t, r, req, b)
-}
-func (f observeFuncRemote) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
-    return errors.New("unexpected follow")
-}
-
-type cancelQueueStub struct{}
-
-func (cancelQueueStub) ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error) {
-    return nil, errors.New("unexpected observe")
-}
-
-func (cancelQueueStub) CancelQueuedRun(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
-    return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: "canceled"}, nil
-}
-
 func TestStopQueuedCancelPropagatesObservationStateError(t *testing.T) {
     service, input, _, _ := executionFixture(t)
-    service.Queue = cancelQueueStub{}
+    service.Queue = queueObserverStub{cancel: func(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
+        return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: "canceled"}, nil
+    }}
     service.Observations = failingObservations{}
     ref := task.RunRef{
         ID:             "r_000000000000000000000088",
@@ -281,9 +261,9 @@ func TestStopQueuedCancelPropagatesObservationStateError(t *testing.T) {
         RemoteDir:      "/remote/project",
         Runner:         "/remote/runner",
         Version:        wire.Version,
-        QueueRequestID: "q_000000000000000000000088",
-        CreatedAt:      time.Now().UTC(),
-        Submission:     "queued",
+        QueueRequestID: "q_000000000000000000000088", QueueTargetID: "queue-target",
+        CreatedAt:  time.Now().UTC(),
+        Submission: "queued",
     }
     got, err := service.Stop(context.Background(), ref, nil, true)
     if err == nil || got.Status != "stopped" || got.Reason != "QUEUE_CANCELED" || got.StateError != "BAD_CONFIG" {

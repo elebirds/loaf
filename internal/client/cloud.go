@@ -16,6 +16,14 @@ func cloudConfigError() error {
 }
 
 func (c *Resources) selectAccount(in CloudSelect) (string, cloud.Account, error) {
+    name, account, err := c.localAccount(in)
+    if err == nil && c.Cloud == nil {
+        err = fault.New("CLOUD_FAILED", "cloud_failed", nil)
+    }
+    return name, account, err
+}
+
+func (c *Resources) localAccount(in CloudSelect) (string, cloud.Account, error) {
     name := c.Settings.Cloud.DefaultAccount
     if in.Account != nil {
         name = *in.Account
@@ -26,9 +34,6 @@ func (c *Resources) selectAccount(in CloudSelect) (string, cloud.Account, error)
     }
     if in.Product != nil && !cloud.ValidProduct(*in.Product) {
         return name, account, cloudConfigError()
-    }
-    if c.Cloud == nil {
-        return name, account, fault.New("CLOUD_FAILED", "cloud_failed", nil)
     }
     return name, account, nil
 }

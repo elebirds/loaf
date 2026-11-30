@@ -32,7 +32,7 @@ loaf pull RUN_ID
 
 开发构建与预发布版（包括 `v1.0.0-rc.*`）使用 `state-v4/state.db`，并要求匹配的开发软件身份。v1.0 的 SQLite 布局如下：
 
-- **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 5**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`）。
+- **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 6**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`）。
 - **远端项目数据库**（`<远端项目>/.loaf-control-v3/state.sqlite3`）：**schema 5**，3 张表（`ownership`、`sync_state`、`runs`）。
 - **远端机器队列账本**：正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。均为 **schema 3**，2 张表（`queue_owner`、`queue_requests`）。
 

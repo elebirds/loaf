@@ -1,11 +1,9 @@
 package client
 
 import (
-    "bytes"
     "context"
     "crypto/rand"
     "encoding/hex"
-    "encoding/json"
     "errors"
     "path"
     "strings"
@@ -102,12 +100,6 @@ func NewQueueService(projects *Projects, remote QueueRemote) *Queues {
         }
     }
     return service
-}
-
-type queueBinding struct {
-    FormatVersion int           `json:"format_version"`
-    Request       queue.Request `json:"request"`
-    Run           task.RunRef   `json:"run"`
 }
 
 func (q *Queues) services() error {
@@ -327,20 +319,8 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
         return result, err
     }
     now := time.Now().UTC()
-    r := queue.Request{
-        FormatVersion: queue.Version,
-        ID:            "q_" + hex.EncodeToString(random[:12]),
-        RunID:         "r_" + hex.EncodeToString(random[12:]),
-        ProjectID:     p.project.ID,
-        TargetID:      status.Status.TargetID,
-        State:         "preparing",
-        CreatedAt:     now,
-        UpdatedAt:     now,
-        Name:          in.Name,
-        Tags:          p.metadata.Tags,
-    }
     ref := task.RunRef{
-        ID:             r.RunID,
+        ID:             "r_" + hex.EncodeToString(random[12:]),
         ProjectID:      p.project.ID,
         Target:         in.Target,
         Connection:     p.machine,
@@ -350,21 +330,19 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
         Outputs:        p.execution.Outputs,
         CreatedAt:      now,
         Submission:     "preparing",
-        QueueRequestID: r.ID,
+        QueueRequestID: "q_" + hex.EncodeToString(random[:12]),
+        QueueTargetID:  status.Status.TargetID,
         JobKey:         value(in.JobKey),
         Name:           in.Name,
         Tags:           p.metadata.Tags,
     }
+    r := queueRequest(ref)
     result.Request = &r
     saved := execution.SavedView(ref)
     result.Run = &saved
     result.Stage = "saving_identity"
-    binding, marshalErr := json.Marshal(queueBinding{FormatVersion: 1, Request: r, Run: ref})
-    if marshalErr != nil {
-        return result, marshalErr
-    }
     if in.JobKey != nil {
-        existing, claimErr := q.Projects.State.ClaimJob(ctx, *in.JobKey, ref, binding)
+        existing, claimErr := q.Projects.State.ClaimJob(ctx, *in.JobKey, ref)
         if claimErr != nil {
             if existing.ID != "" {
                 saved = execution.SavedView(existing)
@@ -372,13 +350,8 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
             }
             return result, claimErr
         }
-    } else {
-        if err = q.Projects.State.SaveRun(ctx, ref); err != nil {
-            return result, err
-        }
-        if err = q.Projects.State.SaveQueueBinding(ctx, r.ID, p.project.ID, binding); err != nil {
-            return result, err
-        }
+    } else if err = q.Projects.State.SaveRun(ctx, ref); err != nil {
+        return result, err
     }
     identitySaved = true
     if p.metadata.Name != "" || len(p.metadata.Tags) > 0 {
@@ -464,51 +437,41 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
     return result, err
 }
 
-func (q *Queues) loadBinding(ctx context.Context, id, projectID string) (queueBinding, error) {
-    var binding queueBinding
-    data, err := q.Projects.State.QueueBinding(ctx, id, projectID)
-    if err != nil {
-        return binding, queueFault("QUEUE_NOT_FOUND", err)
+func queueRequest(ref task.RunRef) queue.Request {
+    return queue.Request{
+        FormatVersion: queue.Version,
+        ID:            ref.QueueRequestID,
+        RunID:         ref.ID,
+        ProjectID:     ref.ProjectID,
+        TargetID:      ref.QueueTargetID,
+        State:         "preparing",
+        CreatedAt:     ref.CreatedAt,
+        UpdatedAt:     ref.CreatedAt,
+        Name:          ref.Name,
+        Tags:          ref.Tags,
     }
-    decoder := json.NewDecoder(bytes.NewReader(data))
-    decoder.DisallowUnknownFields()
-    if decoder.Decode(&binding) != nil || binding.FormatVersion != 1 || binding.Request.ID != id || binding.Request.ProjectID != projectID || binding.Run.ProjectID != projectID || binding.Request.RunID != binding.Run.ID || binding.Request.ID != binding.Run.QueueRequestID || !task.ValidRun(binding.Run) {
-        return queueBinding{}, queueFault("QUEUE_BAD_REQUEST", nil)
-    }
-    return binding, nil
 }
 
 // ObserveQueue uses the already prepared control helper and the saved queue
 // identity. It does not recheck today's machine alias or wake the Coordinator.
 func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    binding, err := q.observationBinding(ctx, ref)
-    if err != nil {
-        return nil, err
+    if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
+        return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    result, err := q.call(ctx, ref, queue.Command{Action: "show", ID: ref.QueueRequestID, TargetID: binding.Request.TargetID}, batch)
+    result, err := q.call(ctx, ref, queue.Command{Action: "show", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID}, batch)
     if err != nil {
         return nil, err
     }
     req := result.Request
-    if req == nil || !validAdmission(*req, binding.Request) {
+    if req == nil || !validAdmission(*req, ref) {
         return nil, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
     }
     return req, nil
 }
 
-func (q *Queues) observationBinding(ctx context.Context, ref task.RunRef) (queueBinding, error) {
-    binding, err := q.loadBinding(ctx, ref.QueueRequestID, ref.ProjectID)
-    if err != nil {
-        return queueBinding{}, fault.At(err, "local_state")
-    }
-    if binding.Run.ID != ref.ID || binding.Run.RemoteDir != ref.RemoteDir || binding.Request.TargetID == "" {
-        return queueBinding{}, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
-    }
-    return binding, nil
-}
-
-func validAdmission(req, saved queue.Request) bool {
-    if req.FormatVersion != queue.Version || req.ID != saved.ID || req.RunID != saved.RunID || req.ProjectID != saved.ProjectID || req.TargetID != saved.TargetID {
+func validAdmission(req queue.Request, ref task.RunRef) bool {
+    if req.FormatVersion != queue.Version || req.ID != ref.QueueRequestID || req.RunID != ref.ID ||
+        req.ProjectID != ref.ProjectID || req.TargetID != ref.QueueTargetID {
         return false
     }
     attempted := req.AttemptedAt != nil && !req.AttemptedAt.IsZero()
@@ -526,37 +489,35 @@ func validAdmission(req, saved queue.Request) bool {
     }
 }
 
-// ListQueue reads admission state in one RPC for runs grouped by their frozen
-// connection. Entries with other or unreadable bindings require a per-run read.
+// ListQueue reads admission state in one RPC for runs on the same frozen
+// connection and queue. Different queue targets fall back to per-run reads.
 func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) (map[string]queue.Request, error) {
     var first task.RunRef
-    var targetID string
     ids := make([]string, 0, len(refs))
-    saved := make(map[string]queue.Request, len(refs))
+    saved := make(map[string]task.RunRef, len(refs))
     for _, ref := range refs {
-        binding, err := q.observationBinding(ctx, ref)
-        if err != nil {
+        if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
             continue
         }
-        if targetID == "" {
-            first, targetID = ref, binding.Request.TargetID
+        if first.QueueTargetID == "" {
+            first = ref
             first.ID = "" // This request targets the frozen ledger, not one run.
         }
-        if binding.Request.TargetID == targetID && ref.ProjectID == first.ProjectID {
+        if ref.QueueTargetID == first.QueueTargetID && ref.ProjectID == first.ProjectID {
             ids = append(ids, ref.ID)
-            saved[ref.ID] = binding.Request
+            saved[ref.ID] = ref
         }
     }
     if len(ids) == 0 {
         return nil, nil
     }
-    result, err := q.call(ctx, first, queue.Command{Action: wire.QueueActionListRuns, TargetID: targetID}, batch, ids...)
+    result, err := q.call(ctx, first, queue.Command{Action: wire.QueueActionListRuns, TargetID: first.QueueTargetID}, batch, ids...)
     if err != nil {
         return nil, err
     }
     requests := make(map[string]queue.Request, len(ids))
     for _, req := range result.Requests {
-        if binding, ok := saved[req.RunID]; ok && validAdmission(req, binding) {
+        if ref, ok := saved[req.RunID]; ok && validAdmission(req, ref) {
             requests[req.RunID] = req
         }
     }
@@ -566,14 +527,10 @@ func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) 
 // CancelQueuedRun durably cancels a queued/preparing run before dispatch, or returns
 // the admitted queue state when the Coordinator already launched it.
 func (q *Queues) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    binding, err := q.loadBinding(ctx, ref.QueueRequestID, ref.ProjectID)
-    if err != nil {
-        return nil, fault.At(err, "local_state")
-    }
-    if binding.Run.ID != ref.ID || binding.Run.RemoteDir != ref.RemoteDir {
+    if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    cmd := queue.Command{Action: "cancel", ID: binding.Request.ID, TargetID: binding.Request.TargetID, Request: &binding.Request}
+    cmd := queue.Command{Action: "cancel", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
     result, err := q.call(ctx, ref, cmd, batch)
     if err != nil {
         return result.Request, err

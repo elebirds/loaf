@@ -5,7 +5,6 @@ import (
     "context"
     "encoding/json"
     "io"
-    "strconv"
     "strings"
 
     "github.com/elebirds/loaf/internal/config"
@@ -87,6 +86,8 @@ type Report struct {
     RemoteDir          string               `json:"remote_dir"`
     Writable           bool                 `json:"directory_writable"`
     DiskAvailableBytes int64                `json:"disk_available_bytes"`
+    DiskTotalBytes     int64                `json:"disk_total_bytes,omitempty"`
+    HasAutoDLTmp       bool                 `json:"has_autodl_tmp,omitempty"`
     Local              map[string]Tool      `json:"local_tools"`
     Remote             map[string]Tool      `json:"remote_tools"`
     GPU                string               `json:"gpu,omitempty"`
@@ -148,28 +149,42 @@ func (c *Client) check(ctx context.Context, target config.Target, remoteDir stri
         return r, fault.At(err, "preflight")
     }
     fields := strings.Split(string(out), "\x00")
-    if len(fields) != 24 || fields[0] != "loaf-probe-3" {
+    fieldCount := 25
+    if minimal {
+        fieldCount = 12
+    }
+    if len(fields) != fieldCount || fields[0] != "loaf-probe-4" || fields[fieldCount-1] != "" {
         return r, fault.New("SSH_FAILED", "probe_failed", nil)
     }
     r.OS, r.Arch, r.RemoteDir = fields[1], fields[2], fields[3]
     r.Writable = fields[4] == "yes"
-    kb, err := strconv.ParseInt(fields[5], 10, 64)
-    if err != nil || kb < 0 {
+    available := probeBytes(fields[5], 1024)
+    if available == nil {
         return r, fault.New("SSH_FAILED", "probe_failed", nil)
     }
-    r.DiskAvailableBytes = kb * 1024
-    for i, name := range []string{"rsync", "python", "uv", "nvidia-smi", "nvcc"} {
-        r.Remote[name] = Tool{fields[6+2*i], fields[7+2*i]}
+    r.DiskAvailableBytes = *available
+    if total := probeBytes(fields[6], 1024); total != nil {
+        r.DiskTotalBytes = *total
     }
-    r.GPU = fields[16]
-    if validRunnerPath(fields[21]) {
-        r.RunnerPath = fields[21]
+    r.Remote["rsync"] = Tool{fields[7], fields[8]}
+    if validRunnerPath(fields[9]) {
+        r.RunnerPath = fields[9]
         var response wire.Response
-        r.RunnerVerified = json.Unmarshal([]byte(fields[22]), &response) == nil &&
+        r.RunnerVerified = json.Unmarshal([]byte(fields[10]), &response) == nil &&
             response.OK && response.Error == nil && response.FormatVersion == wire.FormatVersion && response.Version == wire.Version
     }
     if !minimal {
-        r.Resources = parseResourceObservation(fields[17:21])
+        r.HasAutoDLTmp = fields[11] == "yes"
+        r.Remote["python"] = Tool{fields[12], fields[13]}
+        r.Remote["uv"] = Tool{fields[14], fields[15]}
+        r.Remote["nvidia-smi"] = Tool{Path: fields[16]}
+        r.Remote["nvcc"] = Tool{fields[17], fields[18]}
+        r.Resources = parseResourceObservation(fields[19:24])
+        models := make([]string, 0, len(r.Resources.GPUs))
+        for _, gpu := range r.Resources.GPUs {
+            models = append(models, gpu.Model)
+        }
+        r.GPU = strings.Join(models, "\n")
     }
     if r.OS != "Linux" {
         r.Issues = append(r.Issues, "REMOTE_OS_UNSUPPORTED")
@@ -197,29 +212,35 @@ existing=$remote
 while [ ! -e "$existing" ]; do existing=$(dirname "$existing"); done
 writable=no
 if [ -d "$existing" ] && [ -w "$existing" ] && [ -x "$existing" ]; then writable=yes; fi
-available=$(df -Pk "$existing" | awk 'END {print $4}')
+disk=$(LC_ALL=C df -Pk "$existing" | awk 'END {print $4, $2}')
 emit() { printf '%s\000' "$1"; }
-emit loaf-probe-3
-emit "$(uname -s)"; emit "$(uname -m)"; emit "$remote"; emit "$writable"; emit "$available"
+emit loaf-probe-4
+emit "$(uname -s)"; emit "$(uname -m)"; emit "$remote"; emit "$writable"
+emit "${disk%% *}"; emit "${disk#* }"
 rsync=$(command -v rsync || true); emit "$rsync"; emit "$(if [ -n "$rsync" ]; then "$rsync" --version | head -n 1; fi)"
-probe_runner() {
-  runner="$HOME/.local/share/loaf/bin/$2/loaf-runner"
-  if [ ! -f "$runner" ]; then emit ""; emit ""; return; fi
+runner="$HOME/.local/share/loaf/bin/$2/loaf-runner"
+if [ -f "$runner" ]; then
   emit "$runner"
   if [ -x "$runner" ] && response=$(printf '%s\n' "$3" | "$runner" 2>/dev/null); then emit "$response"; else emit ""; fi
-}
-if [ "${minimal:-no}" = yes ]; then i=0; while [ "$i" -lt 13 ]; do emit ""; i=$((i+1)); done; probe_runner "$@"; exit 0; fi
+else
+  emit ""; emit ""
+fi
+if [ "${minimal:-no}" = yes ]; then exit 0; fi
+if [ -d /root/autodl-tmp ] && [ -w /root/autodl-tmp ]; then emit yes; else emit no; fi
 for d in "$HOME/.local/bin" "$HOME/miniconda3/bin" "$HOME/anaconda3/bin" /opt/conda/bin /usr/local/cuda/bin; do
   if [ -d "$d" ]; then case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac; fi
 done
 python=$(command -v python3 || command -v python || true); emit "$python"; emit "$(if [ -n "$python" ]; then "$python" --version 2>&1 || true; fi)"
 uv=$(command -v uv || true); emit "$uv"; emit "$(if [ -n "$uv" ]; then "$uv" --version 2>&1 || true; fi)"
-gpu=$(command -v nvidia-smi || true); emit "$gpu"; emit "$(if [ -n "$gpu" ]; then "$gpu" --version 2>&1 | head -n 1 || true; fi)"
+gpu=$(command -v nvidia-smi || true); emit "$gpu"
 cuda=$(command -v nvcc || true); emit "$cuda"; emit "$(if [ -n "$cuda" ]; then "$cuda" --version 2>&1 || true; fi)"
-emit "$(if [ -n "$gpu" ]; then "$gpu" --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>&1 || true; fi)"
 emit "$(if command -v getconf >/dev/null 2>&1; then getconf _NPROCESSORS_ONLN 2>/dev/null || true; elif [ -r /proc/cpuinfo ]; then awk '/^processor[[:space:]]*:/ {n++} END {if (n>0) print n}' /proc/cpuinfo; fi)"
 emit "$(if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo; fi)"
 emit "$(if [ -r /proc/meminfo ]; then awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo; fi)"
-emit "$(if [ -n "$gpu" ]; then "$gpu" --query-gpu=index,name,memory.total,memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null || true; fi)"
-probe_runner "$@"
+emit "$(if [ -n "$gpu" ] && cards=$("$gpu" --query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null); then printf '%s' "$cards"; fi)"
+if [ -n "$gpu" ] && processes=$("$gpu" --query-compute-apps=gpu_uuid --format=csv,noheader 2>/dev/null); then
+  emit "ok:$processes"
+else
+  emit ""
+fi
 `

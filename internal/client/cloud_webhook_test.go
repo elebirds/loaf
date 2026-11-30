@@ -53,12 +53,12 @@ func TestCloudAcquireSendsOnlyAuthorizedTerminalWebhooks(t *testing.T) {
             }))
             defer srv.Close()
             available := true
-            p := &m4MockProvider{offers: []cloud.Offer{{ID: "m", GPUCount: 1, Available: &available, ComputeHourlyPrice: &cloud.Money{Amount: "1.00", Currency: "CNY"}}}}
-            ops := &m4MockOps{}
+            p := &cloudProviderFixture{offers: []cloud.Offer{{ID: "m", GPUCount: 1, Available: &available, ComputeHourlyPrice: &cloud.Money{Amount: "1.00", Currency: "CNY"}}}}
+            ops := &cloudBindOps{}
             if tc.failBinding {
                 ops.err = errors.New("private-diagnostic")
             }
-            resources, _, _ := m4ResourcesFixture(t, p, ops)
+            resources, _, _ := cloudResourcesFixture(t, p, ops)
             resources.Settings.Notify = config.NotifySettings{Webhook: srv.URL + "/default"}
             image, wait := "base-image", "0s"
             resources.Settings.Cloud.Defaults.AutoDL.Image = &image

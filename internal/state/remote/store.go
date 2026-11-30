@@ -287,20 +287,23 @@ func (s *Store) SetSync(complete bool) error {
 
 const runColumns = "format_version,request,status,phase,created_at,completed_at,supervisor_pid,supervisor_start,boot_id,child_pid,exit_code,signal,reason,copy_millis,stop_grace_millis"
 
-func scanRunRecord(id string, scan func(...any) error) (*wire.RunRecord, error) {
+var errRunNotFound = errors.New("RUN_NOT_FOUND")
+
+func scanRunRecord(scan func(...any) error) (*wire.RunRecord, error) {
     var r wire.RunRecord
+    var id string
     var request sql.NullString
     var created string
     var completed sql.NullString
-    err := scan(&r.FormatVersion, &request, &r.Status, &r.Phase, &created, &completed, &r.SupervisorPID, &r.SupervisorStart, &r.BootID, &r.ChildPID, &r.ExitCode, &r.Signal, &r.Reason, &r.CopyMillis, &r.StopGraceMillis)
+    err := scan(&id, &r.FormatVersion, &request, &r.Status, &r.Phase, &created, &completed, &r.SupervisorPID, &r.SupervisorStart, &r.BootID, &r.ChildPID, &r.ExitCode, &r.Signal, &r.Reason, &r.CopyMillis, &r.StopGraceMillis)
     if errors.Is(err, sql.ErrNoRows) {
-        return nil, errors.New("RUN_NOT_FOUND")
+        return nil, errRunNotFound
     }
     if err != nil {
         return nil, errors.New("BAD_FORMAT")
     }
     if !request.Valid || r.Status == "cleaned" || r.Status == "fenced" {
-        return nil, errors.New("RUN_NOT_FOUND")
+        return nil, errRunNotFound
     }
     if r.FormatVersion != wire.FormatVersion || json.Unmarshal([]byte(request.String), &r.Request) != nil {
         return nil, errors.New("BAD_FORMAT")
@@ -327,7 +330,7 @@ func scanRunRecord(id string, scan func(...any) error) (*wire.RunRecord, error) 
 
 // Run returns authoritative execution state for an uncleaned run.
 func (s *Store) Run(id string) (*wire.RunRecord, error) {
-    return scanRunRecord(id, s.db.QueryRow("SELECT "+runColumns+" FROM runs WHERE run_id=?", id).Scan)
+    return scanRunRecord(s.db.QueryRow("SELECT run_id,"+runColumns+" FROM runs WHERE run_id=?", id).Scan)
 }
 
 // Runs returns a batch of run records in a single query.
@@ -348,40 +351,14 @@ func (s *Store) Runs(ids []string) (map[string]*wire.RunRecord, error) {
     }
     defer rows.Close()
     for rows.Next() {
-        var id string
-        var r wire.RunRecord
-        var request sql.NullString
-        var created string
-        var completed sql.NullString
-        if err := rows.Scan(&id, &r.FormatVersion, &request, &r.Status, &r.Phase, &created, &completed, &r.SupervisorPID, &r.SupervisorStart, &r.BootID, &r.ChildPID, &r.ExitCode, &r.Signal, &r.Reason, &r.CopyMillis, &r.StopGraceMillis); err != nil {
-            return nil, errors.New("BAD_FORMAT")
-        }
-        if !request.Valid || r.Status == "cleaned" || r.Status == "fenced" {
+        record, err := scanRunRecord(rows.Scan)
+        if errors.Is(err, errRunNotFound) {
             continue
         }
-        if r.FormatVersion != wire.FormatVersion || json.Unmarshal([]byte(request.String), &r.Request) != nil {
-            return nil, errors.New("BAD_FORMAT")
-        }
-        if !wire.CompatibleVersion(wire.Version, r.Request.Version) {
-            return nil, errors.New("VERSION_MISMATCH")
-        }
-        if r.Request.RunID != id {
-            return nil, errors.New("BAD_FORMAT")
-        }
-        t, err := time.Parse(time.RFC3339Nano, created)
         if err != nil {
-            return nil, errors.New("BAD_FORMAT")
+            return nil, err
         }
-        r.CreatedAt = t
-        if completed.Valid {
-            ct, err := time.Parse(time.RFC3339Nano, completed.String)
-            if err != nil {
-                return nil, errors.New("BAD_FORMAT")
-            }
-            r.CompletedAt = &ct
-        }
-        copyRec := r
-        result[id] = &copyRec
+        result[record.Request.RunID] = record
     }
     return result, rows.Err()
 }
@@ -399,16 +376,6 @@ func runValues(r *wire.RunRecord) ([]any, error) {
         return nil, err
     }
     return []any{r.Request.RunID, r.Request.Version, r.FormatVersion, string(request), r.Status, r.Phase, r.CreatedAt.UTC().Format(time.RFC3339Nano), timeValue(r.CompletedAt), r.SupervisorPID, r.SupervisorStart, r.BootID, r.ChildPID, r.ExitCode, r.Signal, r.Reason, r.CopyMillis, r.StopGraceMillis}, nil
-}
-
-// HasClaim reports whether a run ID has ever been claimed in this project store.
-func (s *Store) HasClaim(id string) (bool, error) {
-    var exists bool
-    err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)", id).Scan(&exists)
-    if err != nil {
-        return false, errors.New("BAD_FORMAT")
-    }
-    return exists, nil
 }
 
 // CreateRun atomically claims an ID before any payload side effect.

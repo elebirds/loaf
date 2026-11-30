@@ -183,7 +183,7 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     ready, known, sshKeyAuthorized := false, false, false
     var actionErr error
     displayAction := func(action nextAction) string {
-        display, err := uxJCommandDisplay(action.Command)
+        display, err := commandDisplay(action.Command)
         if err != nil {
             actionErr = errors.Join(actionErr, err)
             return p.error(err).Message
@@ -406,11 +406,11 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
                 fmt.Fprintf(out, "  %s: %s\n", key, row.Sources[key])
             }
         }
-    case loginResult:
+    case client.LoginResult:
         fmt.Fprintln(out, l.Text("cloud_login_done", map[string]any{"Account": r.Account, "Username": r.Identity.Username}))
-    case logoutResult:
+    case client.LogoutResult:
         fmt.Fprintln(out, l.Text("cloud_logout_done", map[string]any{"Account": r.Account}))
-    case cloudAccounts:
+    case client.CloudAccounts:
         names := make([]string, 0, len(r.Accounts))
         for name := range r.Accounts {
             names = append(names, name)
@@ -468,7 +468,7 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         }
     case cloud.Ref:
         fmt.Fprintf(out, "%s  %s/%s\n", r.ID, r.Account, r.Product)
-    case cloudCredentials:
+    case client.CloudCredentials:
         printCloud(out, r.Instance, l)
         fmt.Fprintf(out, "ssh -p %d %s@%s\n", r.Connection.Port, r.Connection.User, r.Connection.Host)
         if r.Password != nil {
@@ -481,12 +481,12 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if r.Instance != nil {
             printCloud(out, *r.Instance, l)
         }
-    case cloudAcquisition:
+    case client.CloudAcquisition:
         printCloud(out, r.Receipt, l)
         if r.Observation != nil {
             printCloud(out, *r.Observation, l)
         }
-    case cloudReceipts:
+    case client.CloudReceipts:
         for _, v := range r.Requests {
             printCloud(out, v, l)
         }

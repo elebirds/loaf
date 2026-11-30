@@ -1,6 +1,7 @@
 package cli
 
 import (
+    "bytes"
     "context"
     "encoding/json"
     "errors"
@@ -24,6 +25,10 @@ type fakeSyncer struct {
     Err        error
 }
 
+func (*fakeSyncer) Upload(context.Context, config.Target, string, string, string, sources.UploadPlan, bool) (sources.Result, error) {
+    panic("unexpected upload")
+}
+
 func (f *fakeSyncer) Sync(_ context.Context, target config.Target, id, remote string, plan sources.Plan, batch bool) (sources.Result, error) {
     f.Calls++
     f.Target, f.ID, f.Remote, f.Plan, f.Batch = target, id, remote, plan, batch
@@ -44,8 +49,8 @@ func TestSyncDryRunDoesNotConnectOrCreateState(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     var response struct {
-        OK   bool       `json:"ok"`
-        Data syncResult `json:"data"`
+        OK   bool              `json:"ok"`
+        Data client.SyncResult `json:"data"`
     }
     if json.Unmarshal([]byte(out), &response) != nil || !response.OK || !response.Data.DryRun || response.Data.SelectedFiles != 1 || response.Data.ChangedFiles != nil || len(response.Data.Files) != 1 || response.Data.Files[0].Path != "train.py" {
         t.Fatal(out)
@@ -183,7 +188,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
     }
     code, out, stderr := run(t, o, "sync", "--dry-run", "--exclude", "command.py", "--json")
     var response struct {
-        Data syncResult `json:"data"`
+        Data client.SyncResult `json:"data"`
     }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil {
         t.Fatal(code, out, stderr)
@@ -289,5 +294,27 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
     code, out, stderr = run(t, o, append(args, "--target=lab")...)
     if code != 1 || out != "" || stderr == "" {
         t.Fatal("failed upload announced success", code, out, stderr)
+    }
+}
+
+func TestSyncCancellationBeforeTransfer(t *testing.T) {
+    for _, language := range []string{"en", "zh-Hans"} {
+        for _, args := range [][]string{{"sync", "--dry-run", "--json"}, {"sync", "--target", "lab", "--json"}} {
+            o := fixture(t)
+            sender := &fakeSyncer{}
+            o.Syncer, o.In = sender, noInput{t}
+            out, diagnostic := &bytes.Buffer{}, &bytes.Buffer{}
+            o.Out, o.Err = out, diagnostic
+            ctx, cancel := context.WithCancel(context.Background())
+            cancel()
+            code := execute(ctx, append([]string{"--lang", language}, args...), o)
+            var value envelope
+            if err := json.Unmarshal(out.Bytes(), &value); err != nil || code != 1 || value.Error == nil || value.Error.Code != "SYNC_CANCELED" || diagnostic.Len() != 0 || sender.Calls != 0 {
+                t.Fatal(args, code, out, diagnostic, sender, err)
+            }
+            if _, err := os.Stat(o.State.Path); !os.IsNotExist(err) {
+                t.Fatal("canceled sync created state", err)
+            }
+        }
     }
 }

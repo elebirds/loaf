@@ -122,7 +122,7 @@ func (c *invocation) acquireCloud(ctx context.Context) (any, error) {
     if preview.Account != "" {
         c.output.cloudContext = &cloudContext{Account: preview.Account, Product: preview.Plan.Product, Target: in.Name}
     }
-    if cmd, cmdErr := uxJCommandDisplay(cloudPlanCommand(in, preview)); cmdErr == nil {
+    if cmd, cmdErr := commandDisplay(cloudPlanCommand(in, preview)); cmdErr == nil {
         fmt.Fprintf(c.output.err, "\n%s\n  %s\n\n", c.output.locale.Text("cloud_ui_equivalent_command"), cmd)
     }
     if edited {

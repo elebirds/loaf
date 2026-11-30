@@ -4,10 +4,11 @@ import (
     "fmt"
     "io"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/i18n"
 )
 
-func printClean(out io.Writer, batch cleanBatch, l *i18n.Localizer) {
+func printClean(out io.Writer, batch client.CleanBatch, l *i18n.Localizer) {
     for _, item := range batch.Runs {
         state := "clean_preview"
         if item.Cleaned {

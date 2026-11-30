@@ -42,10 +42,10 @@ func TestObserveKeepsConfirmedFactsWhenLocalStateCannotBeSaved(t *testing.T) {
             if err := store.SaveRunObservation(context.Background(), input.Project.ID, submitted.ID, task.RunObservation{Failure: prior}); err != nil {
                 t.Fatal(err)
             }
-            service.Remote = confirmedObservation{status: "failed"}
+            service.Remote = observedRun("failed", nil)
             service.Observations = store
             if failedSave == "submission" {
-                service.Index = &failIndex{RunIndex: store, failAt: 1}
+                service.Index = failRunSave(store, 1)
             } else {
                 service.Observations = failingObservations{store}
             }
@@ -128,7 +128,7 @@ func TestFollowConfirmationSaveFailureDoesNotConsumeOrReconnect(t *testing.T) {
         t.Fatal(submitted, err)
     }
     store := service.Index.(*local.Store)
-    service.Index = &failIndex{RunIndex: store, failAt: 1}
+    service.Index = failRunSave(store, 1)
     service.Observations = store
     stream := &factStreamRemote{}
     service.Remote = stream
@@ -154,7 +154,7 @@ func TestBatchObservationSeparatesLocalStateFailures(t *testing.T) {
     if errorCode(err) != "STATE_PARTIAL" || history.Unresolved != 0 || history.StateErrors != 2 || history.Matched != 1 || len(history.Runs) != 2 {
         t.Fatal(history, err)
     }
-    waited, err := service.Wait(context.Background(), refs, time.Second, true, nil)
+    waited, err := service.Wait(context.Background(), refs, WaitOptions{Timeout: time.Second, Batch: true}, nil)
     if errorCode(err) != "STATE_PARTIAL" || waited.Completed != 2 || waited.Pending != 0 || waited.QueryErrors != 0 || waited.StateErrors != 2 {
         t.Fatal(waited, err)
     }
@@ -193,4 +193,38 @@ func TestFollowPreparationFailureKeepsQueryErrorWhenRememberAlsoFails(t *testing
             }
         }
     }
+}
+
+func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
+    s, in, _, _ := executionFixture(t)
+    s.Observations = s.Index.(*local.Store)
+    v, err := s.Submit(context.Background(), in, nil)
+    if err != nil {
+        t.Fatal(err)
+    }
+    live, err := s.Observe(context.Background(), v.Ref, 0, 0, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    local, err := s.Inspect(in.Project, v.ID)
+    if err != nil || local.Status != "unknown" || local.LastObservation == nil || local.LastObservation.Status != live.Status {
+        t.Fatal(local, err)
+    }
+    s.Remote = remoteStub{follow: func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
+        return fault.New("SSH_FAILED", "ssh_failed", map[string]any{"Detail": "Connection reset by peer"})
+    }}
+    _, _ = s.Follow(context.Background(), v.Ref, 0, 0, true, nil)
+    local, err = s.Inspect(in.Project, v.ID)
+    if err != nil || local.LastObservation.Status != live.Status || local.LastQueryFailure == nil || local.LastQueryFailure.Code != "SSH_FAILED" {
+        t.Fatal(local, err)
+    }
+    failureTime := local.LastQueryFailure.ObservedAt
+    ctx, cancel := context.WithCancel(context.Background())
+    cancel()
+    _, _ = s.Follow(ctx, v.Ref, 0, 0, true, nil)
+    local, err = s.Inspect(in.Project, v.ID)
+    if err != nil || local.LastQueryFailure == nil || !local.LastQueryFailure.ObservedAt.Equal(failureTime) {
+        t.Fatal("cancellation replaced the real connection failure", local, err)
+    }
+
 }

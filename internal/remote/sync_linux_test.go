@@ -88,7 +88,7 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
         }
     }
     state, err := loadCacheState(root)
-    if err != nil || state == nil || !state.Complete {
+    if err != nil || state == nil || !*state {
         t.Fatalf("upload touched source cache completion: %+v %v", state, err)
     }
 }
@@ -225,7 +225,7 @@ func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
     }, nil)
     expectCode(t, err, "TRANSFER_FAILED")
     state, err := loadCacheState(root)
-    if err != nil || state == nil || state.Complete {
+    if err != nil || state == nil || *state {
         t.Fatal(state, err)
     }
     startRequest := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "project", RunID: "blocked", Args: []string{"/bin/true"}}
@@ -243,7 +243,7 @@ func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
     })
     expectCode(t, err, "COPY_FAILED")
     state, stateErr := loadCacheState(root)
-    if stateErr != nil || state == nil || !state.Complete {
+    if stateErr != nil || state == nil || !*state {
         t.Fatalf("afterSync failure corrupted sync_state: state=%+v err=%v", state, stateErr)
     }
 }

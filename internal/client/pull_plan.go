@@ -3,7 +3,6 @@ package client
 import (
     "context"
     "path/filepath"
-    "slices"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -11,54 +10,17 @@ import (
     "github.com/elebirds/loaf/internal/task"
 )
 
-// PullPreferences describes the effective local download defaults, without
-// contacting a machine, allocating state or creating a result directory.
-type PullPreferences struct {
-    Policy                                    config.PullPolicy
-    BaseDirectory, BaseSource, ChecksumSource string
+type pullSelection struct {
+    ref         task.RunRef
+    destination string
+    paths       []string
 }
 
-func (c *Projects) pullPreferences(root string, file config.ProjectFile, checksum *bool) (PullPreferences, error) {
-    policy, err := config.ResolvePull(c.Settings.Pull, file.Pull, config.PullSettings{Checksum: checksum})
-    if err != nil {
-        return PullPreferences{}, err
-    }
-    result := PullPreferences{Policy: policy, BaseSource: "default", ChecksumSource: "default"}
-    for _, layer := range []struct {
-        name     string
-        settings config.PullSettings
-    }{{"user", c.Settings.Pull}, {"project", file.Pull}} {
-        if layer.settings.BaseDir != "" {
-            result.BaseSource = layer.name
-        }
-        if layer.settings.Checksum != nil {
-            result.ChecksumSource = layer.name
-        }
-    }
-    if checksum != nil {
-        result.ChecksumSource = "flag"
-    }
-    // PullBase resolves preferences; an explicit --to must remain usable even
-    // when the default directory cannot be used on this machine.
-    result.BaseDirectory, err = config.PullBase(root, policy)
-    return result, err
-}
-
-// PullPreviewRun is the public, locally resolved selection for one saved run.
-type PullPreviewRun struct {
-    ID, Target, Destination string
-    Paths                   []string
-}
-
-// PullPreview is a read-only review, not proof of remote availability. Input
-// freezes exact IDs, absolute destinations and checksum for an explicit Pull.
-type PullPreview struct {
-    Preferences       PullPreferences
-    DestinationSource string
-    Input             PullInput
-    Runs              []PullPreviewRun
-    refs              []task.RunRef
-    failure           *PullBatch
+type pullPlan struct {
+    policy      config.PullPolicy
+    selections  []pullSelection
+    batch       *PullBatch
+    concurrency int
 }
 
 // pullRunOutputs shares Pull's destination validation and --into resolution
@@ -72,44 +34,35 @@ func (c *Projects) pullRunOutputs(ctx context.Context, id string, into *string, 
     return result.Single, err
 }
 
-func pullOptions(in PullInput) (multi bool, concurrency int, err error) {
-    multi, concurrency = len(in.IDs) > 1 || in.Into != nil, 1
+// planPull resolves every saved locator, path and destination before transfer.
+func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error) {
+    multi, concurrency := len(in.IDs) > 1 || in.Into != nil, 1
     if in.Concurrency != nil {
         concurrency = *in.Concurrency
     }
     if (multi && (value(in.Into) == "" || len(in.IDs) == 0 || in.To != nil)) || (!multi && in.Concurrency != nil) || concurrency < 1 || concurrency > 4 || (concurrency > 1 && !in.Policy.Batch) {
-        return multi, concurrency, fault.Invalid("--into/--to/--concurrency", "conflicting_arguments", "pull_batch_flags")
+        return pullPlan{}, fault.Invalid("--into/--to/--concurrency", "conflicting_arguments", "pull_batch_flags")
     }
-    return multi, concurrency, nil
-}
-
-// PreviewPull uses the existing policy, path and destination resolvers. It
-// neither prepares a runner nor tests download eligibility over the network.
-func (c *Projects) PreviewPull(ctx context.Context, in PullInput) (PullPreview, error) {
-    multi, _, err := pullOptions(in)
-    if err != nil {
-        return PullPreview{}, err
-    }
-    if c.Runs == nil {
-        return PullPreview{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+    if c.Runs == nil || c.Puller == nil {
+        return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     project, file, err := c.boundProject(ctx)
     if err != nil {
-        return PullPreview{}, err
+        return pullPlan{}, err
     }
-    // ResolvePull intentionally validates only preference values here. An
-    // explicit destination overrides an unusable default base, as in Pull.
     policy, err := config.ResolvePull(c.Settings.Pull, file.Pull, config.PullSettings{Checksum: in.Checksum})
     if err != nil {
-        return PullPreview{}, err
+        return pullPlan{}, err
     }
-    preferences, prefErr := c.pullPreferences(project.Root, file, in.Checksum)
-    if prefErr != nil && in.To == nil && in.Into == nil {
-        return PullPreview{}, prefErr
+    var parent string
+    if !multi && in.To == nil {
+        parent, err = config.PullBase(project.Root, policy)
+        if err != nil {
+            return pullPlan{}, err
+        }
     }
-    preferences.Policy = policy
     if in.To != nil && *in.To == "" {
-        return PullPreview{}, fault.New("BAD_CONFIG", "pull_destination", nil)
+        return pullPlan{}, fault.New("BAD_CONFIG", "pull_destination", nil)
     }
     var refs []task.RunRef
     if multi {
@@ -124,27 +77,17 @@ func (c *Projects) PreviewPull(ctx context.Context, in PullInput) (PullPreview, 
         refs = []task.RunRef{ref}
     }
     if err != nil {
-        return PullPreview{}, err
+        return pullPlan{}, err
     }
-    result := PullPreview{Preferences: preferences, DestinationSource: preferences.BaseSource, refs: refs, Input: in}
-    result.Input.IDs = nil
-    result.Input.Paths = slices.Clone(in.Paths)
-    checksum := policy.Checksum
-    result.Input.Checksum = &checksum
-    parent := ""
+    result := pullPlan{policy: policy, concurrency: concurrency, selections: make([]pullSelection, 0, len(refs))}
     if multi {
-        // Preserve Pull's existing batch error envelope: destination failures
-        // before selection have an empty batch; later validation failures
-        // retain the frozen set and any rows already locally resolved.
-        result.failure = &PullBatch{}
+        result.batch = &PullBatch{}
         parent, err = sources.Destination(project.Root, c.CWD, *in.Into, "", policy)
         if err != nil {
             return result, err
         }
-        result.Input.Into, result.DestinationSource = &parent, "into"
-        result.failure = &PullBatch{Runs: make([]PullRow, len(refs)), Selected: len(refs)}
-    } else if in.To != nil {
-        result.DestinationSource = "to"
+        result.batch.Runs = make([]PullRow, len(refs))
+        result.batch.Selected = len(refs)
     }
     for i, ref := range refs {
         selected := ref.Outputs
@@ -156,19 +99,16 @@ func (c *Projects) PreviewPull(ctx context.Context, in PullInput) (PullPreview, 
             return result, err
         }
         to := value(in.To)
-        if multi {
+        if parent != "" {
             to = filepath.Join(parent, ref.ID)
         }
         destination, err := sources.Destination(project.Root, c.CWD, to, ref.ID, policy)
         if err != nil {
             return result, err
         }
-        result.Runs = append(result.Runs, PullPreviewRun{ID: ref.ID, Target: ref.Target, Destination: destination, Paths: paths})
-        result.Input.IDs = append(result.Input.IDs, ref.ID)
-        if !multi {
-            result.Input.To = &destination
-        } else {
-            result.failure.Runs[i].Result = sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Policy: policy, Paths: paths, DownloadedPaths: []string{}, MissingPaths: []string{}}
+        result.selections = append(result.selections, pullSelection{ref: ref, destination: destination, paths: paths})
+        if multi {
+            result.batch.Runs[i].Result = sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Policy: policy, Paths: paths, DownloadedPaths: []string{}, MissingPaths: []string{}}
         }
     }
     return result, nil

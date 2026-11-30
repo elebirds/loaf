@@ -139,11 +139,11 @@ loaf run --target gpu --wait 30m --webhook https://hooks.example/loaf -- python3
 
 ## 远端磁盘销毁前的数据归属
 
-正式 `1.x` 构建将本地状态保存在 `stable-v1/state.db`（开发版与 RC 使用 `state-v4/state.db`），采用本地 schema 5（5 张表）。
+正式 `1.x` 构建将本地状态保存在 `stable-v1/state.db`（开发版与 RC 使用 `state-v4/state.db`），采用本地 schema 6（5 张表）。
 
 | 数据 | 保存位置 | 远端磁盘销毁后 |
 | --- | --- | --- |
-| 任务定位、本地终态缓存、`job_keys`、云操作收据 | 本地 SQLite（`stable-v1/state.db`／`state-v4/state.db`，schema 5） | 保留在本地；`loaf status` 直接读取终态缓存，无需连旧机。 |
+| 任务定位、本地终态缓存、`job_keys`、云操作收据 | 本地 SQLite（`stable-v1/state.db`／`state-v4/state.db`，schema 6） | 保留在本地；`loaf status` 直接读取终态缓存，无需连旧机。 |
 | 远端权威任务控制状态 | 项目 `<remote-dir>/.loaf-control-v3/state.sqlite3`（schema 5，3 张表） | 随远端磁盘移除。 |
 | 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 3，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
 | 工作副本、日志、产物、共享目录 | 项目 `runs/<run-id>/` 与 `shared/` | 仅保留已拉回本地（或已克隆到新实例）的文件。 |

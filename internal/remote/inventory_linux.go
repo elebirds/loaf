@@ -41,20 +41,20 @@ func Inventory(ctx context.Context, req wire.Request) (wire.OutputInventory, err
     req.Action = "status"
     dir, err := runPath(req)
     if err != nil {
-        if availability := cleanedAvailability(req, filepath.Join(req.Root, "runs", req.RunID)); availability != nil {
+        if availability := preparationAvailability(req); availability != nil {
             return result, availability
         }
         return result, err
     }
     lock, err := lockData(dir, false)
     if err != nil {
-        if availability := cleanedAvailability(req, dir); availability != nil {
+        if availability := preparationAvailability(req); availability != nil {
             return result, availability
         }
         return result, err
     }
     defer lock.Close()
-    if err := cleanedAvailability(req, dir); err != nil {
+    if err := preparationAvailability(req); err != nil {
         return result, err
     }
     record, err := read(dir)

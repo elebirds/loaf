@@ -104,7 +104,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
 | `pull` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
 | `pull ID --into DIR`, batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts; each destination is `DIR/<run-id>` |
-| `check` | `report` (SSH probe, including `resources`) and optional `health` (runner: `remote_dir`, `free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, `gpus[]`); batch uses `checks[]` + counts |
+| `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. Batch uses `checks[]` and counts. |
 | `wait` | `runs[]` (each with available failure `log_tail` or a confirmed `pull`), `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out`, `failed_fast: true` if a confirmed failure ended the wait, and optional `auto_stops[]` (same fields as `View.auto_stop`) |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
 | `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
@@ -170,7 +170,8 @@ reports a workload outcome; exit 0 with `failed_fast: true` is valid.
 loaf help run --json
 ```
 
-`data.help` is human-readable text; structured fields include `command`,
+`data.help` contains the same text as terminal help, including grouped cloud
+commands. Structured fields include `command`,
 `arguments`, `flags` (`name`, `type`, `description`, `required`, `repeatable`,
 `variadic`, `list_format`, `default`, `configurable`, `config_key`, `group`,
 `enum`, `requires`, `conflicts_with`, `exactly_one_of`, `applicable_when`),

@@ -1,7 +1,6 @@
 package cli
 
 import (
-    "encoding/json"
     "fmt"
     "io"
     "reflect"
@@ -45,18 +44,6 @@ type helpResult struct {
     Flags     []helpValue `json:"flags"`
     Examples  [][]string  `json:"examples"`
     Commands  []helpChild `json:"commands"`
-
-    flatHelp string
-}
-
-func (h helpResult) MarshalJSON() ([]byte, error) {
-    // The cloud command grouping is for terminal help only. Keep the JSON
-    // display text and subcommand order as they were before grouping.
-    if h.flatHelp != "" {
-        h.Help = h.flatHelp
-    }
-    type payload helpResult
-    return json.Marshal(payload(h))
 }
 
 func helpText(id string, l *i18n.Localizer) string {
@@ -179,14 +166,8 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
         h.Examples = append(h.Examples, strings.Fields(example))
     }
     var text strings.Builder
-    groups := helpCommandGroups(node)
-    renderHelp(&text, node, h, l, groups)
+    renderHelp(&text, node, h, l, helpCommandGroups(node))
     h.Help = text.String()
-    if node.Parent != nil && len(groups) != 0 {
-        text.Reset()
-        renderHelp(&text, node, h, l, nil)
-        h.flatHelp = text.String()
-    }
     return h
 }
 
@@ -228,7 +209,7 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
     if len(h.Examples) > 0 {
         fmt.Fprintln(out, "\n"+l.Text("help_examples"))
         for _, example := range h.Examples {
-            display, err := uxJCommandDisplay(example)
+            display, err := commandDisplay(example)
             if err != nil {
                 display = (&presenter{locale: l, command: node.Path()}).error(err).Message
             }
@@ -250,7 +231,7 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
             writeHelpLine(out, child.Name, child.Description)
         }
     }
-    flags := uxJHelpFlags(h.Flags)
+    flags := orderedHelpFlags(h.Flags)
     group := "\x00"
     for _, flag := range flags {
         if group != flag.Group {
@@ -282,9 +263,9 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
     }
 }
 
-// uxJHelpFlags orders annotations, not command names or a second flag table.
+// orderedHelpFlags orders annotations, not command names or a second flag table.
 // Retain unknown groups visibly so a future annotation cannot hide an option.
-func uxJHelpFlags(flags []helpValue) []helpValue {
+func orderedHelpFlags(flags []helpValue) []helpValue {
     ordered := make([]helpValue, 0, len(flags))
     groups := []string{"common", "environment", "conditions", "advanced", "global"}
     for _, flag := range flags {

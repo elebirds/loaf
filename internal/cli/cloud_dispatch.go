@@ -14,6 +14,13 @@ import (
     "github.com/elebirds/loaf/internal/fault"
 )
 
+func cloudInstanceID(id string) (string, error) {
+    if id == "" {
+        return "", fault.Invalid("instance", "missing_argument", "cloud_instance_required")
+    }
+    return id, nil
+}
+
 func (c *invocation) cloud(ctx context.Context, path string) (data any, err error) {
     defer func() {
         if actionErr := c.cloudNavigation(path, data, err); actionErr != nil {
@@ -279,7 +286,7 @@ func (c *invocation) login(ctx context.Context) (any, error) {
     })
 }
 
-// loginRequest borrows the same native input session for an explicit typed login.
+// loginRequest reads the inputs for an explicit login.
 func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (any, error) {
     p := c.output
     prompts := client.LoginPrompts{}

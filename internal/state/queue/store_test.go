@@ -74,7 +74,7 @@ func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
 func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
     ctx := t.Context()
     s := newStore(t)
-    if _, err := s.Configure(ctx, 2); err != nil {
+    if _, err := s.ConfigureOptions(ctx, 2, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"q_z_oldest", "q_gap", "q_a_next", "q_tail"} {

@@ -11,22 +11,49 @@ import (
     "github.com/elebirds/loaf/internal/webhook"
 )
 
-func (c *Resources) resourcePlan(ctx context.Context, in CloudPlanInput, defaults ...cloud.Profile) (cloud.Plan, error) {
-    _, file, err := config.Discover(ctx, c.CWD)
-    if err != nil {
-        return cloud.Plan{}, err
-    }
+type resourceLayer struct {
+    name    string
+    profile cloud.Profile
+}
+
+func (c *Resources) resourceLayers(in CloudPlanInput, file config.ProjectFile) ([]resourceLayer, error) {
     if in.Profile != "" {
         _, global := c.Settings.Resources[in.Profile]
         _, project := file.Resources[in.Profile]
         if !global && !project {
-            return cloud.Plan{}, fault.New("BAD_CONFIG", "cloud_profile_unknown", nil)
+            return nil, fault.New("BAD_CONFIG", "cloud_profile_unknown", nil)
         }
     }
-    layers := append(defaults, c.Settings.Cloud.Defaults, c.Settings.Resources["default"], c.Settings.Resources[in.Profile], file.Resources["default"], file.Resources[in.Profile], in.Explicit)
-    plan, err := cloud.Resolve(c.Settings.Cloud.Safety, layers...)
+    return []resourceLayer{
+        {"user cloud.defaults", c.Settings.Cloud.Defaults},
+        {"user resources.default", c.Settings.Resources["default"]},
+        {"user resources." + in.Profile, c.Settings.Resources[in.Profile]},
+        {"project resources.default", file.Resources["default"]},
+        {"project resources." + in.Profile, file.Resources[in.Profile]},
+        {"flags", in.Explicit},
+    }, nil
+}
+
+func (c *Resources) resolveResourcePlan(in CloudPlanInput, layers []resourceLayer, defaults ...cloud.Profile) (cloud.Plan, error) {
+    profiles := defaults
+    for _, layer := range layers {
+        profiles = append(profiles, layer.profile)
+    }
+    plan, err := cloud.Resolve(c.Settings.Cloud.Safety, profiles...)
     plan.InventoryOffset = in.InventoryOffset
     return plan, err
+}
+
+func (c *Resources) resourcePlan(ctx context.Context, in CloudPlanInput) (cloud.Plan, error) {
+    _, file, err := config.Discover(ctx, c.CWD)
+    if err != nil {
+        return cloud.Plan{}, err
+    }
+    layers, err := c.resourceLayers(in, file)
+    if err != nil {
+        return cloud.Plan{}, err
+    }
+    return c.resolveResourcePlan(in, layers)
 }
 
 func (c *Resources) populateImageCompatibility(ctx context.Context, name string, a cloud.Account, provider cloud.Provider, plan *cloud.Plan, requireCatalog, verifyImage bool) error {
@@ -108,71 +135,151 @@ func (c *Resources) searchProvider(ctx context.Context, in CloudSearchInput) (cl
     return provider, plan, nil
 }
 
-func (c *Resources) acquisitionPlan(ctx context.Context, in CloudAcquireInput) (string, cloud.Account, cloud.Plan, *cloud.Binding, error) {
-    plan, err := c.resourcePlan(ctx, in.Plan)
+const cloneWait = "30m"
+
+type acquisitionPlan struct {
+    plan         cloud.Plan
+    layers       []resourceLayer
+    name         string
+    account      cloud.Account
+    source       *cloud.Binding
+    remoteBase   string
+    readyTimeout time.Duration
+}
+
+func checkAcquisitionTarget(targets map[string]config.Target, in CloudAcquireInput) error {
+    if _, exists := targets[in.Name]; exists && !in.Replace {
+        return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": in.Name})
+    }
+    return nil
+}
+
+// planAcquisition freezes local choices and profile layers without a provider.
+func (c *Resources) planAcquisition(ctx context.Context, in CloudAcquireInput, checkTarget func() error) (acquisitionPlan, error) {
+    var out acquisitionPlan
+    if err := ctx.Err(); err != nil {
+        return out, err
+    }
+    if in.ReleaseSource && in.CloneFrom == nil {
+        return out, fault.Invalid("--release-source", "conflicting_arguments", "cloud_clone_options")
+    }
+    out.remoteBase = in.RemoteBase
+    if out.remoteBase == "" {
+        out.remoteBase = DefaultRemoteBase
+    }
+    maxReady := maxReadyTimeout
+    out.readyTimeout = in.ReadyTimeout
+    var defaults []cloud.Profile
+    if in.CloneFrom != nil {
+        maxReady = MaxCloneReadyTimeout
+        if !in.ReadyTimeoutExplicit && out.readyTimeout == 0 {
+            out.readyTimeout = DefaultCloneReadyTimeout
+        }
+        defaults = []cloud.Profile{{WaitTimeout: new(cloneWait)}}
+    }
+    if !config.ValidName(in.Name) || !config.ValidRemotePath(out.remoteBase) || out.readyTimeout < 0 || out.readyTimeout > maxReady || in.Limit < 1 || in.Limit > 1000 {
+        return out, cloudConfigError()
+    }
+    if in.Plan.Explicit.Continuous != nil && *in.Plan.Explicit.Continuous && in.Plan.Explicit.WaitTimeout != nil {
+        return out, fault.Invalid("--continuous", "conflicting_arguments", "cloud_continuous_wait")
+    }
+    if checkTarget != nil {
+        if err := checkTarget(); err != nil {
+            return out, err
+        }
+    }
+    if in.CloneFrom != nil {
+        if err := validateCloneOptions(in); err != nil {
+            return out, err
+        }
+    }
+
+    _, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
-        return "", cloud.Account{}, plan, nil, err
+        return out, err
+    }
+    layers, err := c.resourceLayers(in.Plan, file)
+    if err != nil {
+        return out, err
+    }
+    plan, err := c.resolveResourcePlan(in.Plan, layers, defaults...)
+    if err != nil {
+        return out, err
     }
     if in.CloneFrom == nil {
-        name, a, err := c.selectAccount(in.Select)
-        plan.Product = selectedProduct(in.Select, a, plan.Product)
-        plan.AutoDL.Compatibility = in.Plan.Compatibility
-        plan.AutoDL.Name = in.Plan.ImageName
-        plan.OfferID = in.OfferID
-        applyOffer(&plan, in)
-        return name, a, plan, nil, err
+        name, account, err := c.localAccount(in.Select)
+        if err != nil {
+            return out, err
+        }
+        out.name, out.account = name, account
+        plan.Product = selectedProduct(in.Select, account, plan.Product)
+        if !cloud.ValidProduct(plan.Product) {
+            return out, cloudConfigError()
+        }
+        plan.AutoDL.Name, plan.AutoDL.Compatibility = in.Plan.ImageName, in.Plan.Compatibility
+    } else {
+        source, err := c.cloneBinding(in, plan.Product)
+        if err != nil {
+            return out, err
+        }
+        out.name, out.account, out.source = source.Ref.Account, source.Settings, &source
+        plan.Product = source.Ref.Product
     }
-    if err := validateCloneOptions(in); err != nil {
-        return "", cloud.Account{}, plan, nil, err
-    }
-    if target, ok := c.Settings.Targets[*in.CloneFrom]; ok && target.Cloud == nil {
-        return "", cloud.Account{}, plan, nil, fault.Invalid("--clone-from", "conflicting_arguments", "cloud_clone_options")
+    applyOffer(&plan, in)
+    out.plan, out.layers = plan, layers
+    return out, nil
+}
+
+func (c *Resources) cloneBinding(in CloudAcquireInput, product string) (cloud.Binding, error) {
+    target, exists := c.Settings.Targets[*in.CloneFrom]
+    if exists && target.Cloud == nil {
+        return cloud.Binding{}, fault.Invalid("--clone-from", "conflicting_arguments", "cloud_clone_options")
     }
     selection := in.Select
-    if _, ok := c.Settings.Targets[*in.CloneFrom]; !ok && selection.Product == nil && plan.Product != "" {
-        selection.Product = &plan.Product
+    if !exists && selection.Product == nil && product != "" {
+        selection.Product = &product
     }
-    sourceBinding, err := c.binding(selection, *in.CloneFrom)
+    source, err := c.localBinding(selection, *in.CloneFrom)
     if err != nil {
-        return "", cloud.Account{}, plan, nil, err
+        return cloud.Binding{}, err
     }
-    if plan.Product != "" && plan.Product != sourceBinding.Ref.Product {
-        return "", cloud.Account{}, plan, nil, fault.New("BAD_CONFIG", "cloud_product_mismatch", nil)
+    if product != "" && product != source.Ref.Product {
+        return cloud.Binding{}, fault.New("BAD_CONFIG", "cloud_product_mismatch", nil)
     }
-    name, a := sourceBinding.Ref.Account, sourceBinding.Settings
-    if sourceBinding.Ref.Product != "standard" || a.Credential.Mode != "session" {
-        return name, a, plan, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
+    if source.Ref.Product != "standard" || source.Settings.Credential.Mode != "session" {
+        return cloud.Binding{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
     }
-    p, err := c.Cloud.Open(ctx, name, a, sourceBinding.Ref.Product)
+    return source, nil
+}
+
+func (c *Resources) resolveClone(ctx context.Context, in CloudAcquireInput, local acquisitionPlan) (cloud.Plan, error) {
+    p, err := c.Cloud.Open(ctx, local.name, local.account, local.plan.Product)
     if err != nil {
-        return name, a, plan, nil, cloud.Failure(err)
+        return local.plan, cloud.Failure(err)
     }
     cloner, ok := p.(cloud.Cloner)
     if !ok {
-        return name, a, plan, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
+        return local.plan, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
     }
-    source, err := cloner.CloneSource(ctx, sourceBinding.Ref)
+    source, err := cloner.CloneSource(ctx, local.source.Ref)
     if err != nil {
-        return name, a, plan, nil, cloud.Failure(err)
+        return local.plan, cloud.Failure(err)
     }
-    wait := "30m"
-    defaults := cloud.Profile{WaitTimeout: &wait, AutoDL: cloud.AutoDLProfile{ExpandDataDiskGB: &source.ExpandDataDiskGB}}
+    defaults := cloud.Profile{WaitTimeout: new(cloneWait), AutoDL: cloud.AutoDLProfile{ExpandDataDiskGB: &source.ExpandDataDiskGB}}
     if source.GPUModel != "" && len(in.Plan.Explicit.Pool) == 0 {
         defaults.GPUModels = []string{source.GPUModel}
     }
     if source.GPUCount > 0 {
-        count := source.GPUCount
-        defaults.GPUCount = &count
+        defaults.GPUCount = &source.GPUCount
     }
-    plan, err = c.resourcePlan(ctx, in.Plan, defaults)
+    plan, err := c.resolveResourcePlan(in.Plan, local.layers, defaults)
     if err != nil {
-        return name, a, plan, nil, err
+        return plan, err
     }
-    plan.Product = sourceBinding.Ref.Product
+    plan.Product = local.plan.Product
     plan, err = cloud.PrepareClone(plan, source)
-    plan.OfferID = in.OfferID
     applyOffer(&plan, in)
-    return name, a, plan, &sourceBinding, err
+    return plan, err
 }
 
 // A fixed candidate ignores inherited monitoring preferences, never explicit flags.
@@ -202,8 +309,15 @@ func (c *Resources) CloudClonePlan(ctx context.Context, in CloudAcquireInput) (s
     if in.CloneFrom == nil {
         return "", cloud.Plan{}, cloudConfigError()
     }
-    name, _, plan, _, err := c.acquisitionPlan(ctx, in)
-    return name, plan, err
+    local, err := c.planAcquisition(ctx, in, nil)
+    if err != nil {
+        return "", cloud.Plan{}, err
+    }
+    if c.Cloud == nil {
+        return local.name, local.plan, fault.New("CLOUD_FAILED", "cloud_failed", nil)
+    }
+    plan, err := c.resolveClone(ctx, in, local)
+    return local.name, plan, err
 }
 
 // CloudAcquire coordinates authorization, durable allocation, binding and readiness.
@@ -218,48 +332,29 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
     if err != nil {
         return result, err
     }
-    if in.ReleaseSource && in.CloneFrom == nil {
-        return result, fault.Invalid("--release-source", "conflicting_arguments", "cloud_clone_options")
-    }
-    remoteBase := in.RemoteBase
-    autoDetectRemote := !in.RemoteBaseExplicit && (remoteBase == "" || remoteBase == DefaultRemoteBase)
-    if remoteBase == "" {
-        remoteBase = DefaultRemoteBase
-    }
-    maxReady := maxReadyTimeout
-    readyTimeout := in.ReadyTimeout
-    if in.CloneFrom != nil {
-        maxReady = MaxCloneReadyTimeout
-        if !in.ReadyTimeoutExplicit && readyTimeout == 0 {
-            readyTimeout = DefaultCloneReadyTimeout
-        }
-    }
-    if !config.ValidName(in.Name) || !config.ValidRemotePath(remoteBase) || readyTimeout < 0 || readyTimeout > maxReady || in.Limit < 1 || in.Limit > 1000 {
-        return result, cloudConfigError()
-    }
     checkTarget := func() error {
         current, err := c.Config.Load()
         if err != nil {
             return err
         }
-        if !in.Replace {
-            if _, ok := current.Targets[in.Name]; ok {
-                return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": in.Name})
-            }
-        }
-        return nil
+        return checkAcquisitionTarget(current.Targets, in)
     }
-    if err := checkTarget(); err != nil {
-        return result, err
-    }
-    name, a, plan, sourceBinding, err := c.acquisitionPlan(ctx, in)
+    local, err := c.planAcquisition(ctx, in, checkTarget)
     if err != nil {
         return result, err
     }
-    result.Plan = &plan
-    if in.Plan.Explicit.Continuous != nil && *in.Plan.Explicit.Continuous && in.Plan.Explicit.WaitTimeout != nil {
-        return result, fault.Invalid("--continuous", "conflicting_arguments", "cloud_continuous_wait")
+    if c.Cloud == nil {
+        return result, fault.New("CLOUD_FAILED", "cloud_failed", nil)
     }
+    name, a, plan, sourceBinding := local.name, local.account, local.plan, local.source
+    if sourceBinding != nil {
+        plan, err = c.resolveClone(ctx, in, local)
+        if err != nil {
+            return result, err
+        }
+    }
+    result.Plan = &plan
+    autoDetectRemote := !in.RemoteBaseExplicit && local.remoteBase == DefaultRemoteBase
     if err = cloud.ValidateAcquisition(plan, a.Credential.Mode); err != nil {
         return result, err
     }
@@ -309,7 +404,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         }
         return nil
     }
-    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{Account: name, Settings: a, Target: in.Name, RemoteBase: remoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Replace: in.Replace, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
+    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{Account: name, Settings: a, Target: in.Name, RemoteBase: local.remoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Replace: in.Replace, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
     result.Acquisition = &CloudAcquisition{Receipt: r, Observation: observation}
     if err != nil {
         if plan.Clone != nil {
@@ -326,7 +421,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         return result, fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
     }
     b := cloud.Binding{Ref: *r.Instance, Settings: a}
-    bound, err := c.bindCloud(ctx, in.Name, b, remoteBase, in.Replace, autoDetectRemote, readyTimeout, plan.Clone, emit)
+    bound, err := c.bindCloud(ctx, in.Name, b, local.remoteBase, in.Replace, autoDetectRemote, local.readyTimeout, plan.Clone, emit)
     bound.Request = &r
     bound.Observation = observation
     result.Binding = &bound

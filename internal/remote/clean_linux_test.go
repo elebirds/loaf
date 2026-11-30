@@ -65,7 +65,7 @@ func treeContents(t *testing.T, root string) map[string]string {
     return result
 }
 
-func TestCleanPreviewIsReadOnlyAndRemovalRetainsIDReceipt(t *testing.T) {
+func TestCleanRemovesPayloadAndRetainsIDReceipt(t *testing.T) {
     req, dir := cleanFixture(t)
     writeSource(t, req.Root, "cache/source", "cache")
     writeSource(t, req.Root, "runs/other/work/sentinel", "other")
@@ -74,15 +74,7 @@ func TestCleanPreviewIsReadOnlyAndRemovalRetainsIDReceipt(t *testing.T) {
     if err := os.Symlink(outside, filepath.Join(dir, "work/escape")); err != nil {
         t.Fatal(err)
     }
-    before := treeContents(t, req.Root)
-    preview, err := Clean(context.Background(), req, true)
-    if err != nil || preview == nil || preview.CleanedAt != nil || preview.Summary.Status != "failed" {
-        t.Fatal(preview, err)
-    }
-    if after := treeContents(t, req.Root); !reflect.DeepEqual(before, after) {
-        t.Fatal("preview changed files", before, after)
-    }
-    receipt, err := Clean(context.Background(), req, false)
+    receipt, err := Clean(context.Background(), req)
     if err != nil || receipt.CleanedAt == nil || *receipt.Summary.ExitCode != 7 {
         t.Fatal(receipt, err)
     }
@@ -103,7 +95,7 @@ func TestCleanPreviewIsReadOnlyAndRemovalRetainsIDReceipt(t *testing.T) {
     if strings.Contains(string(bytes), "SECRET") || strings.Contains(string(bytes), "must-not-leak") {
         t.Fatal(string(bytes))
     }
-    again, err := Clean(context.Background(), req, false)
+    again, err := Clean(context.Background(), req)
     if err != nil || !again.CleanedAt.Equal(*receipt.CleanedAt) {
         t.Fatal(again, err)
     }
@@ -125,7 +117,7 @@ func TestCleanRefusesUnknownFormatsActiveAndHeldLifetimes(t *testing.T) {
             r, _ := read(dir)
             r.Status = outcome
             seedRecord(dir, r)
-            _, err := Clean(context.Background(), req, false)
+            _, err := Clean(context.Background(), req)
             expectCode(t, err, "CLEAN_NOT_TERMINAL")
             if _, err := os.Stat(filepath.Join(dir, "work")); err != nil {
                 t.Fatal(err)
@@ -137,7 +129,7 @@ func TestCleanRefusesUnknownFormatsActiveAndHeldLifetimes(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    _, err = Clean(context.Background(), req, false)
+    _, err = Clean(context.Background(), req)
     expectCode(t, err, "CLEAN_BUSY")
     owner.Close()
     mismatch, _ := json.Marshal(wire.RunRecord{FormatVersion: 1, Request: wire.Request{FormatVersion: 1, Version: wire.Version, ProjectID: "other"}})
@@ -145,7 +137,7 @@ func TestCleanRefusesUnknownFormatsActiveAndHeldLifetimes(t *testing.T) {
         req, _ := cleanFixture(t)
         testUnknownRecord(t, req.Root, req.RunID, text)
         before := treeContents(t, req.Root)
-        _, err := Clean(context.Background(), req, false)
+        _, err := Clean(context.Background(), req)
         expectCode(t, err, "BAD_FORMAT")
         if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
             t.Fatal("changed unknown record or created metadata")
@@ -159,7 +151,7 @@ func TestCleanRefusesConcurrentDataTransferAndUnsafeRunLinks(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    _, err = Clean(context.Background(), req, false)
+    _, err = Clean(context.Background(), req)
     expectCode(t, err, "CLEAN_BUSY")
     if _, err := Outputs(context.Background(), req); err != nil {
         t.Fatal("shared transfer lock should allow inspection", err)
@@ -172,7 +164,7 @@ func TestCleanRefusesConcurrentDataTransferAndUnsafeRunLinks(t *testing.T) {
     if err := os.Symlink(moved, dir); err != nil {
         t.Fatal(err)
     }
-    _, err = Clean(context.Background(), req, false)
+    _, err = Clean(context.Background(), req)
     expectCode(t, err, "UNSAFE_PATH")
     if _, err := os.Stat(filepath.Join(moved, "work")); err != nil {
         t.Fatal(err)
@@ -201,7 +193,7 @@ func TestCleanCancellationLeavesRetryableReceiptAndProtectedID(t *testing.T) {
     parent, cancel := context.WithCancel(context.Background())
     defer cancel()
     ctx := &cancelOnCheck{Context: parent, cancel: cancel}
-    receipt, err := Clean(ctx, req, false)
+    receipt, err := Clean(ctx, req)
     expectCode(t, err, "CLEAN_UNCONFIRMED")
     if receipt == nil || receipt.CleanedAt != nil {
         t.Fatal(receipt)
@@ -213,7 +205,7 @@ func TestCleanCancellationLeavesRetryableReceiptAndProtectedID(t *testing.T) {
     req.Args, req.Action = []string{"/bin/true"}, "launch"
     _, err = Handle(req)
     expectCode(t, err, "CLEAN_UNCONFIRMED")
-    complete, err := Clean(context.Background(), req, false)
+    complete, err := Clean(context.Background(), req)
     if err != nil || complete.CleanedAt == nil {
         t.Fatal(complete, err)
     }
@@ -225,18 +217,10 @@ func TestCleanCancellationLeavesRetryableReceiptAndProtectedID(t *testing.T) {
 func TestCleanReceiptFormatAndReplacedDirectoryStayUntouched(t *testing.T) {
     req, dir := cleanFixture(t)
     testSQL(t, req.Root, "UPDATE runs SET cleanup_root=?, cleanup_project_id=?, cleanup_summary='invalid summary', cleanup_device='1', cleanup_inode='1' WHERE run_id=?", req.Root, req.ProjectID, req.RunID)
-    _, err := Clean(context.Background(), req, false)
+    _, err := Clean(context.Background(), req)
     expectCode(t, err, "BAD_FORMAT")
-    testSQL(t, req.Root, "UPDATE runs SET cleanup_root='', cleanup_project_id='', cleanup_summary=NULL, no_start_at=NULL, cleaned_at=NULL, cleanup_device='0', cleanup_inode='0' WHERE run_id=?", req.RunID)
-    receipt, err := Clean(context.Background(), req, true)
-    if err != nil {
-        t.Fatal(err)
-    }
-    receipt.Inode++
-    if err := saveCleanup(req.Root, receipt); err != nil {
-        t.Fatal(err)
-    }
-    _, err = Clean(context.Background(), req, false)
+    testSQL(t, req.Root, "UPDATE runs SET cleanup_summary='{}', cleanup_inode='0' WHERE run_id=?", req.RunID)
+    _, err = Clean(context.Background(), req)
     expectCode(t, err, "CLEAN_UNSAFE")
     if _, err := os.Stat(filepath.Join(dir, "work")); err != nil {
         t.Fatal(err)
@@ -263,7 +247,7 @@ func TestCurrentVersionGateRejectsMismatchedRecordsWithoutMutation(t *testing.T)
             t.Fatal("mutated mismatched task", action)
         }
     }
-    _, err = Clean(context.Background(), req, false)
+    _, err = Clean(context.Background(), req)
     expectCode(t, err, "VERSION_MISMATCH")
     if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
         t.Fatal("cleanup mutated mismatched task")
@@ -284,11 +268,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if _, err := copyWork(ctx, req, dir); err != nil {
             t.Fatal(err)
         }
-        preview, err := Clean(ctx, req, true)
-        if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
-            t.Fatalf("preview=%+v err=%v", preview, err)
-        }
-        receipt, err := Clean(ctx, req, false)
+        receipt, err := Clean(ctx, req)
         if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
             t.Fatalf("receipt=%+v err=%v", receipt, err)
         }
@@ -304,14 +284,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         parent := t.TempDir()
         freshRoot := filepath.Join(parent, "not-yet-init")
         req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: freshRoot, ProjectID: "project", RunID: "never_synced"}
-        preview, err := Clean(ctx, req, true)
-        if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
-            t.Fatalf("preview=%+v err=%v", preview, err)
-        }
-        if _, err := os.Stat(freshRoot); !errors.Is(err, os.ErrNotExist) {
-            t.Fatal("preview created uninitialized root")
-        }
-        receipt, err := Clean(ctx, req, false)
+        receipt, err := Clean(ctx, req)
         if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
             t.Fatalf("receipt=%+v err=%v", receipt, err)
         }
@@ -320,13 +293,11 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         _, err = Handle(req)
         expectCode(t, err, "RUN_CLEANED")
 
-        // Non-empty unowned root must be rejected on both preview and execute.
+        // A nonempty unowned root must be rejected.
         unowned := filepath.Join(parent, "foreign")
         writeSource(t, unowned, "important.txt", "keep")
         unownedReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: unowned, ProjectID: "project", RunID: "r1"}
-        _, err = Clean(ctx, unownedReq, true)
-        expectCode(t, err, "PROJECT_UNOWNED")
-        _, err = Clean(ctx, unownedReq, false)
+        _, err = Clean(ctx, unownedReq)
         expectCode(t, err, "PROJECT_UNOWNED")
     })
 
@@ -341,10 +312,10 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if err := seedRecord(dir, r); err != nil {
             t.Fatal(err)
         }
-        _, err = Clean(ctx, req, false)
+        _, err = Clean(ctx, req)
         expectCode(t, err, "CLEAN_NOT_TERMINAL")
         req.Force = true
-        receipt, err := Clean(ctx, req, false)
+        receipt, err := Clean(ctx, req)
         if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
             t.Fatalf("force clean unknown failed: receipt=%+v err=%v", receipt, err)
         }
@@ -357,10 +328,10 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         orphanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "orphan"}
         orphanDir := filepath.Join(root, "runs", "orphan")
         writeSource(t, orphanDir, "work/junk.txt", "junk")
-        _, err = Clean(ctx, orphanReq, false)
+        _, err = Clean(ctx, orphanReq)
         expectCode(t, err, "RUN_NOT_FOUND")
         orphanReq.Force = true
-        receipt, err = Clean(ctx, orphanReq, false)
+        receipt, err = Clean(ctx, orphanReq)
         if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
             t.Fatalf("force clean orphan failed: receipt=%+v err=%v", receipt, err)
         }
@@ -397,9 +368,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
             t.Fatalf("expected live child process group %d", childPGID)
         }
 
-        // Across a host reboot (different BootID), even if SupervisorPID and ChildPID
-        // collide with a live PID/PGID on the new boot, preview stays read-only and
-        // Clean succeeds without --force!
+        // A reboot permits cleanup even when the old PIDs collide with live processes.
         req, dir := cleanFixture(t)
         r, err := read(dir)
         if err != nil {
@@ -414,15 +383,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if err := seedRecord(dir, r); err != nil {
             t.Fatal(err)
         }
-        before := treeContents(t, req.Root)
-        preview, err := Clean(ctx, req, true)
-        if err != nil || preview == nil || preview.Summary.Status != "lost" || preview.Summary.Reason != "HOST_REBOOTED" {
-            t.Fatalf("reboot preview failed: preview=%+v err=%v", preview, err)
-        }
-        if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
-            t.Fatal("clean preview mutated state on boot_id mismatch")
-        }
-        receipt, err := Clean(ctx, req, false)
+        receipt, err := Clean(ctx, req)
         if err != nil || receipt == nil || receipt.CleanedAt == nil || receipt.Summary.Status != "lost" || receipt.Summary.Reason != "HOST_REBOOTED" {
             t.Fatalf("reboot clean failed despite different boot_id: receipt=%+v err=%v", receipt, err)
         }
@@ -445,7 +406,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if err := seedRecord(sameDir, sr); err != nil {
             t.Fatal(err)
         }
-        _, err = Clean(ctx, sameReq, false)
+        _, err = Clean(ctx, sameReq)
         expectCode(t, err, "CLEAN_BUSY")
 
         // Now supervisor PID is dead/mismatched start on SAME boot, but ChildPID group is alive.
@@ -453,10 +414,10 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if err := seedRecord(sameDir, sr); err != nil {
             t.Fatal(err)
         }
-        _, err = Clean(ctx, sameReq, false)
+        _, err = Clean(ctx, sameReq)
         expectCode(t, err, "CLEAN_BUSY")
         sameReq.Force = true
-        _, err = Clean(ctx, sameReq, false)
+        _, err = Clean(ctx, sameReq)
         expectCode(t, err, "CLEAN_BUSY")
         if !groupAlive(childPGID) {
             t.Fatal("force-clean interfered with the live group")
@@ -465,7 +426,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
             t.Fatal(err)
         }
         _ = child.Wait()
-        receipt, err = Clean(ctx, sameReq, false)
+        receipt, err = Clean(ctx, sameReq)
         if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
             t.Fatalf("force clean after child exit failed: receipt=%+v err=%v", receipt, err)
         }
@@ -477,14 +438,14 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         if err != nil {
             t.Fatal(err)
         }
-        _, err = Clean(ctx, req, false)
+        _, err = Clean(ctx, req)
         expectCode(t, err, "CLEAN_BUSY")
         projLock.Close()
 
         origBoot := readBootID
         readBootID = func() (string, error) { return "", errors.New("proc unavailable") }
         t.Cleanup(func() { readBootID = origBoot })
-        _, err = Clean(ctx, req, false)
+        _, err = Clean(ctx, req)
         expectCode(t, err, "CLEAN_UNSAFE")
         if _, statErr := os.Stat(dir); statErr != nil {
             t.Fatalf("clean deleted dir when boot_id failed: %v", statErr)

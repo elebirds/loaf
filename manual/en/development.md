@@ -58,12 +58,11 @@ own settings after an explicit save.
 - `internal/task` holds frozen run locators, metadata, and `--job-key`
   validation. `internal/config` reads TOML, discovers projects, and merges
   preferences. `internal/state/db`, `internal/state/local`,
-  `internal/state/receipts`, `internal/state/remote`, and
-  `internal/state/queue` use `database/sql` and `modernc.org/sqlite` directly
-  without an ORM.
+  `internal/state/remote`, and `internal/state/queue` use `database/sql` and
+  `modernc.org/sqlite` directly without an ORM.
 - `internal/remote` owns Linux directories, `FICLONE` CoW snapshots,
   `shared_dirs` mounts, unified `bash` + `exec "$@"` execution, event-driven
-  Supervisors, on-demand GPU Coordinators, `status-batch`, `machine-health`,
+  Supervisors, on-demand GPU Coordinators, `status-batch`,
   output validation (including internal absolute symlinks inside `work`), and
   unified stop/clean. It does not depend on CLI, local configuration, or cloud
   accounts. `cmd/loaf-runner` dispatches control requests, Supervisors, and
@@ -78,11 +77,11 @@ length, publishes the executable atomically at its versioned remote path,
 and verifies its identity. Loaf sends the raw binary only if the remote
 explicitly reports that `gzip` is unavailable.
 
-On a warm target, `run`, queue setup, `sync` and `upload` use the
-`loaf-probe-3` shell response to check prerequisites and verify the installed
-runner's exact version in one SSH round trip. A verified path skips a
-separate deployment probe; rsync, launch, and health reads are separate
-operations.
+On a warm target, `run`, queue setup, `sync` and `upload` use a minimal
+`loaf-probe-4` shell response to check prerequisites and verify the installed
+runner's exact version in one SSH round trip. The full `check` probe includes
+tool and resource observations in the same response. Rsync and launch are
+separate operations.
 
 ### Submission, state schemas, and cleanup
 
@@ -95,7 +94,7 @@ An unstarted preparation stays out of history and tag waits. If a response is
 lost, observe the same ID rather than replaying the mutation.
 
 SQLite layouts in v1.0:
-- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 5**,
+- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 6**,
   5 tables (`meta`, `projects`, `runs`, `job_keys`, `cloud_requests`), using a
   pooled `*sql.DB` per store lifecycle.
 - **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 5**,

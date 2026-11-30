@@ -318,3 +318,29 @@ func TestPackagedCPUExamples(t *testing.T) {
         }
     }
 }
+
+func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+
+    code, out := cli(t, project, "run", "--dry-run", "--json", "--", "echo", "not-submitted")
+    if code != 0 || !bytes.Contains(out, []byte(`"dry_run":true`)) || !bytes.Contains(out, []byte(`"command":["flag"]`)) {
+        t.Fatal(code, string(out))
+    }
+    limited := runCLI(t, project, "run", "--max-runtime", "1s", "--wait", "20s", "--json", "--", "/bin/sleep", "30")
+    if limited.Status != "stopped" || limited.Reason != "MAX_RUNTIME_EXCEEDED" || limited.CompletedAt == nil {
+        t.Fatalf("Supervisor did not stop the workload at its runtime cap: %+v", limited)
+    }
+
+    sourceFile(t, project, "loaf.toml", "[run]\nsetup = \". ./check_args.sh\"\n")
+    sourceFile(t, project, "check_args.sh", "if [ \"$#\" -ne 0 ]; then exit 23; fi\nprintf 'setup-zero-args\\n'\n")
+    setup := runCLI(t, project, "run", "--wait", "20s", "--json", "--", "/bin/sh", "-c",
+        "printf \"ARGS=%s:%s\\n\" \"$1\" \"$2\"", "_", "foo", "bar")
+    if setup.Status != "succeeded" || setup.Log == nil || setup.Log.Text != "setup-zero-args\nARGS=foo:bar\n" {
+        t.Fatalf("setup ran with leaked argv, or workload argv changed: %+v", setup)
+    }
+
+}

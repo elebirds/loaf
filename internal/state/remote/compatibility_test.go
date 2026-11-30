@@ -44,8 +44,8 @@ func TestFormalProjectKeepsOriginAcrossControlHelperVersions(t *testing.T) {
     if err != nil || got.Version != "v1.0.0" || got.Summary.ExitCode == nil || *got.Summary.ExitCode != 7 {
         t.Fatal(got, err)
     }
-    if claimed, err := store.HasClaim(kept.Request.RunID); err != nil || !claimed {
-        t.Fatal("cleanup lost the original identity claim", claimed, err)
+    if err := store.CreateRun(kept); err == nil || err.Error() != "RUN_EXISTS" {
+        t.Fatal("cleanup lost the original identity claim", err)
     }
 }
 

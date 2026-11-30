@@ -47,7 +47,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     }
     service := c.Runs
     if in.Local {
-        service = &execution.Service{Index: c.State, Metadata: c.State, Observations: c.State}
+        service = &execution.Service{Index: c.State, Observations: c.State}
     }
     if service == nil {
         return PSResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
@@ -122,7 +122,7 @@ func (c *Projects) Inspect(ctx context.Context, id string) (execution.LocalDetai
     if err != nil {
         return execution.LocalDetails{}, err
     }
-    service := execution.Service{Index: c.State, Metadata: c.State, Observations: c.State}
+    service := execution.Service{Index: c.State, Observations: c.State}
     return service.Inspect(project, id)
 }
 
@@ -139,7 +139,7 @@ func (c *Projects) InspectJob(ctx context.Context, key string) (execution.LocalD
     if ref.ID == "" {
         return execution.LocalDetails{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
     }
-    service := execution.Service{Index: c.State, Metadata: c.State, Observations: c.State}
+    service := execution.Service{Index: c.State, Observations: c.State}
     return service.Inspect(project, ref.ID)
 }
 
@@ -208,7 +208,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
             alreadyTerminal[ref.ID] = obs.Last != nil && wire.Terminal(obs.Last.Status)
         }
     }
-    result, waitErr := c.Runs.WaitWithOptions(ctx, refs, execution.WaitOptions{
+    result, waitErr := c.Runs.Wait(ctx, refs, execution.WaitOptions{
         Timeout: in.Timeout, Batch: in.Policy.Batch, FailFast: in.FailFast,
     }, changed)
     var pullErr error
@@ -283,11 +283,15 @@ func (c *Projects) pullWaitOutputs(ctx context.Context, project config.Project, 
     }
     into := in.Into
     if into == nil {
-        preferences, err := c.pullPreferences(project.Root, file, nil)
+        policy, err := config.ResolvePull(c.Settings.Pull, file.Pull)
         if err != nil {
             return err
         }
-        into = &preferences.BaseDirectory
+        base, err := config.PullBase(project.Root, policy)
+        if err != nil {
+            return err
+        }
+        into = &base
     }
     input := PullInput{IDs: ids, Into: into, Policy: in.Policy}
     if in.Policy.Batch {

@@ -14,6 +14,11 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
 )
 
+// interactiveInput enables local prompts for an explicit interactive invocation.
+func (c *invocation) interactiveInput() bool {
+    return c.ui && !c.policy.Batch && !c.output.json
+}
+
 type invocation struct {
     ui      bool
     app     *client.App
@@ -143,16 +148,12 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         if !c.options.Interactive {
             return nil, fault.New("BAD_CONFIG", "interactive_terminal", nil)
         }
-        return nil, c.input.WithNative(ctx, func() error {
-            return c.app.Machines.SSH(ctx, deref(g.Target), client.Streams{In: c.options.In, Out: p.out, Err: p.err})
-        })
+        return nil, c.app.Machines.SSH(ctx, deref(g.Target), client.Streams{In: c.options.In, Out: p.out, Err: p.err})
     case "forward":
         if p.json {
             return nil, fault.New("BAD_CONFIG", "forward_json", nil)
         }
-        return nil, c.input.WithNative(ctx, func() error {
-            return c.app.Machines.Forward(ctx, deref(g.Target), g.Forward.Port, g.Forward.LocalPort, c.policy, p.err, c.progress)
-        })
+        return nil, c.app.Machines.Forward(ctx, deref(g.Target), g.Forward.Port, g.Forward.LocalPort, c.policy, p.err, c.progress)
     }
     if strings.HasPrefix(path, "cloud ") {
         return c.cloud(ctx, path)
@@ -208,12 +209,7 @@ func (c *invocation) exec(ctx context.Context) (any, error) {
         streams.Out = &execOutput{encoder: encoder, lock: lock, stream: "stdout", writeErr: &p.writeErr}
         streams.Err = &execOutput{encoder: encoder, lock: lock, stream: "stderr", writeErr: &p.writeErr}
     }
-    var result client.ExecResult
-    err = c.input.WithNative(ctx, func() error {
-        var callErr error
-        result, callErr = c.app.Machines.Exec(ctx, client.ExecInput{Target: deref(c.grammar.Target), CWD: c.grammar.Exec.CWD, Args: args, Policy: c.policy}, streams)
-        return callErr
-    })
+    result, err := c.app.Machines.Exec(ctx, client.ExecInput{Target: deref(c.grammar.Target), CWD: c.grammar.Exec.CWD, Args: args, Policy: c.policy}, streams)
     if !p.json {
         return nil, err
     }

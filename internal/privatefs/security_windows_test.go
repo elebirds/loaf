@@ -66,3 +66,33 @@ func TestRejectPublicInheritedChildACL(t *testing.T) {
         t.Fatal("public child grants would expose SQLite WAL files")
     }
 }
+
+func TestWindowsFailedReplacementRetainsCommittedFile(t *testing.T) {
+    name := filepath.Join(t.TempDir(), "private", "state")
+    if err := WriteFileAtomic(name, []byte("committed")); err != nil {
+        t.Fatal(err)
+    }
+    file, err := Open(name, false)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer file.Close()
+    if err := WriteFileAtomic(name, []byte("replacement")); err == nil {
+        t.Fatal("replaced a delete-locked file")
+    }
+    data, err := os.ReadFile(name)
+    if err != nil || string(data) != "committed" {
+        t.Fatal("lost committed bytes", err)
+    }
+    entries, err := os.ReadDir(filepath.Dir(name))
+    if err != nil || len(entries) != 1 {
+        t.Fatal("failed replacement leaked temporary files", entries, err)
+    }
+    file.Close()
+    if err := WriteFileAtomic(name, []byte("replacement")); err != nil {
+        t.Fatal(err)
+    }
+    if err := Check(name, false); err != nil {
+        t.Fatal(err)
+    }
+}

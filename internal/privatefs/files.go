@@ -56,3 +56,26 @@ func CreateTemp(dir string) (*os.File, error) {
     }
     return nil, os.ErrExist
 }
+
+// WriteFileAtomic privately replaces a file and syncs its containing directory.
+func WriteFileAtomic(path string, data []byte) error {
+    dir := filepath.Dir(path)
+    if err := MkdirAll(dir); err != nil {
+        return err
+    }
+    f, err := CreateTemp(dir)
+    if err != nil {
+        return err
+    }
+    defer os.Remove(f.Name())
+    if _, err = f.Write(data); err == nil {
+        err = f.Sync()
+    }
+    if closeErr := f.Close(); err == nil {
+        err = closeErr
+    }
+    if err != nil {
+        return err
+    }
+    return Replace(f.Name(), path)
+}

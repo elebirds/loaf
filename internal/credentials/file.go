@@ -8,7 +8,6 @@ import (
     "os"
     "path/filepath"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/privatefs"
 )
 
@@ -105,7 +104,7 @@ func (s File) Set(ctx context.Context, key, value string) error {
     if _, err := s.inspect(key); err != nil && !errors.Is(err, fs.ErrNotExist) {
         return err
     }
-    if err := atomicfile.Write(filepath.Join(s.Dir, key+".json"), []byte(value)); err != nil {
+    if err := privatefs.WriteFileAtomic(filepath.Join(s.Dir, key+".json"), []byte(value)); err != nil {
         return ErrUnavailable
     }
     return nil

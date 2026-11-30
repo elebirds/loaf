@@ -46,7 +46,6 @@ CREATE TABLE queue_requests(
     state TEXT NOT NULL,
     sequence INTEGER NOT NULL,
     slot_index INTEGER,
-    gpu_ids TEXT NOT NULL DEFAULT '[]',
     public BLOB NOT NULL,
     execution BLOB NOT NULL,
     attempted INTEGER NOT NULL CHECK(attempted IN(0,1))
@@ -366,11 +365,6 @@ func (s *Store) Status(ctx context.Context) (queue.Status, error) {
     return result, nil
 }
 
-// Configure changes only future capacity admission; it cannot evict running work.
-func (s *Store) Configure(ctx context.Context, slots int) (queue.Status, error) {
-    return s.ConfigureOptions(ctx, slots, nil, 0, nil)
-}
-
 // ConfigureOptions updates slot count, optional GPU pool, gpus-per-slot, and idle-shutdown.
 func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, gpusPerSlot int, idleShutdownMillis *int64) (queue.Status, error) {
     if slots < 1 || slots > 64 {
@@ -478,7 +472,7 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     if !errors.Is(err, sql.ErrNoRows) {
         return Entry{}, err
     }
-    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,gpu_ids,public,execution,attempted) VALUES(?,?,?,?,NULL,'[]',?,?,0)",
+    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,?,NULL,?,?,0)",
         r.ID, r.RunID, r.State, r.Sequence, public, execution)
     if err != nil {
         return Entry{}, err
@@ -558,10 +552,6 @@ func saveEntry(ctx context.Context, tx *sql.Tx, e *Entry) error {
     if err != nil {
         return err
     }
-    gpuBytes, _ := json.Marshal(e.Request.GPUIDs)
-    if e.Request.GPUIDs == nil {
-        gpuBytes = []byte("[]")
-    }
     var slot any
     if e.Request.SlotIndex != nil {
         slot = *e.Request.SlotIndex
@@ -570,9 +560,9 @@ func saveEntry(ctx context.Context, tx *sql.Tx, e *Entry) error {
     if scrubBearer {
         e.Execution.WebhookBearer = ""
     }
-    _, err = tx.ExecContext(ctx, `UPDATE queue_requests SET state=?,sequence=?,slot_index=?,gpu_ids=?,public=?,attempted=?,
+    _, err = tx.ExecContext(ctx, `UPDATE queue_requests SET state=?,sequence=?,slot_index=?,public=?,attempted=?,
         execution=CASE WHEN ? THEN CAST(json_remove(execution,'$.webhook_bearer') AS BLOB) ELSE execution END WHERE id=?`,
-        e.Request.State, e.Request.Sequence, slot, string(gpuBytes), b, e.Attempted, scrubBearer, e.Request.ID)
+        e.Request.State, e.Request.Sequence, slot, b, e.Attempted, scrubBearer, e.Request.ID)
     return err
 }
 
@@ -862,7 +852,7 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
         e.Attempted = false
         public, _ := json.Marshal(e.Request)
         execution, _ := json.Marshal(e.Execution)
-        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,gpu_ids,public,execution,attempted) VALUES(?,?,?,?,NULL,'[]',?,?,0)",
+        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,?,NULL,?,?,0)",
             e.Request.ID, e.Request.RunID, "preparing", 0, public, execution)
     }
     if err != nil {

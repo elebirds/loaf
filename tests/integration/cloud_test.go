@@ -6,10 +6,14 @@ import (
     "encoding/json"
     "io"
     "net/http"
+    "net/http/httptest"
+    "net/url"
     "os"
     "path/filepath"
+    "reflect"
     "strconv"
     "strings"
+    "sync"
     "testing"
 
     "github.com/elebirds/loaf/internal/autodl"
@@ -364,4 +368,279 @@ type integrationPreflight struct{ client *ssh.Client }
 
 func (p integrationPreflight) Check(ctx context.Context, target config.Target, dir string, batch bool) (ssh.Report, error) {
     return p.client.Preflight(ctx, target, dir, batch)
+}
+
+type redirectTransport struct {
+    target *url.URL
+    base   http.RoundTripper
+    t      *testing.T
+}
+
+func (rt redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+    if req.URL.Host != "www.autodl.com" {
+        rt.t.Fatalf("unexpected AutoDL host: %s", req.URL.String())
+    }
+    clone := req.Clone(req.Context())
+    clone.URL.Scheme = rt.target.Scheme
+    clone.URL.Host = rt.target.Host
+    clone.Host = rt.target.Host
+    return rt.base.RoundTrip(clone)
+}
+
+func TestCloudAutoDLPoolCloneReplaceReleaseAndNoGPUStart(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newSSHFixture(t, true)
+    if err := os.WriteFile(f.known, nil, 0600); err != nil {
+        t.Fatal(err)
+    }
+    // Force password auth through the packaged askpass entry point.
+    cfgBytes, err := os.ReadFile(f.config)
+    if err != nil {
+        t.Fatal(err)
+    }
+    cfgBytes = bytes.ReplaceAll(cfgBytes, []byte(filepath.ToSlash(f.key)), []byte(filepath.ToSlash(filepath.Join(f.dir, "no-private-key"))))
+    if err := os.WriteFile(f.config, cfgBytes, 0600); err != nil {
+        t.Fatal(err)
+    }
+
+    var mu sync.Mutex
+    createdMachine := ""
+    clonedSource := ""
+    powerOnPayloads := []map[string]any{}
+    releasedIDs := []string{}
+    statuses := map[string]string{}
+
+    server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        mu.Lock()
+        defer mu.Unlock()
+        writeOK := func(data any) {
+            w.Header().Set("Content-Type", "application/json")
+            _ = json.NewEncoder(w).Encode(map[string]any{"code": "Success", "data": data})
+        }
+        switch {
+        case strings.HasSuffix(r.URL.Path, "/login_failed/count"):
+            writeOK(map[string]any{"sms_2fa": false, "pv": 0})
+        case strings.HasSuffix(r.URL.Path, "/new_login"):
+            writeOK(map[string]any{"ticket": "ticket-v1", "user": map[string]any{"uuid": "principal-v1", "username": "13800000000"}})
+        case strings.HasSuffix(r.URL.Path, "/passport"):
+            writeOK(map[string]string{"token": "mock-v1-token"})
+        case r.URL.Path == "/api/v1/user/detail":
+            writeOK(map[string]string{"uuid": "principal-v1", "username": "13800000000"})
+        case strings.HasSuffix(r.URL.Path, "/user/machine/list"):
+            // RTX 4090D is cheaper (1.50/hr) than RTX 4090 (2.40/hr); --pool tier order must still pick RTX 4090 first.
+            writeOK(map[string]any{"list": []any{
+                map[string]any{
+                    "machine_id": "m-4090d", "gpu_name": "RTX 4090D", "gpu_idle_num": 1, "payg_price": 1500,
+                    "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30,
+                    "chip_corp": "nvidia", "cpu_arch": "x86", "highest_cuda_version": "13.2", "region_sign": "west-D", "max_data_disk_expand_size": 500 << 30,
+                },
+                map[string]any{
+                    "machine_id": "m-4090", "gpu_name": "RTX 4090", "gpu_idle_num": 1, "payg_price": 2400,
+                    "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30,
+                    "chip_corp": "nvidia", "cpu_arch": "x86", "highest_cuda_version": "13.2", "region_sign": "west-D", "max_data_disk_expand_size": 500 << 30,
+                },
+            }})
+        case strings.HasSuffix(r.URL.Path, "/order/price/preview"):
+            var body map[string]any
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            price := 2400
+            if body["machine_id"] == "m-4090d" {
+                price = 1500
+            }
+            writeOK(map[string]any{"discount_list": []any{
+                map[string]any{"product_type": "instance", "origin_price": price, "total_reduction": 0},
+                map[string]any{"product_type": "data_disk", "origin_price": 0, "total_reduction": 0},
+            }})
+        case strings.HasSuffix(r.URL.Path, "/create/payg"):
+            var body struct {
+                Info map[string]any `json:"instance_info"`
+            }
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            createdMachine, _ = body.Info["machine_id"].(string)
+            statuses["inst-pool-1"] = "running"
+            writeOK("inst-pool-1")
+        case strings.HasSuffix(r.URL.Path, "/clone/payg"):
+            var body struct {
+                Source string         `json:"instance_uuid"`
+                Info   map[string]any `json:"instance_info"`
+            }
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            clonedSource = body.Source
+            statuses["inst-clone-2"] = "running"
+            writeOK("inst-clone-2")
+        case strings.HasSuffix(r.URL.Path, "/power_off"):
+            var body map[string]any
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            if id, ok := body["instance_uuid"].(string); ok {
+                statuses[id] = "shutdown"
+            }
+            writeOK(nil)
+        case strings.HasSuffix(r.URL.Path, "/power_on"):
+            var body map[string]any
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            powerOnPayloads = append(powerOnPayloads, body)
+            if id, ok := body["instance_uuid"].(string); ok {
+                statuses[id] = "running"
+            }
+            writeOK(nil)
+        case strings.HasSuffix(r.URL.Path, "/release"):
+            var body map[string]any
+            _ = json.NewDecoder(r.Body).Decode(&body)
+            if id, ok := body["instance_uuid"].(string); ok {
+                releasedIDs = append(releasedIDs, id)
+                delete(statuses, id)
+            }
+            writeOK(nil)
+        case strings.HasSuffix(r.URL.Path, "/status"):
+            id := r.URL.Query().Get("instance_uuid")
+            st := statuses[id]
+            if st == "" {
+                st = "running"
+            }
+            writeOK(st)
+        case strings.HasSuffix(r.URL.Path, "/image/all"):
+            writeOK([]any{map[string]any{
+                "label_name": "PyTorch",
+                "children": []any{map[string]any{
+                    "label_name": "2.8",
+                    "children": []any{map[string]any{
+                        "label_name": "3.12",
+                        "children": []any{map[string]any{
+                            "label_name": map[string]any{"uuid": "image-fixture", "v": "12.8", "chip_corp": "nvidia", "cpu_arch": "x86"},
+                        }},
+                    }},
+                }},
+            }})
+        case strings.HasSuffix(r.URL.Path, "/snapshot"):
+            writeOK(map[string]any{"image": map[string]string{
+                "image_type": "public", "image_name": "image-fixture",
+                "chip_corp": "nvidia", "cpu_arch": "x86", "cuda_version": "12.8",
+            }})
+        default:
+            rows := []any{}
+            for id, st := range statuses {
+                row := map[string]any{
+                    "uuid": id, "status": st,
+                    "ssh_command": "ssh -p " + f.port + " researcher@127.0.0.1", "root_password": "loaf-fixture-password",
+                    "region_sign": "west-D", "snapshot_gpu_alias_name": "RTX 4090", "req_gpu_amount": 1,
+                    "expand_data_disk_size": int64(0),
+                }
+                if id == "inst-clone-2" {
+                    row["additional_info"] = map[string]any{"copy_data_disk_after_clone_status": "Succeed"}
+                }
+                rows = append(rows, row)
+            }
+            writeOK(map[string]any{"list": rows, "result_total": len(rows)})
+        }
+    }))
+    defer server.Close()
+
+    serverURL, err := url.Parse(server.URL)
+    if err != nil {
+        t.Fatal(err)
+    }
+    project := t.TempDir()
+    store := config.New(project, filepath.Join(project, "config"), filepath.Join(project, "state"))
+    state := local.New(store.StateDir)
+    t.Cleanup(func() { _ = state.Close() })
+    auth := &cloud.Authentication{Files: credentials.File{Dir: filepath.Join(store.StateDir, "credentials")}}
+    factory := autodl.Factory{
+        HTTP: &http.Client{Transport: redirectTransport{target: serverURL, base: server.Client().Transport, t: t}},
+    }
+    auth.Authenticate = factory.Login
+    factory.ReadSession = auth.Read
+    factory.SaveSession = auth.UpdateSession
+
+    f.client.AskpassExecutable = os.Getenv("LOAF_BIN")
+    f.client.Resolve = func(ctx context.Context, target config.Target) (config.Target, string, error) {
+        b := target.Cloud
+        p, err := factory.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
+        if err != nil {
+            return config.Target{}, "", err
+        }
+        c, err := p.Connection(ctx, b.Ref)
+        if err != nil {
+            return config.Target{}, "", err
+        }
+        target.Cloud = nil
+        target.Destination = c.User + "@" + c.Host
+        target.Args = []string{"-F", f.config, "-p", strconv.Itoa(c.Port)}
+        return target, c.Password, nil
+    }
+
+    deps := application.Dependencies{
+        Config:     store,
+        State:      state,
+        Auth:       auth,
+        Cloud:      &cloud.Service{Open: factory.Open, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path)}},
+        Checker:    f.client,
+        Operations: f.client,
+        CWD:        project,
+    }
+    opts := commands.Options{Env: map[string]string{"LANG": "C"}, In: strings.NewReader("")}
+    invoke := func(args ...string) []byte {
+        t.Helper()
+        settings, err := store.Load()
+        opts.App = application.New(deps, settings)
+        opts.Language, opts.InitError = settings.Language, err
+        var out, diagnostic bytes.Buffer
+        opts.Out, opts.Err = &out, &diagnostic
+        code := commands.Execute(context.Background(), append(args, "--json"), opts)
+        if code != 0 || diagnostic.Len() != 0 {
+            t.Fatalf("%v: exit=%d out=%s err=%s", args, code, out.String(), diagnostic.String())
+        }
+        return out.Bytes()
+    }
+
+    opts.In = strings.NewReader("fixture-login-password\n")
+    invoke("cloud", "login", "demo", "--username", "13800000000", "--password-stdin", "--credential-store", "file", "--default", "--product", "standard")
+    opts.In = strings.NewReader("")
+
+    // 1. --pool selects highest priority matching tier (RTX 4090 over cheaper RTX 4090D).
+    invoke("cloud", "acquire", "gpu", "--pool", "RTX 4090<=2.6,RTX 4090D<=2.2", "--image", "image-fixture", "--ready-timeout", "0s", "-y")
+    mu.Lock()
+    gotMachine := createdMachine
+    mu.Unlock()
+    if gotMachine != "m-4090" {
+        t.Fatalf("--pool did not honor tier priority: created machine=%q, want m-4090", gotMachine)
+    }
+
+    // 2. Stop and restart in --no-gpu mode (verifies payload:"non_gpu").
+    invoke("cloud", "stop", "gpu", "-y")
+    invoke("cloud", "start", "gpu", "--no-gpu", "-y")
+    mu.Lock()
+    gotPowerOn := append([]map[string]any(nil), powerOnPayloads...)
+    mu.Unlock()
+    if len(gotPowerOn) != 1 || gotPowerOn[0]["instance_uuid"] != "inst-pool-1" || gotPowerOn[0]["payload"] != "non_gpu" {
+        t.Fatalf("cloud start --no-gpu sent wrong payload: %+v", gotPowerOn)
+    }
+
+    // 3. Stop, then clone with --clone-from gpu --replace --release-source.
+    invoke("cloud", "stop", "gpu", "-y")
+    invoke("cloud", "acquire", "gpu", "--clone-from", "gpu", "--replace", "--release-source", "--max-compute-hourly-price", "3.00", "--wait", "0s", "--ready-timeout", "0s", "-y")
+    mu.Lock()
+    gotCloneSrc := clonedSource
+    gotReleased := append([]string(nil), releasedIDs...)
+    mu.Unlock()
+    if gotCloneSrc != "inst-pool-1" {
+        t.Fatalf("clone source mismatch: %q", gotCloneSrc)
+    }
+    if !reflect.DeepEqual(gotReleased, []string{"inst-pool-1"}) {
+        t.Fatalf("--release-source did not release original source: %v", gotReleased)
+    }
+    cfg, err := store.Load()
+    if err != nil || cfg.Targets["gpu"].Cloud == nil || cfg.Targets["gpu"].Cloud.Ref.ID != "inst-clone-2" {
+        t.Fatalf("--replace did not rebind gpu alias to cloned instance: %+v %v", cfg.Targets["gpu"], err)
+    }
+
+    // 4. cloud release -y releases the new cloned instance.
+    invoke("cloud", "release", "gpu", "-y")
+    mu.Lock()
+    gotReleased = append([]string(nil), releasedIDs...)
+    mu.Unlock()
+    if !reflect.DeepEqual(gotReleased, []string{"inst-pool-1", "inst-clone-2"}) {
+        t.Fatalf("cloud release -y did not release cloned instance: %v", gotReleased)
+    }
 }

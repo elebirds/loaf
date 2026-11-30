@@ -1,6 +1,4 @@
-// Package prompt provides lightweight inline interactive prompts and native
-// stream serialization for the CLI. Prompts are strictly disabled when
-// non-interactive or in JSON mode.
+// Package prompt provides command-local interactive input for the CLI.
 package prompt
 
 import (
@@ -40,10 +38,9 @@ type Options struct {
     ReadPassword func(context.Context) ([]byte, error)
 }
 
-// Session serializes interactive prompts and native stdin ownership.
+// Session reads one command's prompts from its configured streams.
 type Session struct {
-    opts  Options
-    owner chan struct{}
+    opts Options
 }
 
 type fdHolder interface {
@@ -63,40 +60,17 @@ func New(opts Options) *Session {
         errFD, errOK := opts.Err.(fdHolder)
         opts.Rich = opts.Interactive && inOK && errOK && term.IsTerminal(int(inFD.Fd())) && term.IsTerminal(int(errFD.Fd()))
     }
-    return &Session{opts: opts, owner: make(chan struct{}, 1)}
+    return &Session{opts: opts}
 }
 
-// Rich reports whether inline TUI widgets can render on the current terminal.
-func (s *Session) Rich() bool { return s.opts.Rich }
-
-func (s *Session) acquire(ctx context.Context, interactive bool) error {
+func (s *Session) checkInteractive(ctx context.Context) error {
     if err := ctx.Err(); err != nil {
         return err
     }
-    if interactive && !s.opts.Interactive {
+    if !s.opts.Interactive {
         return ErrNonInteractive
     }
-    select {
-    case s.owner <- struct{}{}:
-        if err := ctx.Err(); err != nil {
-            <-s.owner
-            return err
-        }
-        return nil
-    case <-ctx.Done():
-        return ctx.Err()
-    }
-}
-
-func (s *Session) release() { <-s.owner }
-
-// WithNative grants one foreground native operation exclusive stdin ownership.
-func (s *Session) WithNative(ctx context.Context, operation func() error) error {
-    if err := s.acquire(ctx, false); err != nil {
-        return err
-    }
-    defer s.release()
-    return operation()
+    return nil
 }
 
 func (s *Session) runHuh(ctx context.Context, fields ...huh.Field) error {
@@ -116,10 +90,9 @@ func (s *Session) runHuh(ctx context.Context, fields ...huh.Field) error {
 
 // Select asks the user to pick one option from choices.
 func (s *Session) Select(ctx context.Context, title, description string, choices []Choice, defaultVal string) (string, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return "", err
     }
-    defer s.release()
     if len(choices) == 0 {
         return "", ErrCanceled
     }
@@ -148,10 +121,9 @@ func (s *Session) Select(ctx context.Context, title, description string, choices
 
 // MultiSelect asks the user to pick zero or more options from choices.
 func (s *Session) MultiSelect(ctx context.Context, title, description string, choices []Choice, defaults []string) ([]string, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return nil, err
     }
-    defer s.release()
     if len(choices) == 0 {
         return nil, nil
     }
@@ -181,10 +153,9 @@ func (s *Session) MultiSelect(ctx context.Context, title, description string, ch
 
 // Input asks for a single line of text with optional validation.
 func (s *Session) Input(ctx context.Context, title, description, placeholder, defaultVal string, validate func(string) error) (string, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return "", err
     }
-    defer s.release()
     value := defaultVal
     if s.opts.Rich {
         field := huh.NewInput().
@@ -209,10 +180,9 @@ func (s *Session) Input(ctx context.Context, title, description, placeholder, de
 
 // Confirm asks a yes/no confirmation question.
 func (s *Session) Confirm(ctx context.Context, title, description string, defaultYes bool, acceptLabel, rejectLabel string) (bool, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return false, err
     }
-    defer s.release()
     value := defaultYes
     if s.opts.Rich {
         field := huh.NewConfirm().
@@ -252,10 +222,9 @@ func (s *Session) Confirm(ctx context.Context, title, description string, defaul
 // ConfirmTypedYes displays summary and requires an explicit "yes" confirmation
 // for paid or high-impact resource operations.
 func (s *Session) ConfirmTypedYes(ctx context.Context, title, summary string) (bool, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return false, err
     }
-    defer s.release()
     if err := s.writeDescription(summary); err != nil {
         return false, err
     }
@@ -278,19 +247,17 @@ func (s *Session) ConfirmTypedYes(ctx context.Context, title, summary string) (b
 
 // PlainText reads one plain line without raw-mode rendering (used for login username).
 func (s *Session) PlainText(ctx context.Context, title string, maxBytes int) (string, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return "", err
     }
-    defer s.release()
     return s.plainInput(ctx, title, "", "", byteLimit(maxBytes), nil)
 }
 
 // Secret reads a secret without echo. The caller must clear the returned slice.
 func (s *Session) Secret(ctx context.Context, title string, maxBytes int) ([]byte, error) {
-    if err := s.acquire(ctx, true); err != nil {
+    if err := s.checkInteractive(ctx); err != nil {
         return nil, err
     }
-    defer s.release()
     limit := byteLimit(maxBytes)
     file, isFile := s.opts.In.(*os.File)
     if s.opts.ReadPassword == nil && (!isFile || !term.IsTerminal(int(file.Fd()))) {
@@ -328,10 +295,6 @@ func (s *Session) Secret(ctx context.Context, title string, maxBytes int) ([]byt
 
 // ReadSecretLine reads one explicit secret line from stdin (allowed in batch/JSON mode).
 func (s *Session) ReadSecretLine(ctx context.Context, maxBytes int) ([]byte, error) {
-    if err := s.acquire(ctx, false); err != nil {
-        return nil, err
-    }
-    defer s.release()
     value, err := readLineBytes(ctx, s.opts.In, byteLimit(maxBytes))
     if err == nil && len(value) == 0 {
         err = ErrEmptySecret

@@ -2,7 +2,6 @@ package coordinator
 
 import (
     "context"
-    "errors"
     "path/filepath"
     "testing"
     "time"
@@ -17,15 +16,15 @@ type runs struct {
     loseConfirmation bool
 }
 
-func (r *runs) Launch(_ context.Context, e queuestate.Entry) (Outcome, error) {
+func (r *runs) Launch(_ context.Context, e queuestate.Entry) Outcome {
     r.launches = append(r.launches, e.Request.RunID)
     if r.loseConfirmation {
-        return Outcome{}, errors.New("lost confirmation")
+        return Outcome{}
     }
-    return Outcome{Accepted: true}, nil
+    return Outcome{Accepted: true}
 }
-func (r *runs) Observe(_ context.Context, e queuestate.Entry) (Outcome, error) {
-    return r.outcome[e.Request.RunID], nil
+func (r *runs) Observe(_ context.Context, e queuestate.Entry) Outcome {
+    return r.outcome[e.Request.RunID]
 }
 
 func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
@@ -50,6 +49,10 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     c := Coordinator{Store: s, Runs: adapter}
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
+    }
+    pending, err := s.Entry(ctx, "q_1")
+    if err != nil || pending.Request.State != "unconfirmed" || pending.Request.ReasonCode != "QUEUE_DISPATCH_UNCONFIRMED" {
+        t.Fatalf("uncertain dispatch: %+v %v", pending, err)
     }
     s.Close()
     s, err = queuestate.Open(ctx, path, identity, true)
@@ -122,19 +125,19 @@ type failingLaunchRuns struct {
     obsOutcome    map[string]Outcome
 }
 
-func (r *failingLaunchRuns) Launch(_ context.Context, e queuestate.Entry) (Outcome, error) {
+func (r *failingLaunchRuns) Launch(_ context.Context, e queuestate.Entry) Outcome {
     r.launches = append(r.launches, e.Request.RunID)
     if out, ok := r.launchOutcome[e.Request.RunID]; ok {
-        return out, errors.New(out.Code)
+        return out
     }
-    return Outcome{Accepted: true}, nil
+    return Outcome{Accepted: true}
 }
 
-func (r *failingLaunchRuns) Observe(_ context.Context, e queuestate.Entry) (Outcome, error) {
+func (r *failingLaunchRuns) Observe(_ context.Context, e queuestate.Entry) Outcome {
     if out, ok := r.obsOutcome[e.Request.RunID]; ok {
-        return out, errors.New(out.Code)
+        return out
     }
-    return Outcome{Accepted: true}, nil
+    return Outcome{Accepted: true}
 }
 
 func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {

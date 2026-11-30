@@ -1884,7 +1884,7 @@ other = "Memory: total {{.Total}} GiB; available {{.Bytes}} GiB."
 other = "Unavailable: {{.Value}}. Unknown is not zero."
 
 [probe_gpu_stats]
-other = "GPU {{.Count}}: {{.Value}}; memory {{.Bytes}}/{{.Total}} GiB; utilization {{.Matched}}%."
+other = "GPU {{.Count}}: {{.Value}} ({{.Bytes}} / {{.Total}} GiB used, utilization {{.Matched}}{{if .Pending}}, {{.Pending}} proc{{end}})"
 
 [probe_unknown]
 other = "unknown"
@@ -2563,8 +2563,6 @@ other = "Send a webhook to this URL for runs newly observed to finish during thi
 other = "AutoDL data disk (/root/autodl-tmp): available"
 [health_disk]
 other = "Remote disk: {{.Value}} GiB free / {{.Total}} GiB total"
-[health_gpu]
-other = "GPU {{.Count}}: {{.Name}} ({{.Value}} / {{.Total}} MiB used, {{.Matched}}% util, {{.Pending}} proc)"
 [invalid_shared_dir]
 other = "shared_dirs entries must be clean relative paths inside the project."
 [invalid_webhook]
@@ -2645,9 +2643,6 @@ other = "record force-cleaned locally"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "supervisor terminated before exit"
-
-[operation_stage_machine-health]
-other = "remote machine health check"
 
 [operation_stage_status-batch]
 other = "batch status query"

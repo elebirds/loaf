@@ -842,27 +842,27 @@ func permanentQueueRunError(err error) (string, bool) {
     return "", false
 }
 
-func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) (coordinator.Outcome, error) {
-    if err := ctx.Err(); err != nil {
-        return coordinator.Outcome{}, err
+func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) coordinator.Outcome {
+    if ctx.Err() != nil {
+        return coordinator.Outcome{}
     }
     req := queuedExecution(e, "launch")
     if err := QueueRunGuard(req, true); err != nil {
         if code, permanent := permanentQueueRunError(err); permanent {
-            return coordinator.Outcome{Terminal: true, Code: code}, err
+            return coordinator.Outcome{Terminal: true, Code: code}
         }
-        return coordinator.Outcome{Code: "QUEUE_NO_START"}, err
+        return coordinator.Outcome{Code: "QUEUE_NO_START"}
     }
     r, err := Handle(req)
-    return queueOutcomeWithError(e, r, err), err
+    return queueOutcomeWithError(e, r, err)
 }
 
-func (queueRuns) Observe(ctx context.Context, e queuestate.Entry) (coordinator.Outcome, error) {
-    if err := ctx.Err(); err != nil {
-        return coordinator.Outcome{}, err
+func (queueRuns) Observe(ctx context.Context, e queuestate.Entry) coordinator.Outcome {
+    if ctx.Err() != nil {
+        return coordinator.Outcome{}
     }
     r, err := Handle(queuedExecution(e, "status"))
-    return queueOutcomeWithError(e, r, err), err
+    return queueOutcomeWithError(e, r, err)
 }
 
 func queueOutcomeWithError(e queuestate.Entry, r *wire.RunRecord, err error) coordinator.Outcome {

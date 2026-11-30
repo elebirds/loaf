@@ -1884,7 +1884,7 @@ other = "内存：总计 {{.Total}} GiB；可用 {{.Bytes}} GiB。"
 other = "无法获取：{{.Value}}。未知不表示为零。"
 
 [probe_gpu_stats]
-other = "GPU {{.Count}}：{{.Value}}；显存 {{.Bytes}}/{{.Total}} GiB；利用率 {{.Matched}}%。"
+other = "GPU {{.Count}}：{{.Value}}（已用显存 {{.Bytes}} / {{.Total}} GiB，利用率 {{.Matched}}{{if .Pending}}，进程数 {{.Pending}}{{end}}）"
 
 [probe_unknown]
 other = "未知"
@@ -2563,8 +2563,6 @@ other = "本次等待中新观察到任务结束时，发送通知到此 Webhook
 other = "AutoDL 数据盘（/root/autodl-tmp）：可用"
 [health_disk]
 other = "远端磁盘：可用 {{.Value}} GiB / 共 {{.Total}} GiB"
-[health_gpu]
-other = "GPU {{.Count}}：{{.Name}}（已用 {{.Value}} / {{.Total}} MiB，利用率 {{.Matched}}%，进程数 {{.Pending}}）"
 [invalid_shared_dir]
 other = "shared_dirs 配置项必须是项目内的规范相对路径。"
 [invalid_webhook]
@@ -2645,9 +2643,6 @@ other = "已在本地强制清理记录"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "监督进程在任务退出前终止"
-
-[operation_stage_machine-health]
-other = "检测远端机器健康状态"
 
 [operation_stage_status-batch]
 other = "批量查询任务状态"

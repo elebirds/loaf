@@ -4,12 +4,13 @@ import (
     "fmt"
     "io"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/i18n"
 )
 
-type machineDetails struct{ targetsResult }
+type machineDetails struct{ client.TargetsResult }
 
-func printTargets(out io.Writer, data targetsResult, l *i18n.Localizer, details bool) {
+func printTargets(out io.Writer, data client.TargetsResult, l *i18n.Localizer, details bool) {
     if data.Project.Target == "" {
         fmt.Fprintln(out, l.Text("targets_no_choice"))
     } else if !data.Project.Available {

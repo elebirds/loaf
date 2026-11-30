@@ -20,11 +20,6 @@ type cloudContext struct {
     InstanceID string `json:"instance_id,omitempty"`
 }
 
-type inputIssue struct {
-    Argument string `json:"argument"`
-    Reason   string `json:"reason"`
-}
-
 func (c *invocation) cloudNavigation(path string, data any, err error) error {
     p := c.output
     context := &cloudContext{Operation: strings.TrimPrefix(path, "cloud ")}
@@ -104,7 +99,7 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
     p.nextActions = nil
     var constructionErr error
     action := func(kind string, confirm bool, args ...string) {
-        next, err := uxJNextAction(kind, append([]string{"loaf"}, args...), confirm)
+        next, err := newNextAction(kind, append([]string{"loaf"}, args...), confirm)
         if err != nil {
             constructionErr = errors.Join(constructionErr, err)
             return
@@ -118,23 +113,12 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
             return constructionErr
         }
     }
-    if preview, ok := data.(client.CloudPreview); ok {
-        if err == nil {
-            in, e := c.acquireInput()
-            if e == nil {
-                argv := cloudPlanCommand(in, preview)
-                action("acquire_with_plan", true, argv[1:]...)
-            }
-        } else if preview.Plan.Requirements.GPUCount > 0 {
-            p.issues = cloudInputIssues(preview.Plan, preview.AuthMode, preview.CloneSource != nil)
+    if preview, ok := data.(client.CloudPreview); ok && err == nil {
+        in, e := c.acquireInput()
+        if e == nil {
+            argv := cloudPlanCommand(in, preview)
+            action("acquire_with_plan", true, argv[1:]...)
         }
-    }
-    if plan, ok := data.(cloud.Plan); ok && err != nil && plan.Requirements.GPUCount > 0 {
-        mode := "session"
-        if a, ok := c.app.Resources.Settings.Cloud.Accounts[context.Account]; ok {
-            mode = a.Credential.Mode
-        }
-        p.issues = cloudInputIssues(plan, mode, c.grammar.Cloud.Acquire.CloneFrom != nil)
     }
     if context.Stage == "ready" && context.Target != "" {
         action("select_machine", false, "machine", "use", context.Target)

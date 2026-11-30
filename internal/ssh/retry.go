@@ -41,10 +41,6 @@ func retryReadTrace(ctx context.Context, trace *Trace, read func() error) error 
     }
 }
 
-// IsTransientReadError identifies the transport failures eligible for bounded,
-// explicitly requested cursor recovery. It never authorizes mutation replay.
-func IsTransientReadError(err error) bool { return transientReadFailure(err) }
-
 func transientReadFailure(err error) bool {
     var f *fault.Error
     if !errors.As(err, &f) {

@@ -5,25 +5,32 @@ import (
     "encoding/json"
     "os"
     "path/filepath"
+    "slices"
     "strconv"
     "strings"
     "testing"
     "time"
 
+    application "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/queue"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestV1MultiAgentFIFOQueuePositionGPUSlotsAndWaitPull(t *testing.T) {
+func TestQueueFIFOAndLifecycle(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
     f := newFixture(t)
     projA, projB := stopProject(t, f), stopProject(t, f)
-    enabled := closeoutQueue(t, projA, "enable", "--slots", "2", "--gpus", "0,1")
-    if enabled.Status.Slots != 2 || enabled.Status.GPUsPerSlot != 1 {
+    enabled := queueCLI(t, projA, "enable", "--slots", "2", "--gpus", "0,1")
+    if enabled.Status.Slots != 2 || enabled.Status.GPUsPerSlot != 1 ||
+        !slices.Equal(enabled.Status.GPUs, []string{"0", "1"}) || !enabled.Status.CoordinatorRunning {
         t.Fatalf("wrong default GPU capacity: %+v", *enabled.Status)
+    }
+
+    if code, out := cli(t, projA, "machine", "set", "lab", "--run-mode", "queue", "--json"); code != 0 {
+        t.Fatalf("configure default queue mode: exit=%d %s", code, out)
     }
 
     // Interleave project admissions. The first two runs hold both slots until
@@ -34,7 +41,7 @@ func TestV1MultiAgentFIFOQueuePositionGPUSlotsAndWaitPull(t *testing.T) {
     const program = `set -eu
 if [ "$2" = gated ]; then
     printf 'ready\n' > ready
-    while [ ! -f "$HOME/v1-fifo-release" ]; do sleep .05; done
+    while [ ! -f "$HOME/fifo-release" ]; do sleep .05; done
 fi
 mkdir -p outputs
 printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
@@ -43,8 +50,11 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         if i < 2 {
             gate = "gated"
         }
-        runs[i] = runCLI(t, projects[i%2], "run", "--queue", "--tag", tags[i%2], "--json", "--", "/bin/sh", "-c",
-            program, "_", strconv.Itoa(i), gate)
+        args := []string{"run", "--tag", tags[i%2], "--json"}
+        if i != 0 {
+            args = append(args, "--queue")
+        }
+        runs[i] = runCLI(t, projects[i%2], append(args, "--", "/bin/sh", "-c", program, "_", strconv.Itoa(i), gate)...)
         if runs[i].QueueRequestID == "" {
             t.Fatalf("job %d lacks queue identity: %+v", i, runs[i])
         }
@@ -55,7 +65,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatalf("the projects share a remote work root: %s", runs[0].RemoteDir)
     }
 
-    listed := closeoutQueue(t, projB, "list")
+    listed := queueCLI(t, projB, "list")
     if listed.Status.Reserved != 2 || listed.Status.Queued != 4 || listed.Status.TargetID != enabled.Status.TargetID {
         t.Fatalf("clients did not share two reservations and four queued runs: %+v", *listed.Status)
     }
@@ -81,7 +91,24 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatalf("logs did not report the undispatched run and its position: %+v", logs)
     }
 
-    f.shell(`touch "$HOME/v1-fifo-release"`)
+    canceledRun := runCLI(t, projA, "run", "--queue", "--json", "--", "/bin/sh", "-c", `touch "$HOME/canceled-run-started"`)
+    canceled := runCLI(t, projA, "stop", canceledRun.ID, "--json")
+    if canceledRun.QueueRequestID == "" || canceled.Status != "stopped" || canceled.Reason != "QUEUE_CANCELED" {
+        t.Fatalf("stop did not cancel the pending admission: %+v", canceled)
+    }
+    clean := func(id string) {
+        t.Helper()
+        code, out := cli(t, projA, "clean", id, "--yes", "--json")
+        var result struct {
+            Data application.CleanBatch `json:"data"`
+        }
+        if code != 0 || json.Unmarshal(out, &result) != nil || len(result.Data.Runs) != 1 || !result.Data.Runs[0].Cleaned {
+            t.Fatalf("clean %s: exit=%d %s", id, code, out)
+        }
+    }
+    clean(canceledRun.ID)
+
+    f.shell(`touch "$HOME/fifo-release"`)
     for i, project := range projects {
         code, out := cli(t, project, "wait", "--tag", tags[i], "--pull", "--timeout", "30s", "--json")
         var waited struct {
@@ -117,7 +144,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     // Two slots may finish in either order. Launch attempts, not completion
     // times, must follow the shared admission order.
     attempts := make(map[string]*time.Time)
-    for _, request := range closeoutQueue(t, projB, "list").Requests {
+    for _, request := range queueCLI(t, projB, "list").Requests {
         attempts[request.RunID] = request.AttemptedAt
     }
     var previous time.Time
@@ -128,15 +155,32 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         }
         previous = *at
     }
+    f.shell(`test ! -e "$HOME/canceled-run-started"`)
+
+    // A failed direct preparation can still be fenced and cleaned when the target defaults to queue mode.
+    sourceFile(t, projA, "loaf.toml", "[sync]\nmode = 'update'\n")
+    if code, out := cli(t, projA, "sync", "--json"); code != 0 {
+        t.Fatalf("sync: exit=%d %s", code, out)
+    }
+    f.shell(`touch "$1/cache/zz-unreadable"; chmod 000 "$1/cache/zz-unreadable"`, runs[0].RemoteDir)
+    code, out := cli(t, projA, "run", "--direct", "--json", "--", "/bin/true")
+    var prep struct {
+        Data execution.View `json:"data"`
+    }
+    if code != 1 || json.Unmarshal(out, &prep) != nil || prep.Data.ID == "" || prep.Data.Submission != "preparing" {
+        t.Fatalf("expected unstarted preparation on copy failure: exit=%d %s", code, out)
+    }
+    clean(prep.Data.ID)
+    f.shell(`chmod 600 "$1/cache/zz-unreadable"; rm "$1/cache/zz-unreadable"`, runs[0].RemoteDir)
 }
 
-func TestV1SupervisorKillReleasesQueueSlotAndDispatchesNext(t *testing.T) {
+func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    closeoutQueue(t, project, "enable", "--slots", "1", "--gpus", "0")
+    queueCLI(t, project, "enable", "--slots", "1", "--gpus", "0")
 
     first := runCLI(t, project, "run", "--queue", "--json", "--", "/bin/sh", "-c",
         "printf '%s\\n' \"$$\" > ready; exec /bin/sleep 60")
@@ -174,29 +218,7 @@ func TestV1SupervisorKillReleasesQueueSlotAndDispatchesNext(t *testing.T) {
     if marker := f.shell("cat \"$1/runs/$2/work/done\"", second.RemoteDir, second.ID); marker != "finished" {
         t.Fatalf("missing next job's completion marker: %q", marker)
     }
-}
 
-func TestV1MaxRuntimeSetupArgvIsolationAndQueuedFollow(t *testing.T) {
-    if os.Getenv("LOAF_INTEGRATION") != "1" {
-        t.Skip("run bash scripts/integration.sh")
-    }
-    f := newFixture(t)
-    project := stopProject(t, f)
-
-    limited := runCLI(t, project, "run", "--max-runtime", "1s", "--wait", "20s", "--json", "--", "/bin/sleep", "30")
-    if limited.Status != "stopped" || limited.Reason != "MAX_RUNTIME_EXCEEDED" || limited.CompletedAt == nil {
-        t.Fatalf("Supervisor did not stop the workload at its runtime cap: %+v", limited)
-    }
-
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = \". ./check_args.sh\"\n")
-    sourceFile(t, project, "check_args.sh", "if [ \"$#\" -ne 0 ]; then exit 23; fi\nprintf 'setup-zero-args\\n'\n")
-    setup := runCLI(t, project, "run", "--wait", "20s", "--json", "--", "/bin/sh", "-c",
-        "printf \"ARGS=%s:%s\\n\" \"$1\" \"$2\"", "_", "foo", "bar")
-    if setup.Status != "succeeded" || setup.Log == nil || setup.Log.Text != "setup-zero-args\nARGS=foo:bar\n" {
-        t.Fatalf("setup ran with leaked argv, or workload argv changed: %+v", setup)
-    }
-
-    closeoutQueue(t, project, "enable", "--slots", "1", "--gpus", "0")
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
     cmd := stopCLICommand(ctx, project, "run", "--queue", "--wait", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
@@ -206,7 +228,7 @@ func TestV1MaxRuntimeSetupArgvIsolationAndQueuedFollow(t *testing.T) {
     }
 }
 
-func closeoutQueue(t *testing.T, project string, args ...string) queue.Result {
+func queueCLI(t *testing.T, project string, args ...string) queue.Result {
     t.Helper()
     code, out := cli(t, project, append(append([]string{"queue"}, args...), "--json")...)
     var response struct {

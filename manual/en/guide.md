@@ -64,11 +64,10 @@ loaf check --runner
 loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
 ```
 
-- `loaf check` checks SSH, platform and tools, then shows one resource summary
-  per target: CPU, RAM, disk, and one row per observed GPU. It uses an installed
-  runner's disk and GPU readings when available (including GPU process counts)
-  and otherwise uses the SSH probe. Missing readings are shown as unknown.
-  [JSON](json.md) keeps the probe and runner observations separate.
+- `loaf check` uses one SSH probe per target to check the platform and tools
+  and report CPU, RAM, disk space, and per-GPU readings. It shows the AutoDL
+  data disk when writable and GPU compute process counts when available.
+  [JSON](json.md) puts these observations in `report`.
 - `--runner` verifies the bundled Linux helper and deploys it if needed.
   Plain `check` never installs it.
 - `--targets` checks 1–32 aliases concurrently (up to 4 at once in batch mode).

@@ -21,6 +21,7 @@ type RunRef struct {
     Runner         string        `json:"runner"`
     Version        string        `json:"version"`
     QueueRequestID string        `json:"queue_request_id,omitempty"`
+    QueueTargetID  string        `json:"queue_target_id,omitempty"`
     JobKey         string        `json:"job_key,omitempty"`
     Outputs        []string      `json:"outputs"`
     CreatedAt      time.Time     `json:"created_at"`
@@ -65,6 +66,7 @@ func ValidRun(ref RunRef) bool {
         (ref.Submission == "submitted" && ref.AttemptedAt != nil) ||
         (ref.Submission == "uncertain" && (ref.AttemptedAt != nil || ref.QueueRequestID != ""))
     return runIDPattern.MatchString(ref.ID) && projectIDPattern.MatchString(ref.ProjectID) &&
+        (ref.QueueRequestID == "") == (ref.QueueTargetID == "") &&
         (ref.QueueRequestID == "" || queueIDPattern.MatchString(ref.QueueRequestID)) &&
         config.ValidName(ref.Target) && config.ValidRemotePath(ref.RemoteDir) && path.IsAbs(ref.Runner) &&
         ref.Version != "" && !ref.CreatedAt.IsZero() &&

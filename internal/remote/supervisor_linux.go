@@ -268,21 +268,21 @@ func executeRun(dir string, r *wire.RunRecord, logWriter *cappedLogWriter, sigCh
     if err != nil {
         return err
     }
-    request, err := readStop(dir)
+    graceMillis, err := readStop(dir)
     if err != nil {
         lock.Close()
         r.Status = "unknown"
         r.Reason = "STOP_REQUEST_INVALID"
         return nil
     }
-    if request != nil {
+    if graceMillis != nil {
         lock.Close()
         r.Status = "stopped"
         r.Reason = "STOP_BEFORE_START"
         r.ExitCode = nil
         r.Signal = ""
         r.ChildPID = 0
-        r.StopGraceMillis = &request.GraceMillis
+        r.StopGraceMillis = graceMillis
         return nil
     }
     cmd, pipeReader, pipeWriter, err := startCommand(dir, r, logWriter)
@@ -409,11 +409,11 @@ func waitCommand(dir string, r *wire.RunRecord, command *exec.Cmd, sigCh <-chan 
         if stopped {
             return
         }
-        request, err := readStop(dir)
-        if err != nil || request == nil {
+        graceMillis, err := readStop(dir)
+        if err != nil || graceMillis == nil {
             return
         }
-        initiateStop(time.Duration(request.GraceMillis)*time.Millisecond, false)
+        initiateStop(time.Duration(*graceMillis)*time.Millisecond, false)
     }
 
     handleSignal := func(sig os.Signal) {

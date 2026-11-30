@@ -44,7 +44,7 @@ func locateConfig(file string, err error) error {
     case "invalid_stop_grace":
         loc.Field = "stop.grace"
     case "ps_invalid_limit":
-        loc.Field = "ps.limit"
+        loc.Field = "status.limit"
     case "invalid_remote":
         loc.Field = "remote_dir"
     case "sync_mode":

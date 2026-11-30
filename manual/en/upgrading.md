@@ -58,7 +58,7 @@ Development builds and prereleases (including `v1.0.0-rc.*`) use
 `state-v4/state.db` and require matching development software identities for
 saved work. The v1.0 SQLite layouts are:
 
-- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 5**,
+- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 6**,
   5 tables (`meta`, `projects`, `runs`, `job_keys`, `cloud_requests`).
 - **Remote project database** (`<remote-project>/.loaf-control-v3/state.sqlite3`):
   **schema 5**, 3 tables (`ownership`, `sync_state`, `runs`).

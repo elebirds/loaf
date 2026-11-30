@@ -6,7 +6,7 @@ import (
     "sync"
     "testing"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
+    "github.com/elebirds/loaf/internal/privatefs"
 )
 
 func TestRemovePreservesConcurrentChanges(t *testing.T) {
@@ -46,7 +46,7 @@ func TestRemovePreservesConcurrentChanges(t *testing.T) {
 func TestRemoveDoesNotOverwriteUnknownConfig(t *testing.T) {
     store := testStore(t)
     original := []byte("format_version = 99\n")
-    if err := atomicfile.Write(store.ConfigFile, original); err != nil {
+    if err := privatefs.WriteFileAtomic(store.ConfigFile, original); err != nil {
         t.Fatal(err)
     }
     if err := store.Remove(context.Background(), "old"); err == nil {

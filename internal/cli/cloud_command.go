@@ -150,39 +150,3 @@ func decodeOfferSelection(value string) (string, int, error) {
     }
     return string(data), offset, nil
 }
-
-func cloudInputIssues(plan cloud.Plan, mode string, clone bool) []inputIssue {
-    issues := []inputIssue{}
-    add := func(argument, reason string) {
-        for _, i := range issues {
-            if i.Argument == argument {
-                return
-            }
-        }
-        issues = append(issues, inputIssue{Argument: argument, Reason: reason})
-    }
-    if plan.OfferID != "" && (plan.Continuous || plan.WaitTimeout != "0s") {
-        add("--offer", "conflicting_arguments")
-    }
-    if (plan.Continuous || plan.OfferID != "") && !plan.HasComputeBudget() {
-        add("--max-compute-hourly-price", "missing_argument")
-    }
-    if (plan.Continuous || plan.OfferID != "") && (plan.AutoDL.ExpandDataDiskGB > 0 || plan.AutoDL.ExpandSystemDiskGB > 0) && plan.Requirements.MaxStorageDailyPrice == nil {
-        add("--max-storage-daily-price", "missing_argument")
-    }
-    if !clone {
-        if plan.AutoDL.Image == "" && plan.AutoDL.PrivateImageUUID == "" {
-            add("--image", "missing_argument")
-        }
-        if plan.AutoDL.Image != "" && plan.AutoDL.PrivateImageUUID != "" {
-            add("--image", "conflicting_arguments")
-        }
-        if plan.Product == "pro" && plan.AutoDL.CUDAFrom <= 0 {
-            add("--cuda-from", "missing_argument")
-        }
-        if plan.Product == "pro" && mode == "developer" && plan.AutoDL.GPUSpecUUID == "" {
-            add("--gpu-spec", "missing_argument")
-        }
-    }
-    return issues
-}

@@ -4,9 +4,11 @@ package run
 
 import (
     "bytes"
+    "compress/gzip"
     "context"
     "debug/elf"
     "errors"
+    "io"
     "testing"
 
     "github.com/elebirds/loaf/internal/bundle"
@@ -39,7 +41,16 @@ func TestBootstrapSendsPackagedGzipAndReportsUncompressedSize(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            raw, err := bundle.Runner(tc.arch)
+            compressed, _, err := bundle.RunnerGzip(tc.arch)
+            if err != nil {
+                t.Fatal(err)
+            }
+            reader, err := gzip.NewReader(bytes.NewReader(compressed))
+            if err != nil {
+                t.Fatal(err)
+            }
+            defer reader.Close()
+            raw, err := io.ReadAll(reader)
             if err != nil {
                 t.Fatal(err)
             }

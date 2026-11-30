@@ -175,27 +175,15 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if QueueRunGuard(run, true) == nil || QueueRunGuard(run, false) == nil {
         t.Fatal("canceled request admitted delayed launch/copy")
     }
-    before, err := os.ReadDir(dir)
-    if err != nil {
-        t.Fatal(err)
-    }
     cleanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID}
-    preview, err := Clean(ctx, cleanReq, true)
-    if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
-        t.Fatalf("preview=%+v err=%v", preview, err)
-    }
-    after, err := os.ReadDir(dir)
-    if err != nil || len(before) != len(after) {
-        t.Fatalf("preview changed metadata: %v %v", after, err)
-    }
-    receipt, err := Clean(ctx, cleanReq, false)
+    receipt, err := Clean(ctx, cleanReq)
     if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
         t.Fatalf("receipt=%+v err=%v", receipt, err)
     }
     if _, err = os.Stat(dir); !os.IsNotExist(err) {
         t.Fatalf("payload remains: %v", err)
     }
-    if _, err = Clean(ctx, cleanReq, false); err != nil {
+    if _, err = Clean(ctx, cleanReq); err != nil {
         t.Fatal(err)
     }
     if QueueRunGuard(run, true) == nil {
@@ -541,7 +529,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
         t.Fatal(err)
     }
     missingReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: missingEntry.Request.RunID}
-    if receipt, err := Clean(ctx, missingReq, false); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+    if receipt, err := Clean(ctx, missingReq); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
         t.Fatalf("missing not-started payload cannot be cleaned: receipt=%+v err=%v", receipt, err)
     }
 
@@ -574,7 +562,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     }
     state.Close()
     partialCleanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: e.Request.RunID}
-    if receipt, err := Clean(ctx, partialCleanReq, false); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+    if receipt, err := Clean(ctx, partialCleanReq); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
         t.Fatalf("partial not-started payload cannot be cleaned: receipt=%+v err=%v", receipt, err)
     }
     if _, err = os.Stat(dir); !os.IsNotExist(err) {
@@ -764,13 +752,13 @@ func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *t
         t.Fatal(err)
     }
     // Run directory was never created -> Handle returns RUN_NOT_FOUND -> terminal failure releases slot.
-    outcome, launchErr := (queueRuns{}).Launch(ctx, e)
-    if launchErr == nil || !outcome.Terminal || outcome.Code != "RUN_NOT_FOUND" {
-        t.Fatalf("expected terminal RUN_NOT_FOUND outcome, got %+v err=%v", outcome, launchErr)
+    outcome := (queueRuns{}).Launch(ctx, e)
+    if !outcome.Terminal || outcome.Code != "RUN_NOT_FOUND" {
+        t.Fatalf("expected terminal RUN_NOT_FOUND outcome, got %+v", outcome)
     }
-    obsOutcome, obsErr := (queueRuns{}).Observe(ctx, e)
-    if obsErr == nil || !obsOutcome.Terminal || obsOutcome.Code != "RUN_NOT_FOUND" {
-        t.Fatalf("expected terminal observe RUN_NOT_FOUND outcome, got %+v err=%v", obsOutcome, obsErr)
+    obsOutcome := (queueRuns{}).Observe(ctx, e)
+    if !obsOutcome.Terminal || obsOutcome.Code != "RUN_NOT_FOUND" {
+        t.Fatalf("expected terminal observe RUN_NOT_FOUND outcome, got %+v", obsOutcome)
     }
 
     // Stale coordinator.pid with mismatched start time must NOT send SIGUSR1 to current process.

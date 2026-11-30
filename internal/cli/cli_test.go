@@ -4,67 +4,31 @@ import (
     "bytes"
     "context"
     "encoding/json"
+    "errors"
     "os"
     "path/filepath"
+    "regexp"
+    "slices"
     "strings"
     "testing"
 
     "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/i18n"
     "github.com/elebirds/loaf/internal/ssh"
-    "github.com/elebirds/loaf/internal/state/local"
 )
-
-type fakeChecker struct {
-    Target config.Target
-    Dir    string
-    Batch  bool
-}
-
-func (f *fakeChecker) Check(_ context.Context, t config.Target, dir string, batch bool) (ssh.Report, error) {
-    f.Target = t
-    f.Dir = dir
-    f.Batch = batch
-    return ssh.Report{OS: "Linux", Arch: "aarch64", RemoteDir: dir, Writable: true, Issues: []string{}}, nil
-}
-
-type testOptions struct {
-    client.Dependencies
-    Options
-}
-
-func fixture(t *testing.T) testOptions {
-    t.Helper()
-    home := t.TempDir()
-    t.Setenv("HOME", home)
-    t.Setenv("USERPROFILE", home)
-    store := config.New(t.TempDir(), "", "")
-    return testOptions{
-        Dependencies: client.Dependencies{Config: store, State: local.New(store.StateDir), Checker: &fakeChecker{}, CWD: t.TempDir()},
-        Options:      Options{Env: map[string]string{"LANG": "C"}, In: strings.NewReader(""), Out: &bytes.Buffer{}, Err: &bytes.Buffer{}},
-    }
-}
-func execute(ctx context.Context, args []string, o testOptions) int {
-    settings, err := o.Config.Load()
-    o.Options.Language, o.InitError = settings.Language, err
-    o.Dependencies.Trace = o.Options.Trace
-    o.App = client.New(o.Dependencies, settings)
-    return Execute(ctx, args, o.Options)
-}
-
-func run(t *testing.T, o testOptions, args ...string) (int, string, string) {
-    t.Helper()
-    out, errout := &bytes.Buffer{}, &bytes.Buffer{}
-    o.Out = out
-    o.Err = errout
-    code := execute(context.Background(), args, o)
-    return code, out.String(), errout.String()
-}
 
 func TestConnectionWorkflowJSON(t *testing.T) {
     o := fixture(t)
+    var target config.Target
+    var directory string
+    var batch bool
+    o.Checker = checkStub(func(ctx context.Context, actual config.Target, dir string, noninteractive bool) (ssh.Report, error) {
+        target, directory, batch = actual, dir, noninteractive
+        return readySSHReport(ctx, actual, dir, noninteractive)
+    })
     for _, args := range [][]string{{"machine", "add", "demo", "--ssh", "ssh -p 2222 root@example.com", "--json"}, {"machine", "use", "demo", "--json"}, {"check", "--json"}} {
         code, out, stderr := run(t, o, args...)
         if code != 0 || stderr != "" {
@@ -75,9 +39,8 @@ func TestConnectionWorkflowJSON(t *testing.T) {
             t.Fatalf("%s %v", out, err)
         }
     }
-    checker := o.Checker.(*fakeChecker)
-    if checker.Target.Destination != "root@example.com" || !checker.Batch || !strings.Contains(checker.Dir, "p_") {
-        t.Fatalf("%+v", checker)
+    if target.Destination != "root@example.com" || !batch || !strings.Contains(directory, "p_") {
+        t.Fatalf("check used target=%+v directory=%q batch=%t", target, directory, batch)
     }
     if _, err := os.Stat(filepath.Join(o.CWD, "loaf.toml")); !os.IsNotExist(err) {
         t.Fatal("use modified shared project configuration")
@@ -180,4 +143,63 @@ func TestPromptCancellationIsNotAFileFailure(t *testing.T) {
             }
         }
     }
+}
+
+func TestHelpVersionAndQueriesStayFinite(t *testing.T) {
+    t.Run("offline", func(t *testing.T) {
+        o, _ := uxFixture(t)
+        o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
+            t.Fatal("offline help opened a cloud provider")
+            return nil, nil
+        }
+        opts := o.Options
+        opts.App = client.New(o.Dependencies, config.Global{})
+        opts.InitError = errors.New("PRIVATE")
+        opts.Language = "invalid-personal-language"
+        opts.In = noInput{t}
+        for _, args := range [][]string{
+            nil, {"-i"}, {"--interactive=false"}, {"--json"}, {"-i", "--help"},
+            {"cloud"}, {"cloud", "-i"}, {"cloud", "--interactive=false"}, {"cloud", "--json"}, {"help", "cloud", "-i", "--json"},
+            {"help", "run", "--json"}, {"version", "-i", "--json"}, {"-i", "--version"},
+        } {
+            for _, terminal := range []bool{false, true} {
+                var out, stderr bytes.Buffer
+                opts.Out, opts.Err, opts.Interactive, opts.TerminalError = &out, &stderr, terminal, terminal
+                if code := Execute(t.Context(), args, opts); code != 0 || out.Len() == 0 || stderr.Len() != 0 || strings.Contains(out.String(), "PRIVATE") {
+                    t.Fatalf("%q, terminal=%t: exit=%d stdout=%s stderr=%s", args, terminal, code, &out, &stderr)
+                }
+                if slices.Contains(args, "--json") {
+                    decodeTestEnvelope(t, out.String())
+                }
+            }
+        }
+        for _, args := range [][]string{nil, {"-i"}, {"cloud"}, {"cloud", "-i"}} {
+            var out, stderr bytes.Buffer
+            opts.Out, opts.Err = &out, &stderr
+            args = append([]string{"--lang", "invalid-explicit-language"}, args...)
+            if code := Execute(t.Context(), args, opts); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
+                t.Fatal(args, code, &out, &stderr)
+            }
+        }
+    })
+    t.Run("queries", func(t *testing.T) {
+        o, _, _ := psFixture(t)
+        o.Queue, o.In = &fakeQueue{}, noInput{t}
+        tickingDuration := regexp.MustCompile(`(duration: |耗时：)\S+`)
+        for _, args := range [][]string{{"machine"}, {"machine", "list"}, {"status"}, {"queue"}} {
+            for _, lang := range []string{"en", "zh-Hans"} {
+                for _, terminal := range []bool{false, true} {
+                    o.Interactive, o.TerminalError = terminal, terminal
+                    base := append([]string{"--lang", lang}, args...)
+                    code, out, stderr := run(t, o, base...)
+                    gotCode, gotOut, gotStderr := run(t, o, append([]string{"-i"}, base...)...)
+                    if code != 0 || out == "" || stderr != "" || gotCode != code ||
+                        tickingDuration.ReplaceAllString(gotOut, "${1}<duration>") != tickingDuration.ReplaceAllString(out, "${1}<duration>") ||
+                        gotStderr != stderr {
+                        t.Fatal(base, terminal, code, out, stderr, gotCode, gotOut, gotStderr)
+                    }
+                }
+            }
+        }
+    })
 }

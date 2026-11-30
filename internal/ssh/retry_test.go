@@ -104,7 +104,10 @@ func TestSilentReadFailureRetriesOnlyAfterItsPrivateMasterExited(t *testing.T) {
 }
 
 func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
-    for _, action := range []string{"version", "status", "status-batch", "machine-health", "launch", "stop"} {
+    for action, want := range map[string]int{
+        "version": 2, "status": 2, "status-batch": 2, "observe": 2, "inventory": 2, "outputs": 2,
+        "launch": 1, "stop": 1, "clean": 1,
+    } {
         t.Run(action, func(t *testing.T) {
             count := filepath.Join(t.TempDir(), "calls")
             t.Setenv("COUNT_FILE", count)
@@ -112,10 +115,6 @@ func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
             c := &Client{Binary: fake}
             _, err := c.Control(context.Background(), config.Target{Destination: "fixture"}, "/runner", wire.Request{Version: wire.Version, Action: action}, true)
             data, readErr := os.ReadFile(count)
-            want := 1
-            if action == "version" || action == "status" || action == "status-batch" || action == "machine-health" {
-                want = 2
-            }
             if err == nil || readErr != nil || strings.Count(string(data), "call") != want || fault.Stage(err) == "" {
                 t.Fatal(string(data), err, readErr)
             }
@@ -124,6 +123,27 @@ func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
                 t.Fatal(err)
             }
         })
+    }
+}
+
+func TestCleanReturnsReceiptAfterTransportFailure(t *testing.T) {
+    marker := filepath.Join(t.TempDir(), "calls")
+    response, err := json.Marshal(wire.Response{
+        FormatVersion: wire.FormatVersion, Version: wire.Version, OK: true,
+        Cleanup: &wire.CleanupReceipt{RunID: "r_fixture", CleanedAt: new(time.Now().UTC())},
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    fake := fixtureProcess(t, processFixture{Count: marker, Stdout: string(response), Stderr: "Connection closed by fixture", Exit: 255})
+    client := &Client{Binary: fake}
+    receipt, err := client.Clean(t.Context(), config.Target{Destination: "fixture"}, "/runner", wire.Request{Version: wire.Version}, true)
+    var transport *fault.Error
+    if receipt == nil || receipt.RunID != "r_fixture" || receipt.CleanedAt == nil || !errors.As(err, &transport) || transport.Code != "SSH_FAILED" || fault.Stage(err) != "clean" {
+        t.Fatal(receipt, err)
+    }
+    if calls, err := os.ReadFile(marker); err != nil || string(calls) != "call\n" {
+        t.Fatalf("clean sent more than one request: %q %v", calls, err)
     }
 }
 

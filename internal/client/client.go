@@ -25,9 +25,10 @@ type RunnerVerifier interface {
     Verify(context.Context, config.Target, string, bool) (execution.RunnerInfo, error)
 }
 
-// Synchronizer copies a selected source plan to its managed destination.
+// Synchronizer copies source and shared directory plans to managed destinations.
 type Synchronizer interface {
     Sync(context.Context, config.Target, string, string, sources.Plan, bool) (sources.Result, error)
+    Upload(context.Context, config.Target, string, string, string, sources.UploadPlan, bool) (sources.Result, error)
 }
 
 // RunCleaner owns preview and revalidated cleanup operations.

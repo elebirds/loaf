@@ -10,6 +10,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/i18n"
@@ -65,7 +66,7 @@ func uxFixture(t *testing.T) (testOptions, *uxCloud) {
     return o, p
 }
 
-func TestCloudHelpGroupsAreHumanOnly(t *testing.T) {
+func TestCloudHelpUsesSameGroupedTextInJSON(t *testing.T) {
     o := fixture(t)
     for _, lang := range []string{"en", "zh-Hans"} {
         l, _ := i18n.New(lang, nil)
@@ -94,11 +95,10 @@ func TestCloudHelpGroupsAreHumanOnly(t *testing.T) {
                 t.Fatalf("%s %s: got %v, want %v", lang, group.heading, got, group.want)
             }
         }
+        human := out
         code, out, stderr = run(t, o, "--lang", lang, "help", "cloud", "--json")
         var result struct{ Data helpResult }
-        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil ||
-            !strings.Contains(result.Data.Help, "\n"+l.Text("commands")+"\n") ||
-            strings.Contains(result.Data.Help, commonHeading) || strings.Contains(result.Data.Help, advancedHeading) {
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.Help != human {
             t.Fatal(lang, code, out, stderr)
         }
         names := []string{}
@@ -136,7 +136,7 @@ func TestCloudUXPinnedAgentAndRequestOnlyRecovery(t *testing.T) {
     code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--offer", "wanted", "--image", "base-1", "--max-compute-hourly-price", "2.50", "--yes", "--json")
     var result struct {
         Context cloudContext
-        Data    cloudBinding
+        Data    client.CloudBinding
     }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || p.picked != "wanted" || p.creates != 1 || result.Context.Mode != "select" || result.Context.RequestID == "" {
         t.Fatal(code, out, stderr, p.picked)

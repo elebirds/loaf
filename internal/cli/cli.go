@@ -18,7 +18,6 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     sources "github.com/elebirds/loaf/internal/sync"
-    "github.com/elebirds/loaf/internal/wire"
 )
 
 // Options are assembled by the executable, not looked up inside command handlers.
@@ -37,7 +36,7 @@ type Options struct {
 }
 
 type errorView struct {
-    Issues            []inputIssue    `json:"issues,omitempty"`
+    Issues            []fault.Issue   `json:"issues,omitempty"`
     Reason            string          `json:"reason,omitempty"`
     Argument          string          `json:"argument,omitempty"`
     HelpCommand       []string        `json:"help_command,omitempty"`
@@ -166,7 +165,6 @@ func Execute(ctx context.Context, args []string, o Options) int {
 }
 
 type presenter struct {
-    issues        []inputIssue
     regionCatalog []cloud.CatalogItem
     cloudDeclined bool
     cloudContext  *cloudContext
@@ -209,19 +207,16 @@ func (p *presenter) error(err error) *errorView {
             parameters["Value"] = p.locale.TextOrFallback("type_"+kind, kind)
         }
     }
-    view := &errorView{FailureKind: ssh.FailureKind(err), FailureReason: ssh.FailureReason(err), Code: f.Code, Message: p.locale.Text(f.Message, parameters), Stage: fault.Stage(err)}
+    view := &errorView{FailureKind: ssh.FailureKind(err), FailureReason: ssh.FailureReason(err), Code: f.Code, Message: p.locale.Text(f.Message, parameters), Stage: fault.Stage(err), Issues: f.Issues}
     if f.Input != nil {
-        if strings.HasPrefix(p.command, "cloud ") {
-            view.Issues = []inputIssue{{Argument: f.Input.Argument, Reason: f.Input.Reason}}
+        if len(view.Issues) == 0 && strings.HasPrefix(p.command, "cloud ") {
+            view.Issues = []fault.Issue{{Argument: f.Input.Argument, Reason: f.Input.Reason}}
         }
         view.Reason, view.Argument = f.Input.Reason, f.Input.Argument
         view.Location, view.HelpCommand = f.Input.Location, f.Input.HelpCommand
         if len(view.HelpCommand) == 0 {
             view.HelpCommand = append([]string{"loaf", "help"}, strings.Fields(p.command)...)
         }
-    }
-    if len(p.issues) > 0 {
-        view.Issues = append([]inputIssue{}, p.issues...)
     }
     view.ProviderCode, _ = f.Params["ProviderCode"].(string)
     view.HTTPStatus, _ = f.Params["HTTPStatus"].(int)
@@ -366,28 +361,11 @@ func (p *presenter) finish(data any, err error) int {
     return exitCode(view)
 }
 
-type addResult = client.AddResult
-type useResult = client.UseResult
-type choice = client.TargetChoice
-type targetsResult = client.TargetsResult
-type removeResult = client.RemoveResult
-type syncResult = client.SyncResult
-type cleanBatch = client.CleanBatch
-type runList = execution.History
-type cloudAccounts = client.CloudAccounts
-type cloudReceipts = client.CloudReceipts
-type cloudBinding = client.CloudBinding
-type cloudAcquisition = client.CloudAcquisition
-type cloudCredentials = client.CloudCredentials
-type loginResult = client.LoginResult
-type logoutResult = client.LogoutResult
-
 type checkResult struct {
     Target        string                `json:"target"`
     ProjectID     string                `json:"project_id"`
     Report        ssh.Report            `json:"report"`
     Runner        *execution.RunnerInfo `json:"runner,omitempty"`
-    Health        *wire.MachineHealth   `json:"health,omitempty"`
     Steps         map[string]string     `json:"steps,omitempty"`
     ElapsedMillis int64                 `json:"elapsed_millis"`
     Error         *errorView            `json:"error,omitempty"`
@@ -440,7 +418,7 @@ func (p *presenter) stops(r client.StopBatch) stopBatch {
 }
 
 func (p *presenter) check(r client.CheckResult) checkResult {
-    return checkResult{r.Target, r.ProjectID, r.Report, r.Runner, r.Health, r.Steps, r.ElapsedMillis, p.error(r.Error)}
+    return checkResult{r.Target, r.ProjectID, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
 }
 
 func (p *presenter) checks(r client.CheckBatch) checkBatch {

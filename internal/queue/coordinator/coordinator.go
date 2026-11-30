@@ -3,6 +3,7 @@
 package coordinator
 
 import (
+    "cmp"
     "context"
     "time"
 
@@ -18,8 +19,8 @@ type Outcome struct {
 
 // Runs is owned by this dispatch consumer; an adapter reuses the Run supervisor.
 type Runs interface {
-    Launch(context.Context, queuestate.Entry) (Outcome, error)
-    Observe(context.Context, queuestate.Entry) (Outcome, error)
+    Launch(context.Context, queuestate.Entry) Outcome
+    Observe(context.Context, queuestate.Entry) Outcome
 }
 
 // Coordinator has one OS lifetime owner. Its transactions never span Runs calls.
@@ -55,33 +56,13 @@ func (c Coordinator) Tick(ctx context.Context) error {
             return err
         }
         if !e.Attempted {
-            if err = c.launch(ctx, e); err != nil {
-                return err
-            }
-            continue
-        }
-        outcome, observeErr := c.Runs.Observe(ctx, e)
-        if outcome.Accepted {
-            _, err = c.Store.Confirm(ctx, e.Request.ID, outcome.Terminal)
-        } else if outcome.Terminal {
-            code := outcome.Code
-            if code == "" {
-                code = "QUEUE_RUN_FAILED"
-            }
-            _, err = c.Store.Fail(ctx, e.Request.ID, code)
+            err = c.launch(ctx, e)
         } else {
-            code := outcome.Code
-            if code == "" {
-                code = "QUEUE_EXECUTION_UNCONFIRMED"
-            }
-            _, err = c.Store.Unconfirmed(ctx, e.Request.ID, code)
+            err = c.recordOutcome(ctx, e.Request.ID, c.Runs.Observe(ctx, e), "QUEUE_EXECUTION_UNCONFIRMED")
         }
         if err != nil {
             return err
         }
-        // Observation failure retains the slot; unrelated available slots may
-        // still dispatch. Transport errors are not process-stop evidence.
-        _ = observeErr
     }
     if err = ctx.Err(); err != nil {
         return err
@@ -109,22 +90,20 @@ func (c Coordinator) launch(ctx context.Context, e queuestate.Entry) error {
     if err != nil {
         return err
     }
-    outcome, launchErr := c.Runs.Launch(ctx, attempted)
-    if outcome.Accepted {
-        _, err = c.Store.Confirm(ctx, e.Request.ID, outcome.Terminal)
-    } else if outcome.Terminal {
-        code := outcome.Code
-        if code == "" {
-            code = "QUEUE_RUN_FAILED"
-        }
-        _, err = c.Store.Fail(ctx, e.Request.ID, code)
-    } else {
-        code := outcome.Code
-        if code == "" {
-            code = "QUEUE_DISPATCH_UNCONFIRMED"
-        }
-        _, err = c.Store.Unconfirmed(ctx, e.Request.ID, code)
+    return c.recordOutcome(ctx, e.Request.ID, c.Runs.Launch(ctx, attempted), "QUEUE_DISPATCH_UNCONFIRMED")
+}
+
+func (c Coordinator) recordOutcome(ctx context.Context, id string, outcome Outcome, unconfirmedCode string) error {
+    switch {
+    case outcome.Accepted:
+        _, err := c.Store.Confirm(ctx, id, outcome.Terminal)
+        return err
+    case outcome.Terminal:
+        _, err := c.Store.Fail(ctx, id, cmp.Or(outcome.Code, "QUEUE_RUN_FAILED"))
+        return err
+    default:
+        // Keep the reservation until execution reaches a verified outcome.
+        _, err := c.Store.Unconfirmed(ctx, id, cmp.Or(outcome.Code, unconfirmedCode))
+        return err
     }
-    _ = launchErr
-    return err
 }

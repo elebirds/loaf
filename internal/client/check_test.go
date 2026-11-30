@@ -6,7 +6,6 @@ import (
     "io"
     "os"
     "path/filepath"
-    "slices"
     "strings"
     "testing"
     "time"
@@ -17,18 +16,11 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
-    "github.com/elebirds/loaf/internal/wire"
 )
 
-type uxBChecker func(context.Context, config.Target, string, bool) (ssh.Report, error)
-
-func (f uxBChecker) Check(ctx context.Context, target config.Target, directory string, batch bool) (ssh.Report, error) {
-    return f(ctx, target, directory, batch)
-}
-
-func uxBMachines(t *testing.T, checker Checker) *Machines {
+func machinesFixture(t *testing.T, checker Checker) *Machines {
     t.Helper()
-    root := t.TempDir()
+    root := isolatedHome(t)
     store := config.New(filepath.Join(root, "config"), "", "")
     settings := config.Global{Targets: map[string]config.Target{}}
     for _, name := range []string{"one", "two", "three"} {
@@ -39,7 +31,7 @@ func uxBMachines(t *testing.T, checker Checker) *Machines {
 
 func TestUXBCheckDeadlinePreservesOriginalFaultAndReport(t *testing.T) {
     original := fault.At(fault.New("SSH_FAILED", "ssh_failed", nil), "preflight")
-    machines := uxBMachines(t, uxBChecker(func(ctx context.Context, _ config.Target, _ string, _ bool) (ssh.Report, error) {
+    machines := machinesFixture(t, checkerStub(func(ctx context.Context, _ config.Target, _ string, _ bool) (ssh.Report, error) {
         <-ctx.Done()
         return ssh.Report{OS: "Linux", Arch: "aarch64"}, original
     }))
@@ -57,7 +49,7 @@ func TestUXBCheckCancellationKeepsEverySelectedRow(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
     calls := 0
-    machines := uxBMachines(t, uxBChecker(func(_ context.Context, _ config.Target, _ string, batch bool) (ssh.Report, error) {
+    machines := machinesFixture(t, checkerStub(func(_ context.Context, _ config.Target, _ string, batch bool) (ssh.Report, error) {
         if batch {
             t.Fatal("interactive checks must remain serial")
         }
@@ -86,7 +78,7 @@ func TestUXBCheckCancellationKeepsEverySelectedRow(t *testing.T) {
 
 func TestUXBCheckRejectsInvalidSelectionBeforeAnyObservation(t *testing.T) {
     calls := 0
-    machines := uxBMachines(t, uxBChecker(func(context.Context, config.Target, string, bool) (ssh.Report, error) {
+    machines := machinesFixture(t, checkerStub(func(context.Context, config.Target, string, bool) (ssh.Report, error) {
         calls++
         return ssh.Report{}, nil
     }))
@@ -106,164 +98,45 @@ func TestUXBCheckRejectsInvalidSelectionBeforeAnyObservation(t *testing.T) {
     }
 }
 
-type healthAwareChecker struct {
-    check      func(context.Context, config.Target, string, bool) (ssh.Report, error)
-    health     func(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error)
-    lastRunner string
-    lastReq    wire.Request
-}
-
-func (h *healthAwareChecker) Check(ctx context.Context, target config.Target, dir string, batch bool) (ssh.Report, error) {
-    return h.check(ctx, target, dir, batch)
-}
-
-func (h *healthAwareChecker) Health(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.MachineHealth, error) {
-    h.lastRunner = runner
-    h.lastReq = req
-    return h.health(ctx, target, runner, req, batch)
-}
-
-type stubRunnerVerifier struct {
-    info execution.RunnerInfo
-    err  error
-}
-
-func (s stubRunnerVerifier) Verify(context.Context, config.Target, string, bool) (execution.RunnerInfo, error) {
-    return s.info, s.err
-}
-
-func TestCheckPopulatesMachineHealthWhenAvailable(t *testing.T) {
-    expected := &wire.MachineHealth{
-        RemoteDir:    "/root/autodl-tmp/loaf/projects/p_1",
-        FreeDiskGB:   142.5,
-        TotalDiskGB:  200.0,
-        HasAutoDLTmp: true,
-        GPUs: []wire.GPUInfo{{
-            Index:         0,
-            Name:          "NVIDIA GeForce RTX 4090",
-            MemoryTotalMB: 24564,
-            MemoryUsedMB:  1024,
-            MemoryFreeMB:  23540,
-            Utilization:   15,
-            Processes:     1,
-        }},
-    }
-    hc := &healthAwareChecker{
-        check: func(_ context.Context, _ config.Target, dir string, _ bool) (ssh.Report, error) {
-            return ssh.Report{OS: "Linux", Arch: "x86_64", RemoteDir: dir, Writable: true}, nil
-        },
-        health: func(_ context.Context, _ config.Target, _ string, _ wire.Request, _ bool) (*wire.MachineHealth, error) {
-            return expected, nil
-        },
-    }
-    machines := uxBMachines(t, hc)
-    machines.Runner = stubRunnerVerifier{info: execution.RunnerInfo{Path: "/root/.local/share/loaf/bin/dev/loaf-runner", Version: wire.Version}}
-    name := "one"
-
-    // Without --runner: invokes Health with empty runner path (auto-probe existing runner).
-    outcome, err := machines.Check(context.Background(), CheckInput{Target: &name, Timeout: 5 * time.Second})
-    if err != nil || outcome.Single == nil || outcome.Single.Health == nil {
-        t.Fatalf("expected health populated without --runner: %+v %v", outcome.Single, err)
-    }
-    if hc.lastRunner != "" || hc.lastReq.Action != "machine-health" || outcome.Single.Health.FreeDiskGB != 142.5 || !outcome.Single.Health.HasAutoDLTmp || len(outcome.Single.Health.GPUs) != 1 {
-        t.Fatalf("unexpected health call: runner=%q req=%+v health=%+v", hc.lastRunner, hc.lastReq, outcome.Single.Health)
-    }
-
-    // With --runner: invokes Health with verified runner path.
-    outcome, err = machines.Check(context.Background(), CheckInput{Target: &name, Runner: true, Timeout: 5 * time.Second})
-    if err != nil || outcome.Single == nil || outcome.Single.Health == nil || hc.lastRunner != "/root/.local/share/loaf/bin/dev/loaf-runner" {
-        t.Fatalf("expected verified runner path for health: runner=%q %+v %v", hc.lastRunner, outcome.Single, err)
-    }
-
-    // Missing runner (os.ErrNotExist / exit 127) is non-fatal when --runner is not set.
-    hc.health = func(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error) {
-        return nil, os.ErrNotExist
-    }
-    outcome, err = machines.Check(context.Background(), CheckInput{Target: &name, Timeout: 5 * time.Second})
-    if err != nil || outcome.Single == nil || outcome.Single.Health != nil {
-        t.Fatalf("missing runner should be non-fatal: %+v %v", outcome.Single, err)
-    }
-
-    // Real RPC error from a deployed runner must surface and must NOT fall back.
-    hc.health = func(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error) {
-        return nil, &ssh.RemoteError{Code: "HEALTH_FAILED"}
-    }
-    outcome, err = machines.Check(context.Background(), CheckInput{Target: &name, Timeout: 5 * time.Second})
-    if err == nil || outcome.Single == nil || outcome.Single.Health != nil {
-        t.Fatalf("expected deployed runner RPC error to surface without fallback: %+v %v", outcome.Single, err)
-    }
-    // Even os.ErrNotExist must surface when --runner already verified a runner path.
-    hc.health = func(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error) {
-        return nil, os.ErrNotExist
-    }
-    outcome, err = machines.Check(context.Background(), CheckInput{Target: &name, Runner: true, Timeout: 5 * time.Second})
-    if err == nil || outcome.Single == nil || outcome.Single.Health != nil {
-        t.Fatalf("expected error when verified runner fails health: %+v %v", outcome.Single, err)
-    }
-
-    // Check must not allocate a project row in state.db when project is uninitialized.
-    if _, statErr := os.Stat(machines.State.Path); !errors.Is(statErr, os.ErrNotExist) {
-        t.Fatalf("Machines.Check created state.db: %v", statErr)
-    }
-
-    // When runner is absent, Health remains nil (no synthetic fallback); Report retains raw disk/GPU probes.
-    hc.health = func(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error) {
-        return nil, os.ErrNotExist
-    }
-    totalMem := int64(24564) << 20
-    usedMem := int64(1024) << 20
-    util := 12.0
-    hc.check = func(_ context.Context, _ config.Target, dir string, _ bool) (ssh.Report, error) {
+func TestCheckKeepsSSHObservationsWithAndWithoutRunnerVerification(t *testing.T) {
+    probeCalls, verifyCalls := 0, 0
+    resources := &ssh.ResourceObservation{GPUs: []ssh.GPUObservation{{Index: 0, Model: "RTX 4090", ProcessCount: new(1)}}}
+    machines := machinesFixture(t, checkerStub(func(_ context.Context, _ config.Target, dir string, _ bool) (ssh.Report, error) {
+        probeCalls++
         return ssh.Report{
             OS: "Linux", Arch: "x86_64", RemoteDir: dir, Writable: true,
-            DiskAvailableBytes: 80 << 30,
-            Resources: &ssh.ResourceObservation{
-                GPUs: []ssh.GPUObservation{{Index: 0, Model: "RTX 4090", MemoryTotalBytes: &totalMem, MemoryUsedBytes: &usedMem, UtilizationPercent: &util}},
-            },
+            DiskAvailableBytes: 80 << 30, DiskTotalBytes: 100 << 30, HasAutoDLTmp: true, Resources: resources,
         }, nil
+    }))
+    verifyErr := errors.New("runner deployment failed")
+    machines.Runner = runnerVerifyStub(func(context.Context, config.Target, string, bool) (execution.RunnerInfo, error) {
+        verifyCalls++
+        return execution.RunnerInfo{}, verifyErr
+    })
+    name := "one"
+    input := CheckInput{Target: &name, Timeout: 5 * time.Second}
+    outcome, err := machines.Check(t.Context(), input)
+    if err != nil || outcome.Single == nil || probeCalls != 1 || verifyCalls != 0 {
+        t.Fatalf("plain check: %+v, probe calls=%d, verify calls=%d, err=%v", outcome.Single, probeCalls, verifyCalls, err)
     }
-    outcome, err = machines.Check(context.Background(), CheckInput{Target: &name, Timeout: 5 * time.Second})
-    if err != nil || outcome.Single == nil || outcome.Single.Health != nil {
-        t.Fatalf("expected nil health without runner: %+v %v", outcome.Single, err)
+    input.Runner = true
+    withRunner, err := machines.Check(t.Context(), input)
+    if !errors.Is(err, verifyErr) || withRunner.Single == nil || probeCalls != 2 || verifyCalls != 1 || withRunner.Single.Steps["runner"] != "failed" {
+        t.Fatalf("check --runner: %+v, probe calls=%d, verify calls=%d, err=%v", withRunner.Single, probeCalls, verifyCalls, err)
     }
-    if outcome.Single.Report.DiskAvailableBytes != 80<<30 || outcome.Single.Report.Resources == nil || len(outcome.Single.Report.Resources.GPUs) != 1 {
-        t.Fatalf("expected raw report stats preserved: %+v", outcome.Single.Report)
-    }
-}
-
-func TestSummarizeCheckResourcesSelectsObservedFacts(t *testing.T) {
-    probe := &ssh.ResourceObservation{
-        CPUCount: new(16), MemoryTotalBytes: new(int64(64 << 30)),
-        GPUs:        []ssh.GPUObservation{{Index: 0, Model: "shell GPU"}},
-        Unavailable: []string{"gpu_memory", "memory_available", "gpu_utilization"},
-    }
-    report := ssh.Report{OS: "Linux", DiskAvailableBytes: 42 << 30, Resources: probe}
-    health := &wire.MachineHealth{
-        TotalDiskGB: 100, HasAutoDLTmp: true,
-        GPUs: []wire.GPUInfo{{Index: 0, Name: "runner GPU", Processes: 2}},
-    }
-    got := SummarizeCheckResources(report, health)
-    if !got.DiskObserved || got.DiskAvailableGiB != 0 || got.DiskTotalGiB != 100 || !got.HasAutoDLTmp ||
-        len(got.Probe.GPUs) != 0 || !slices.Equal(got.RunnerGPUs, health.GPUs) ||
-        got.Probe.CPUCount != probe.CPUCount || got.Probe.MemoryTotalBytes != probe.MemoryTotalBytes ||
-        !slices.Equal(got.Probe.Unavailable, []string{"memory_available"}) {
-        t.Fatalf("unexpected merged summary: %+v", got)
-    }
-    for _, health := range []*wire.MachineHealth{nil, {HasAutoDLTmp: true}} {
-        fallback := SummarizeCheckResources(report, health)
-        if !fallback.DiskObserved || fallback.DiskAvailableGiB != 42 || fallback.DiskTotalGiB != 0 ||
-            len(fallback.RunnerGPUs) != 0 || !slices.Equal(fallback.Probe.GPUs, []ssh.GPUObservation{{Index: 0, Model: "shell GPU"}}) ||
-            !slices.Equal(fallback.Probe.Unavailable, []string{"gpu_memory", "memory_available", "gpu_utilization"}) {
-            t.Fatalf("missing runner facts changed the shell observations: %+v", fallback)
+    for _, row := range []*CheckResult{outcome.Single, withRunner.Single} {
+        if row.Report.Resources != resources || row.Report.DiskTotalBytes != 100<<30 || !row.Report.HasAutoDLTmp {
+            t.Fatalf("check lost SSH observations: %+v", row.Report)
         }
+    }
+    if _, err := os.Stat(machines.State.Path); !errors.Is(err, os.ErrNotExist) {
+        t.Fatalf("check created project state: %v", err)
     }
 }
 
 func TestMachinesSSHConfigRenderAndWrite(t *testing.T) {
-    home := t.TempDir()
-    t.Setenv("HOME", home)
-    t.Setenv("USERPROFILE", home)
-    machines := uxBMachines(t, nil)
+    machines := machinesFixture(t, nil)
+    home := os.Getenv("HOME")
     machines.Settings.Targets = map[string]config.Target{
         "lab": {Destination: "alice@10.0.0.9", Args: []string{"-p", "2222"}},
         "gpu": {Cloud: &cloud.Binding{
@@ -303,10 +176,8 @@ func TestMachinesRemoveTargetUpdatesOnlyExistingSSHConfig(t *testing.T) {
     } {
         t.Run(tc.name, func(t *testing.T) {
             ctx := context.Background()
-            home := t.TempDir()
-            t.Setenv("HOME", home)
-            t.Setenv("USERPROFILE", home)
-            machines := uxBMachines(t, nil)
+            machines := machinesFixture(t, nil)
+            home := os.Getenv("HOME")
             for _, name := range []string{"one", "two"} {
                 if err := machines.Config.Add(ctx, name, machines.Settings.Targets[name], false); err != nil {
                     t.Fatal(err)
@@ -342,36 +213,21 @@ func TestMachinesRemoveTargetUpdatesOnlyExistingSSHConfig(t *testing.T) {
     }
 }
 
-type captureExecOps struct {
-    input ssh.ExecInput
-}
-
-func (c *captureExecOps) Exec(_ context.Context, _ config.Target, in ssh.ExecInput, _ io.Reader, _, _ io.Writer) (ssh.ExecResult, error) {
-    c.input = in
-    zero := 0
-    return ssh.ExecResult{Status: "succeeded", ExitCode: &zero}, nil
-}
-
-func (c *captureExecOps) Interactive(context.Context, config.Target, io.Reader, io.Writer, io.Writer) error {
-    return nil
-}
-
-func (c *captureExecOps) Forward(context.Context, config.Target, int, int, bool, io.Writer) error {
-    return nil
-}
-
 func TestMachinesExecPassesKnownProjectRoot(t *testing.T) {
-    ops := &captureExecOps{}
-    machines := uxBMachines(t, nil)
-    machines.Operations = ops
+    var input ssh.ExecInput
+    machines := machinesFixture(t, nil)
+    machines.Operations = execStub{exec: func(_ context.Context, _ config.Target, in ssh.ExecInput, _ io.Reader, _, _ io.Writer) (ssh.ExecResult, error) {
+        input = in
+        return ssh.ExecResult{Status: "succeeded", ExitCode: new(0)}, nil
+    }}
     if err := os.WriteFile(filepath.Join(machines.CWD, "loaf.toml"), []byte("target = 'one'\nremote_dir = '/root/autodl-tmp/proj'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     if _, err := machines.Exec(context.Background(), ExecInput{Args: []string{"python", "-V"}}, Streams{}); err != nil {
         t.Fatal(err)
     }
-    if ops.input.ProjectRoot != "/root/autodl-tmp/proj" {
-        t.Fatalf("got ProjectRoot=%q, want /root/autodl-tmp/proj", ops.input.ProjectRoot)
+    if input.ProjectRoot != "/root/autodl-tmp/proj" {
+        t.Fatalf("got ProjectRoot=%q, want /root/autodl-tmp/proj", input.ProjectRoot)
     }
 }
 

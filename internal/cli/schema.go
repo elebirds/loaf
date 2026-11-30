@@ -40,34 +40,6 @@ type grammar struct {
     Help        helpCommand    `cmd:"" group:"diagnostics" help:"help_short" example:"loaf help run"`
 }
 
-// uxJReadCommand looks up the declaration for machine-add input diagnostics.
-// It only resolves command names; it does not parse or apply arguments.
-func uxJReadCommand(argv []string) (parsedCommand, error) {
-    if len(argv) < 2 || argv[0] != "loaf" {
-        return parsedCommand{}, uxJCommandError()
-    }
-    model := &grammar{}
-    parser, err := newParser(model)
-    if err != nil {
-        return parsedCommand{}, uxJCommandError()
-    }
-    node := parser.Model.Node
-    for _, name := range argv[1:] {
-        var next *kong.Node
-        for _, child := range node.Children {
-            if child.Name == name {
-                next = child
-                break
-            }
-        }
-        if next == nil {
-            return parsedCommand{}, uxJCommandError()
-        }
-        node = next
-    }
-    return parsedCommand{grammar: model, node: node, path: node.Path()}, nil
-}
-
 type machineCommand struct {
     List      struct{}          `cmd:"" default:"1" help:"machine_list_short" example:"loaf machine list"`
     Show      requiredName      `cmd:"" help:"machine_show_short" example:"loaf machine show lab"`

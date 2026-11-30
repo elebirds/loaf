@@ -31,7 +31,6 @@ type RunIndex interface {
 
 // MetadataStore persists optional run names and tags.
 type MetadataStore interface {
-    RunMetadata(string, string) (task.RunMetadata, error)
     SaveRunMetadata(context.Context, string, string, task.RunMetadata) error
 }
 
@@ -39,24 +38,15 @@ type MetadataStore interface {
 type Remote interface {
     Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
     Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
-}
-
-// BatchRemote is an optional fast-path interface for multi-run status queries.
-type BatchRemote interface {
     StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error)
+    Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
 // QueueObserver reads and cancels admission facts for a frozen queued Run.
 type QueueObserver interface {
     ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error)
-    CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
-}
-
-// QueueBatchObserver reads selected admission facts on one frozen target
-// without waking or rebinding its queue. Missing rows fall back to per-run reads.
-type QueueBatchObserver interface {
     ListQueue(context.Context, []task.RunRef, bool) (map[string]queue.Request, error)
+    CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 
 // Service composes existing SSH, native source transfer and private run locators.
@@ -318,7 +308,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         claimed, err := in.Claim(ctx, ref)
         if err != nil {
             if claimed.ID != "" {
-                claimed, _ = s.describe(claimed)
                 return view(claimed, nil), err
             }
             return View{}, err
@@ -457,11 +446,7 @@ func (s Service) confirmObservation(ctx context.Context, v *View, r *wire.RunRec
 // back to an older, successful run.
 func (s Service) Select(projectID, id string) (task.RunRef, error) {
     if id != "" {
-        ref, err := s.Index.Run(projectID, id)
-        if err != nil {
-            return task.RunRef{}, err
-        }
-        return s.describe(ref)
+        return s.Index.Run(projectID, id)
     }
     refs, err := s.Index.Runs(projectID)
     if err != nil {
@@ -473,18 +458,7 @@ func (s Service) Select(projectID, id string) (task.RunRef, error) {
     if len(refs) > 1 && refTimestamp(refs[0]).Equal(refTimestamp(refs[1])) {
         return task.RunRef{}, fault.New("RUN_AMBIGUOUS", "run_ambiguous", nil)
     }
-    return s.describe(refs[0])
-}
-
-func (s Service) describe(ref task.RunRef) (task.RunRef, error) {
-    if s.Metadata != nil && ref.Name == "" && len(ref.Tags) == 0 {
-        m, err := s.Metadata.RunMetadata(ref.ProjectID, ref.ID)
-        if err != nil {
-            return ref, err
-        }
-        ref.Name, ref.Tags = m.Name, m.Tags
-    }
-    return ref, nil
+    return refs[0], nil
 }
 
 func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {

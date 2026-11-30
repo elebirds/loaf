@@ -4,9 +4,9 @@ import (
     "context"
     "regexp"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/privatefs"
     "github.com/pelletier/go-toml/v2"
 )
 
@@ -35,7 +35,7 @@ func (s *Store) UseCloudAccount(ctx context.Context, name string, product *strin
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -63,7 +63,7 @@ func (s *Store) SaveCloudProfile(ctx context.Context, name string, p cloud.Profi
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -85,7 +85,7 @@ func (s *Store) RemoveCloudProfile(ctx context.Context, name string) error {
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -151,7 +151,7 @@ func (s *Store) AddCloudAccount(ctx context.Context, name string, a cloud.Accoun
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -173,7 +173,7 @@ func (s *Store) RemoveCloudAccount(ctx context.Context, name string) error {
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -203,6 +203,6 @@ func (s *Store) SaveLogin(ctx context.Context, name string, a cloud.Account, pre
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }

@@ -9,6 +9,7 @@ import (
     "strings"
     "testing"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
 )
@@ -62,7 +63,7 @@ func TestCloudCloneAcquiresInheritsAndReturnsOneJSONResult(t *testing.T) {
     code, out, diagnostic := run(t, o, cloneArgs()...)
     var e struct {
         OK   bool
-        Data cloudBinding
+        Data client.CloudBinding
     }
     if code != 0 || diagnostic != "" || strings.Count(strings.TrimSpace(out), "\n") != 0 || json.Unmarshal([]byte(out), &e) != nil || !e.OK || e.Data.Status != "ready" || e.Data.CloneDataStatus != "succeeded" {
         t.Fatal(code, out, diagnostic)
@@ -89,7 +90,7 @@ func TestCloudCloneWaitsForDataAndRecoversWithoutSecondAllocation(t *testing.T) 
             if code != 1 || diagnostic != "" || !strings.Contains(out, want) || strings.Contains(out, `"status":"ready"`) || p.clones != 1 {
                 t.Fatal(code, out, diagnostic)
             }
-            var e struct{ Data cloudBinding }
+            var e struct{ Data client.CloudBinding }
             if json.Unmarshal([]byte(out), &e) != nil || e.Data.Request == nil {
                 t.Fatal(out)
             }
@@ -142,7 +143,7 @@ func TestCloudCloneReplaceKeepsAliasAndSSHExportUntilReady(t *testing.T) {
     args := []string{"cloud", "acquire", "gpu", "--clone-from", "gpu", "--replace", "--ready-timeout", "0s", "--yes", "--json"}
     code, out, diagnostic := run(t, o, args...)
     var result struct {
-        Data        cloudBinding
+        Data        client.CloudBinding
         NextActions []nextAction `json:"next_actions"`
     }
     if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil ||

@@ -22,6 +22,10 @@ func (f sendFunc) Sync(ctx context.Context, t config.Target, runner, root string
     return f(ctx, t, runner, root, req, batch)
 }
 
+func (sendFunc) Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error) {
+    panic("unexpected upload")
+}
+
 func TestSyncServiceSequencesExistingCapabilities(t *testing.T) {
     for _, fail := range []string{"", "check", "runner", "send", "verified"} {
         t.Run(fail, func(t *testing.T) {

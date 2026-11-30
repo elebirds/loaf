@@ -24,25 +24,17 @@ func (c *invocation) machine(ctx context.Context, path string) (any, error) {
                     return nil, err
                 }
             } else {
-                parsed, err := uxJReadCommand([]string{"loaf", "machine", "add"})
-                if err != nil {
-                    return nil, err
-                }
-                missing := []inputIssue{}
+                failure := fault.Invalid("--ssh", "missing_argument", "ssh_required")
+                var missing []fault.Issue
                 if g.Add.Name == "" {
-                    missing = append(missing, inputIssue{Argument: "name", Reason: "missing_argument"})
+                    failure = fault.Invalid("name", "missing_argument", "ux_a_name_required")
+                    missing = append(missing, fault.Issue{Argument: "name", Reason: "missing_argument"})
                 }
                 if g.Add.SSH == "" {
-                    missing = append(missing, inputIssue{Argument: "--ssh", Reason: "missing_argument"})
+                    missing = append(missing, fault.Issue{Argument: "--ssh", Reason: "missing_argument"})
                 }
-                c.output.issues, err = uxJInputIssues(parsed.node, missing...)
-                if err != nil {
-                    return nil, err
-                }
-                if g.Add.Name == "" {
-                    return nil, fault.Invalid("name", "missing_argument", "ux_a_name_required")
-                }
-                return nil, fault.Invalid("--ssh", "missing_argument", "ssh_required")
+                failure.Issues = missing
+                return nil, failure
             }
         }
         return complete(c.app.Machines.AddTarget(ctx, g.Add.Name, g.Add.SSH, g.Add.RemoteDir, g.Add.Replace))

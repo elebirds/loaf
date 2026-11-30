@@ -35,7 +35,7 @@ func newCloneFixture(t *testing.T, sub bool) *cloneFixture {
         path := strings.TrimPrefix(r.URL.Path, prefix)
         switch path {
         case "instance":
-            return response(200, fmt.Sprintf(`{"code":"Success","data":{"list":[{"uuid":"source","status":%q,"region_sign":%q,"expand_data_disk_size":161061273600,"private_image_uuid":%q,"reproduction_uuid":"","reproduction_id":0,"root_password":"never-public-password","jupyter_token":"never-public-jupyter"}],"result_total":1}}`, x.sourceStatus, x.sourceRegion, x.private))
+            return response(200, fmt.Sprintf(`{"code":"Success","data":{"list":[{"uuid":"source","status":%q,"region_sign":%q,"snapshot_gpu_alias_name":"RTX 4090","req_gpu_amount":2,"expand_data_disk_size":161061273600,"private_image_uuid":%q,"reproduction_uuid":"","reproduction_id":0,"root_password":"never-public-password","jupyter_token":"never-public-jupyter"}],"result_total":1}}`, x.sourceStatus, x.sourceRegion, x.private))
         case "instance/snapshot":
             x.snapshots++
             if r.Method != "GET" || r.URL.Query().Get("instance_uuid") != "source" {
@@ -117,6 +117,9 @@ func TestStandardCloneContractMainAndSub(t *testing.T) {
                     x.private = "private-original"
                 }
                 plan := x.plan(t)
+                if source := plan.Clone; source == nil || source.GPUModel != "RTX 4090" || source.GPUCount != 2 || source.ExpandDataDiskGB != 150 {
+                    t.Fatalf("clone source did not retain the GPU spec and disk size: %+v", source)
+                }
                 page, err := x.client.Search(context.Background(), plan, 100, 0)
                 selected := cloud.Select(page, plan)
                 if err != nil || len(selected.Matches) != 1 || selected.Matches[0].ID != "machine" {
@@ -206,5 +209,15 @@ func TestCloneCopyStatusesAndCUDACompatibility(t *testing.T) {
         if got := cudaCompatible(tc.host, tc.required); got != tc.want {
             t.Fatal(tc, got)
         }
+    }
+}
+
+func TestNonPublicCloneSourceRequiresPrivateOrReproductionUUID(t *testing.T) {
+    x := newCloneFixture(t, false)
+    x.imageType = "private"
+    _, err := x.client.CloneSource(t.Context(), x.client.ref("source"))
+    var api *cloud.APIError
+    if !errors.As(err, &api) || api.Code != "CLONE_SOURCE_INVALID" {
+        t.Fatalf("non-public image without a private/reproduction UUID: %v", err)
     }
 }

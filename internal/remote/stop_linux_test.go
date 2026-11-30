@@ -161,10 +161,8 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
             }
             expectCode(t, reset(), "QUEUE_CAPACITY_BUSY")
             req.Force = true
-            for _, preview := range []bool{true, false} {
-                _, err := Clean(ctx, req, preview)
-                expectCode(t, err, "CLEAN_BUSY")
-            }
+            _, err = Clean(ctx, req)
+            expectCode(t, err, "CLEAN_BUSY")
             status, err := store.Status(ctx)
             if err != nil || status.Reserved != 1 || !groupAlive(record.ChildPID) {
                 t.Fatalf("orphan did not retain its process group and slot: %+v %v", status, err)

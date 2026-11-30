@@ -9,6 +9,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/client"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/queue"
 )
 
@@ -134,5 +135,24 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     code, out, stderr = run(t, o, "queue", "reset", "--target", "gpu", "--json")
     if code != 0 || stderr != "" || q.reset.Target == nil || *q.reset.Target != "gpu" {
         t.Fatal(code, out, stderr, q.reset)
+    }
+}
+
+func TestDisabledQueueExplainsExplicitEnablement(t *testing.T) {
+    for _, language := range []string{"en", "zh-Hans"} {
+        o := fixture(t)
+        q := &fakeQueue{err: fault.At(fault.New("QUEUE_NOT_ENABLED", "queue_not_enabled", nil), "queue")}
+        o.Queue = q
+        code, out, diagnostic := run(t, o, "queue", "list", "--lang", language, "--json")
+        var result struct {
+            Error errorView `json:"error"`
+        }
+        if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error.Code != "QUEUE_NOT_ENABLED" || result.Error.Stage != "queue" || !strings.Contains(result.Error.Message, "loaf queue enable --slots N") || !strings.Contains(result.Error.Message, "loaf run") || q.enabled.Slots != 0 {
+            t.Fatal(code, out, diagnostic, q.enabled)
+        }
+        code, out, diagnostic = run(t, o, "queue", "list", "--lang", language)
+        if code != 1 || !strings.Contains(diagnostic, result.Error.Message) || strings.Contains(diagnostic, "saved request") || strings.Contains(diagnostic, "已保存的请求") || q.enabled.Slots != 0 {
+            t.Fatal(code, out, diagnostic, q.enabled)
+        }
     }
 }

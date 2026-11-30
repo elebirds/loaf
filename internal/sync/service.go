@@ -16,9 +16,6 @@ type Checker interface {
 // Sender transfers selected paths through the receiver's project lock.
 type Sender interface {
     Sync(context.Context, config.Target, string, string, ssh.SyncInput, bool) (ssh.Transfer, error)
-}
-
-type uploadSender interface {
     Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error)
 }
 
@@ -54,8 +51,7 @@ func (s Service) Sync(ctx context.Context, target config.Target, projectID, remo
 
 // Upload writes only to the project's shared mount, not its cache or any run.
 func (s Service) Upload(ctx context.Context, target config.Target, projectID, remoteDir, sharedDir string, plan UploadPlan, batch bool) (Result, error) {
-    sender, ok := s.Send.(uploadSender)
-    if !ok {
+    if s.Send == nil {
         return Result{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     report, runner, err := s.prepare(ctx, target, remoteDir, batch)
@@ -63,7 +59,7 @@ func (s Service) Upload(ctx context.Context, target config.Target, projectID, re
         return Result{}, err
     }
     req := ssh.UploadInput{Root: report.RemoteDir, ProjectID: projectID, SharedDir: sharedDir, Directory: plan.Directory, Checksum: plan.Checksum}
-    transferred, err := sender.Upload(ctx, target, runner, plan.Path, req, batch)
+    transferred, err := s.Send.Upload(ctx, target, runner, plan.Path, req, batch)
     if err != nil {
         return Result{}, err
     }

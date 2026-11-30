@@ -9,10 +9,12 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "slices"
     "strings"
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/client"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
@@ -344,5 +346,62 @@ func TestLostStopConfirmationQueriesWithoutReplaying(t *testing.T) {
     calls, err := os.ReadFile(counter)
     if err != nil || strings.Count(string(calls), "stop") != 2 {
         t.Fatal("stop was automatically replayed", string(calls), err)
+    }
+}
+
+func TestStopTagAfterWaitFailFast(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    const tag = "failure-batch"
+    sibling := runCLI(t, project, "run", "--tag", tag, "--json", "--", "/bin/sh", "-c",
+        `echo ready >ready; exec /bin/sleep 60`)
+    waitRunFile(t, f, sibling, "work/ready")
+    failing := runCLI(t, project, "run", "--tag", tag, "--json", "--", "/bin/sh", "-c",
+        `while [ ! -f fail ]; do sleep .05; done; printf 'batch failure\n'; exit 7`)
+
+    // Set a tighter process deadline than Loaf's watch timeout. The sibling
+    // cannot finish on its own within either budget.
+    ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+    defer cancel()
+    cmd := stopCLICommand(ctx, project, "wait", "--tag", tag, "--fail-fast", "--timeout", "30s", "--json")
+    f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
+    out, err := cmd.Output()
+    var waited struct {
+        OK   bool                 `json:"ok"`
+        Data execution.WaitResult `json:"data"`
+    }
+    if err != nil || json.Unmarshal(out, &waited) != nil || !waited.OK ||
+        !waited.Data.FailedFast || waited.Data.TimedOut || waited.Data.Selected != 2 ||
+        waited.Data.Completed != 1 || waited.Data.Pending != 1 || len(waited.Data.Runs) != 2 {
+        t.Fatalf("wait did not return promptly on the first failure: %v %s", err, out)
+    }
+    if !slices.ContainsFunc(waited.Data.Runs, func(row execution.View) bool {
+        return row.ID == failing.ID && row.Status == "failed" && row.ExitCode != nil && *row.ExitCode == 7
+    }) {
+        t.Fatalf("wait lost the triggering failure: %s", out)
+    }
+    if live := runCLI(t, project, "status", sibling.ID, "--json"); live.Status != "running" {
+        t.Fatalf("fail-fast changed the sibling run: %+v", live)
+    }
+
+    code, out := cli(t, project, "stop", "--tag", tag, "--grace", "100ms", "--json")
+    var stopped struct {
+        OK   bool             `json:"ok"`
+        Data client.StopBatch `json:"data"`
+    }
+    if code != 0 || json.Unmarshal(out, &stopped) != nil || !stopped.OK || stopped.Data.Selected != 2 ||
+        stopped.Data.Stopped != 1 || stopped.Data.AlreadyTerminal != 1 || stopped.Data.Failed != 0 || len(stopped.Data.Runs) != 2 {
+        t.Fatalf("stop tag batch counts: exit=%d %s", code, out)
+    }
+    rows := make(map[string]client.StopRow)
+    for _, row := range stopped.Data.Runs {
+        rows[row.Result.ID] = row
+    }
+    if rows[sibling.ID].Outcome != "stopped" || rows[sibling.ID].Result.Status != "stopped" ||
+        rows[failing.ID].Outcome != "already_terminal" || rows[failing.ID].Result.Status != "failed" {
+        t.Fatalf("stop tag per-run outcomes: %s", out)
     }
 }

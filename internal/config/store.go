@@ -11,7 +11,6 @@ import (
     "regexp"
     "strings"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/filelock"
@@ -215,7 +214,7 @@ func (s *Store) Add(ctx context.Context, name string, target Target, replace boo
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 

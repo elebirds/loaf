@@ -2,7 +2,6 @@ package local
 
 import (
     "context"
-    "github.com/elebirds/loaf/internal/testutil"
     "os"
     "reflect"
     "slices"
@@ -11,6 +10,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/task"
+    "github.com/elebirds/loaf/internal/testutil"
 )
 
 func TestEqualAttemptTimesHaveStableOrder(t *testing.T) {
@@ -40,7 +40,7 @@ func TestEqualAttemptTimesHaveStableOrder(t *testing.T) {
 func TestRunMetadataIsSeparatePrivateImmutableAndConcurrent(t *testing.T) {
     store := testStore(t)
     ref := reference(1)
-    if _, err := store.RunMetadata(ref.ProjectID, ref.ID); err != nil {
+    if _, err := store.Runs(ref.ProjectID); err != nil {
         t.Fatal(err)
     }
     if _, err := os.Stat(store.Path); !os.IsNotExist(err) {
@@ -67,7 +67,7 @@ func TestRunMetadataIsSeparatePrivateImmutableAndConcurrent(t *testing.T) {
         }()
     }
     wg.Wait()
-    got, err := store.RunMetadata(ref.ProjectID, ref.ID)
+    got, err := store.Run(ref.ProjectID, ref.ID)
     if err != nil || got.Name != m.Name || !slices.Equal(got.Tags, []string{"ablation", "seed1"}) {
         t.Fatal(got, err)
     }

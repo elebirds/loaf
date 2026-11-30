@@ -14,7 +14,6 @@ import (
     "syscall"
     "time"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/autodl"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
@@ -66,7 +65,7 @@ func cacheProxyEndpoint(path string, connection cloud.Connection) {
         ExpiresAt: time.Now().Add(proxyCacheTTL).UTC(),
     })
     if err == nil {
-        _ = atomicfile.Write(path, data)
+        _ = privatefs.WriteFileAtomic(path, data)
     }
 }
 

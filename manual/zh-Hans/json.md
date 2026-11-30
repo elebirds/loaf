@@ -63,7 +63,7 @@
 | `outputs` | 冻结输出根、条目列表、缺失根与有界覆盖计数 |
 | `pull` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
 | `pull ID --into DIR`、批量 `pull` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数；每个任务写入 `DIR/<run-id>` |
-| `check` | `report`（SSH 探针，含 `resources`）和可选 `health`（Runner：`remote_dir`、`free_disk_gb`、`total_disk_gb`、`has_autodl_tmp`、`gpus[]`）；多目标使用 `checks[]` 和计数 |
+| `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。多目标使用 `checks[]` 和计数。 |
 | `wait` | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；因确认失败而提前返回时有 `failed_fast: true`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
 | `queue list/enable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
@@ -101,7 +101,7 @@
 loaf help run --json
 ```
 
-`data.help` 为可读帮助文本，同时提供结构化字段：`command`、`arguments`、`flags`（`name`、`type`、`description`、`required`、`repeatable`、`variadic`、`list_format`、`default`、`configurable`、`config_key`、`group`、`enum`、`requires`、`conflicts_with`、`exactly_one_of`、`applicable_when`）、`commands` 与 `examples`（以 `loaf` 开头的 argv 数组）。
+`data.help` 与终端帮助文本一致，包含分组展示的 cloud 子命令。结构化字段包括 `command`、`arguments`、`flags`（`name`、`type`、`description`、`required`、`repeatable`、`variadic`、`list_format`、`default`、`configurable`、`config_key`、`group`、`enum`、`requires`、`conflicts_with`、`exactly_one_of`、`applicable_when`）、`commands` 与 `examples`（以 `loaf` 开头的 argv 数组）。
 
 输入错误包含可选 `error.reason`、`error.argument`、`error.help_command`（argv）、`error.location`（`file`、`field`、1-based `line`／`column`）及 `error.issues[]`（汇总多处本地缺漏的 `argument`／`reason`）。`VERSION_MISMATCH` 附带 `expected_version` 与 `actual_version`。
 

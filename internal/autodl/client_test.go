@@ -7,6 +7,7 @@ import (
     "fmt"
     "io"
     "net/http"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -367,5 +368,89 @@ func TestRedirectAndTransportAmbiguity(t *testing.T) {
     }
     if d := retryAfter("120"); d != 2*time.Minute {
         t.Fatal(d)
+    }
+}
+
+func TestStartNoGPUAndReleaseAcrossProducts(t *testing.T) {
+    main, sub, developer := account("standard"), account("standard"), account("pro")
+    sub.Credential.Identity = cloud.Identity{Kind: "sub", ID: "123", Username: "student@master"}
+    for _, tc := range []struct {
+        name, product, prefix string
+        account               cloud.Account
+        noGPU                 bool
+    }{
+        {"standard main", "standard", "www.autodl.com/api/v1/instance", main, true},
+        {"standard subaccount", "standard", "www.autodl.com/api/v1/sub_user/instance", sub, true},
+        {"web pro", "pro", "www.autodl.com/api/v1/instance/pro", main, true},
+        {"developer pro", "pro", "api.autodl.com/api/v1/dev/instance/pro", developer, false},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            var calls []string
+            f := factory(t, func(r *http.Request) *http.Response {
+                if r.URL.Path == "/api/v1/sub_user" {
+                    return response(200, `{"code":"Success","data":{"uuid":"parent","id":123,"sub_name":"student@master","roles":{"instance":"all","instance_pro":"all"}}}`)
+                }
+                var body map[string]string
+                if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+                    t.Fatal(err)
+                }
+                calls = append(calls, r.URL.Host+r.URL.Path+":"+body["instance_uuid"]+":"+body["payload"])
+                return response(200, `{"code":"Success","data":null}`)
+            })
+            provider, err := f.Open(t.Context(), "demo", tc.account, tc.product)
+            if err != nil {
+                t.Fatal(err)
+            }
+            id := ref(tc.product, "inst-1")
+            err = provider.(cloud.OptionStarter).StartWithOptions(t.Context(), id, cloud.StartOptions{NoGPU: true})
+            var want []string
+            if tc.noGPU {
+                if err != nil {
+                    t.Fatal(err)
+                }
+                want = append(want, tc.prefix+"/power_on:inst-1:non_gpu")
+            } else {
+                var api *cloud.APIError
+                if !errors.As(err, &api) || api.Code != "UNSUPPORTED_CAPABILITY" || len(calls) != 0 {
+                    t.Fatalf("developer no-GPU start must be rejected before HTTP: %v, calls=%v", err, calls)
+                }
+            }
+            if err := provider.(cloud.Releaser).Release(t.Context(), id); err != nil {
+                t.Fatal(err)
+            }
+            want = append(want, tc.prefix+"/release:inst-1:")
+            if !slices.Equal(calls, want) {
+                t.Fatalf("got %v, want %v", calls, want)
+            }
+        })
+    }
+}
+
+func TestProAndWebProGetMap404AndNotFoundToInstanceNotFound(t *testing.T) {
+    for _, tc := range []struct {
+        name       string
+        acct       cloud.Account
+        httpStatus int
+        body       string
+    }{
+        {"pro_404", account("pro"), 404, `{"code":"NotFound","data":null}`},
+        {"pro_404_plain", account("pro"), 404, `not found`},
+        {"pro_envelope_not_found", account("pro"), 200, `{"code":"InstanceNotFound","data":null}`},
+        {"webpro_404", account("standard"), 404, `{"code":"InstanceNotFound","data":null}`},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            f := factory(t, func(*http.Request) *http.Response {
+                return response(tc.httpStatus, tc.body)
+            })
+            p, err := f.Open(context.Background(), "demo", tc.acct, "pro")
+            if err != nil {
+                t.Fatal(err)
+            }
+            _, err = p.Get(context.Background(), ref("pro", "missing-1"))
+            var api *cloud.APIError
+            if !errors.As(err, &api) || api.Code != "INSTANCE_NOT_FOUND" {
+                t.Fatalf("expected INSTANCE_NOT_FOUND, got %v", err)
+            }
+        })
     }
 }

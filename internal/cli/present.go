@@ -21,12 +21,12 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     case versionResult:
         _, err := fmt.Fprintf(out, "loaf %s (%s/%s)\n", r.Version, r.OS, r.Arch)
         return err
-    case addResult:
+    case client.AddResult:
         fmt.Fprintln(out, l.Text("added", map[string]any{"Target": r.Target, "Destination": r.Destination}))
-    case targetsResult:
+    case client.TargetsResult:
         printTargets(out, r, l, false)
     case machineDetails:
-        printTargets(out, r.targetsResult, l, true)
+        printTargets(out, r.TargetsResult, l, true)
     case client.RunModeResult:
         fmt.Fprintln(out, l.Text("machine_mode_saved", map[string]any{"Target": r.Target, "Mode": r.RunMode}))
     case client.SSHConfigResult:
@@ -38,14 +38,14 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         } else {
             fmt.Fprint(out, r.Content)
         }
-    case removeResult:
+    case client.RemoveResult:
         fmt.Fprintln(out, l.Text("remove_done", map[string]any{"Target": r.Target}))
         if r.Selected {
             fmt.Fprintln(out, l.Text("remove_reselect"))
         }
-    case useResult:
+    case client.UseResult:
         fmt.Fprintln(out, l.Text("selected", map[string]any{"Root": r.Root, "Target": r.Target}))
-    case syncResult:
+    case client.SyncResult:
         printSync(out, r, l)
     case client.UploadResult:
         printUpload(out, r, l, ok)
@@ -70,7 +70,7 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printOutputs(out, r, l)
     case sources.PullResult:
         printPull(out, r, l, ok)
-    case cleanBatch:
+    case client.CleanBatch:
         printClean(out, r, l)
     case execution.LocalDetails:
         printLocalDetails(out, r, l)
@@ -93,7 +93,7 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         for _, stop := range r.AutoStops {
             printAutoStop(out, stop, l)
         }
-    case runList:
+    case execution.History:
         if r.Source == "local" {
             fmt.Fprintln(out, l.Text("inspect_local"))
         }

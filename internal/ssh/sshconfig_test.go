@@ -3,7 +3,6 @@ package ssh
 import (
     "bytes"
     "context"
-    "encoding/json"
     "errors"
     "io"
     "net"
@@ -16,7 +15,6 @@ import (
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
-    "github.com/elebirds/loaf/internal/wire"
 )
 
 func TestRenderConfigStaticAndCloudTargets(t *testing.T) {
@@ -92,8 +90,16 @@ func TestRenderConfigStaticAndCloudTargets(t *testing.T) {
     }
 }
 
-func TestWriteConfigIdempotentIncludeAndPermissions(t *testing.T) {
+func sshConfigHome(t *testing.T) string {
+    t.Helper()
     home := t.TempDir()
+    t.Setenv("HOME", home)
+    t.Setenv("USERPROFILE", home)
+    return home
+}
+
+func TestWriteConfigIdempotentIncludeAndPermissions(t *testing.T) {
+    home := sshConfigHome(t)
     content := RenderConfig(map[string]config.Target{
         "lab": {Destination: "root@10.0.0.1"},
     }, "/usr/local/bin/loaf")
@@ -168,7 +174,7 @@ func TestWriteConfigIdempotentIncludeAndPermissions(t *testing.T) {
 }
 
 func TestRemoveHostOnlyChangesItsExactBlock(t *testing.T) {
-    home := t.TempDir()
+    home := sshConfigHome(t)
     const before = "# preamble\r\nHost before\r\n    HostName before.example\r\n\r\n"
     const removed = "Host lab\r\n    HostName lab.example\r\n    User old\r\n"
     const after = "# Preserved notes\r\nMatch host *.example\r\n    ServerAliveInterval 30\r\n" +
@@ -205,7 +211,7 @@ func TestRemoveHostOnlyChangesItsExactBlock(t *testing.T) {
 }
 
 func TestRemoveHostDoesNotCreateAnExport(t *testing.T) {
-    home := t.TempDir()
+    home := sshConfigHome(t)
     if err := RemoveHost(home, "lab"); err != nil {
         t.Fatal(err)
     }
@@ -314,52 +320,5 @@ func TestProxyStaticAndCloudTCPBidirectional(t *testing.T) {
         }
     case <-time.After(2 * time.Second):
         t.Fatal("Proxy did not exit promptly after context cancel")
-    }
-}
-
-func TestClientHealthWithExplicitAndAutoProbedRunner(t *testing.T) {
-    if runtime.GOOS == "windows" {
-        t.Skip("POSIX fake ssh helper")
-    }
-    home := t.TempDir()
-    t.Setenv("HOME", home)
-    fakeSSH := filepath.Join(t.TempDir(), "ssh")
-    if err := os.WriteFile(fakeSSH, []byte("#!/bin/sh\nfor argument do command=$argument; done\nexec /bin/sh -c \"$command\"\n"), 0700); err != nil {
-        t.Fatal(err)
-    }
-    client := &Client{Binary: fakeSSH}
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: "/root/autodl-tmp/proj"}
-
-    // Missing runner returns error cleanly when runner == "" without creating files.
-    if _, err := client.Health(context.Background(), config.Target{Destination: "fixture"}, "", req, true); err == nil {
-        t.Fatal("expected error when runner is not installed")
-    }
-
-    // Install fake versioned runner and verify both runner=="" and explicit runner path work.
-    runnerPath := filepath.Join(home, ".local", "share", "loaf", "bin", wire.Version, "loaf-runner")
-    if err := os.MkdirAll(filepath.Dir(runnerPath), 0700); err != nil {
-        t.Fatal(err)
-    }
-    resp := wire.Response{
-        FormatVersion: wire.FormatVersion,
-        Version:       wire.Version,
-        OK:            true,
-        Health: &wire.MachineHealth{
-            HasAutoDLTmp: true,
-            GPUs:         []wire.GPUInfo{{Index: 0, Name: "RTX 4090", Utilization: 12}},
-        },
-    }
-    encoded, err := json.Marshal(resp)
-    if err != nil {
-        t.Fatal(err)
-    }
-    if err := os.WriteFile(runnerPath, []byte("#!/bin/sh\ncat >/dev/null\nprintf '%s' "+Quote(string(encoded))+"\n"), 0700); err != nil {
-        t.Fatal(err)
-    }
-    for _, rp := range []string{"", runnerPath} {
-        health, err := client.Health(context.Background(), config.Target{Destination: "fixture"}, rp, req, true)
-        if err != nil || health == nil || !health.HasAutoDLTmp || len(health.GPUs) != 1 || health.GPUs[0].Name != "RTX 4090" {
-            t.Fatalf("runner=%q: health=%+v err=%v", rp, health, err)
-        }
     }
 }

@@ -51,12 +51,12 @@ func TestHumanRenderingHandlesNewAndUnknownEnumsWithoutPanic(t *testing.T) {
             t.Fatalf("%s unknown queue state fallback missing: %q", lang, qOut.String())
         }
 
-        // Trace stages including machine-health, status-batch, and an unknown future stage.
+        // Trace stages include preflight, status-batch, and an unknown future stage.
         traceOut := &bytes.Buffer{}
         printTrace(traceOut, ssh.TraceReport{
             TotalMillis: 42,
             Stages: []ssh.TraceStage{
-                {Stage: "machine-health", ElapsedMillis: 10, Outcome: "ok"},
+                {Stage: "preflight", ElapsedMillis: 10, Outcome: "ok"},
                 {Stage: "status-batch", ElapsedMillis: 12, Outcome: "ok"},
                 {Stage: "future-stage", ElapsedMillis: 20, Outcome: "future-outcome", Reason: "future-reason"},
             },
@@ -65,8 +65,7 @@ func TestHumanRenderingHandlesNewAndUnknownEnumsWithoutPanic(t *testing.T) {
             t.Fatalf("%s printTrace missing fallbacks: %q", lang, traceOut.String())
         }
 
-        // Presenter error stage rendering for machine-health, status-batch, and unknown stage.
-        for _, stage := range []string{"machine-health", "status-batch", "future-stage"} {
+        for _, stage := range []string{"preflight", "status-batch", "future-stage"} {
             out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
             p := &presenter{locale: l, out: out, err: errOut, command: "status"}
             code := p.finish(nil, fault.At(fault.New("SSH_FAILED", "ssh_failed", nil), stage))

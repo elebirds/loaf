@@ -11,11 +11,6 @@ import (
     "golang.org/x/sys/unix"
 )
 
-type stopRequest struct {
-    FormatVersion int   `json:"format_version"`
-    GraceMillis   int64 `json:"grace_millis"`
-}
-
 // lockRun serializes stop acceptance, phase admission, and final publication.
 // It is separate from owner.lock, which the supervisor holds for its lifetime.
 func lockRun(dir string) (*os.File, error) {
@@ -44,17 +39,13 @@ func lockRun(dir string) (*os.File, error) {
     return f, nil
 }
 
-func readStop(dir string) (*stopRequest, error) {
+func readStop(dir string) (*int64, error) {
     state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), false)
     if err != nil {
         return nil, err
     }
     defer state.Close()
-    grace, err := state.Stop(filepath.Base(dir))
-    if err != nil || grace == nil {
-        return nil, err
-    }
-    return &stopRequest{wire.FormatVersion, *grace}, nil
+    return state.Stop(filepath.Base(dir))
 }
 
 func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
@@ -79,7 +70,7 @@ func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
     }
     r, loss := checkLiveStatus(dir, r, false)
     if loss != "" {
-        markRunLost(dir, r, loss, true)
+        markRunLost(dir, r, loss)
     }
     if terminal(r.Status) {
         return r, nil
@@ -103,25 +94,25 @@ func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
             return r, errors.New("STOP_UNCONFIRMED")
         }
     }
-    existing, err := readStop(dir)
+    graceMillis, err := readStop(dir)
     if err != nil {
         return r, err
     }
-    if existing == nil {
-        existing = &stopRequest{wire.FormatVersion, grace.Milliseconds()}
+    if graceMillis == nil {
+        graceMillis = new(grace.Milliseconds())
         state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
         if err != nil {
             return r, err
         }
-        err = state.AcceptStop(req.RunID, existing.GraceMillis)
+        err = state.AcceptStop(req.RunID, *graceMillis)
         state.Close()
         if err != nil {
             return r, err
         }
     }
-    r.StopGraceMillis = &existing.GraceMillis
+    r.StopGraceMillis = graceMillis
     if orphan {
-        return stopOrphanGroup(dir, r, time.Duration(existing.GraceMillis)*time.Millisecond)
+        return stopOrphanGroup(dir, r, time.Duration(*graceMillis)*time.Millisecond)
     }
     // An unowned starting Run sees the persisted policy before starting a child.
     // A live supervisor is woken immediately instead of waiting for a poll tick.

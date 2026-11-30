@@ -52,6 +52,9 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
             err = failure
         }
     }()
+    if err := ctx.Err(); err != nil {
+        return result, err
+    }
     root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
         return result, err
@@ -127,10 +130,6 @@ type UploadResult struct {
     ChangedFiles  *int   `json:"changed_files,omitempty"`
 }
 
-type sharedUploader interface {
-    Upload(context.Context, config.Target, string, string, string, sources.UploadPlan, bool) (sources.Result, error)
-}
-
 // Upload merges a file or directory's contents into a declared project mount.
 // A dry run only checks the local declaration and selection.
 func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc) (UploadResult, error) {
@@ -178,8 +177,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     if in.DryRun {
         return result, nil
     }
-    uploader, ok := c.Syncer.(sharedUploader)
-    if !ok {
+    if c.Syncer == nil {
         return result, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     personal, err := c.State.Existing(root)
@@ -200,7 +198,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     }
     result.Target, result.ProjectID = name, personal.ID
     progress(emit, Progress{Stage: "upload", Target: name, Count: plan.Files})
-    sent, err := uploader.Upload(ctx, machine, personal.ID, remote, dir, plan, in.Policy.Batch)
+    sent, err := c.Syncer.Upload(ctx, machine, personal.ID, remote, dir, plan, in.Policy.Batch)
     if err != nil {
         return result, err
     }
@@ -239,57 +237,43 @@ type PullResult struct {
 
 // Pull validates all selections before transfer and never mirrors local deletion.
 func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (PullResult, error) {
-    multi, concurrency, err := pullOptions(in)
+    plan, err := c.planPull(ctx, in)
     if err != nil {
-        return PullResult{}, err
+        return PullResult{Batch: plan.batch}, err
     }
-    if c.Runs == nil || c.Puller == nil {
-        return PullResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+    if plan.batch != nil {
+        err := c.batchPull(ctx, plan, in.Policy.Batch, emit)
+        return PullResult{Batch: plan.batch}, err
     }
-    plan, err := c.PreviewPull(ctx, in)
-    if err != nil {
-        if plan.failure != nil {
-            return PullResult{Batch: plan.failure}, err
-        }
-        return PullResult{}, err
-    }
-    if multi {
-        batch, err := c.batchPull(ctx, plan, concurrency, in.Policy.Batch, emit)
-        return PullResult{Batch: &batch}, err
-    }
-    ref, selected := plan.refs[0], plan.Runs[0]
-    progress(emit, Progress{Stage: "pull", Target: ref.Target, RunID: ref.ID})
-    pulled, err := c.Puller.Pull(ctx, ref, selected.Destination, selected.Paths, plan.Preferences.Policy, in.Policy.Batch)
+    selected := plan.selections[0]
+    progress(emit, Progress{Stage: "pull", Target: selected.ref.Target, RunID: selected.ref.ID})
+    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, plan.policy, in.Policy.Batch)
     return PullResult{Single: &pulled}, err
 }
 
-func (c *Projects) batchPull(ctx context.Context, plan PullPreview, concurrency int, batch bool, emit ProgressFunc) (PullBatch, error) {
-    refs, policy := plan.refs, plan.Preferences.Policy
-    result := PullBatch{Runs: make([]PullRow, len(refs)), Selected: len(refs)}
-    for i, row := range plan.Runs {
-        result.Runs[i].Result = sources.PullResult{RunID: row.ID, Target: row.Target, Destination: row.Destination, Policy: policy, Paths: row.Paths, DownloadedPaths: []string{}, MissingPaths: []string{}}
-    }
-    examined := make([]bool, len(refs))
+func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) error {
+    result := plan.batch
+    examined := make([]bool, len(plan.selections))
     jobs := make(chan int)
     var workers sync.WaitGroup
     var progressMu sync.Mutex
-    for range min(concurrency, len(refs)) {
+    for range min(plan.concurrency, len(plan.selections)) {
         workers.Go(func() {
             for i := range jobs {
                 if ctx.Err() != nil {
                     continue
                 }
+                item := plan.selections[i]
                 progressMu.Lock()
-                progress(emit, Progress{Stage: "pull", Target: refs[i].Target, RunID: refs[i].ID})
+                progress(emit, Progress{Stage: "pull", Target: item.ref.Target, RunID: item.ref.ID})
                 progressMu.Unlock()
-                row := plan.Runs[i]
-                pulled, err := c.Puller.Pull(ctx, refs[i], row.Destination, row.Paths, policy, batch)
+                pulled, err := c.Puller.Pull(ctx, item.ref, item.destination, item.paths, plan.policy, batch)
                 examined[i] = true
                 result.Runs[i] = PullRow{Result: pulled, Error: err}
             }
         })
     }
-    for i := range refs {
+    for i := range plan.selections {
         jobs <- i
     }
     close(jobs)
@@ -305,7 +289,7 @@ func (c *Projects) batchPull(ctx context.Context, plan PullPreview, concurrency 
         }
     }
     if result.Failed > 0 || result.Unexamined > 0 {
-        return result, fault.New("PULL_PARTIAL", "pull_batch_partial", nil)
+        return fault.New("PULL_PARTIAL", "pull_batch_partial", nil)
     }
-    return result, nil
+    return nil
 }

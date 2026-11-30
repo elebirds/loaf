@@ -37,20 +37,13 @@ func (c *invocation) logs(ctx context.Context) (any, error) {
         }
         return nil
     }}
-    var result client.LogsResult
-    err := c.input.WithNative(ctx, func() error {
-        var callErr error
-        result, callErr = c.app.Projects.Logs(ctx, in, feedback)
-        if callErr == nil && !p.json && !in.Follow {
-            if writeErr := writeLog(p.out, result.View); writeErr != nil {
-                return writeErr
-            }
-            if result.View.Log != nil && result.View.Log.Truncated {
-                _, callErr = fmt.Fprintln(p.err, p.locale.Text("logs_truncated"))
-            }
+    result, err := c.app.Projects.Logs(ctx, in, feedback)
+    if err == nil && !p.json && !in.Follow {
+        err = writeLog(p.out, result.View)
+        if err == nil && result.View.Log != nil && result.View.Log.Truncated {
+            _, err = fmt.Fprintln(p.err, p.locale.Text("logs_truncated"))
         }
-        return callErr
-    })
+    }
     if v.Follow {
         if p.json {
             if err != nil {

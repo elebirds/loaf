@@ -11,6 +11,13 @@ type Error struct {
     Params  map[string]any
     Cause   error
     Input   *Input
+    Issues  []Issue
+}
+
+// Issue identifies an argument and the reason it needs attention.
+type Issue struct {
+    Argument string `json:"argument"`
+    Reason   string `json:"reason"`
 }
 
 // Location identifies an input field without retaining its contents.

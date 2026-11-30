@@ -4,6 +4,7 @@ import (
     "bytes"
     "context"
     "encoding/json"
+    "errors"
     "fmt"
     "regexp"
     "strings"
@@ -31,46 +32,31 @@ func (c *Client) RunnerArch(ctx context.Context, target config.Target, batch boo
 
 // Outputs reads a transient selection using the matching current helper.
 // It never requests execution.
-func (c *Client) Outputs(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (result wire.OutputSelection, err error) {
-    finish := c.Trace.stage("outputs")
-    defer func() { finish(err) }()
-    defer func() { err = fault.At(err, "outputs") }()
+func (c *Client) Outputs(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.OutputSelection, error) {
     req.Action = "outputs"
-    data, err := json.Marshal(req)
-    if err != nil {
-        return wire.OutputSelection{}, err
-    }
-    out, transportErr := c.executeRead(ctx, target, Quote(runner), data, batch)
-    var response wire.Response
-    if err := json.Unmarshal(out, &response); err != nil {
-        if transportErr != nil {
-            return wire.OutputSelection{}, transportErr
+    response, err := c.ControlResponse(ctx, target, runner, req, batch)
+    if err == nil {
+        if response.Outputs != nil {
+            return *response.Outputs, nil
         }
-        return wire.OutputSelection{}, pullFailure("BAD_RESPONSE", err, "")
+        err = errBadResponse
     }
-    if response.FormatVersion != wire.FormatVersion {
-        return wire.OutputSelection{}, pullFailure("BAD_FORMAT", nil, "")
-    }
-    if !wire.CompatibleVersion(wire.Version, response.Version) || !wire.CompatibleVersion(wire.Version, req.Version) {
-        return wire.OutputSelection{}, pullFailure("VERSION_MISMATCH", nil, "")
-    }
-    if !response.OK {
-        if response.Error == nil {
-            return wire.OutputSelection{}, pullFailure("BAD_RESPONSE", transportErr, "")
-        }
+    return wire.OutputSelection{}, outputControlFault(err, req.Action)
+}
+
+func outputControlFault(err error, stage string) error {
+    var remote *RemoteError
+    if errors.As(err, &remote) {
         detail := ""
-        if response.Error.Path != "" {
-            detail = fmt.Sprintf("Path: %q", response.Error.Path)
+        if stage == "outputs" && remote.Path != "" {
+            detail = fmt.Sprintf("Path: %q", remote.Path)
         }
-        return wire.OutputSelection{}, pullFailure(response.Error.Code, transportErr, detail)
+        return fault.At(pullFailure(remote.Code, err, detail), stage)
     }
-    if transportErr != nil {
-        return wire.OutputSelection{}, transportErr
+    if errors.Is(err, errBadResponse) {
+        return fault.At(pullFailure("BAD_RESPONSE", err, ""), stage)
     }
-    if response.Outputs == nil {
-        return wire.OutputSelection{}, pullFailure("BAD_RESPONSE", nil, "")
-    }
-    return *response.Outputs, nil
+    return err
 }
 
 // PullInput contains only one invocation's saved location and literal subpaths.

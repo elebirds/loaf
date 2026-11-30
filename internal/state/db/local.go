@@ -9,6 +9,7 @@ import (
     "net/url"
     "os"
     "path/filepath"
+    "sync"
     "time"
 
     "github.com/elebirds/loaf/internal/filelock"
@@ -19,7 +20,7 @@ import (
 )
 
 const applicationID = 0x4c4f4146
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 const localSchema = `
 CREATE TABLE meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), series TEXT NOT NULL);
@@ -33,8 +34,7 @@ CREATE TABLE runs (
     queue_request_id TEXT NOT NULL DEFAULT '',
     data BLOB NOT NULL,
     metadata BLOB,
-    observation BLOB,
-    queue_binding BLOB
+    observation BLOB
 );
 CREATE INDEX runs_project ON runs(project_id, created_at DESC, id);
 CREATE UNIQUE INDEX runs_queue_request ON runs(queue_request_id) WHERE queue_request_id != '';
@@ -46,8 +46,60 @@ CREATE TABLE job_keys (
 );
 CREATE TABLE cloud_requests (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data BLOB NOT NULL);
 PRAGMA application_id=1280262470;
-PRAGMA user_version=5;
+PRAGMA user_version=6;
 `
+
+// Pool holds the SQLite handle for one local store's lifetime.
+type Pool struct {
+    Path string
+
+    mu       sync.Mutex
+    conn     *sql.DB
+    writable bool
+    fileInfo os.FileInfo
+}
+
+// Close releases the handle held by the pool.
+func (p *Pool) Close() error {
+    p.mu.Lock()
+    defer p.mu.Unlock()
+    return p.close()
+}
+
+func (p *Pool) close() error {
+    if p.conn == nil {
+        return nil
+    }
+    err := p.conn.Close()
+    p.conn = nil
+    p.writable = false
+    p.fileInfo = nil
+    return err
+}
+
+// Open reuses the handle until the database changes or a writer is needed.
+func (p *Pool) Open(ctx context.Context, write bool) (*sql.DB, error) {
+    p.mu.Lock()
+    defer p.mu.Unlock()
+    if p.conn != nil && (p.writable || !write) {
+        if info, err := os.Stat(p.Path); err == nil && p.fileInfo != nil && os.SameFile(info, p.fileInfo) {
+            var version int
+            if p.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version) == nil && version == SchemaVersion {
+                return p.conn, nil
+            }
+        }
+        _ = p.close()
+    }
+    database, err := Open(ctx, p.Path, write)
+    if err != nil {
+        return nil, err
+    }
+    _ = p.close()
+    p.conn = database
+    p.writable = write
+    p.fileInfo, _ = os.Stat(p.Path)
+    return database, nil
+}
 
 // Open opens an existing database read-only, or initializes the current schema
 // for a writer. Readers never initialize directories, tables, or state.

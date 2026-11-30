@@ -17,7 +17,6 @@ import (
     "github.com/elebirds/loaf/internal/filelock"
     "github.com/elebirds/loaf/internal/privatefs"
     "github.com/elebirds/loaf/internal/state/db"
-    "github.com/elebirds/loaf/internal/state/receipts"
 )
 
 // Receipt is a minimal write-ahead intent and current result. It contains no
@@ -42,8 +41,20 @@ type Receipt struct {
     Offer              *Offer    `json:"offer,omitempty"`
 }
 
+type receiptStore interface {
+    SaveCloudRequest(context.Context, string, string, []byte) error
+    LoadCloudRequest(context.Context, string) ([]byte, error)
+    ListCloudRequests(context.Context, int) ([][]byte, error)
+    PruneCloudRequests(context.Context, int, int, func([]byte) bool) error
+}
+
 // Receipts validates cloud intents backed by the shared local SQLite database.
-type Receipts struct{ Dir string }
+type Receipts struct {
+    Dir   string
+    Store receiptStore
+}
+
+const receiptListLimit = 10000
 
 var (
     receiptID             = regexp.MustCompile(`^c_[0-9a-f]{24}$`)
@@ -54,8 +65,12 @@ var (
     errReceiptLimit       = errors.New("receipt limit exceeded")
 )
 
-func (s Receipts) store() receipts.Store {
-    return receipts.Store{Path: filepath.Join(s.Dir, "state.db")}
+func (s Receipts) store() (receiptStore, func()) {
+    if s.Store != nil {
+        return s.Store, func() {}
+    }
+    pool := &db.Pool{Path: filepath.Join(s.Dir, "state.db")}
+    return pool, func() { _ = pool.Close() }
 }
 
 func (r Receipt) validate() error {
@@ -113,67 +128,25 @@ func (s Receipts) Save(r Receipt) error {
     if err != nil {
         return err
     }
-    if err := s.store().Save(context.Background(), r.ID, r.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), data); err != nil {
+    store, closeStore := s.store()
+    defer closeStore()
+    ctx := context.Background()
+    if err := store.SaveCloudRequest(ctx, r.ID, r.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), data); err != nil {
         return err
     }
     if isSettledReceiptStatus(r.Status) {
-        _ = s.pruneSettled(context.Background())
+        _ = pruneSettled(ctx, store)
     }
     return nil
 }
 
 // pruneSettled deletes only the oldest settled terminal receipts when the table
 // exceeds receiptPruneThreshold. Pending, unready, and unreadable rows are never deleted.
-func (s Receipts) pruneSettled(ctx context.Context) error {
-    database, err := db.Open(ctx, s.store().Path, true)
-    if err != nil {
-        return err
-    }
-    defer database.Close()
-    tx, err := database.BeginTx(ctx, nil)
-    if err != nil {
-        return err
-    }
-    defer tx.Rollback()
-    var total int
-    if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM cloud_requests").Scan(&total); err != nil {
-        return err
-    }
-    if total <= receiptPruneThreshold {
-        return nil
-    }
-    excess := total - receiptPruneTarget
-    rows, err := tx.QueryContext(ctx, "SELECT id, data FROM cloud_requests ORDER BY created_at ASC, id ASC")
-    if err != nil {
-        return err
-    }
-    toDelete := make([]string, 0, min(excess, 1024))
-    for rows.Next() && len(toDelete) < excess {
-        var id string
-        var raw []byte
-        if err := rows.Scan(&id, &raw); err != nil {
-            rows.Close()
-            return err
-        }
+func pruneSettled(ctx context.Context, store receiptStore) error {
+    return store.PruneCloudRequests(ctx, receiptPruneThreshold, receiptPruneTarget, func(raw []byte) bool {
         r, err := decodeReceipt(raw)
-        if err != nil {
-            continue
-        }
-        if isSettledReceiptStatus(r.Status) {
-            toDelete = append(toDelete, id)
-        }
-    }
-    if err := rows.Err(); err != nil {
-        rows.Close()
-        return err
-    }
-    rows.Close()
-    for _, id := range toDelete {
-        if _, err := tx.ExecContext(ctx, "DELETE FROM cloud_requests WHERE id=?", id); err != nil {
-            return err
-        }
-    }
-    return tx.Commit()
+        return err == nil && isSettledReceiptStatus(r.Status)
+    })
 }
 
 func decodeReceipt(data []byte) (Receipt, error) {
@@ -191,7 +164,9 @@ func (s Receipts) Load(id string) (Receipt, error) {
     if !receiptID.MatchString(id) {
         return Receipt{}, invalid()
     }
-    data, err := s.store().Load(context.Background(), id)
+    store, closeStore := s.store()
+    defer closeStore()
+    data, err := store.LoadCloudRequest(context.Background(), id)
     if err != nil {
         return Receipt{}, fault.Wrap("BAD_CONFIG", "cloud_receipt", err)
     }
@@ -205,11 +180,13 @@ func (s Receipts) Load(id string) (Receipt, error) {
 // List retains malformed-row failures: an unreadable intent cannot authorize
 // another paid operation that might duplicate it.
 func (s Receipts) List() ([]Receipt, error) {
-    data, err := s.store().List(context.Background())
+    store, closeStore := s.store()
+    defer closeStore()
+    data, err := store.ListCloudRequests(context.Background(), receiptListLimit+1)
     if err != nil {
         return nil, err
     }
-    if len(data) > 10000 {
+    if len(data) > receiptListLimit {
         return nil, fault.Wrap("BAD_CONFIG", "cloud_receipt", errReceiptLimit)
     }
     rows := make([]Receipt, 0, len(data))
@@ -270,7 +247,9 @@ func (s Receipts) pending(account, instance string) error {
 func (s Receipts) checkPending(blocks func(Receipt) bool) error {
     rows, err := s.List()
     if errors.Is(err, errReceiptLimit) {
-        if pruneErr := s.pruneSettled(context.Background()); pruneErr == nil {
+        store, closeStore := s.store()
+        defer closeStore()
+        if pruneErr := pruneSettled(context.Background(), store); pruneErr == nil {
             rows, err = s.List()
         }
     }

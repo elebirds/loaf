@@ -3,8 +3,8 @@ package config
 import (
     "context"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/privatefs"
     "github.com/pelletier/go-toml/v2"
 )
 
@@ -53,7 +53,7 @@ func (s *Store) SetRunMode(ctx context.Context, name string, mode RunMode) error
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }
 
@@ -77,6 +77,6 @@ func (s *Store) Remove(ctx context.Context, name string) error {
         if err != nil {
             return err
         }
-        return atomicfile.Write(s.ConfigFile, data)
+        return privatefs.WriteFileAtomic(s.ConfigFile, data)
     })
 }

@@ -237,11 +237,11 @@ Idle-shutdown alerts set `auto_stopped: true`.
 ## Where state lives when a remote disk is destroyed
 
 Formal `1.x` releases store local state in `stable-v1/state.db` (development and
-RC builds use `state-v4/state.db`), using local schema 5 (5 tables).
+RC builds use `state-v4/state.db`), using local schema 6 (5 tables).
 
 | Data | Saved location | After the remote disk is destroyed |
 | --- | --- | --- |
-| Run locators, cached terminal status, `job_keys`, cloud receipts | Local SQLite (`stable-v1/state.db` / `state-v4/state.db`, schema 5) | Retained locally. `loaf status` serves cached terminal runs without SSH. |
+| Run locators, cached terminal status, `job_keys`, cloud receipts | Local SQLite (`stable-v1/state.db` / `state-v4/state.db`, schema 6) | Retained locally. `loaf status` serves cached terminal runs without SSH. |
 | Authoritative remote run control state | Project `<remote-dir>/.loaf-control-v3/state.sqlite3` (schema 5, 3 tables) | Removed with the remote disk. |
 | Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 3, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
 | Work copies, logs, outputs, shared dirs | Project `runs/<run-id>/` and `shared/` | Only outputs already pulled locally (or cloned to a new instance) remain. |

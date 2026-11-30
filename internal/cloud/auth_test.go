@@ -167,3 +167,21 @@ func TestLoginFailuresDistinguishVaultAndConfigWrites(t *testing.T) {
         t.Fatal(err)
     }
 }
+
+func TestAuthenticationUpdateSessionPersistsToken(t *testing.T) {
+    a, keyring, _, session := testAuthentication()
+    ctx := context.Background()
+    acc, err := a.Save(ctx, session, nil, "keyring", true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    refreshed := session
+    refreshed.Token = "brand-new-token"
+    if err := a.UpdateSession(ctx, acc, refreshed); err != nil {
+        t.Fatal(err)
+    }
+    got, err := a.Read(ctx, acc.Credential)
+    if err != nil || got.Token != "brand-new-token" || got.Digest != session.Digest || len(keyring.values) != 1 {
+        t.Fatalf("unexpected updated session: got=%+v err=%v keys=%d", got, err, len(keyring.values))
+    }
+}

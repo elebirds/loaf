@@ -7,6 +7,7 @@ import (
     "compress/gzip"
     "context"
     "encoding/json"
+    "errors"
     "fmt"
     "os"
     "os/exec"
@@ -14,6 +15,7 @@ import (
     "testing"
 
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -218,5 +220,71 @@ func TestCompatibleControlPeerIsNotThePackagedArtifact(t *testing.T) {
     }
     if err := client.verifyPackagedRunner(context.Background(), config.Target{Destination: "fixture"}, "/runner", request, true); err == nil || err.Error() != "VERSION_MISMATCH" {
         t.Fatal("wrong packaged identity accepted", err)
+    }
+}
+
+func TestExistingRunnerChecksPathAndVersionInOneRequest(t *testing.T) {
+    dir := t.TempDir()
+    fake, calls := filepath.Join(dir, "ssh"), filepath.Join(dir, "calls")
+    script := "#!/bin/sh\necho call >>" + Quote(calls) + "\nfor arg do cmd=$arg; done\nexec /bin/sh -c \"$cmd\"\n"
+    if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+        t.Fatal(err)
+    }
+    client := &Client{Binary: fake}
+    request, err := json.Marshal(runnerVersionRequest(wire.Version))
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, tc := range []struct {
+        name, version, code string
+        format              int
+    }{
+        {"missing", "", "RUNNER_REQUIRED", 0},
+        {"directory", "", "RUNNER_REQUIRED", 0},
+        {"nonexecutable", wire.Version, "RUNNER_REQUIRED", wire.FormatVersion},
+        {"matching", wire.Version, "", wire.FormatVersion},
+        {"wrong version", "fixture-incompatible", "VERSION_MISMATCH", wire.FormatVersion},
+        {"wrong format", wire.Version, "BAD_FORMAT", 99},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            runner := filepath.Join(t.TempDir(), "saved runner's path")
+            switch tc.name {
+            case "directory":
+                if err := os.Mkdir(runner, 0700); err != nil {
+                    t.Fatal(err)
+                }
+            case "missing":
+            default:
+                response, err := json.Marshal(wire.Response{FormatVersion: tc.format, Version: tc.version, OK: true})
+                if err != nil {
+                    t.Fatal(err)
+                }
+                mode := os.FileMode(0700)
+                if tc.name == "nonexecutable" {
+                    mode = 0600
+                }
+                script := fmt.Sprintf("#!/bin/sh\ntest \"$(cat)\" = %s || exit 2\nprintf '%%s' %s\n", Quote(string(request)), Quote(string(response)))
+                if err := os.WriteFile(runner, []byte(script), mode); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            err := client.ExistingRunner(t.Context(), config.Target{Destination: "fixture"}, runner, true)
+            if tc.code == "" {
+                if err != nil {
+                    t.Fatal(err)
+                }
+            } else {
+                var failure *fault.Error
+                if !errors.As(err, &failure) || failure.Code != tc.code {
+                    t.Fatalf("want %s, got %v", tc.code, err)
+                }
+            }
+            if data, err := os.ReadFile(calls); err != nil || string(data) != "call\n" {
+                t.Fatalf("runner verification SSH requests: %q %v", data, err)
+            }
+            if err := os.Remove(calls); err != nil {
+                t.Fatal(err)
+            }
+        })
     }
 }

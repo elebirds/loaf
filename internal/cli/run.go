@@ -149,13 +149,13 @@ func runNextActions(v execution.View) ([]nextAction, error) {
     } else if v.Status == "failed" || v.Status == "stopped" || v.Status == "lost" {
         kind, argv = "logs", []string{"loaf", "logs", v.ID}
     }
-    next, err := uxJNextAction(kind, argv, false)
+    next, err := newNextAction(kind, argv, false)
     if err != nil {
         return nil, err
     }
     actions := []nextAction{next}
     if kind == "status" {
-        follow, err := uxJNextAction("follow", []string{"loaf", "logs", v.ID, "-f"}, false)
+        follow, err := newNextAction("follow", []string{"loaf", "logs", v.ID, "-f"}, false)
         if err != nil {
             return nil, err
         }
@@ -167,7 +167,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
 func existingRunNextActions(id string) ([]nextAction, error) {
     actions := make([]nextAction, 0, 2)
     for _, command := range []string{"inspect", "status"} {
-        action, err := uxJNextAction(command, []string{"loaf", command, id}, false)
+        action, err := newNextAction(command, []string{"loaf", command, id}, false)
         if err != nil {
             return nil, err
         }

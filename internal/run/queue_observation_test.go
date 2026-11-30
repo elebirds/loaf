@@ -13,20 +13,6 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-type queuedObservation struct {
-    Remote
-    record *wire.RunRecord
-}
-
-type queueObserverFunc struct {
-    QueueObserver
-    observe func() *queue.Request
-}
-
-func (f queueObserverFunc) ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error) {
-    return f.observe(), nil
-}
-
 func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
     for _, reason := range []string{"START_FAILED", "HOST_REBOUND", ""} {
         t.Run("reason="+reason, func(t *testing.T) {
@@ -36,7 +22,7 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
             now := time.Now().UTC()
             ref := task.RunRef{
                 ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
-                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001",
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target",
                 Version: wire.Version, CreatedAt: now, Submission: "queued",
             }
             if err := state.SaveRun(t.Context(), ref); err != nil {
@@ -48,10 +34,10 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
             if reason == "HOST_REBOUND" {
                 admission.AttemptedAt = nil // Reset also completes reserved but unattempted donor work.
             }
-            service.Queue = queueObserverFunc{observe: func() *queue.Request { return admission }}
-            service.Remote = observeFuncRemote(func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) { return admission, nil }}
+            service.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
                 return wire.Observation{}, &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
-            })
+            }}
             if reason == "" {
                 got, err := service.ObserveLifecycle(t.Context(), ref, 0, 0, true)
                 if err == nil || got.QueryError != "RUN_NOT_FOUND" || wire.Terminal(got.Status) {
@@ -59,7 +45,7 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
                 }
                 return
             }
-            waited, err := service.Wait(t.Context(), []task.RunRef{ref}, time.Second, true, nil)
+            waited, err := service.Wait(t.Context(), []task.RunRef{ref}, WaitOptions{Timeout: time.Second, Batch: true}, nil)
             if err != nil || waited.TimedOut || waited.Completed != 1 || waited.Pending != 0 {
                 t.Fatalf("wait missed the terminal queue failure: %+v %v", waited, err)
             }
@@ -94,29 +80,29 @@ func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
             now := time.Now().UTC()
             ref := task.RunRef{
                 ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
-                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001",
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target",
                 Version: wire.Version, CreatedAt: now, Submission: "queued",
             }
             if err := state.SaveRun(t.Context(), ref); err != nil {
                 t.Fatal(err)
             }
             shows, observes := 0, 0
-            service.Queue = queueObserverFunc{observe: func() *queue.Request {
+            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) {
                 shows++
                 state := "dispatching"
                 if tc.settle && shows > 1 {
                     state = "submitted"
                 }
-                return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: state, AttemptedAt: &now}
+                return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: state, AttemptedAt: &now}, nil
             }}
-            service.Remote = observeFuncRemote(func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+            service.Remote = remoteStub{observe: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
                 observes++
                 if !tc.settle || shows != 2 || req.WaitMillis <= 0 {
                     t.Fatalf("status RPC before dispatch settled or without a budget: shows=%d wait=%d", shows, req.WaitMillis)
                 }
                 req.QueueRequestID, req.AttemptedAt = ref.QueueRequestID, &now
                 return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", SupervisorPID: 42}}, nil
-            })
+            }}
             got, err := service.ObserveLifecycle(t.Context(), ref, tc.wait, 0, true)
             if tc.settle {
                 if err != nil || observes != 1 || got.Status != "running" || got.Submission != "submitted" {
@@ -129,19 +115,15 @@ func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
     }
 }
 
-func (q queuedObservation) Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
-    return wire.Observation{Record: q.record}, nil
-}
-
 func TestObserveConfirmsOnlyBoundQueuedAdmissionAndRealAttempt(t *testing.T) {
     for _, mode := range []string{"confirmed", "unknown_after_accept", "different_queue", "missing_attempt", "not_accepted", "prepared_without_queue", "direct_preparing", "save_failed"} {
         t.Run(mode, func(t *testing.T) {
             service, input, _, _ := executionFixture(t)
             state := service.Index.(*local.Store)
             service.Observations = state
-            ref := task.RunRef{ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection, RemoteDir: "/remote/project", Runner: "/remote/runner", Version: wire.Version, QueueRequestID: "q_000000000000000000000001", CreatedAt: time.Now().UTC(), Submission: "preparing"}
+            ref := task.RunRef{ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection, RemoteDir: "/remote/project", Runner: "/remote/runner", Version: wire.Version, QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target", CreatedAt: time.Now().UTC(), Submission: "preparing"}
             if mode == "direct_preparing" {
-                ref.QueueRequestID = ""
+                ref.QueueRequestID, ref.QueueTargetID = "", ""
             }
             if err := state.SaveRun(context.Background(), ref); err != nil {
                 t.Fatal(err)
@@ -163,9 +145,11 @@ func TestObserveConfirmsOnlyBoundQueuedAdmissionAndRealAttempt(t *testing.T) {
                 record.Status, record.Phase, record.SupervisorPID = "preparing", "prepared", 0
                 record.Request.QueueRequestID, record.Request.AttemptedAt = "", nil
             case "save_failed":
-                service.Index = &failIndex{RunIndex: state, failAt: 1}
+                service.Index = failRunSave(state, 1)
             }
-            service.Remote = queuedObservation{record: record}
+            service.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+                return wire.Observation{Record: record}, nil
+            }}
             observed, err := service.Observe(context.Background(), ref, 0, 100, true)
             saved, saveErr := state.Run(ref.ProjectID, ref.ID)
             if saveErr != nil {

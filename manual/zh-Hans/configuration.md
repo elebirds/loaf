@@ -87,7 +87,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
 
 ### 本地与远端 SQLite 存储
 
-- **本地状态库：** 正式 `1.x` 构建使用 `~/.local/state/loaf/stable-v1/state.db`，开发版与 RC 使用 `~/.local/state/loaf/state-v4/state.db`；`XDG_CONFIG_HOME` 与 `XDG_STATE_HOME` 可覆盖根目录。本地 SQLite 采用 **schema 5**，共 **5 张表**（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），并在单次 CLI 进程内复用连接。凭据单独保存在所选 keyring 或私有 `credentials/` 目录中。
+- **本地状态库：** 正式 `1.x` 构建使用 `~/.local/state/loaf/stable-v1/state.db`，开发版与 RC 使用 `~/.local/state/loaf/state-v4/state.db`；`XDG_CONFIG_HOME` 与 `XDG_STATE_HOME` 可覆盖根目录。本地 SQLite 采用 **schema 6**，共 **5 张表**（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），并在单次 CLI 进程内复用连接。凭据单独保存在所选 keyring 或私有 `credentials/` 目录中。
 - **原生 Windows：** 默认使用 `%APPDATA%\loaf\config.toml` 与 `%LOCALAPPDATA%\loaf\<series>\state.db`（`stable-v1` 或 `state-v4`）；XDG 覆盖仍优先并在其下追加 `loaf`。配置、状态、凭据与锁使用私有 Windows ACL，权限不安全时明确拒绝。WSL 状态与凭据独立保存在 Linux 主目录中。`LOAF_MSYS2_ROOT` 指定配套传输工具目录，详见[安装说明](installation.md)。
 - **远端项目状态库：** `<远端项目>/.loaf-control-v3/state.sqlite3` 采用 **schema 5**，共 **3 张表**（`ownership`、`sync_state`、`runs`）。源码缓存（`cache/`）、持久共享目录（`shared/`）、独立工作副本（`runs/<id>/work`）、日志和产物均为普通文件。
 - **远端机器队列库：** 正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。两者均为 **schema 3**，共 **2 张表**（`queue_owner`、`queue_requests`），保存 GPU 槽位分配（`slot_index`、`gpu_ids`）与 `--idle-shutdown` 策略。

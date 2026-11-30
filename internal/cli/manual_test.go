@@ -75,7 +75,7 @@ func TestCommandReferenceAndExamples(t *testing.T) {
                 t.Fatalf("no minimal example: %s", node.FullPath())
             }
             for _, argv := range h.Examples {
-                if _, err := uxJCommandDisplay(argv); err != nil {
+                if _, err := commandDisplay(argv); err != nil {
                     t.Fatalf("unsafe example for %s: %v", node.FullPath(), err)
                 }
                 g := &grammar{}
@@ -87,7 +87,7 @@ func TestCommandReferenceAndExamples(t *testing.T) {
                     t.Fatalf("invalid example %v: %v", argv, err)
                 }
             }
-            display, err := uxJCommandDisplay(h.Examples[0])
+            display, err := commandDisplay(h.Examples[0])
             if err != nil {
                 t.Fatal(err)
             }

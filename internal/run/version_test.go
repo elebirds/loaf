@@ -37,7 +37,7 @@ func TestMismatchedLocatorNeverDeploysOrExecutes(t *testing.T) {
 
 func TestCurrentObservationPreparesHelperWithoutChangingRunBinding(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    service.Runs.Remote = confirmedObservation{status: "failed"}
+    service.Runs.Remote = observedRun("failed", nil)
     prepared := 0
     service.Runs.Runner = func(_ context.Context, target config.Target, arch string, batch bool) (string, error) {
         if arch != "" || !batch || target.Destination != ref.Connection.Destination {
@@ -62,7 +62,7 @@ func TestFormalUpgradeRetainsRunOriginAndCleanup(t *testing.T) {
     wire.Version = "v1.0.0"
     service, ref, remote, store := cleanupFixture(t)
     wire.Version = "v1.1.0"
-    service.Runs.Remote = confirmedObservation{status: "failed"}
+    service.Runs.Remote = observedRun("failed", nil)
     result, err := service.Runs.Observe(context.Background(), ref, 0, 0, true)
     if err != nil || result.Version != "v1.0.0" || result.ID != ref.ID {
         t.Fatal("new CLI lost the original Run", result, err)

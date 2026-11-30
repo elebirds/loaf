@@ -176,6 +176,7 @@ func TestQueueAdmissionVisibilityAndMonotoneConfirmedStates(t *testing.T) {
     ctx := t.Context()
     ref := reference(1)
     ref.QueueRequestID = "q_000000000000000000000001"
+    ref.QueueTargetID = "queue-target"
     for _, tc := range []struct {
         save, retain string
         visible      bool
@@ -199,7 +200,7 @@ func TestQueueAdmissionVisibilityAndMonotoneConfirmedStates(t *testing.T) {
             t.Fatal(tc, err)
         }
         saved, err := store.Run(ref.ProjectID, ref.ID)
-        if err != nil || saved.Submission != tc.retain || saved.Visible() != tc.visible ||
+        if err != nil || saved.Submission != tc.retain || saved.Visible() != tc.visible || saved.QueueTargetID != ref.QueueTargetID ||
             (saved.AttemptedAt != nil) != (tc.retain == "submitted") {
             t.Fatalf("after %s retained %+v, err=%v; want %s", tc.save, saved, err, tc.retain)
         }
@@ -207,6 +208,10 @@ func TestQueueAdmissionVisibilityAndMonotoneConfirmedStates(t *testing.T) {
         if err != nil || (len(runs) == 1) != tc.visible {
             t.Fatalf("after %s Runs returned %+v %v; visible=%v", tc.save, runs, err, tc.visible)
         }
+    }
+    ref.QueueTargetID = "other-queue-target"
+    if err := store.SaveRun(ctx, ref); err == nil {
+        t.Fatal("changed the frozen queue target")
     }
 }
 
@@ -279,13 +284,16 @@ func TestClaimJobReturnsClaimedRunWithJobKey(t *testing.T) {
     store := testStore(t)
     ctx := context.Background()
     ref := reference(10)
-    claimed, err := store.ClaimJob(ctx, "exp-key-1", ref, nil)
+    ref.QueueRequestID = "q_000000000000000000000001"
+    ref.QueueTargetID = "queue-target"
+    claimed, err := store.ClaimJob(ctx, "exp-key-1", ref)
     if err != nil || claimed.ID != ref.ID || claimed.JobKey != "exp-key-1" {
         t.Fatalf("ClaimJob returned %+v err=%v", claimed, err)
     }
-    dup, err := store.ClaimJob(ctx, "exp-key-1", reference(11), nil)
+    dup, err := store.ClaimJob(ctx, "exp-key-1", reference(11))
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "JOB_KEY_EXISTS" || failure.Params["RunID"] != ref.ID || dup.ID != ref.ID || dup.JobKey != "exp-key-1" {
+    if !errors.As(err, &failure) || failure.Code != "JOB_KEY_EXISTS" || failure.Params["RunID"] != ref.ID || dup.ID != ref.ID ||
+        dup.JobKey != "exp-key-1" || dup.QueueRequestID != ref.QueueRequestID || dup.QueueTargetID != ref.QueueTargetID {
         t.Fatalf("duplicate ClaimJob returned %+v err=%v", dup, err)
     }
 }

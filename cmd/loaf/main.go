@@ -68,7 +68,7 @@ func run() int {
         SaveSession: authentication.UpdateSession,
     }
     authentication.Authenticate = factory.Login
-    cloudService := &cloud.Service{Open: factory.Open, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path)}}
+    cloudService := &cloud.Service{Open: factory.Open, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path), Store: state}}
     connections := ssh.NewConnections()
     defer connections.Close()
     trace := &ssh.Trace{}
@@ -90,7 +90,7 @@ func run() int {
         prepare := cachedRunnerPrepare(client, bootstrap)
         sender := ssh.Rsync{Client: client, Binary: rsync}
         runs = &execution.Service{Index: state, Metadata: state, Observations: state, Check: executionCheck{client}, Runner: prepare, Send: sender, Remote: client}
-        syncer = sources.Service{Check: client, Runner: prepare, Send: sender}
+        syncer = sources.Service{Check: executionCheck{client}, Runner: prepare, Send: sender}
         cleaner = execution.CleanupService{Runs: runs, Index: state, Remote: client, Runner: prepare}
         browser = execution.OutputBrowser{Remote: client, Runner: prepare}
         puller = sources.PullService{Remote: client, Runner: prepare, Receive: sender}

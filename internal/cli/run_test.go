@@ -63,7 +63,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
                     t.Fatal(code, out, diagnostic)
                 }
                 for _, argv := range tc.want {
-                    display, _ := uxJCommandDisplay(argv)
+                    display, _ := commandDisplay(argv)
                     if strings.Count(out.String(), display) != 1 {
                         t.Fatal("missing or repeated action", argv, out)
                     }
@@ -188,10 +188,10 @@ func TestBatchWarningsOnlyReportActualGaps(t *testing.T) {
             data any
             warn bool
         }{
-            {data: runList{}},
+            {data: execution.History{}},
             {data: execution.WaitResult{}},
-            {data: runList{StateErrors: 1}, warn: true},
-            {data: runList{Eligible: 2, Examined: 1}, warn: true},
+            {data: execution.History{StateErrors: 1}, warn: true},
+            {data: execution.History{Eligible: 2, Examined: 1}, warn: true},
             {data: execution.WaitResult{StateErrors: 1}, warn: true},
             {data: execution.WaitResult{Unexamined: 1}, warn: true},
         } {
@@ -210,16 +210,14 @@ func TestBatchWarningsOnlyReportActualGaps(t *testing.T) {
     }
 }
 
-type runChecker struct{}
-
-func (runChecker) Check(context.Context, config.Target, string, bool) (ssh.Report, error) {
-    return ssh.Report{Arch: "aarch64", RemoteDir: "/remote/project"}, nil
-}
-
 type runSender struct{}
 
 func (runSender) Sync(context.Context, config.Target, string, string, ssh.SyncInput, bool) (ssh.Transfer, error) {
     return ssh.Transfer{}, nil
+}
+
+func (runSender) Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error) {
+    panic("unexpected upload")
 }
 
 type runRemote struct {
@@ -241,6 +239,19 @@ func (r *runRemote) Observe(_ context.Context, _ config.Target, _ string, req wi
     }
     return wire.Observation{Record: r.record(req), Log: wire.LogChunk{Text: "中文 log\n", Offset: 11}}, nil
 }
+
+func (r *runRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    records := make(map[string]*wire.RunRecord, len(req.RunIDs))
+    tails := make(map[string]string, len(req.RunIDs))
+    for _, id := range req.RunIDs {
+        item := req
+        item.RunID = id
+        records[id] = r.record(item)
+        tails[id] = "中文 log\n"
+    }
+    return records, tails, nil
+}
+
 func (r *runRemote) Follow(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, emit func(wire.LogEvent) error) error {
     if err := emit(wire.LogEvent{Type: "chunk", Record: r.record(req), Log: wire.LogChunk{Text: "中文 log\n", Offset: 11}}); err != nil {
         return err
@@ -252,7 +263,7 @@ func runFixture(t *testing.T) (testOptions, *runRemote) {
     t.Helper()
     o := fixture(t)
     remote := &runRemote{}
-    o.Runs = &execution.Service{Index: o.State, Check: runChecker{}, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil }, Send: runSender{}, Remote: remote}
+    o.Runs = &execution.Service{Index: o.State, Check: checkReport(ssh.Report{Arch: "aarch64", RemoteDir: "/remote/project"}), Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil }, Send: runSender{}, Remote: remote}
     if code, out, stderr := run(t, o, "machine", "add", "lab", "--ssh", "lab", "--json"); code != 0 {
         t.Fatal(out, stderr)
     }
@@ -291,7 +302,7 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
             }
         }
     }
-    for _, args := range [][]string{{"run", "--json", "python"}, {"run", "--wait", "-1s", "--json"}, {"status", "--wait", "1s", "--json"}, {"status", "--limit", "0", "--json"}, {"logs", "--tail", "-1", "--json"}, {"logs", "--target", "lab", "--json"}} {
+    for _, args := range [][]string{{"run", "--json", "python"}, {"run", "--wait", "-1s", "--json"}, {"run", "--queue", "--direct", "--json", "--", "true"}, {"status", "--wait", "1s", "--json"}, {"status", "--limit", "0", "--json"}, {"logs", "--tail", "-1", "--json"}, {"logs", "--target", "lab", "--json"}} {
         code, out, stderr := run(t, o, args...)
         if code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
@@ -323,7 +334,8 @@ func TestRunMaxRuntimeAndWebhookIdentityReachWireAndQueueAutoStopIsRejected(t *t
 
 func TestPartialStatusKeepsSuccessfulRows(t *testing.T) {
     o, remote := runFixture(t)
-    for i := 0; i < 2; i++ {
+    for _, root := range []string{"/remote/original", "/remote/another"} {
+        o.Runs.Check = checkReport(ssh.Report{Arch: "aarch64", RemoteDir: root})
         if code, out, stderr := run(t, o, "run", "--json", "--", "python", "train.py"); code != 0 {
             t.Fatal(code, out, stderr)
         }
@@ -331,8 +343,8 @@ func TestPartialStatusKeepsSuccessfulRows(t *testing.T) {
     remote.failID = remote.req.RunID
     code, out, stderr := run(t, o, "status", "--json")
     var response struct {
-        Data  runList   `json:"data"`
-        Error errorView `json:"error"`
+        Data  execution.History `json:"data"`
+        Error errorView         `json:"error"`
     }
     if err := json.Unmarshal([]byte(out), &response); err != nil || code != 1 || stderr != "" || response.Error.Code != "QUERY_PARTIAL" || len(response.Data.Runs) != 2 {
         t.Fatal(code, out, stderr, err)
@@ -371,5 +383,79 @@ func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
     }
     if code, out, stderr = run(t, o, "status", "--json"); code != 0 || stderr != "" || !strings.Contains(out, fmt.Sprintf(`"total":%d`, 2)) {
         t.Fatal(code, out, stderr)
+    }
+}
+
+func TestRunPreviewIncludesExplicitSubmissionPolicy(t *testing.T) {
+    o, _ := runFixture(t)
+    code, out, stderr := run(t, o, "run", "--dry-run", "--auto-stop", "--allow-large", "--checksum=true", "--webhook", "https://example.com/hook", "--json", "--", "python", "train.py")
+    var previewEnv struct {
+        OK   bool                 `json:"ok"`
+        Data execution.RunPreview `json:"data"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &previewEnv) != nil || !previewEnv.OK || !previewEnv.Data.AutoStop || previewEnv.Data.Webhook != "https://example.com/hook" || !previewEnv.Data.Source.Policy.Checksum {
+        t.Fatal(code, out, stderr, previewEnv)
+    }
+}
+
+func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) {
+    o := fixture(t)
+    code, out, stderr := run(t, o, "machine", "add", "lab", "--ssh", "host-secret", "--json")
+    if code != 0 {
+        t.Fatal(out, stderr)
+    }
+    global, _ := os.ReadFile(o.Config.ConfigFile)
+    _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nwait='30s'\nmax_runtime='3h'\n[sync]\nmode='update'\nrespect_gitignore=false\n[pull]\nchecksum=true\n")...), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'\n[run]\ncommand='printf done'\nsetup='true'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n[pull]\nchecksum=false\n"), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, "actual.py"), []byte("print('x')"), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, ".env"), []byte("credential-secret"), 0600)
+    o.Runs = nil
+    o.Checker = nil
+    code, out, stderr = run(t, o, "run", "--dry-run", "--wait", "0s", "--max-runtime", "0s", "--json")
+    var r struct {
+        Data execution.RunPreview `json:"data"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.WaitMillis != 0 ||
+        r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Join(r.Data.Provenance["max_runtime"], "") != "flag" ||
+        r.Data.Pull.Checksum || r.Data.Provenance["wait"][0] != "flag" || r.Data.Provenance["sync.mode"][0] != "user" || r.Data.Provenance["pull.checksum"][0] != "project" || r.Data.Source.Bytes <= 0 {
+        t.Fatal(code, out, stderr)
+    }
+    for _, secret := range []string{"must-not-print-value", "credential-secret", "host-secret", "credential_ref", "run_id"} {
+        if strings.Contains(out, secret) {
+            t.Fatal("preview leaked", secret, out)
+        }
+    }
+    if _, err := os.Stat(o.State.Path); !os.IsNotExist(err) {
+        t.Fatal("preview created state", err)
+    }
+    for _, lang := range []string{"en", "zh-Hans"} {
+        code, out, stderr = run(t, o, "run", "--dry-run", "--lang", lang, "--", "echo", "literal")
+        if code != 0 || stderr != "" || !strings.Contains(out, "literal") || !strings.Contains(out, "1h0m0s") {
+            t.Fatal(code, out, stderr)
+        }
+    }
+    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'"), 0600)
+    code, out, stderr = run(t, o, "run", "--dry-run", "--json")
+    if code != 2 || stderr != "" {
+        t.Fatal(code, out, stderr)
+    }
+}
+
+func TestTerminalRunKeepsProgramFlagsAndAllowsSSHInput(t *testing.T) {
+    o, _ := runFixture(t)
+    remote := &acceptedObservationFailure{}
+    o.Runs.Remote = remote
+    checked := false
+    o.Runs.Check = checkStub(func(ctx context.Context, target config.Target, dir string, batch bool) (ssh.Report, error) {
+        if batch {
+            t.Fatal("terminal run disabled native SSH input")
+        }
+        checked = true
+        return readySSHReport(ctx, target, dir, batch)
+    })
+    o.Interactive, o.In = true, noInput{t}
+    code, out, stderr := run(t, o, "run", "--wait", "0s", "--", "echo", "-i", "--interactive", "--json")
+    if code != 0 || out == "" || !checked || remote.launches != 1 || len(remote.req.Args) != 4 || strings.Join(remote.req.Args, "|") != "echo|-i|--interactive|--json" {
+        t.Fatal(code, out, stderr, remote.req.Args, remote.launches)
     }
 }

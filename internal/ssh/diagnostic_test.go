@@ -1,7 +1,9 @@
 package ssh
 
 import (
+    "bytes"
     "context"
+    "errors"
     "io"
     "os"
     "path/filepath"
@@ -54,5 +56,45 @@ func TestForegroundExecPreservesExplicitNativeHostTrust(t *testing.T) {
     args, _ := os.ReadFile(output)
     if err != nil || !strings.Contains(string(args), "StrictHostKeyChecking=ask") || strings.Contains(string(args), "PreferredAuthentications=none") {
         t.Fatal(err, string(args))
+    }
+}
+
+func TestNativeConnectionClassificationPreservesStreamsAndSingleCall(t *testing.T) {
+    for _, operation := range []string{"ssh", "forward"} {
+        for _, tc := range []struct{ diagnostic, kind, reason string }{
+            {"Host key verification failed", "host_trust", "host_key_unknown"},
+            {"REMOTE HOST IDENTIFICATION HAS CHANGED", "host_trust", "host_key_changed"},
+            {"Permission denied", "authentication", "authentication"},
+            {"Bad configuration option", "configuration", "configuration"},
+            {"Connection refused", "connection_refused", "connection_refused"},
+            {"Operation timed out", "connection_timeout", "connection_timeout"},
+            {"Connection closed", "connection_closed", "connection_closed"},
+        } {
+            t.Run(operation+"/"+tc.reason, func(t *testing.T) {
+                dir := t.TempDir()
+                count := filepath.Join(dir, "count")
+                message := tc.diagnostic + " private-endpoint secret-marker\n"
+                binary := fixtureProcess(t, processFixture{Stderr: message, Exit: 255, Count: count})
+                client := &Client{Binary: binary}
+                var native bytes.Buffer
+                var err error
+                if operation == "ssh" {
+                    err = client.Interactive(context.Background(), config.Target{Destination: "fixture"}, nil, nil, &native)
+                } else {
+                    err = client.Forward(context.Background(), config.Target{Destination: "fixture"}, 16006, 6006, true, &native)
+                }
+                var problem *fault.Error
+                if !errors.As(err, &problem) || problem.Code != "SSH_FAILED" || FailureKind(err) != tc.kind || FailureReason(err) != tc.reason {
+                    t.Errorf("%v: kind=%s reason=%s", err, FailureKind(err), FailureReason(err))
+                }
+                if native.String() != message || strings.Contains(err.Error(), "secret-marker") {
+                    t.Fatal("changed native stream or leaked captured diagnostics", native.String(), err)
+                }
+                calls, readErr := os.ReadFile(count)
+                if readErr != nil || string(calls) != "call\n" {
+                    t.Fatal("native operation replayed", string(calls), readErr)
+                }
+            })
+        }
     }
 }

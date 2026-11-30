@@ -26,101 +26,30 @@ type CloudPreview struct {
 // CloudPreview validates local input without credentials, network, IDs or writes.
 func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (CloudPreview, error) {
     out := CloudPreview{Target: in.Name, Sources: map[string]string{}, PendingChecks: []string{"stock", "quote", "image_availability", "ssh"}}
-    if err := ctx.Err(); err != nil {
-        return out, err
-    }
-    if in.ReleaseSource && in.CloneFrom == nil {
-        return out, fault.Invalid("--release-source", "conflicting_arguments", "cloud_clone_options")
-    }
-    remoteBase := in.RemoteBase
-    if remoteBase == "" {
-        remoteBase = DefaultRemoteBase
-    }
-    maxReady := maxReadyTimeout
-    if in.CloneFrom != nil {
-        maxReady = MaxCloneReadyTimeout
-    }
-    if !config.ValidName(in.Name) || !config.ValidRemotePath(remoteBase) || in.ReadyTimeout < 0 || in.ReadyTimeout > maxReady || in.Limit < 1 || in.Limit > 1000 {
-        return out, cloudConfigError()
-    }
-    if in.Plan.Explicit.Continuous != nil && *in.Plan.Explicit.Continuous && in.Plan.Explicit.WaitTimeout != nil {
-        return out, fault.Invalid("--continuous", "conflicting_arguments", "cloud_continuous_wait")
-    }
-    if !in.Replace {
-        if _, exists := c.Settings.Targets[in.Name]; exists {
-            return out, fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": in.Name})
-        }
-    }
-    defaults := []cloud.Profile{}
-    if in.CloneFrom != nil {
-        if err := validateCloneOptions(in); err != nil {
-            return out, err
-        }
-        wait := "30m"
-        defaults = append(defaults, cloud.Profile{WaitTimeout: &wait})
-    }
-    plan, err := c.resourcePlan(ctx, in.Plan, defaults...)
+    local, err := c.planAcquisition(ctx, in, func() error {
+        return checkAcquisitionTarget(c.Settings.Targets, in)
+    })
+    out.Account, out.AuthMode = local.name, local.account.Credential.Mode
     if err != nil {
         return out, err
     }
-    _, file, err := config.Discover(ctx, c.CWD)
-    if err != nil {
-        return out, err
-    }
-    baseSources := c.resourceSources(in.Plan, file, plan)
-    name := c.Settings.Cloud.DefaultAccount
-    if in.Select.Account != nil {
-        name = *in.Select.Account
-    }
-    a, ok := c.Settings.Cloud.Accounts[name]
-    if in.CloneFrom != nil {
-        if target, exists := c.Settings.Targets[*in.CloneFrom]; exists && target.Cloud == nil {
-            return out, fault.Invalid("--clone-from", "conflicting_arguments", "cloud_clone_options")
-        }
-        selection := in.Select
-        if _, exists := c.Settings.Targets[*in.CloneFrom]; !exists && selection.Product == nil && plan.Product != "" {
-            selection.Product = &plan.Product
-        }
-        b, err := c.localBinding(selection, *in.CloneFrom)
-        if err != nil {
-            return out, err
-        }
-        if plan.Product != "" && plan.Product != b.Ref.Product {
-            return out, fault.New("BAD_CONFIG", "cloud_product_mismatch", nil)
-        }
-        if b.Ref.Product != "standard" || b.Settings.Credential.Mode != "session" {
-            return out, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
-        }
-        name, a, ok = b.Ref.Account, b.Settings, true
-        plan.Product = b.Ref.Product
-        out.CloneSource = &b.Ref
+    plan := local.plan
+    out.Sources = c.resourceSources(local.layers, plan)
+    if local.source != nil {
+        out.CloneSource = &local.source.Ref
         out.Inherited = []string{"regions", "autodl.image", "autodl.private_image_uuid"}
         plan.AutoDL = cloud.ImageOptions{ExpandDataDiskGB: plan.AutoDL.ExpandDataDiskGB}
-        if baseSources["autodl.expand_data_disk_gb"] == "builtin" {
+        if out.Sources["autodl.expand_data_disk_gb"] == "builtin" {
             out.Inherited = append(out.Inherited, "autodl.expand_data_disk_gb")
         }
-        if baseSources["gpu_models"] == "builtin" && len(plan.Requirements.GPUModels) == 0 && len(plan.Requirements.Pool) == 0 {
+        if out.Sources["gpu_models"] == "builtin" && len(plan.Requirements.GPUModels) == 0 && len(plan.Requirements.Pool) == 0 {
             out.Inherited = append(out.Inherited, "gpu_models")
         }
-        if baseSources["gpu_count"] == "builtin" {
+        if out.Sources["gpu_count"] == "builtin" {
             out.Inherited = append(out.Inherited, "gpu_count")
         }
     }
-    if !ok {
-        return out, fault.New("BAD_CONFIG", "cloud_account_unknown", nil)
-    }
-    out.Account = name
-    out.AuthMode = a.Credential.Mode
-    plan.Product = selectedProduct(in.Select, a, plan.Product)
-    if !cloud.ValidProduct(plan.Product) {
-        return out, cloudConfigError()
-    }
-    applyOffer(&plan, in)
-    if in.CloneFrom == nil {
-        plan.AutoDL.Name, plan.AutoDL.Compatibility = in.Plan.ImageName, in.Plan.Compatibility
-    }
     out.Plan = plan
-    out.Sources = c.resourceSources(in.Plan, file, plan)
     if in.OfferID != "" {
         if in.Plan.Explicit.WaitTimeout == nil {
             out.Sources["wait_timeout"] = "fixed offer"
@@ -131,7 +60,7 @@ func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (Clo
     }
     if in.Select.Product != nil {
         out.Sources["product"] = "flag --product"
-    } else if plan.Product == a.DefaultProduct && out.Sources["product"] == "builtin" {
+    } else if plan.Product == local.account.DefaultProduct && out.Sources["product"] == "builtin" {
         out.Sources["product"] = "account default_product"
     }
     if in.CloneFrom != nil {
@@ -141,25 +70,14 @@ func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (Clo
         }
         return out, cloud.ValidateAcquisitionWindow(plan)
     }
-    return out, cloud.ValidateAcquisition(plan, a.Credential.Mode)
+    return out, cloud.ValidateAcquisition(plan, out.AuthMode)
 }
 
-func (c *Resources) resourceSources(in CloudPlanInput, file config.ProjectFile, plan cloud.Plan) map[string]string {
+func (c *Resources) resourceSources(layers []resourceLayer, plan cloud.Plan) map[string]string {
     sources := map[string]string{}
-    layers := []struct {
-        name string
-        p    cloud.Profile
-    }{
-        {"user cloud.defaults", c.Settings.Cloud.Defaults},
-        {"user resources.default", c.Settings.Resources["default"]},
-        {"user resources." + in.Profile, c.Settings.Resources[in.Profile]},
-        {"project resources.default", file.Resources["default"]},
-        {"project resources." + in.Profile, file.Resources[in.Profile]},
-        {"flags", in.Explicit},
-    }
     profileSources(reflect.ValueOf(cloud.Profile{}), "", "builtin", sources)
-    for _, l := range layers {
-        profileSources(reflect.ValueOf(l.p), "", l.name, sources)
+    for _, layer := range layers {
+        profileSources(reflect.ValueOf(layer.profile), "", layer.name, sources)
     }
     if c.Settings.Cloud.Safety.MaxComputeHourlyPrice != "" {
         ceiling, _ := cloud.ParseMoney(c.Settings.Cloud.Safety.MaxComputeHourlyPrice, "CNY")
@@ -227,12 +145,17 @@ func (c *Resources) CloudProfiles(ctx context.Context, name string) ([]CloudProf
         _, p := file.Resources[n]
         row := CloudProfile{Name: n, User: u, Project: p}
         if name != "" {
-            plan, e := c.resourcePlan(ctx, CloudPlanInput{Profile: n})
-            if e != nil {
-                return rows, e
+            input := CloudPlanInput{Profile: n}
+            layers, err := c.resourceLayers(input, file)
+            if err != nil {
+                return rows, err
+            }
+            plan, err := c.resolveResourcePlan(input, layers)
+            if err != nil {
+                return rows, err
             }
             row.Plan = &plan
-            row.Sources = c.resourceSources(CloudPlanInput{Profile: n}, file, plan)
+            row.Sources = c.resourceSources(layers, plan)
         }
         rows = append(rows, row)
     }

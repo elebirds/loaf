@@ -6,15 +6,14 @@ import (
     "errors"
     "io"
     "os"
-    "os/exec"
     "path"
     "slices"
     "sync"
     "time"
 
-    "github.com/elebirds/loaf/internal/atomicfile"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/privatefs"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
@@ -30,59 +29,15 @@ type CheckInput struct {
     Policy  CallPolicy
 }
 
-// HealthChecker is an optional transport capability for fetching remote machine health.
-type HealthChecker interface {
-    Health(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error)
-}
-
 // CheckResult carries a native error for presentation and a safe classified failure.
 type CheckResult struct {
     Target, ProjectID string
     Report            ssh.Report
     Runner            *execution.RunnerInfo
-    Health            *wire.MachineHealth
     Steps             map[string]string
     ElapsedMillis     int64
     Error             error
     FailureKind       string
-}
-
-// CheckResourceSummary selects one observation for each resource while keeping
-// the two raw reports available to JSON consumers.
-type CheckResourceSummary struct {
-    Probe                          ssh.ResourceObservation
-    RunnerGPUs                     []wire.GPUInfo
-    DiskAvailableGiB, DiskTotalGiB float64
-    DiskObserved, HasAutoDLTmp     bool
-}
-
-// SummarizeCheckResources prefers runner disk and GPU facts when present.
-func SummarizeCheckResources(report ssh.Report, health *wire.MachineHealth) CheckResourceSummary {
-    summary := CheckResourceSummary{
-        DiskAvailableGiB: float64(report.DiskAvailableBytes) / (1 << 30),
-        DiskObserved:     report.OS != "",
-    }
-    if report.Resources != nil {
-        summary.Probe = *report.Resources
-    }
-    if health == nil {
-        return summary
-    }
-    if health.TotalDiskGB > 0 || health.FreeDiskGB > 0 {
-        summary.DiskAvailableGiB, summary.DiskTotalGiB = health.FreeDiskGB, health.TotalDiskGB
-        summary.DiskObserved = true
-    }
-    summary.HasAutoDLTmp = health.HasAutoDLTmp
-    // Only the runner reports GPU process counts. Keep the shell probe's CPU
-    // and RAM, and its GPU readings if the runner did not observe any cards.
-    if len(health.GPUs) > 0 {
-        summary.RunnerGPUs = health.GPUs
-        summary.Probe.GPUs = nil
-        summary.Probe.Unavailable = slices.DeleteFunc(slices.Clone(summary.Probe.Unavailable), func(component string) bool {
-            return component == "gpu" || component == "gpu_memory" || component == "gpu_utilization"
-        })
-    }
-    return summary
 }
 
 // CheckBatch preserves completed, failed and unexamined rows.
@@ -187,30 +142,6 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
                         row.Steps["runner"] = "failed"
                     }
                 }
-                if row.Error == nil {
-                    rootDir := row.Report.RemoteDir
-                    if rootDir == "" {
-                        rootDir = dir
-                    }
-                    if hc, ok := c.Checker.(HealthChecker); ok && hc != nil {
-                        runnerPath := ""
-                        if row.Runner != nil {
-                            runnerPath = row.Runner.Path
-                        }
-                        req := wire.Request{
-                            FormatVersion: wire.FormatVersion,
-                            Version:       wire.Version,
-                            Action:        "machine-health",
-                            Root:          rootDir,
-                        }
-                        health, hErr := hc.Health(request, target, runnerPath, req, in.Policy.Batch)
-                        if hErr == nil {
-                            row.Health = health
-                        } else if runnerPath != "" || !isRunnerNotDeployed(hErr) {
-                            row.Error = hErr
-                        }
-                    }
-                }
                 row.ElapsedMillis = time.Since(started).Milliseconds()
                 if row.Error != nil {
                     if request.Err() != nil {
@@ -252,7 +183,7 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
         if err != nil {
             return result, err
         }
-        if err := atomicfile.Write(*in.Report, append(encoded, '\n')); err != nil {
+        if err := privatefs.WriteFileAtomic(*in.Report, append(encoded, '\n')); err != nil {
             return result, fault.Wrap("REPORT_FAILED", "diagnostic_report_failed", err)
         }
     }
@@ -266,14 +197,6 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
         return result, fault.New("CHECK_PARTIAL", "check_batch_partial", nil)
     }
     return result, nil
-}
-
-func isRunnerNotDeployed(err error) bool {
-    if errors.Is(err, os.ErrNotExist) {
-        return true
-    }
-    var exit *exec.ExitError
-    return errors.As(err, &exit) && exit.ExitCode() == 127
 }
 
 type diagnosticCheck struct {

@@ -43,10 +43,6 @@ func (s Service) Freeze(projectID string, ids, tags []string) ([]task.RunRef, er
     }
     selected := []task.RunRef{}
     for _, ref := range refs {
-        ref, err = s.describe(ref)
-        if err != nil {
-            return nil, err
-        }
         if slices.ContainsFunc(tags, func(tag string) bool { return !slices.Contains(ref.Tags, tag) }) {
             continue
         }
@@ -96,20 +92,14 @@ type WaitOptions struct {
     FailFast bool
 }
 
-// Wait is foreground observation only. Query failures remain pending, and
-// cancellation never sends a stop.
-func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Duration, batch bool, changed func(View)) (WaitResult, error) {
-    return s.WaitWithOptions(ctx, refs, WaitOptions{Timeout: timeout, Batch: batch}, changed)
-}
-
 func observedFailure(item historyObservation) bool {
     return item.examined && !item.interrupted && item.view.QueryError == "" &&
         (item.err == nil || item.view.StateError != "") && (item.view.Status == "failed" || item.view.Status == "lost")
 }
 
-// WaitWithOptions may end observation at the first confirmed failure or loss.
+// Wait may end observation at the first confirmed failure or loss.
 // It only cancels in-flight reads, leaving every accepted run alone.
-func (s Service) WaitWithOptions(ctx context.Context, refs []task.RunRef, opts WaitOptions, changed func(View)) (WaitResult, error) {
+func (s Service) Wait(ctx context.Context, refs []task.RunRef, opts WaitOptions, changed func(View)) (WaitResult, error) {
     result := WaitResult{Runs: []View{}, Selected: len(refs)}
     if len(refs) == 0 || len(refs) > 1000 || opts.Timeout <= 0 || opts.Timeout > 24*time.Hour {
         return result, fault.Invalid("--timeout", "out_of_range", "wait_timeout")

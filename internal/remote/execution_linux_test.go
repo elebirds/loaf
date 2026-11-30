@@ -2,7 +2,9 @@ package remote
 
 import (
     "encoding/json"
+    "errors"
     "os"
+    "os/exec"
     "path/filepath"
     "reflect"
     "strings"
@@ -125,6 +127,57 @@ func TestBuildCommandDirectUsesVenvAndDefaults(t *testing.T) {
     }
 }
 
+func TestCommandEnvironmentFallsBackFromUntrustedCacheBase(t *testing.T) {
+    for _, key := range []string{"UV_CACHE_DIR", "PIP_CACHE_DIR", "HF_HOME", "TORCH_HOME"} {
+        t.Setenv(key, "")
+        if err := os.Unsetenv(key); err != nil {
+            t.Fatal(err)
+        }
+    }
+    check := func(t *testing.T, base string) {
+        t.Helper()
+        root := filepath.Join(base, "test-project")
+        _, got := commandEnvironment(root, nil)
+        for key, sub := range map[string]string{
+            "UV_CACHE_DIR": "uv", "PIP_CACHE_DIR": "pip", "HF_HOME": "huggingface", "TORCH_HOME": "torch",
+        } {
+            if want := filepath.Join(root, "shared", ".cache", sub); got[key] != want {
+                t.Errorf("%s=%q, want %q", key, got[key], want)
+            }
+        }
+    }
+    t.Run("temporary", func(t *testing.T) {
+        check(t, "/tmp")
+        check(t, "/var/tmp")
+    })
+    t.Run("missing", func(t *testing.T) {
+        check(t, filepath.Join(t.TempDir(), "missing"))
+    })
+    t.Run("sticky", func(t *testing.T) {
+        base := t.TempDir()
+        if err := os.Chmod(base, 0700|os.ModeSticky); err != nil {
+            t.Fatal(err)
+        }
+        check(t, base)
+    })
+    t.Run("different_owner", func(t *testing.T) {
+        if os.Geteuid() != 0 {
+            t.Skip("requires root to create a writable base owned by a different user")
+        }
+        base := t.TempDir()
+        if err := os.Chmod(base, 0777); err != nil {
+            t.Fatal(err)
+        }
+        if err := os.Chown(base, 65534, -1); err != nil {
+            if errors.Is(err, os.ErrPermission) {
+                t.Skipf("cannot change base ownership: %v", err)
+            }
+            t.Fatal(err)
+        }
+        check(t, base)
+    })
+}
+
 func TestBuildCommandSetupPersistsEnvCDAndPreservesLiteralArgv(t *testing.T) {
     base := t.TempDir()
     home := filepath.Join(base, "home")
@@ -230,7 +283,8 @@ func TestValidateExecutionChecksArgsEnvAndSharedDirs(t *testing.T) {
         Args:       []string{"python", "train.py"},
         Setup:      "export X=1",
         Env:        map[string]string{"VALID_KEY": "val"},
-        SharedDirs: []string{".venv", "data/train"},
+        SharedDirs: []string{".venv", "data", "outputs"},
+        Outputs:    []string{"outputs-other/sub"},
     }
     if err := validateExecution(good); err != nil {
         t.Fatal(err)
@@ -247,6 +301,10 @@ func TestValidateExecutionChecksArgsEnvAndSharedDirs(t *testing.T) {
         {"bad_env_key", wire.Request{Args: []string{"true"}, Env: map[string]string{"1BAD": "v"}}, "BAD_ENV"},
         {"nul_env_val", wire.Request{Args: []string{"true"}, Env: map[string]string{"OK": "a\x00b"}}, "BAD_ENV"},
         {"unsafe_shared_dir", wire.Request{Args: []string{"true"}, SharedDirs: []string{"../escape"}}, "UNSAFE_PATH"},
+        {"nested_shared_dir", wire.Request{Args: []string{"true"}, SharedDirs: []string{"data/raw"}}, "UNSAFE_PATH"},
+        {"default_output_overlap", wire.Request{Action: "launch", Args: []string{"true"}, SharedDirs: []string{"outputs"}}, "UNSAFE_PATH"},
+        {"same_output", wire.Request{Args: []string{"true"}, SharedDirs: []string{"data"}, Outputs: []string{"data"}}, "UNSAFE_PATH"},
+        {"nested_output_overlap", wire.Request{Args: []string{"true"}, SharedDirs: []string{"data"}, Outputs: []string{"data/results"}}, "UNSAFE_PATH"},
     }
     for _, tc := range cases {
         t.Run(tc.name, func(t *testing.T) {
@@ -257,6 +315,35 @@ func TestValidateExecutionChecksArgsEnvAndSharedDirs(t *testing.T) {
     data, err := json.Marshal(good)
     if err != nil || !strings.Contains(string(data), `"shared_dirs"`) {
         t.Fatalf("json=%s err=%v", string(data), err)
+    }
+}
+
+func TestSetupPreambleDoesNotPassWorkloadArgsToSourcedScripts(t *testing.T) {
+    for _, shell := range []string{"sh", "bash"} {
+        t.Run(shell, func(t *testing.T) {
+            interpreter, err := exec.LookPath(shell)
+            if err != nil {
+                t.Skipf("%s unavailable: %v", shell, err)
+            }
+            home := t.TempDir()
+            conda := filepath.Join(home, "miniconda3", "etc", "profile.d")
+            writeSource(t, conda, "conda.sh", "export CONDA_PROFILE_ARGC=\"$#\"\n")
+            writeSource(t, home, "activate", "export ACTIVATION_ARGC=\"$#\"\nset -- script-mutated\n")
+            t.Setenv("HOME", home)
+
+            setup := `[ "$#" -eq 0 ] && . "$HOME/activate"`
+            cmd := exec.Command(interpreter, "-c", setupPreamble, "loaf-run", setup, "/bin/sh", "-c",
+                `printf '%s|%s|%s|%s\n' "$CONDA_PROFILE_ARGC" "$ACTIVATION_ARGC" "$#" "$1"`,
+                "workload", "two words")
+            if out, err := cmd.CombinedOutput(); err != nil || string(out) != "0|0|1|two words\n" {
+                t.Fatalf("out=%q err=%v", out, err)
+            }
+
+            cmd = exec.Command(interpreter, "-c", setupPreamble, "loaf-run", "false\ntrue", "/bin/echo", "should-not-run")
+            if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "should-not-run") {
+                t.Fatalf("setup failure should abort the workload: out=%q err=%v", out, err)
+            }
+        })
     }
 }
 
@@ -276,7 +363,7 @@ func TestWaitBeforeAutoStopDrainsActivePullLock(t *testing.T) {
         close(released)
     }()
     start := time.Now()
-    waitBeforeAutoStop(dir)
+    waitBeforeAutoStop(dir, 0)
     elapsed := time.Since(start)
     select {
     case <-released:
@@ -285,6 +372,19 @@ func TestWaitBeforeAutoStopDrainsActivePullLock(t *testing.T) {
     }
     if elapsed < 300*time.Millisecond {
         t.Fatalf("waitBeforeAutoStop returned too early: %v", elapsed)
+    }
+}
+
+func TestWaitBeforeAutoStopUsesDelayOverride(t *testing.T) {
+    orig := autoStopDelay
+    autoStopDelay = 0
+    defer func() { autoStopDelay = orig }()
+    dir := t.TempDir()
+    delay := 40 * time.Millisecond
+    start := time.Now()
+    waitBeforeAutoStop(dir, delay)
+    if elapsed := time.Since(start); elapsed < delay {
+        t.Fatalf("delay override ignored: elapsed=%v, want at least %v", elapsed, delay)
     }
 }
 

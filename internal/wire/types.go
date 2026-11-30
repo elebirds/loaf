@@ -30,6 +30,9 @@ type Request struct {
     RunID                    string            `json:"run_id,omitempty"`
     RunIDs                   []string          `json:"run_ids,omitempty"`
     QueueRequestID           string            `json:"queue_request_id,omitempty"`
+    JobKey                   string            `json:"job_key,omitempty"`
+    Name                     string            `json:"name,omitempty"`
+    Target                   string            `json:"target,omitempty"`
     AttemptedAt              *time.Time        `json:"attempted_at,omitempty"`
     Args                     []string          `json:"args,omitempty"`
     Setup                    string            `json:"setup,omitempty"`
@@ -43,7 +46,9 @@ type Request struct {
     Depth                    int               `json:"depth,omitempty"`
     Limit                    int               `json:"limit,omitempty"`
     Force                    bool              `json:"force,omitempty"`
+    MaxRuntimeMillis         int64             `json:"max_runtime_millis,omitempty"`
     AutoStop                 bool              `json:"auto_stop,omitempty"`
+    AutoStopDelayMillis      int64             `json:"auto_stop_delay_millis,omitempty"`
     WebhookURL               string            `json:"webhook_url,omitempty"`
     WebhookBearer            string            `json:"webhook_bearer,omitempty"`
     WebhookAllowInsecureHTTP bool              `json:"webhook_allow_insecure_http,omitempty"`

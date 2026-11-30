@@ -62,6 +62,8 @@ func TestCloudEquivalentArgvRoundTrips(t *testing.T) {
         {"--continuous=false", "--wait=0s", "--region=", "--gpu-model=", "--min-cpus=0", "--expand-data-disk=0"},
         {"--continuous", "--gpu-model=RTX 4090", "--region=west", "--poll-interval=10s"},
         {"--offer=" + encodeOfferSelection("wanted", 150)},
+        {"--remote-dir=" + client.DefaultRemoteBase},
+        {"--remote-dir=~/custom-projects"},
     } {
         o, _ := uxFixture(t)
         o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
@@ -78,10 +80,22 @@ func TestCloudEquivalentArgvRoundTrips(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
         argv := first.NextActions[0].Command
+        wantRemoteDir, gotRemoteDir := "", ""
+        for _, arg := range extra {
+            if strings.HasPrefix(arg, "--remote-dir=") {
+                wantRemoteDir = arg
+            }
+        }
         for _, arg := range argv {
             if arg == "--yes" || strings.Contains(arg, "TOKEN") {
                 t.Fatal("unsafe command", argv)
             }
+            if strings.HasPrefix(arg, "--remote-dir=") {
+                gotRemoteDir = arg
+            }
+        }
+        if gotRemoteDir != wantRemoteDir {
+            t.Fatalf("equivalent command changed explicit remote-dir: got %q, want %q", gotRemoteDir, wantRemoteDir)
         }
         code, out, stderr = run(t, o, append(argv[1:], "--dry-run", "--json")...)
         var second struct{ Data client.CloudPreview }

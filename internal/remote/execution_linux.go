@@ -31,8 +31,14 @@ func validateExecution(req wire.Request) error {
             return errors.New("BAD_ENV")
         }
     }
+    outputs := req.Outputs
+    // Queue preparation also calls this with just the command and shared dirs.
+    // Apply the output default to the complete, executable request.
+    if len(outputs) == 0 && req.Action == "launch" {
+        outputs = []string{"outputs"}
+    }
     for _, dir := range req.SharedDirs {
-        if !wire.ValidOutputPath(dir) {
+        if !wire.ValidSharedDir(dir) || wire.SharedDirOverlapsOutputs(dir, outputs) {
             return errors.New("UNSAFE_PATH")
         }
     }
@@ -51,19 +57,23 @@ func commandEnvironment(projectRoot string, overrides map[string]string) ([]stri
         envMap["PYTHONUNBUFFERED"] = "1"
     }
     if projectRoot != "" {
+        cacheDir := filepath.Join(projectRoot, "shared", ".cache")
         base := filepath.Dir(filepath.Clean(projectRoot))
-        if base != "" && base != "/" && base != "." {
-            cacheDir := filepath.Join(base, ".cache")
-            defaults := map[string]string{
-                "UV_CACHE_DIR":  filepath.Join(cacheDir, "uv"),
-                "PIP_CACHE_DIR": filepath.Join(cacheDir, "pip"),
-                "HF_HOME":       filepath.Join(cacheDir, "huggingface"),
-                "TORCH_HOME":    filepath.Join(cacheDir, "torch"),
-            }
-            for k, v := range defaults {
-                if _, exists := envMap[k]; !exists {
-                    envMap[k] = v
-                }
+        var stat unix.Stat_t
+        if base != "/" && base != "." && base != "/tmp" && base != "/var/tmp" &&
+            unix.Stat(base, &stat) == nil && stat.Mode&unix.S_IFMT == unix.S_IFDIR &&
+            stat.Uid == uint32(os.Geteuid()) && stat.Mode&unix.S_ISVTX == 0 && unix.Access(base, unix.W_OK) == nil {
+            cacheDir = filepath.Join(base, ".cache")
+        }
+        defaults := map[string]string{
+            "UV_CACHE_DIR":  filepath.Join(cacheDir, "uv"),
+            "PIP_CACHE_DIR": filepath.Join(cacheDir, "pip"),
+            "HF_HOME":       filepath.Join(cacheDir, "huggingface"),
+            "TORCH_HOME":    filepath.Join(cacheDir, "torch"),
+        }
+        for k, v := range defaults {
+            if _, exists := envMap[k]; !exists {
+                envMap[k] = v
             }
         }
     }
@@ -126,14 +136,17 @@ func enhancedPath(projectRoot, current string) string {
 
 const setupPreamble = `_loaf_setup="$1"
 shift
-for _loaf_c in /root/miniconda3/etc/profile.d/conda.sh /opt/conda/etc/profile.d/conda.sh "$HOME/miniconda3/etc/profile.d/conda.sh" "$HOME/anaconda3/etc/profile.d/conda.sh"; do
-    if [ -f "$_loaf_c" ]; then
-        . "$_loaf_c" >/dev/null 2>&1 || true
-        break
-    fi
-done
-set -e
-eval "$_loaf_setup"
+_loaf_run_setup() {
+    for _loaf_c in /root/miniconda3/etc/profile.d/conda.sh /opt/conda/etc/profile.d/conda.sh "$HOME/miniconda3/etc/profile.d/conda.sh" "$HOME/anaconda3/etc/profile.d/conda.sh"; do
+        if [ -f "$_loaf_c" ]; then
+            . "$_loaf_c" >/dev/null 2>&1 || true
+            break
+        fi
+    done
+    set -e
+    eval "$_loaf_setup"
+}
+_loaf_run_setup
 set +e
 exec "$@"`
 

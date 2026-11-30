@@ -99,6 +99,7 @@ type Machines struct {
     Operations MachineOperations
     Trace      *ssh.Trace
     CWD        string
+    HomeDir    string // Optional override for native SSH configuration.
 }
 
 // Resources owns cloud acquisition, binding and account authentication.
@@ -108,6 +109,7 @@ type Resources struct {
     Cloud      *cloud.Service
     Auth       *cloud.Authentication
     Operations MachineOperations
+    HomeDir    string // Optional override for SSH public-key discovery.
     // ReadyWait substitutes only the observation delay in deterministic tests.
     ReadyWait func(context.Context, time.Duration) error
     CWD       string

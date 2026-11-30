@@ -3,9 +3,9 @@ package remote
 import (
     "context"
     "database/sql"
+    "errors"
     "os"
     "path/filepath"
-    "strings"
     "testing"
     "time"
 
@@ -21,9 +21,6 @@ func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store)
     directory, err := QueueDirectory()
     if err != nil {
         t.Fatal(err)
-    }
-    if !strings.HasSuffix(directory, filepath.Join("loaf", "queue-v2")) {
-        t.Fatalf("unexpected queue directory %q", directory)
     }
     identity, err := queueIdentity("")
     if err != nil {
@@ -174,18 +171,230 @@ func TestQueueListReturnsCoverageWithoutHidingLiveWork(t *testing.T) {
 
 func TestQueuedExecutionCarriesFrozenAdmissionMetadata(t *testing.T) {
     at := time.Now().UTC()
-    e := queuestate.Entry{Request: queue.Request{ID: "q_example", ProjectID: "project", RunID: "run", AttemptedAt: &at}, Execution: queue.Execution{Version: wire.Version, Root: "/tmp/project", Args: []string{"command"}}}
+    e := queuestate.Entry{
+        Request: queue.Request{ID: "q_example", ProjectID: "project", RunID: "run", AttemptedAt: &at},
+        Execution: queue.Execution{
+            Version: wire.Version, Root: "/tmp/project", Args: []string{"command"},
+            JobKey: "batch/2", Name: "Experiment 2", Target: "gpu", MaxRuntimeMillis: 7200000,
+            AutoStop: true, AutoStopDelayMillis: 60000, WebhookBearer: "test-bearer",
+        },
+    }
     req := queuedExecution(e, "launch")
     if req.QueueRequestID != e.Request.ID || req.AttemptedAt == nil || !req.AttemptedAt.Equal(at) {
         t.Fatalf("missing admission metadata: %+v", req)
+    }
+    if req.JobKey != e.Execution.JobKey || req.Name != e.Execution.Name || req.Target != e.Execution.Target ||
+        req.MaxRuntimeMillis != e.Execution.MaxRuntimeMillis || !req.AutoStop || req.AutoStopDelayMillis != e.Execution.AutoStopDelayMillis {
+        t.Fatalf("missing frozen execution fields: %+v", req)
     }
     r := &wire.RunRecord{Request: req, Status: "running", SupervisorPID: 123}
     if !queueOutcome(e, r).Accepted {
         t.Fatal("matching accepted identity rejected")
     }
+    r.Status = "succeeded"
+    r.Request.WebhookBearer = ""
+    if outcome := queueOutcome(e, r); !outcome.Accepted || !outcome.Terminal {
+        t.Fatalf("Supervisor's scrub of a terminal bearer broke queue completion: %+v", outcome)
+    }
     r.Request.QueueRequestID = "other"
     if queueOutcome(e, r).Accepted {
         t.Fatal("foreign admission accepted as this Run")
+    }
+}
+
+func TestQueueDirectorySeparatesFormalV1FromDevelopment(t *testing.T) {
+    home := t.TempDir()
+    t.Setenv("HOME", home)
+    original := wire.Version
+    t.Cleanup(func() { wire.Version = original })
+    for version, namespace := range map[string]string{
+        "dev": "queue-v2", "v1.0.0-rc.2": "queue-v2", "v1.0.0": "queue-stable-v1", "v1.2.1+build": "queue-stable-v1",
+    } {
+        wire.Version = version
+        got, err := QueueDirectory()
+        if want := filepath.Join(home, ".local", "share", "loaf", namespace); err != nil || got != want {
+            t.Fatalf("%s: directory = %q, want %q, err = %v", version, got, want, err)
+        }
+    }
+}
+
+func TestQueueEnableKeepsIdleShutdownAndWebhookIndependent(t *testing.T) {
+    directory, identity, _ := queueFixture(t)
+    call := func(command queue.Command) queue.Result {
+        t.Helper()
+        command.Action = "enable"
+        command.GPUs = []string{"0"}
+        res, err := queueControlAt(t.Context(), wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &command}, directory, identity, func(string) error { return nil })
+        if err != nil {
+            t.Fatal(err)
+        }
+        return res
+    }
+    file := filepath.Join(directory, "webhook.json")
+    const url = "https://example.invalid/idle"
+    call(queue.Command{WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(60000))})
+    res := call(queue.Command{IdleShutdownMillis: new(int64(0))})
+    if cfg := loadQueueWebhook(directory); cfg.URL != url || cfg.Bearer != "keep-me" || res.Status.IdleShutdownMillis != 0 {
+        t.Fatalf("disabling shutdown changed webhook or left shutdown enabled: %+v %+v", cfg, res.Status)
+    }
+    call(queue.Command{IdleShutdownMillis: new(int64(45000))})
+    for range 2 { // Explicit clear also succeeds if the file is already absent.
+        res = call(queue.Command{ClearWebhook: true})
+        if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) || res.Status.IdleShutdownMillis != 45000 {
+            t.Fatalf("clearing webhook did not remove it or changed shutdown policy: %+v %v", res.Status, err)
+        }
+    }
+}
+
+func TestQueueEnableDerivesGPUsPerSlot(t *testing.T) {
+    for _, tc := range []struct {
+        name     string
+        gpus     []string
+        slots    int
+        explicit *int
+        detected bool
+        want     int
+        wantErr  string
+    }{
+        {name: "all_detected_gpus_for_one_slot", slots: 1, detected: true, want: 4},
+        {name: "two_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 2, want: 2},
+        {name: "one_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 4, want: 1},
+        {name: "oversubscribed", gpus: []string{"0", "1"}, slots: 4, want: 1},
+        {name: "cpu_only", slots: 2, want: 1},
+        {name: "explicit_override", gpus: []string{"0", "1", "2", "3"}, slots: 1, explicit: new(2), want: 2},
+        {name: "impossible_width", gpus: []string{"0", "1"}, slots: 1, explicit: new(3), wantErr: "QUEUE_INVALID_SLOTS"},
+        {name: "zero_slots", gpus: []string{"0", "1"}, slots: 0, wantErr: "QUEUE_INVALID_SLOTS"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            dir, identity, _ := queueFixture(t)
+            bin := t.TempDir()
+            t.Setenv("PATH", bin)
+            if tc.detected {
+                if err := os.WriteFile(filepath.Join(bin, "nvidia-smi"), []byte("#!/bin/sh\nprintf '0\\n1\\n2\\n3\\n'\n"), 0700); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            cmd := queue.Command{Action: "enable", Slots: &tc.slots, GPUs: tc.gpus, GPUsPerSlot: tc.explicit}
+            res, err := queueControlAt(t.Context(), wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &cmd}, dir, identity, func(string) error { return nil })
+            if tc.wantErr != "" {
+                if err == nil || err.Error() != tc.wantErr {
+                    t.Fatalf("enable error = %v, want %q", err, tc.wantErr)
+                }
+            } else if err != nil || res.Status.GPUsPerSlot != tc.want || res.Status.Slots != tc.slots {
+                t.Fatalf("enable: status=%+v, err=%v; want %d GPUs per slot", res.Status, err, tc.want)
+            }
+        })
+    }
+}
+
+func TestQueueStatusAndListRebindAnIdleCloneButShowDoesNot(t *testing.T) {
+    for _, action := range []string{"status", "list"} {
+        t.Run(action, func(t *testing.T) {
+            dir, donor, store := queueFixture(t)
+            clone := donor
+            clone.Host += "-clone"
+            r := queue.Request{FormatVersion: queue.Version, ID: "q_donor", RunID: "r_donor", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
+            if _, err := store.Prepare(t.Context(), r, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+                t.Fatal(err)
+            }
+            call := func(a string) (queue.Result, error) {
+                cmd := queue.Command{Action: a, ID: r.ID, Limit: 10, TargetID: store.TargetID}
+                return queueControlAt(t.Context(), wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &cmd}, dir, clone, func(string) error {
+                    t.Fatal("clone query woke Coordinator")
+                    return nil
+                })
+            }
+            if _, err := call(action); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+                t.Fatalf("query adopted unfinished donor work: %v", err)
+            }
+            if _, err := store.Cancel(t.Context(), r.ID); err != nil {
+                t.Fatal(err)
+            }
+            if _, err := call("show"); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+                t.Fatalf("per-run show adopted an idle clone: %v", err)
+            }
+            res, err := call(action)
+            if err != nil || res.Status == nil || res.Status.TargetID != store.TargetID {
+                t.Fatalf("idle clone was not adopted with the same ledger identity: %+v %v", res, err)
+            }
+            res, err = call("show")
+            if err != nil || res.Request == nil || res.Request.State != "canceled" {
+                t.Fatalf("history lost after clone rebind: %+v %v", res, err)
+            }
+        })
+    }
+}
+
+func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T) {
+    for _, action := range []string{"status", "list"} {
+        t.Run(action, func(t *testing.T) {
+            dir, identity, store := queueFixture(t)
+            ctx := t.Context()
+            r := queue.Request{FormatVersion: queue.Version, ID: "q_backlog", RunID: "r_backlog", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
+            if _, err := store.Prepare(ctx, r, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+                t.Fatal(err)
+            }
+            if _, err := store.Admit(ctx, r.ID); err != nil {
+                t.Fatal(err)
+            }
+            starts := 0
+            start := func(root string) error {
+                starts++
+                if starts == 1 { // A failed wake must not turn a successful status read into an error.
+                    return errors.New("QUEUE_COORDINATOR_UNCONFIRMED")
+                }
+                lock, err := queueOwnerLock(root, true)
+                if err == nil {
+                    t.Cleanup(func() { lock.Close() })
+                }
+                return err
+            }
+            call := func(a string) queue.Status {
+                t.Helper()
+                cmd := queue.Command{Action: a, ID: r.ID, Limit: 10}
+                result, err := queueControlAt(ctx, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &cmd}, dir, identity, start)
+                if err != nil || result.Status == nil || result.Status.Queued != 1 {
+                    t.Fatalf("%s: %+v %v", a, result, err)
+                }
+                return *result.Status
+            }
+            if call("show").CoordinatorRunning || starts != 0 {
+                t.Fatal("show woke backlog")
+            }
+            if _, err := store.SetPaused(ctx, true); err != nil {
+                t.Fatal(err)
+            }
+            if call(action).CoordinatorRunning || starts != 0 {
+                t.Fatal("observation woke paused backlog")
+            }
+            if _, err := store.SetPaused(ctx, false); err != nil {
+                t.Fatal(err)
+            }
+            if call(action).CoordinatorRunning || starts != 1 {
+                t.Fatalf("did not attempt to wake backlog: starts=%d", starts)
+            }
+            if !call(action).CoordinatorRunning || starts != 2 {
+                t.Fatalf("status did not reflect successful wake: starts=%d", starts)
+            }
+            if !call(action).CoordinatorRunning || starts != 2 {
+                t.Fatalf("existing Coordinator was restarted: starts=%d", starts)
+            }
+        })
+    }
+}
+
+func TestQueuePreparationRejectsOverlappingOutputsBeforeSync(t *testing.T) {
+    q := queue.Request{ID: "q_sample", RunID: "r_sample", ProjectID: "project"}
+    spec := queue.Execution{Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
+    for _, outputs := range [][]string{nil, {"outputs/metrics.json"}} {
+        spec.Outputs = outputs
+        if err := validateQueueExecution(q, spec); err == nil || err.Error() != "UNSAFE_PATH" {
+            t.Fatalf("accepted overlap with outputs %v: %v", outputs, err)
+        }
+    }
+    spec.Outputs = []string{"results/metrics.json"}
+    if err := validateQueueExecution(q, spec); err != nil {
+        t.Fatalf("rejected disjoint explicit outputs: %v", err)
     }
 }
 

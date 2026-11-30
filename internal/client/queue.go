@@ -33,7 +33,7 @@ type QueueEnableInput struct {
     Target       *string
     Slots        int
     GPUs         []string
-    GPUsPerSlot  int
+    GPUsPerSlot  *int
     IdleShutdown *time.Duration
     Webhook      *string
     Policy       CallPolicy
@@ -61,17 +61,13 @@ type QueueResetInput struct {
 
 // QueueSubmitInput captures parameters for a queued run submission.
 type QueueSubmitInput struct {
-    Target                   *string
-    Args                     []string
+    Target                   string
     Name                     string
-    Tags                     []string
     JobKey                   *string
-    AllowLarge               *bool
-    AutoStop                 bool
+    MaxRuntimeMillis         int64
     WebhookURL               string
     WebhookBearer            string
     WebhookAllowInsecureHTTP bool
-    DryRun                   bool
     Policy                   CallPolicy
 }
 
@@ -161,6 +157,9 @@ func queueHostBinding(machine config.Target) string {
 }
 
 func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Command, batch bool) (queue.Result, error) {
+    if q.Remote == nil {
+        return queue.Result{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
     if ref.Version != "" && !wire.CompatibleVersion(wire.Version, ref.Version) {
         return queue.Result{}, queueFailure("VERSION_MISMATCH", nil)
     }
@@ -190,6 +189,12 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Comman
     case "list", "show", "status":
         return result, err
     case "enqueue":
+        // Typed rejections can also be returned by adapters. SSH transport
+        // failures don't establish whether admission committed.
+        var rejected *fault.Error
+        if errors.As(err, &rejected) && rejected.Code != "SSH_FAILED" && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+            return result, err
+        }
         return result, queueFailure("QUEUE_ENQUEUE_UNCONFIRMED", err)
     case "prepare":
         return result, queueFailure("QUEUE_PREPARATION_UNCONFIRMED", err)
@@ -214,13 +219,33 @@ func queueFault(code string, cause error) *fault.Error {
     return f
 }
 
+// autoStopBlocker checks the queue on the saved cloud binding, not the current
+// alias. A missing queue is safe; an unreadable queue is not known to be idle.
+func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch bool) *fault.Error {
+    result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
+    var f *fault.Error
+    if errors.As(err, &f) && f.Code == "QUEUE_NOT_ENABLED" {
+        return nil
+    }
+    params := map[string]any{"Target": ref.Target}
+    if err != nil || result.Status == nil || result.Status.TargetID == "" {
+        blocked := fault.Wrap("QUEUE_STATUS_UNAVAILABLE", "wait_auto_stop_queue_check", err)
+        blocked.Params = params
+        return blocked
+    }
+    if result.Status.Reserved > 0 || result.Status.Queued > 0 {
+        return fault.New("QUEUE_NOT_IDLE", "wait_auto_stop_queue_busy", params)
+    }
+    return nil
+}
+
 func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result, error) {
     if in.Slots < 1 || in.Slots > 64 {
         f := fault.Invalid("--slots", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_INVALID_SLOTS"}
         return queue.Result{}, f
     }
-    if in.GPUsPerSlot < 0 || in.GPUsPerSlot > 16 {
+    if in.GPUsPerSlot != nil && (*in.GPUsPerSlot < 1 || *in.GPUsPerSlot > 16) {
         f := fault.Invalid("--gpus-per-slot", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
         return queue.Result{}, f
@@ -237,31 +262,32 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
     if err != nil {
         return queue.Result{}, err
     }
-    webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, file.Notify, in.Webhook, q.Projects.LookupEnv)
-    if err != nil {
-        return queue.Result{}, err
+    cmd := queue.Command{
+        Action:      "enable",
+        Slots:       &in.Slots,
+        GPUs:        append([]string(nil), in.GPUs...),
+        GPUsPerSlot: in.GPUsPerSlot,
+    }
+    if in.Webhook != nil && strings.TrimSpace(*in.Webhook) == "" {
+        cmd.ClearWebhook = true
+    } else {
+        webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, file.Notify, in.Webhook, q.Projects.LookupEnv)
+        if err != nil {
+            return queue.Result{}, err
+        }
+        cmd.WebhookURL = webhookCfg.URL
+        cmd.WebhookBearer = webhookCfg.BearerToken
+        cmd.WebhookAllowInsecureHTTP = webhookCfg.AllowInsecureHTTP
+    }
+    if in.IdleShutdown != nil {
+        ms := in.IdleShutdown.Milliseconds()
+        cmd.IdleShutdownMillis = &ms
     }
     report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
     if err != nil {
         return queue.Result{}, err
     }
     ref := task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
-    cmd := queue.Command{
-        Action:                   "enable",
-        Slots:                    &in.Slots,
-        GPUs:                     append([]string(nil), in.GPUs...),
-        WebhookURL:               webhookCfg.URL,
-        WebhookBearer:            webhookCfg.BearerToken,
-        WebhookAllowInsecureHTTP: webhookCfg.AllowInsecureHTTP,
-    }
-    if in.GPUsPerSlot > 0 {
-        v := in.GPUsPerSlot
-        cmd.GPUsPerSlot = &v
-    }
-    if in.IdleShutdown != nil {
-        ms := in.IdleShutdown.Milliseconds()
-        cmd.IdleShutdownMillis = &ms
-    }
     return q.call(ctx, ref, cmd, in.Policy.Batch)
 }
 
@@ -290,12 +316,12 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
     if remote == "" {
         remote = path.Join(p.machine.RemoteBase, p.project.ID)
     }
-    progress(emit, Progress{Stage: "queue_checking", Target: p.target})
+    progress(emit, Progress{Stage: "queue_checking", Target: in.Target})
     report, runner, err := q.prepareConnection(ctx, p.machine, remote, in.Policy.Batch)
     if err != nil {
         return result, err
     }
-    probe := task.RunRef{Target: p.target, Connection: p.machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
+    probe := task.RunRef{Target: in.Target, Connection: p.machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
     status, err := q.call(ctx, probe, queue.Command{Action: "status"}, in.Policy.Batch)
     if err != nil {
         return result, err
@@ -317,13 +343,13 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
         State:         "preparing",
         CreatedAt:     now,
         UpdatedAt:     now,
-        Name:          p.metadata.Name,
+        Name:          in.Name,
         Tags:          p.metadata.Tags,
     }
     ref := task.RunRef{
         ID:             r.RunID,
         ProjectID:      p.project.ID,
-        Target:         p.target,
+        Target:         in.Target,
         Connection:     p.machine,
         RemoteDir:      report.RemoteDir,
         Runner:         runner,
@@ -333,7 +359,7 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
         Submission:     "preparing",
         QueueRequestID: r.ID,
         JobKey:         value(in.JobKey),
-        Name:           p.metadata.Name,
+        Name:           in.Name,
         Tags:           p.metadata.Tags,
     }
     result.Request = &r
@@ -370,12 +396,15 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
     private := queue.Execution{
         Version:                  wire.Version,
         Root:                     ref.RemoteDir,
+        JobKey:                   ref.JobKey,
+        Name:                     ref.Name,
+        Target:                   ref.Target,
         Args:                     p.execution.Args,
         Setup:                    p.execution.Setup,
         Env:                      p.execution.Env,
         SharedDirs:               p.execution.SharedDirs,
         Outputs:                  p.execution.Outputs,
-        AutoStop:                 in.AutoStop,
+        MaxRuntimeMillis:         in.MaxRuntimeMillis,
         WebhookURL:               in.WebhookURL,
         WebhookBearer:            in.WebhookBearer,
         WebhookAllowInsecureHTTP: in.WebhookAllowInsecureHTTP,
@@ -393,32 +422,51 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInp
         input.Paths = append(input.Paths, file.Path)
     }
     result.Stage = "syncing"
-    progress(emit, Progress{Stage: "queue_syncing", Target: p.target, RunID: ref.ID, Count: len(input.Paths)})
+    progress(emit, Progress{Stage: "queue_syncing", Target: in.Target, RunID: ref.ID, Count: len(input.Paths)})
     if _, err = q.Projects.Runs.Send.Sync(ctx, p.machine, runner, p.source.Root, input, in.Policy.Batch); err != nil {
         return result, err
     }
+    if err = ctx.Err(); err != nil {
+        return result, err
+    }
     result.Stage = "enqueueing"
+    // The request can become visible once admission may have crossed SSH.
+    // The Coordinator, not this client, records the eventual launch attempt.
+    ref.Submission = "uncertain"
+    if err = q.Projects.State.SaveRun(ctx, ref); err != nil {
+        result.Run.StateError = "WRITE_FAILED"
+        return result, err
+    }
+    uncertain := execution.SavedView(ref)
+    result.Run = &uncertain
     admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", ID: r.ID, TargetID: r.TargetID}, in.Policy.Batch)
     if admitted.Request != nil {
         result.Request = admitted.Request
         result.Run.Queue = admitted.Request
     }
-    if err == nil {
+    if err != nil {
+        var rejected *fault.Error
+        if !errors.As(err, &rejected) || strings.HasSuffix(rejected.Code, "_UNCONFIRMED") || rejected.Code == "QUEUE_RESPONSE_MISMATCH" ||
+            (admitted.Request != nil && admitted.Request.State != "preparing" && admitted.Request.State != "canceled") {
+            return result, err
+        }
+        ref.Submission = "preparing"
+    } else {
         if admitted.Request == nil || admitted.Request.State != "queued" {
             return result, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
         }
         ref.Submission = "queued"
-        saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-        saveErr := q.Projects.State.SaveRun(saveCtx, ref)
-        cancel()
-        view := execution.SavedView(ref)
-        view.Queue = admitted.Request
-        result.Run = &view
         result.Stage = "admitted"
-        if saveErr != nil {
-            result.Run.StateError = "WRITE_FAILED"
-            return result, saveErr
-        }
+    }
+    saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+    saveErr := q.Projects.State.SaveRun(saveCtx, ref)
+    cancel()
+    view := execution.SavedView(ref)
+    view.Queue = admitted.Request
+    result.Run = &view
+    if saveErr != nil {
+        result.Run.StateError = "WRITE_FAILED"
+        return result, errors.Join(err, saveErr)
     }
     return result, err
 }

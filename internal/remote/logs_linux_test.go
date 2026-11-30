@@ -8,6 +8,7 @@ import (
     "path/filepath"
     "strings"
     "testing"
+    "time"
     "unicode/utf8"
 
     "github.com/elebirds/loaf/internal/wire"
@@ -68,6 +69,58 @@ func TestBoundedLogTailsAndFinalStream(t *testing.T) {
     os.Symlink("/etc/passwd", filepath.Join(dir, "output.log"))
     if _, err := readLogFile(dir, 100, nil, logLimit); err == nil {
         t.Fatal("followed log symlink")
+    }
+}
+
+type followWriter func([]byte) (int, error)
+
+func (w followWriter) Write(data []byte) (int, error) { return w(data) }
+
+func TestFollowWaitsForSupervisorStartup(t *testing.T) {
+    for _, phase := range []string{"prepared", "starting"} {
+        t.Run(phase, func(t *testing.T) {
+            root := managedRoot(t)
+            req := wire.Request{
+                FormatVersion: wire.FormatVersion, Version: wire.Version,
+                Action: "status", Root: root, ProjectID: "project", RunID: "startup", Tail: 2, WaitMillis: 2000,
+            }
+            dir := filepath.Join(root, "runs", req.RunID)
+            if err := os.Mkdir(dir, 0700); err != nil {
+                t.Fatal(err)
+            }
+            r := &wire.RunRecord{
+                FormatVersion: wire.FormatVersion, Request: req, Status: "starting", Phase: phase, CreatedAt: time.Now().UTC(),
+            }
+            if err := seedRecord(dir, r); err != nil {
+                t.Fatal(err)
+            }
+            var out bytes.Buffer
+            ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+            defer cancel()
+            err := Follow(ctx, req, followWriter(func(data []byte) (int, error) {
+                if out.Len() == 0 {
+                    // Publish after Follow has read the first starting record.
+                    writeSource(t, dir, "output.log", "started\n")
+                    r.Status, r.Phase = "succeeded", "command"
+                    r.CompletedAt, r.ExitCode = new(time.Now().UTC()), new(0)
+                    if err := save(dir, r); err != nil {
+                        return 0, err
+                    }
+                }
+                return out.Write(data)
+            }))
+            if err != nil {
+                t.Fatal(err)
+            }
+            var first, output, end wire.LogEvent
+            decoder := json.NewDecoder(&out)
+            if decoder.Decode(&first) != nil || decoder.Decode(&output) != nil || decoder.Decode(&end) != nil ||
+                first.Type != "chunk" || first.Record == nil || first.Record.Status != "starting" ||
+                output.Type != "chunk" || output.Log.Text != "started\n" || end.Type != "end" ||
+                end.Record == nil || end.Record.Status != "succeeded" {
+                t.Fatalf("first=%+v output=%+v end=%+v", first, output, end)
+            }
+        })
     }
 }
 

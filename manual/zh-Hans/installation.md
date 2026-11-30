@@ -19,7 +19,7 @@ irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 安装器默认选择最新公开的**稳定版** GitHub Release（`releases/latest`，绝不自动安装预发布／RC；如需安装特定预发布版本，请显式设置 `LOAF_VERSION`），校验下载哈希后安装完整发行包。
 更新时再次执行同一命令，会直接覆盖安装目录中的文件而不保留旧二进制，不会修改 Loaf 配置、凭据、任务数据库或远端进程。无需管理员权限或 Go 编译器。原生 Windows 仍为预览目标。
 
-Unix 默认安装目录为 `~/.local/share/loaf/cli`，Windows 为 `%LOCALAPPDATA%\Loaf\bin`。目录内包含 `loaf`／`loaf.exe`、手册、示例、单文件 [Agent Skill](../../skills/loaf/SKILL.md) 和第三方许可证。安装器自动将该目录加入用户 PATH 且不重复添加。Unix 下重开终端或执行打印的激活命令即可使用；PowerShell 同时更新当前会话 PATH。
+Unix 默认安装目录为 `~/.local/share/loaf/cli`，Windows 为 `%LOCALAPPDATA%\Loaf\bin`。目录内包含 `loaf`／`loaf.exe`、手册、示例、第三方许可证，以及[任务执行](../../skills/loaf/SKILL.md)与 [AutoDL 生命周期](../../skills/loaf-cloud/SKILL.md)两份 Skill。安装器将该目录加入用户 PATH，不重复添加。Unix 下重开终端或执行打印的激活命令即可使用；PowerShell 同时更新当前会话 PATH。
 
 可选环境变量：
 - `LOAF_INSTALL_DIR`：指定绝对安装目录。
@@ -34,7 +34,7 @@ Unix 脚本按用户 Shell 自动配置 Bash、Zsh、Fish 或 POSIX 登录 profi
 
 可用命令以压缩包内手册为准。仓库 `main` 分支可能包含尚未公开发布的功能，`VERSION` 记录目标版本而非发布证明。正式 `1.x` 更新保留对受支持的旧正式 `1.x` 工作的访问；开发版、`0.x` 与 RC 状态不导入，详见[升级说明](upgrading.md)。
 
-压缩包包含单个可执行文件、双语 README、单文件 Skill、示例、`BUILD.json` 和许可证原文。在解压目录中执行：
+压缩包包含单个可执行文件、双语 README、手册、示例、两份 Skill（`skills/loaf` 与 `skills/loaf-cloud`）、`BUILD.json` 和许可证原文。在解压目录中执行：
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -57,7 +57,7 @@ grep -F "  $archive" "loaf_${version}_checksums.txt" | shasum -a 256 -c -
 
 ### 正式版与开发版状态
 
-正式 `1.x` 构建在平台 Loaf 状态目录下使用 `stable-v1/state.db`，开发版与 RC 使用 `state-v4/state.db`；配置与凭据另行保存，两者均不导入历史开发库。远端项目（`.loaf-control-v3`）与队列（`queue-v2`）边界见[升级说明](upgrading.md)。
+正式 `1.x` 构建在平台 Loaf 状态目录下使用 `stable-v1/state.db`，开发版与 RC 使用 `state-v4/state.db`；配置与凭据另行保存，两者均不导入历史开发库。远端项目与队列的状态边界见[升级说明](upgrading.md)。
 
 ### 原生 Windows
 

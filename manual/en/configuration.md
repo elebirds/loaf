@@ -17,6 +17,7 @@ shared_dirs = [".venv", "data"]
 command = "python3 train.py"
 setup = "conda activate ml"
 wait = "30s"
+max_runtime = "2h"
 
 [run.env]
 EXPERIMENT_NAME = "baseline"
@@ -56,23 +57,25 @@ project's personal default. Neither changes `loaf.toml`.
 
 ### Persistent `shared_dirs` and `[run]`
 
-- `shared_dirs` (top-level only in `loaf.toml`) names work-relative directories
-  such as `[".venv", "data"]`. Before each run starts, the remote helper creates
-  `<project>/shared/<dir>` and mounts a relative symlink at
-  `runs/<run-id>/work/<dir>`. Configured `shared_dirs` are automatically
-  excluded from source uploads.
+- Put `shared_dirs` at the top level of `loaf.toml` and use only top-level
+  directory names such as `[".venv", "data"]`. An output cannot be that
+  directory or a path within it (including default `outputs`). Each run's
+  `runs/<run-id>/work/<dir>` links to the same live `<project>/shared/<dir>`,
+  which is not part of the work snapshot. Treat shared directories as
+  read-only during concurrent runs. They are excluded from uploads by default.
 - Top-level `shared_dirs` and `[run]` `command`, `setup`, and `env` are
   **project-only**—they are never inherited from user configuration.
 - `[run] setup` runs in `bash` (auto-sourcing `conda.sh` if found) and chains
   directly into the task via `exec "$@"`, so `conda activate`, `export`, and `cd`
-  persist while literal argv after `loaf run --` stays untouched.
+  persist. Setup and sourced scripts receive no workload positional arguments;
+  only the task receives literal argv after `loaf run --`.
 
 ## User configuration (`config.toml`) and state databases
 
 User configuration lives in `~/.config/loaf/config.toml` (`format_version = 1`),
 containing machine aliases (`[targets.<alias>]`), per-target run modes
 (`[run_modes]` set by `loaf machine set`), personal preferences (`[sync]`,
-`[run] wait`, `[status]`, `[logs]`, `[stop]`, `[pull]`, `[exec]`, `[notify]`),
+`[run] wait` and `max_runtime`, `[status]`, `[logs]`, `[stop]`, `[pull]`, `[exec]`, `[notify]`),
 and cloud settings (`[cloud]`, `[resources.<profile>]`).
 
 ```toml
@@ -124,9 +127,11 @@ bearer_env = "LOAF_HOOK_TOKEN"
   uses **schema 5** with **3 tables** (`ownership`, `sync_state`, `runs`).
   Sources (`cache/`), persistent shared directories (`shared/`), per-run working
   copies (`runs/<id>/work`), logs, and outputs remain ordinary files.
-- **Remote machine queue state:** `~/.local/share/loaf/queue-v2/state.sqlite3`
-  uses **schema 3** with **2 tables** (`queue_owner`, `queue_requests`), storing
-  GPU slot assignments (`slot_index`, `gpu_ids`) and `--idle-shutdown` policy.
+- **Remote machine queue state:** Formal `1.x` uses
+  `~/.local/share/loaf/queue-stable-v1/state.sqlite3`; development and RC use
+  `~/.local/share/loaf/queue-v2/state.sqlite3`. Both use **schema 3** with
+  **2 tables** (`queue_owner`, `queue_requests`), storing GPU slot assignments
+  (`slot_index`, `gpu_ids`) and `--idle-shutdown` policy.
 
 All SQLite stores record their formal or development compatibility series,
 reject foreign series or unknown schemas without conversion, and use private
@@ -141,6 +146,9 @@ Every preference follows **explicit CLI flag → project `loaf.toml` → user
 
 - `[run] wait`: default `"0s"` (0s–24h). Applies to `loaf run` only;
   `loaf status <id>` waits only with explicit `--wait`.
+- `[run] max_runtime`: remote execution cap, default `"0s"` (unlimited),
+  maximum `"168h"`. `loaf run --max-runtime` overrides it; an explicit `0s`
+  clears an inherited cap. Queue time and `--wait` do not count against it.
 - `[logs] tail`: default `100` (0–10000). `0` explicitly requests no initial
   lines.
 - `[stop] grace`: default `"10s"` (0s–5m). `0s` allows immediate `SIGKILL`.
@@ -160,7 +168,8 @@ Every preference follows **explicit CLI flag → project `loaf.toml` → user
   (`~/.config/loaf/config.toml`) and rejected in `loaf.toml` to prevent
   untrusted repositories from exfiltrating local environment variables.
   Overriding the webhook URL via `loaf.toml` or `--webhook` does not reuse a
-  `bearer_env` configured for another endpoint.
+  `bearer_env` configured for another endpoint. `wait` does not inherit the
+  webhook URL: pass `wait --webhook URL` for a notification on that wait.
 - `[run_modes]`: set via `loaf machine set <alias> --run-mode direct|queue`;
   overridden per call by `loaf run --queue` or `loaf run --direct`.
 

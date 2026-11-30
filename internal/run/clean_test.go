@@ -358,18 +358,68 @@ func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel
         fault.New("CLOUD_FAILED", "cloud_failed", nil),
     } {
         service, ref, _, store := cleanupFixture(t)
+        service.Runs.Observations = store
         service.Remote = &forceCleanRemote{archErr: errVal}
         preview, err := service.Preview(context.Background(), ref, true, false, true)
         if err != nil {
             t.Fatal(err)
         }
         res, err := service.Clean(context.Background(), preview, true)
-        if err != nil || !res.Cleaned || !res.Forced || res.Run.Reason != "FORCE_CLEANED" {
+        if err != nil || !res.Cleaned || !res.Forced || res.Run.Status != "lost" || res.Run.Reason != "FORCE_CLEANED" {
             t.Fatalf("expected forced local clean on %v, got res=%+v err=%v", errVal, res, err)
         }
         saved, err := store.Run(ref.ProjectID, ref.ID)
         if err != nil || saved.Cleanup == nil || saved.Cleanup.CleanedAt == nil || !saved.Cleanup.Forced {
             t.Fatalf("forced local clean not persisted: %+v err=%v", saved, err)
         }
+    }
+}
+
+func TestForceCleanUnreachableRetainsConfirmedTerminalObservation(t *testing.T) {
+    for _, name := range []string{"completed", "observed", "cleaned"} {
+        t.Run(name, func(t *testing.T) {
+            ctx := context.Background()
+            service, ref, _, store := cleanupFixture(t)
+            service.Runs.Observations = store
+            service.Remote = &forceCleanRemote{archErr: fault.New("SSH_FAILED", "ssh_failed", nil)}
+            completed := ref.CreatedAt.Add(time.Second)
+            observed := completed.Add(time.Second)
+            last := &task.ObservedRun{
+                Status: "succeeded", Phase: "command", ExitCode: new(0),
+                CompletedAt: &completed, ObservedAt: observed,
+            }
+            wantTime := &completed
+            if name != "completed" {
+                last.Status, last.ExitCode, last.CompletedAt = "stopped", nil, nil
+                last.Signal, last.Reason, last.StopGraceMillis = "terminated", "MAX_RUNTIME_EXCEEDED", new(int64(10000))
+                wantTime = &observed
+            }
+            if name == "cleaned" {
+                last.ObservedAt = time.Time{}
+            }
+            if err := store.SaveRunObservation(ctx, ref.ProjectID, ref.ID, task.RunObservation{Last: last}); err != nil {
+                t.Fatal(err)
+            }
+            preview, err := service.Preview(ctx, ref, true, false, true)
+            if err != nil {
+                t.Fatal(err)
+            }
+            result, err := service.Clean(ctx, preview, true)
+            if err != nil || !result.Cleaned || !result.Forced || result.Run.CleanedAt == nil {
+                t.Fatalf("result=%+v err=%v", result, err)
+            }
+            if name == "cleaned" {
+                wantTime = result.Run.CleanedAt
+            }
+            want := wire.RunSummary{
+                Status: last.Status, Phase: last.Phase, CreatedAt: ref.CreatedAt, CompletedAt: wantTime,
+                ExitCode: last.ExitCode, Signal: last.Signal, Reason: last.Reason, StopGraceMillis: last.StopGraceMillis,
+            }
+            saved, err := store.Run(ref.ProjectID, ref.ID)
+            if err != nil || saved.Cleanup == nil || !saved.Cleanup.Forced || saved.Cleanup.CleanedAt == nil ||
+                !reflect.DeepEqual(saved.Cleanup.Summary, want) || !reflect.DeepEqual(summaryView(result.Run), want) {
+                t.Fatalf("saved=%+v result=%+v want=%+v err=%v", saved.Cleanup, result.Run, want, err)
+            }
+        })
     }
 }

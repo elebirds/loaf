@@ -170,6 +170,46 @@ func TestAcceptedSubmissionCannotRegressOrChangeBinding(t *testing.T) {
     }
 }
 
+func TestQueueAdmissionVisibilityAndMonotoneConfirmedStates(t *testing.T) {
+    store := testStore(t)
+    t.Cleanup(func() { store.Close() })
+    ctx := t.Context()
+    ref := reference(1)
+    ref.QueueRequestID = "q_000000000000000000000001"
+    for _, tc := range []struct {
+        save, retain string
+        visible      bool
+    }{
+        {"preparing", "preparing", false},
+        {"uncertain", "uncertain", true},
+        {"preparing", "preparing", false}, // Definite enqueue refusal.
+        {"uncertain", "uncertain", true},
+        {"queued", "queued", true},
+        {"uncertain", "queued", true}, // Stale reply cannot undo admission.
+        {"preparing", "queued", true},
+        {"submitted", "submitted", true},
+        {"queued", "submitted", true},
+    } {
+        ref.Submission = tc.save
+        ref.AttemptedAt = nil
+        if tc.save == "submitted" {
+            ref.AttemptedAt = &ref.CreatedAt
+        }
+        if err := store.SaveRun(ctx, ref); err != nil {
+            t.Fatal(tc, err)
+        }
+        saved, err := store.Run(ref.ProjectID, ref.ID)
+        if err != nil || saved.Submission != tc.retain || saved.Visible() != tc.visible ||
+            (saved.AttemptedAt != nil) != (tc.retain == "submitted") {
+            t.Fatalf("after %s retained %+v, err=%v; want %s", tc.save, saved, err, tc.retain)
+        }
+        runs, err := store.Runs(ref.ProjectID)
+        if err != nil || (len(runs) == 1) != tc.visible {
+            t.Fatalf("after %s Runs returned %+v %v; visible=%v", tc.save, runs, err, tc.visible)
+        }
+    }
+}
+
 func TestRunLocatorRejectsDamagedRow(t *testing.T) {
     store := testStore(t)
     ctx := context.Background()

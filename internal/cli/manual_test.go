@@ -109,7 +109,7 @@ func TestPublicDocumentationLinks(t *testing.T) {
     root := filepath.Join("..", "..")
     links := regexp.MustCompile(`\[[^\]\n]+\]\(([^)]+)\)`)
     files := []string{"README.md", "README.zh-Hans.md"}
-    for _, dir := range []string{"manual", "skills/loaf"} {
+    for _, dir := range []string{"manual", "skills"} {
         err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
             if err != nil {
                 return err

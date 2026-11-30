@@ -182,6 +182,39 @@ func TestCustomExclusionsOutputsAndPrivateState(t *testing.T) {
     }
 }
 
+func TestSelectRejectsNestedAndOverlappingSharedDirs(t *testing.T) {
+    root := t.TempDir()
+    put(t, root, "outputs/raw/input", "persistent")
+    put(t, root, "outputs-other/sub/result", "generated")
+    put(t, root, "train.py", "source")
+    for _, tc := range []struct {
+        name    string
+        shared  string
+        outputs []string
+        reason  string
+    }{
+        {name: "nested", shared: "outputs/raw", reason: "invalid_value"},
+        {name: "default", shared: "outputs/", reason: "conflicting_arguments"},
+        {name: "same", shared: "outputs", outputs: []string{"outputs"}, reason: "conflicting_arguments"},
+        {name: "beneath", shared: "outputs", outputs: []string{"outputs/sub"}, reason: "conflicting_arguments"},
+        {name: "disjoint", shared: "outputs/", outputs: []string{"outputs-other/sub"}},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            plan, err := Select(context.Background(), root, SelectOptions{SharedDirs: []string{tc.shared}, Outputs: tc.outputs})
+            if tc.reason == "" {
+                if err != nil || !slices.Equal(names(plan), []string{"train.py"}) {
+                    t.Fatalf("plan=%+v err=%v", plan, err)
+                }
+                return
+            }
+            var f *fault.Error
+            if !errors.As(err, &f) || f.Message != "invalid_shared_dir" || f.Input == nil || f.Input.Argument != "shared_dirs" || f.Input.Reason != tc.reason {
+                t.Fatalf("want shared_dirs %s, got %v", tc.reason, err)
+            }
+        })
+    }
+}
+
 func TestNegationPatternsLoafTomlAndSecretProtection(t *testing.T) {
     root := t.TempDir()
     for _, file := range []string{

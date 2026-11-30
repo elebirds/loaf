@@ -33,11 +33,15 @@ func (q *fakeQueue) Enable(_ context.Context, in client.QueueEnableInput) (queue
     if in.IdleShutdown != nil {
         idleMs = in.IdleShutdown.Milliseconds()
     }
+    perSlot := 0
+    if in.GPUsPerSlot != nil {
+        perSlot = *in.GPUsPerSlot
+    }
     return queue.Result{Status: &queue.Status{
         TargetID:           "lab",
         Slots:              in.Slots,
         GPUs:               in.GPUs,
-        GPUsPerSlot:        in.GPUsPerSlot,
+        GPUsPerSlot:        perSlot,
         IdleShutdownMillis: idleMs,
     }}, nil
 }
@@ -78,12 +82,12 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
-    if q.enabled.Target == nil || *q.enabled.Target != "gpu" || q.enabled.Slots != 2 || !reflect.DeepEqual(q.enabled.GPUs, []string{"0", "1", "2", "3"}) || q.enabled.GPUsPerSlot != 2 || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 15*time.Minute || q.enabled.Webhook == nil || *q.enabled.Webhook != "https://example.com/hook" {
+    if q.enabled.Target == nil || *q.enabled.Target != "gpu" || q.enabled.Slots != 2 || !reflect.DeepEqual(q.enabled.GPUs, []string{"0", "1", "2", "3"}) || q.enabled.GPUsPerSlot == nil || *q.enabled.GPUsPerSlot != 2 || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 15*time.Minute || q.enabled.Webhook == nil || *q.enabled.Webhook != "https://example.com/hook" {
         t.Fatalf("unexpected enable input: %+v", q.enabled)
     }
     code, out, stderr = run(t, o, "queue", "enable", "--target", "gpu", "--slots", "2", "--idle-shutdown", "0s", "--json")
-    if code != 0 || stderr != "" || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 0 {
-        t.Fatalf("explicit --idle-shutdown 0s must be preserved: code=%d out=%s err=%s got=%+v", code, out, stderr, q.enabled)
+    if code != 0 || stderr != "" || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 0 || q.enabled.GPUsPerSlot != nil || q.enabled.Webhook != nil {
+        t.Fatalf("explicit 0s and omitted GPU width/webhook must stay distinct: code=%d out=%s err=%s got=%+v", code, out, stderr, q.enabled)
     }
     var env struct {
         OK   bool         `json:"ok"`
@@ -92,19 +96,30 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     if err := json.Unmarshal([]byte(out), &env); err != nil || !env.OK || env.Data.Status == nil || env.Data.Status.Slots != 2 {
         t.Fatal(out, err)
     }
+    code, out, stderr = run(t, o, "queue", "enable", "--target", "gpu", "--webhook", "", "--gpus-per-slot", "0", "--json")
+    if code != 0 || stderr != "" || q.enabled.Webhook == nil || *q.enabled.Webhook != "" || q.enabled.GPUsPerSlot == nil || *q.enabled.GPUsPerSlot != 0 {
+        t.Fatalf("parser hid explicit empty/zero from the queue workflow: %d %s %s %+v", code, out, stderr, q.enabled)
+    }
 
     for _, lang := range []string{"en", "zh-Hans"} {
         q.result = queue.Result{
             Status: &queue.Status{TargetID: "gpu", Slots: 2, GPUs: []string{"0", "1"}, GPUsPerSlot: 1, IdleShutdownMillis: (15 * time.Minute).Milliseconds(), Reserved: 1, Queued: 1},
             Requests: []queue.Request{
                 {ID: "q_1", RunID: "r_1", State: "submitted", Name: "exp1", GPUIDs: []string{"0"}},
-                {ID: "q_2", RunID: "r_2", State: "queued", Name: "exp2"},
+                {ID: "q_2", RunID: "r_2", State: "queued", Name: "exp2", Position: new(1), Ahead: new(0)},
             },
         }
         code, out, stderr = run(t, o, "--lang", lang, "queue", "list", "--limit", "50")
-        if code != 0 || stderr != "" || !strings.Contains(out, "q_1") || !strings.Contains(out, "GPU=0") || !strings.Contains(out, "15m0s") || q.listed.Limit != 50 {
+        position := map[string]string{"en": "pos=#1", "zh-Hans": "第 1 位"}[lang]
+        if code != 0 || stderr != "" || !strings.Contains(out, "q_1") || !strings.Contains(out, "GPU=0") || !strings.Contains(out, "15m0s") || !strings.Contains(out, position) || q.listed.Limit != 50 {
             t.Fatal(lang, code, out, stderr, q.listed)
         }
+    }
+    code, out, stderr = run(t, o, "queue", "list", "--json")
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &env) != nil || len(env.Data.Requests) != 2 ||
+        env.Data.Requests[0].Position != nil || env.Data.Requests[1].Ahead == nil || *env.Data.Requests[1].Ahead != 0 ||
+        env.Data.Requests[1].Position == nil || *env.Data.Requests[1].Position != 1 {
+        t.Fatal(code, out, stderr)
     }
 
     q.result = queue.Result{}

@@ -53,6 +53,10 @@ func newSSHFixture(t *testing.T, password bool) *fixture {
         t.Fatal(err)
     }
     f := &fixture{t: t, dir: t.TempDir(), client: &ssh.Client{Binary: tools.SSH, RsyncBinary: tools.Rsync, Cygpath: tools.Cygpath}}
+    // Both in-process cloud binding and subprocess machine removal use the
+    // current home for SSH files, independent of XDG config/state overrides.
+    t.Setenv("HOME", f.dir)
+    t.Setenv("USERPROFILE", f.dir)
     keyDir := filepath.Join(f.dir, "SSH 中文 config")
     if err := os.Mkdir(keyDir, 0700); err != nil {
         t.Fatal(err)

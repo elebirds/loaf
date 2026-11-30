@@ -167,6 +167,64 @@ func TestWriteConfigIdempotentIncludeAndPermissions(t *testing.T) {
     }
 }
 
+func TestRemoveHostOnlyChangesItsExactBlock(t *testing.T) {
+    home := t.TempDir()
+    const before = "# preamble\r\nHost before\r\n    HostName before.example\r\n\r\n"
+    const removed = "Host lab\r\n    HostName lab.example\r\n    User old\r\n"
+    const after = "# Preserved notes\r\nMatch host *.example\r\n    ServerAliveInterval 30\r\n" +
+        "Host lab other\r\n    User shared\r\nHost lab-*\r\n    User wildcard\r\nHost LAB\r\n    HostName another.example"
+    dest, _, err := WriteConfig(home, before+removed+after)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Chmod(dest, 0644); err != nil {
+        t.Fatal(err)
+    }
+    if err := RemoveHost(home, "lab"); err != nil {
+        t.Fatal(err)
+    }
+    if got, err := os.ReadFile(dest); err != nil || string(got) != before+after {
+        t.Fatalf("other SSH configuration was changed: %q (%v)", got, err)
+    }
+    info, err := os.Stat(dest)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+        t.Fatalf("mode=%o, want 0600", info.Mode().Perm())
+    }
+    if got, err := os.ReadFile(filepath.Join(home, ".ssh", "config")); err != nil || string(got) != managedIncludeLine+"\n" {
+        t.Fatalf("main config changed: %q (%v)", got, err)
+    }
+    if err := RemoveHost(home, "lab"); err != nil {
+        t.Fatal(err)
+    }
+    if afterNoOp, err := os.Stat(dest); err != nil || !os.SameFile(info, afterNoOp) {
+        t.Fatalf("removing an absent block rewrote the export: %v", err)
+    }
+}
+
+func TestRemoveHostDoesNotCreateAnExport(t *testing.T) {
+    home := t.TempDir()
+    if err := RemoveHost(home, "lab"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := os.Stat(filepath.Join(home, ".ssh")); !errors.Is(err, os.ErrNotExist) {
+        t.Fatalf("removing a host created ~/.ssh: %v", err)
+    }
+
+    dest := filepath.Join(home, ".ssh", "config.d", "loaf")
+    if err := os.MkdirAll(dest, 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := RemoveHost(home, "lab"); err != nil {
+        t.Fatal(err)
+    }
+    if info, err := os.Stat(dest); err != nil || !info.IsDir() {
+        t.Fatalf("non-regular export path was changed: %v", err)
+    }
+}
+
 func TestProxyStaticAndCloudTCPBidirectional(t *testing.T) {
     ln, err := net.Listen("tcp", "127.0.0.1:0")
     if err != nil {

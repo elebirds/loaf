@@ -31,6 +31,10 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": r.Pull.BaseDir, "Value": booleanText(r.Pull.Checksum, l)}))
     fmt.Fprintln(out, l.Text("run_preview_environment", map[string]any{"Value": r.EnvironmentKeys}))
     fmt.Fprintln(out, l.Text("preview_wait", map[string]any{"Value": (time.Duration(r.WaitMillis) * time.Millisecond).String()}))
+    if from := r.Provenance["max_runtime"]; len(from) > 0 {
+        limit := (time.Duration(r.MaxRuntimeMillis) * time.Millisecond).String()
+        fmt.Fprintln(out, l.Text("preview_max_runtime", map[string]any{"Value": limit, "Source": provenanceText(from, l)}))
+    }
     fmt.Fprintln(out, l.Text("preview_policies", map[string]any{"Count": r.Tail, "Mode": l.Text("sync_mode_" + r.Source.Policy.Mode)}))
     fmt.Fprintln(out, l.Text("preview_provenance"))
     for _, field := range []string{"command", "wait", "logs.tail", "sync.mode", "sync.respect_gitignore", "sync.exclude", "outputs", "pull.base_dir", "pull.checksum"} {

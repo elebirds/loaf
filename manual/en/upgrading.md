@@ -62,18 +62,20 @@ saved work. The v1.0 SQLite layouts are:
   5 tables (`meta`, `projects`, `runs`, `job_keys`, `cloud_requests`).
 - **Remote project database** (`<remote-project>/.loaf-control-v3/state.sqlite3`):
   **schema 5**, 3 tables (`ownership`, `sync_state`, `runs`).
-- **Remote machine queue ledger** (`~/.local/share/loaf/queue-v2/state.sqlite3`):
-  **schema 3**, 2 tables (`queue_owner`, `queue_requests`).
+- **Remote machine queue ledger**:
+  `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`,
+  `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC.
+  **Schema 3**, 2 tables (`queue_owner`, `queue_requests`).
 
 Every database records its formal or development compatibility series. Copying a
 development database into the formal directory does not convert it into formal
 state; unknown series and schemas are rejected before any write.
 
-A formal helper rejects development project and queue databases rather than
-opening a parallel ledger beside them. Use a fresh managed remote project root
-(and finish/retire any development queue Coordinator before archiving an old
-development queue ledger) when moving from development builds to formal `v1.0.0`.
-Never delete a ledger still used by a running Coordinator.
+Use a fresh managed remote project root when moving from development builds to
+formal `v1.0.0`. The formal and development queue ledgers do not coordinate GPU
+capacity. Drain and retire the development queue before enabling a formal
+queue on the same machine, and keep the old ledger while its Coordinator
+still uses it.
 
 ## Move from development to formal releases once
 

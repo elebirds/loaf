@@ -232,6 +232,31 @@ func (s CleanupService) recordForcedLocalClean(ctx context.Context, ref task.Run
             Reason:      "FORCE_CLEANED",
         },
     }
+    if s.Runs != nil && s.Runs.Observations != nil {
+        obs, err := s.Runs.Observations.RunObservation(ref.ProjectID, ref.ID)
+        if err != nil {
+            return cleanResult(ref), cleanupFault("CLEAN_UNCONFIRMED", err)
+        }
+        if last := obs.Last; last != nil && wire.Terminal(last.Status) {
+            completed := last.CompletedAt
+            if completed == nil {
+                completed = &last.ObservedAt
+                if completed.IsZero() {
+                    completed = &now
+                }
+            }
+            cleanup.Summary = wire.RunSummary{
+                Status:          last.Status,
+                Phase:           last.Phase,
+                CreatedAt:       ref.CreatedAt,
+                CompletedAt:     completed,
+                ExitCode:        last.ExitCode,
+                Signal:          last.Signal,
+                Reason:          last.Reason,
+                StopGraceMillis: last.StopGraceMillis,
+            }
+        }
+    }
     saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
     err := s.Index.RecordCleanup(saved, ref, cleanup)
     cancel()

@@ -101,6 +101,7 @@ type ImageCompatibility struct {
 type Plan struct {
     // InventoryOffset is an ephemeral candidate location, not durable intent.
     InventoryOffset int          `json:"-"`
+    QuoteLimit      int          `json:"-"` // Quote budget for a single search; zero uses the default.
     Continuous      bool         `json:"continuous,omitempty"`
     OfferID         string       `json:"offer_id,omitempty"`
     Product         string       `json:"product"`

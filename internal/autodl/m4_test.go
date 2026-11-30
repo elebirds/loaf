@@ -11,6 +11,7 @@ import (
     "sync"
     "sync/atomic"
     "testing"
+    "testing/synctest"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
@@ -106,8 +107,111 @@ func TestSearchWindowTopKParallelQuotes(t *testing.T) {
     }
 }
 
+func TestSearchWindowQuoteLimitKeepsConcurrencyBounded(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+        const quoteLimit = 25
+        rows := make([]string, 0, quoteLimit+5)
+        for i := range quoteLimit + 5 {
+            rows = append(rows, fmt.Sprintf(`{"machine_id":"m-%02d","gpu_idle_num":1,"payg_price":%d}`, i, 1000+i))
+        }
+        listJSON := `{"code":"Success","data":{"list":[` + strings.Join(rows, ",") + `]}}`
+        var mu sync.Mutex
+        calls, inFlight, maxInFlight := 0, 0, 0
+        f := factory(t, func(r *http.Request) *http.Response {
+            switch r.URL.Path {
+            case "/api/v1/user/machine/list":
+                return response(200, listJSON)
+            case "/api/v1/order/price/preview":
+                mu.Lock()
+                calls++
+                inFlight++
+                maxInFlight = max(maxInFlight, inFlight)
+                mu.Unlock()
+                // Fake time advances only after all runnable quotes have started.
+                time.Sleep(time.Second)
+                mu.Lock()
+                inFlight--
+                mu.Unlock()
+                return response(200, `{"code":"Success","data":{"discount_list":[{"product_type":"instance","origin_price":1000,"total_reduction":0}]}}`)
+            default:
+                return response(404, `{"code":"NotFound"}`)
+            }
+        })
+        ctx := context.Background()
+        p, err := f.Open(ctx, "demo", account("standard"), "standard")
+        if err != nil {
+            t.Fatal(err)
+        }
+        req := cloud.Plan{Product: "standard", QuoteLimit: quoteLimit, Requirements: cloud.Requirements{GPUCount: 1}}
+        page, err := p.(cloud.Inventory).Search(ctx, req, 100, 0)
+        if err != nil {
+            t.Fatal(err)
+        }
+        if calls != quoteLimit || maxInFlight != maxParallelQuotes || len(page.Offers) != len(rows) {
+            t.Fatalf("quotes=%d, max in flight=%d, offers=%d", calls, maxInFlight, len(page.Offers))
+        }
+        for i, offer := range page.Offers {
+            if (offer.ComputeHourlyPrice != nil) != (i < quoteLimit) {
+                t.Fatalf("offer %s has quote %v; want quoted=%v", offer.ID, offer.ComputeHourlyPrice, i < quoteLimit)
+            }
+        }
+    })
+}
+
+func TestSearchWindowQuotesPotentialMemberDiscounts(t *testing.T) {
+    cap := &cloud.Money{Amount: "2.50", Currency: "CNY"}
+    for _, tc := range []struct {
+        name string
+        req  cloud.Requirements
+    }{
+        {"global_cap", cloud.Requirements{GPUCount: 1, MaxComputeHourlyPrice: cap}},
+        {"pool_tier_cap", cloud.Requirements{GPUCount: 1, Pool: []cloud.PoolTier{{GPUModel: "RTX 4090", MaxComputeHourlyPrice: cap}}}},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            f := factory(t, func(r *http.Request) *http.Response {
+                switch r.URL.Path {
+                case "/api/v1/user/machine/list":
+                    return response(200, `{"code":"Success","data":{"list":[
+                        {"machine_id":"student","gpu_name":"RTX 4090","gpu_idle_num":1,"payg_price":2600},
+                        {"machine_id":"full-price","gpu_name":"RTX 4090","gpu_idle_num":1,"payg_price":2650},
+                        {"machine_id":"outside-margin","gpu_name":"RTX 4090","gpu_idle_num":1,"payg_price":3000}
+                    ]}}`)
+                case "/api/v1/order/price/preview":
+                    var body object
+                    _ = json.NewDecoder(r.Body).Decode(&body)
+                    switch text(body, "machine_id") {
+                    case "student":
+                        return response(200, `{"code":"Success","data":{"discount_list":[{"product_type":"instance","origin_price":2600,"total_reduction":260}]}}`)
+                    case "full-price":
+                        return response(200, `{"code":"Success","data":{"discount_list":[{"product_type":"instance","origin_price":2650,"total_reduction":0}]}}`)
+                    }
+                }
+                return response(404, `{"code":"NotFound"}`)
+            })
+            ctx := context.Background()
+            p, err := f.Open(ctx, "demo", account("standard"), "standard")
+            if err != nil {
+                t.Fatal(err)
+            }
+            req := cloud.Plan{Product: "standard", Requirements: tc.req}
+            page, err := p.(cloud.Inventory).Search(ctx, req, 100, 0)
+            if err != nil {
+                t.Fatal(err)
+            }
+            result := cloud.Select(page, req)
+            if len(result.Matches) != 1 || result.Matches[0].ID != "student" || result.Matches[0].ComputeHourlyPrice == nil || result.Matches[0].ComputeHourlyPrice.Amount != "2.340" {
+                t.Fatalf("expected only the verified member discount to match: %+v", result)
+            }
+            if !slices.Contains(result.Rejected["full-price"], "price") || !slices.Contains(result.Rejected["outside-margin"], "price_unknown") {
+                t.Fatalf("expected live price rejection and skipped over-margin quote: %v", result.Rejected)
+            }
+        })
+    }
+}
+
 func TestSearchWindowPoolPriorityAndPinnedOfferRanking(t *testing.T) {
-    // 6 cheap RTX 4090D offers (tier 1) + 2 pricier RTX 4090 offers (tier 0) + 1 expensive pinned offer.
+    // Exact tier 0 hints rank ahead of tier 1. A possible tier 0 discount
+    // does not displace those within-budget hints or the pinned offer.
     rows := []string{}
     for i := 0; i < 6; i++ {
         rows = append(rows, fmt.Sprintf(`{"machine_id":"d-%d","gpu_name":"RTX 4090D","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":%d,"region_sign":"west"}`, i, 1500+i*10))
@@ -115,9 +219,10 @@ func TestSearchWindowPoolPriorityAndPinnedOfferRanking(t *testing.T) {
     rows = append(rows,
         `{"machine_id":"top-a","gpu_name":"RTX 4090","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":2500,"region_sign":"west"}`,
         `{"machine_id":"top-b","gpu_name":"RTX 4090","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":2400,"region_sign":"west"}`,
+        `{"machine_id":"maybe-top","gpu_name":"RTX 4090","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":2800,"region_sign":"west"}`,
         `{"machine_id":"pinned-x","gpu_name":"RTX 4090D","chip_corp":"nvidia","gpu_idle_num":1,"payg_price":9999,"region_sign":"west"}`,
     )
-    listJSON := `{"code":"Success","data":{"list":[` + strings.Join(rows, ",") + `],"result_total":9}}`
+    listJSON := `{"code":"Success","data":{"list":[` + strings.Join(rows, ",") + `]}}`
 
     var mu sync.Mutex
     quoted := map[string]bool{}
@@ -162,8 +267,8 @@ func TestSearchWindowPoolPriorityAndPinnedOfferRanking(t *testing.T) {
     if !slices.Equal(queriedModels, []string{"RTX 4090", "RTX 4090D"}) {
         t.Fatalf("pool models not sent to search API: %v", queriedModels)
     }
-    if !quoted["pinned-x"] || !quoted["top-a"] || !quoted["top-b"] || len(quoted) != maxParallelQuotes {
-        t.Fatalf("expected pinned + tier-0 offers in Top-5, got %v", quoted)
+    if !quoted["pinned-x"] || !quoted["top-a"] || !quoted["top-b"] || quoted["maybe-top"] || len(quoted) != maxParallelQuotes {
+        t.Fatalf("expected pinned offer then within-budget candidates in Top-5, got %v", quoted)
     }
     // Verify Select orders tier 0 (RTX 4090 @ 2.50) before cheaper tier 1 (RTX 4090D @ 2.00).
     selected := cloud.Select(page, req)

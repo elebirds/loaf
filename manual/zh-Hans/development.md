@@ -14,9 +14,9 @@ loaf: Kong 命令声明 → 命令适配器 / 行内 huh 提示 / 渲染
                                  │
 loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runner 缓存）
           → cache/ + shared/ + runs/<id>/work（FICLONE CoW）
-          → 事件驱动 Supervisor（cmd.Wait + SIGUSR1 + boot_id → lost + bash exec "$@"）
-          → 按需 Coordinator（queue.sock + CUDA_VISIBLE_DEVICES 槽位）
-          → 项目 SQLite（.loaf-control-v3）+ 机器队列 SQLite（queue-v2）
+          → 事件驱动 Supervisor（进程组 + SIGUSR1 + 运行时限）
+          → 按需 Coordinator（SIGUSR1 + coordinator.pid + GPU 槽位）
+          → 项目 SQLite（.loaf-control-v3）+ 机器队列 SQLite（按发行系列）
 ```
 
 人与 Agent 共用同一套 CLI 工作流。仅 GPU 租用（`loaf cloud acquire -i`）提供聚焦的 4 步 `huh` 行内交互；登录、添加机器与破坏性操作使用单步行内提示。没有全屏向导、仪表盘或跨命令菜单。配置是命令级快照；云资源工作流仅在显式保存配置后刷新自身视图。
@@ -32,12 +32,12 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 
 ### 提交、状态 Schema 与清理
 
-客户端在同步前先以 `preparing`（或 `queued`）保存 Run ID 与冻结绑定；源码同步写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。直连提交先保存 `uncertain`，单次发起启动并确认后再记录 `submitted`；丢失响应时查询同一个 ID，绝不重放启动。
+客户端在同步前先以 `preparing` 保存 Run ID 与冻结绑定；源码写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。发出启动或入队请求前保存 `uncertain`，确认后分别记为 `submitted` 或 `queued`。未启动的准备记录不进入历史和标签等待；丢失响应时查询原 ID，不重放请求。
 
 v1.0 SQLite 布局：
 - **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 5**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），单次 CLI 生命周期复用连接池。
 - **远端项目数据库**（`.loaf-control-v3/state.sqlite3`）：**schema 5**，3 张表（`ownership`、`sync_state`、`runs`）。
-- **远端机器队列库**（`queue-v2/state.sqlite3`）：**schema 3**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
+- **远端机器队列库**（`~/.local/share/loaf` 下）：正式 `1.x` 用 `queue-stable-v1/state.sqlite3`，开发版与 RC 用 `queue-v2/state.sqlite3`。**schema 3**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
 
 SQL 事务只覆盖短元信息更新，绝不跨越 SSH、HTTP、文件拷贝或进程生命周期；同步、Supervisor 生命周期与数据删除由 OS 锁保护。统一 `Clean` 校验归属与无存活 Supervisor（`owner.lock`、`boot_id`、`uid`），记录清理墓碑或 `no_start_at` 围栏并擦除私密请求体，最后通过 `os.OpenRoot` 仅删除 `runs/<id>`。
 
@@ -68,6 +68,6 @@ LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
 go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
 ```
 
-集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 串联、`FICLONE`、大文件护栏、多卡队列、Supervisor 生命周期与 `boot_id` 恢复、`wait --pull`、失败内联 `log_tail`、`machine ssh-config`、`check` 健康探测以及模拟 AutoDL 流程，不触碰真实服务器或付费账号。
+集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、Supervisor 丢失和运行超限、`boot_id` 恢复、`wait --pull`、失败内联 `log_tail`、`machine ssh-config`、`check` 健康探测以及模拟 AutoDL 流程，不触碰真实服务器或付费账号。
 
 维护者通过显式推送 `vX.Y.Z` 或预发布标签触发发布流程：CI 运行全部检查与 SSH 集成测试、执行 `scripts/build.sh`、签署来源证明并创建 GitHub Release。

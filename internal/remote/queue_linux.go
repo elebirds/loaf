@@ -42,7 +42,11 @@ func QueueDirectory() (string, error) {
     if err != nil || !filepath.IsAbs(home) {
         return "", errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    return filepath.Join(home, ".local", "share", "loaf", "queue-v2"), nil
+    namespace := "queue-v2"
+    if wire.StableV1(wire.Version) {
+        namespace = "queue-stable-v1"
+    }
+    return filepath.Join(home, ".local", "share", "loaf", namespace), nil
 }
 
 func queueIdentity(binding string) (queuestate.Identity, error) {
@@ -85,7 +89,8 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_BAD_REQUEST")
     }
     command := req.Queue
-    write := command.Action != "list" && command.Action != "show" && command.Action != "status"
+    machineQuery := command.Action == "status" || command.Action == "list"
+    write := !machineQuery && command.Action != "show"
     path := filepath.Join(root, "state.sqlite3")
     if command.Action != "enable" && command.Action != "reset" {
         if _, err = os.Lstat(path); err != nil {
@@ -99,6 +104,9 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         store, err = queuestate.OpenForReset(ctx, path, identity)
     } else {
         store, err = queuestate.Open(ctx, path, identity, write)
+        if machineQuery && err != nil && err.Error() == "QUEUE_IDENTITY_MISMATCH" {
+            store, err = queuestate.OpenAutoRebindIfEmpty(ctx, path, identity)
+        }
     }
     if err != nil {
         return result, err
@@ -119,6 +127,9 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if command.Slots != nil {
             slots = *command.Slots
         }
+        if slots < 1 || slots > 64 {
+            return result, errors.New("QUEUE_INVALID_SLOTS")
+        }
         gpus := command.GPUs
         if len(gpus) == 0 {
             gpus = detectGPUIDs(ctx)
@@ -129,6 +140,11 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         gpusPerSlot := 1
         if command.GPUsPerSlot != nil {
             gpusPerSlot = *command.GPUsPerSlot
+            if gpusPerSlot < 1 {
+                return result, errors.New("QUEUE_INVALID_SLOTS")
+            }
+        } else if len(gpus) > 0 {
+            gpusPerSlot = max(1, len(gpus)/slots)
         }
         status, configureErr := store.ConfigureOptions(ctx, slots, gpus, gpusPerSlot, command.IdleShutdownMillis)
         result.Status = &status
@@ -144,7 +160,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             }); err != nil {
                 return result, err
             }
-        } else if command.IdleShutdownMillis != nil && *command.IdleShutdownMillis == 0 {
+        } else if command.ClearWebhook {
             if rmErr := os.Remove(filepath.Join(root, "webhook.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
                 return result, errors.New("QUEUE_WRITE_FAILED")
             }
@@ -274,6 +290,11 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     }
     status, statusErr := store.Status(ctx)
     status.CoordinatorRunning = coordinatorRunning(root)
+    // A machine query can revive backlog after reboot. Per-run show never wakes work.
+    if machineQuery && statusErr == nil && status.Queued > 0 && !status.Paused && !status.CoordinatorRunning {
+        _ = start(root)
+        status.CoordinatorRunning = coordinatorRunning(root)
+    }
     result.Status = &status
     return result, statusErr
 }
@@ -367,7 +388,7 @@ func validateQueueExecution(q queue.Request, e queue.Execution) error {
     if e.Root == home {
         return errors.New("UNSAFE_PATH")
     }
-    return validateExecution(wire.Request{Args: e.Args, Setup: e.Setup, Env: e.Env, SharedDirs: e.SharedDirs})
+    return validateExecution(wire.Request{Action: "launch", Args: e.Args, Setup: e.Setup, Env: e.Env, SharedDirs: e.SharedDirs, Outputs: e.Outputs})
 }
 
 func queuedExecution(e queuestate.Entry, action string) wire.Request {
@@ -387,12 +408,17 @@ func queuedExecution(e queuestate.Entry, action string) wire.Request {
         Root:                     e.Execution.Root,
         ProjectID:                e.Request.ProjectID,
         RunID:                    e.Request.RunID,
+        JobKey:                   e.Execution.JobKey,
+        Name:                     e.Execution.Name,
+        Target:                   e.Execution.Target,
         Args:                     slices.Clone(e.Execution.Args),
         Setup:                    e.Execution.Setup,
         Env:                      env,
         SharedDirs:               slices.Clone(e.Execution.SharedDirs),
         Outputs:                  slices.Clone(e.Execution.Outputs),
+        MaxRuntimeMillis:         e.Execution.MaxRuntimeMillis,
         AutoStop:                 e.Execution.AutoStop,
+        AutoStopDelayMillis:      e.Execution.AutoStopDelayMillis,
         WebhookURL:               e.Execution.WebhookURL,
         WebhookBearer:            e.Execution.WebhookBearer,
         WebhookAllowInsecureHTTP: e.Execution.WebhookAllowInsecureHTTP,

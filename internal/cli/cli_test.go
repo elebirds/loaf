@@ -37,6 +37,9 @@ type testOptions struct {
 
 func fixture(t *testing.T) testOptions {
     t.Helper()
+    home := t.TempDir()
+    t.Setenv("HOME", home)
+    t.Setenv("USERPROFILE", home)
     store := config.New(t.TempDir(), "", "")
     return testOptions{
         Dependencies: client.Dependencies{Config: store, State: local.New(store.StateDir), Checker: &fakeChecker{}, CWD: t.TempDir()},

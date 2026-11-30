@@ -9,6 +9,7 @@ import (
     "slices"
     "strings"
     "testing"
+    "time"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
@@ -32,10 +33,14 @@ type queueTransfer struct {
     order     *[]string
     snapshots map[string][]byte
     err       error
+    onSync    func()
 }
 
 func (s *queueTransfer) Sync(_ context.Context, _ config.Target, _ string, root string, input ssh.SyncInput, _ bool) (ssh.Transfer, error) {
     *s.order = append(*s.order, "sync")
+    if s.onSync != nil {
+        s.onSync()
+    }
     if s.err != nil {
         return ssh.Transfer{}, s.err
     }
@@ -54,6 +59,8 @@ type queueRemote struct {
     loseEnqueue bool
     targets     []string
     onShow      func()
+    onEnqueue   func(wire.Request) error
+    enabled     *queue.Command
 }
 
 func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ string, req wire.Request, _ bool) (queue.Result, error) {
@@ -64,6 +71,8 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
     var err error
     switch c.Action {
     case "status":
+    case "enable":
+        r.enabled = c
     case "prepare":
         e, eErr := r.store.Prepare(ctx, *c.Request, *c.Execution)
         result.Request = &e.Request
@@ -71,6 +80,11 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
     case "enqueue":
         if _, ok := r.transfer.snapshots[req.RunID]; !ok {
             return result, errors.New("input not transferred")
+        }
+        if r.onEnqueue != nil {
+            if err := r.onEnqueue(req); err != nil {
+                return result, err
+            }
         }
         e, eErr := r.store.Admit(ctx, c.ID)
         result.Request = &e.Request
@@ -125,10 +139,11 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
     }
     settings := config.Global{Targets: map[string]config.Target{"lab": {Destination: "original-host", RemoteBase: "/remote/projects"}}}
     state := local.New(t.TempDir())
+    t.Cleanup(func() { state.Close() })
     order := []string{}
     transfer := &queueTransfer{order: &order, snapshots: map[string][]byte{}}
     checker := &queueCheck{}
-    runs := &execution.Service{Index: state, Metadata: state, Check: checker, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }, Send: transfer}
+    runs := &execution.Service{Index: state, Metadata: state, Observations: state, Check: checker, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }, Send: transfer}
     project := &Projects{Config: config.New(t.TempDir(), "", ""), State: state, Settings: settings, Runs: runs, CWD: root}
     store, err := queuestate.Open(context.Background(), filepath.Join(t.TempDir(), "queue", "state.sqlite3"), queuestate.Identity{Host: "fixture"}, true)
     if err != nil {
@@ -152,7 +167,14 @@ func submitQueuedForTest(ctx context.Context, q *Queues, in RunInput) (RunResult
 func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     q, remote, transfer, _, root := queueClientFixture(t)
     ctx := context.Background()
-    result, err := submitQueuedForTest(ctx, q, RunInput{})
+    remote.onEnqueue = func(req wire.Request) error {
+        ref, err := q.Projects.State.Run(req.ProjectID, req.RunID)
+        if err != nil || ref.Submission != "uncertain" || ref.AttemptedAt != nil || ref.QueueRequestID != req.Queue.ID {
+            t.Fatalf("admission crossed SSH before the uncertain locator was saved: %+v %v", ref, err)
+        }
+        return nil
+    }
+    result, err := submitQueuedForTest(ctx, q, RunInput{Name: "Pilot 1", JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")})
     if err != nil {
         t.Fatal(err)
     }
@@ -173,6 +195,11 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     if saved.QueueRequestID != result.Run.Queue.ID {
         t.Fatal("Run locator lost its frozen queue identity")
     }
+    prepared, err := remote.store.Run(ctx, saved.ID)
+    if err != nil || prepared.Execution.JobKey != "sweep/pilot-1" || prepared.Execution.Name != "Pilot 1" ||
+        prepared.Execution.Target != "lab" || prepared.Execution.MaxRuntimeMillis != 90000 || prepared.Execution.AutoStop {
+        t.Fatalf("queued execution lost its run identity or limits: %+v %v", prepared.Execution, err)
+    }
     runs, err := q.Projects.State.Runs(result.Run.Queue.ProjectID)
     if err != nil || len(runs) != 1 || runs[0].ID != saved.ID {
         t.Fatalf("queued run not visible in Runs(): %+v %v", runs, err)
@@ -180,6 +207,39 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     data, _ := json.Marshal(result)
     if strings.Contains(string(data), "not-public") || strings.Contains(string(data), "TOKEN") {
         t.Fatalf("execution environment leaked: %s", data)
+    }
+}
+
+func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *testing.T) {
+    q, remote, _, checker, _ := queueClientFixture(t)
+    ctx := t.Context()
+    for _, value := range []int{-1, 0, 17} {
+        if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: &value}); err == nil {
+            t.Fatalf("accepted gpus-per-slot=%d", value)
+        }
+    }
+    if len(checker.targets) != 0 {
+        t.Fatalf("invalid capacity reached SSH: %v", checker.targets)
+    }
+    if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, IdleShutdown: new(time.Duration(0))}); err != nil {
+        t.Fatal(err)
+    }
+    cmd := remote.enabled
+    if cmd == nil || cmd.GPUsPerSlot != nil || cmd.ClearWebhook || cmd.IdleShutdownMillis == nil || *cmd.IdleShutdownMillis != 0 {
+        t.Fatalf("omission or explicit 0s changed meaning: %+v", cmd)
+    }
+    q.Projects.Settings.Notify = config.NotifySettings{Webhook: "https://example.invalid/hook", BearerEnv: "UNSET_TOKEN"}
+    q.Projects.LookupEnv = func(string) (string, bool) {
+        t.Error("explicit webhook clear looked up the old bearer")
+        return "", false
+    }
+    if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2), Webhook: new("  ")}); err != nil {
+        t.Fatal(err)
+    }
+    cmd = remote.enabled
+    if cmd == nil || !cmd.ClearWebhook || cmd.WebhookURL != "" || cmd.WebhookBearer != "" || cmd.IdleShutdownMillis != nil ||
+        cmd.GPUsPerSlot == nil || *cmd.GPUsPerSlot != 2 {
+        t.Fatalf("clear/explicit GPU width not sent independently: %+v", cmd)
     }
 }
 
@@ -207,15 +267,24 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     q, remote, transfer, _, _ := queueClientFixture(t)
     ctx := context.Background()
     remote.loseEnqueue = true
-    result, err := submitQueuedForTest(ctx, q, RunInput{})
+    result, err := submitQueuedForTest(ctx, q, RunInput{Tags: []string{"sweep"}})
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || result.Run == nil || result.Run.QueueRequestID == "" {
+    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "uncertain" {
         t.Fatalf("lost identity: %+v %v", result, err)
+    }
+    ref := result.Run.Ref
+    refs, err := q.Projects.Runs.Freeze(ref.ProjectID, nil, []string{"sweep"})
+    if err != nil || len(refs) != 1 || refs[0].ID != ref.ID || refs[0].Submission != "uncertain" || refs[0].AttemptedAt != nil {
+        t.Fatalf("unconfirmed admission vanished from tag wait: %+v %v", refs, err)
     }
     q.Projects.Settings.Targets = map[string]config.Target{"other": {Destination: "wrong-host", RemoteBase: "/other"}}
     recovered, err := q.ObserveQueue(ctx, result.Run.Ref, true)
     if err != nil || recovered.State != "queued" || recovered.RunID != result.Run.ID {
         t.Fatalf("did not recover original request: %+v %v", recovered, err)
+    }
+    history, err := q.Projects.PS(ctx, PSInput{})
+    if err != nil || len(history.History.Runs) != 1 || history.History.Runs[0].Status != "queued" || history.History.Runs[0].ID != ref.ID {
+        t.Fatalf("status did not expose the original uncertain admission: %+v %v", history.History, err)
     }
     if remote.targets[len(remote.targets)-1] != "original-host" {
         t.Fatal("historical request redirected through current aliases")
@@ -231,19 +300,62 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     }
 }
 
-func TestQueueSyncFailureKeepsPreparingRequestCancelable(t *testing.T) {
+func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing.T) {
     q, remote, transfer, _, _ := queueClientFixture(t)
-    transfer.err = errors.New("copy failed")
-    result, err := submitQueuedForTest(context.Background(), q, RunInput{})
-    if err == nil || result.Run == nil || result.Run.QueueRequestID == "" {
+    ctx, cancel := context.WithCancel(t.Context())
+    defer cancel()
+    transfer.err = context.Canceled
+    transfer.onSync = cancel
+    result, err := submitQueuedForTest(ctx, q, RunInput{Tags: []string{"interrupted"}})
+    if !errors.Is(err, context.Canceled) || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "preparing" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
     if slices.Contains(*remote.order, "enqueue") {
         t.Fatal("failed source was admitted")
     }
-    canceled, err := q.CancelQueuedRun(context.Background(), result.Run.Ref, true)
+    ref := result.Run.Ref
+    listed, err := q.Projects.State.Runs(ref.ProjectID)
+    if err != nil || len(listed) != 0 {
+        t.Fatalf("interrupted preparation in local history: %+v %v", listed, err)
+    }
+    history, err := q.Projects.PS(t.Context(), PSInput{})
+    if err != nil || len(history.History.Runs) != 0 {
+        t.Fatalf("interrupted preparation in status: %+v %v", history.History, err)
+    }
+    waited, err := q.Projects.Wait(t.Context(), WaitInput{Tags: []string{"interrupted"}, Timeout: time.Second}, nil)
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Message != "wait_selection" || waited.Selected != 0 {
+        t.Fatalf("interrupted preparation polluted tag wait: %+v %v", waited, err)
+    }
+    canceled, err := q.CancelQueuedRun(t.Context(), ref, true)
     if err != nil || canceled.State != "canceled" {
         t.Fatalf("preparation cannot be canceled: %+v %v", canceled, err)
+    }
+}
+
+func TestQueueEnqueueOnlyRollsBackOnDefiniteRejection(t *testing.T) {
+    for _, tc := range []struct {
+        name    string
+        failure error
+        want    string
+    }{
+        {"remote_rejection", &ssh.RemoteError{Code: "QUEUE_INPUT_NOT_PREPARED"}, "preparing"},
+        {"typed_rejection", fault.New("QUEUE_INPUT_NOT_PREPARED", "queue_operation_failed", nil), "preparing"},
+        {"remote_unconfirmed", &ssh.RemoteError{Code: "QUEUE_COORDINATOR_UNCONFIRMED"}, "uncertain"},
+        {"transport_unconfirmed", fault.New("SSH_FAILED", "ssh_failed", nil), "uncertain"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            q, remote, _, _, _ := queueClientFixture(t)
+            remote.onEnqueue = func(wire.Request) error { return tc.failure }
+            result, err := submitQueuedForTest(t.Context(), q, RunInput{})
+            if !errors.Is(err, tc.failure) || result.Run == nil || result.Run.Submission != tc.want {
+                t.Fatalf("enqueue outcome: %+v %v, want %q", result.Run, err, tc.want)
+            }
+            saved, err := q.Projects.State.Run(result.Run.Ref.ProjectID, result.Run.ID)
+            if err != nil || saved.Submission != tc.want || saved.AttemptedAt != nil {
+                t.Fatalf("enqueue state: %+v %v, want %q", saved, err, tc.want)
+            }
+        })
     }
 }
 
@@ -405,32 +517,50 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         }
     })
 
-    // 3. Unconfirmed state with AttemptedAt != nil breaks into Follow instead of spinning forever.
-    t.Run("breaks_on_attempted_unconfirmed", func(t *testing.T) {
+    t.Run("waits_past_dispatch_attempt_before_following_unconfirmed", func(t *testing.T) {
         q, remote, _, _, _ := queueClientFixture(t)
         ctx := context.Background()
         yes := true
         wait := "5s"
-        followed := false
-        q.Projects.Runs.Remote = queuedRunObserverFollow{onFollow: func() { followed = true }}
+        shows, follows := 0, 0
+        q.Projects.Runs.Remote = queuedRunObserverFollow{onFollow: func(req wire.Request) {
+            follows++
+            if shows != 3 || req.WaitMillis <= 0 {
+                t.Fatalf("Follow started before dispatch settled or lost its observation budget: shows=%d wait=%d", shows, req.WaitMillis)
+            }
+        }}
         remote.onShow = func() {
-            entries, _, _ := remote.store.List(ctx, 10)
-            if len(entries) > 0 && entries[0].Request.State == "queued" {
-                _, _ = remote.store.Reserve(ctx, queue.FIFO{})
-                _, _ = remote.store.MarkAttempted(ctx, entries[0].Request.ID)
+            shows++
+            switch shows {
+            case 1:
+                entries, err := remote.store.Reserve(ctx, queue.FIFO{})
+                if err != nil || len(entries) != 1 {
+                    t.Fatal(entries, err)
+                }
+                if _, err := remote.store.MarkAttempted(ctx, entries[0].Request.ID); err != nil {
+                    t.Fatal(err)
+                }
+            case 2:
+                entries, err := remote.store.Active(ctx)
+                if err != nil || len(entries) != 1 {
+                    t.Fatal(entries, err)
+                }
+                if _, err := remote.store.Unconfirmed(ctx, entries[0].Request.ID, "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
+                    t.Fatal(err)
+                }
             }
         }
         _, err := q.Projects.Run(ctx, RunInput{Queue: &yes, Wait: &wait}, RunFeedback{
             Log: func(execution.View, string) error { return nil },
         })
-        if err != nil || !followed {
-            t.Fatalf("expected Follow to run once AttemptedAt is set (even in unconfirmed/dispatching): followed=%v err=%v", followed, err)
+        if err != nil || follows != 1 {
+            t.Fatalf("expected one Follow after unconfirmed dispatch: follows=%d err=%v", follows, err)
         }
     })
 }
 
 type queuedRunObserverFollow struct {
-    onFollow func()
+    onFollow func(wire.Request)
 }
 
 func (r queuedRunObserverFollow) Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error) {
@@ -439,9 +569,95 @@ func (r queuedRunObserverFollow) Control(context.Context, config.Target, string,
 func (r queuedRunObserverFollow) Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
     return wire.Observation{}, nil
 }
-func (r queuedRunObserverFollow) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
+func (r queuedRunObserverFollow) Follow(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
     if r.onFollow != nil {
-        r.onFollow()
+        r.onFollow(req)
     }
     return nil
+}
+
+func TestQueuedLogsSnapshotDoesNotAddARunObservation(t *testing.T) {
+    q, remote, _, _, _ := queueClientFixture(t)
+    result, err := submitQueuedForTest(t.Context(), q, RunInput{})
+    if err != nil {
+        t.Fatal(err)
+    }
+    // No Run observer is configured: a queued snapshot may only read admission.
+    logs, err := q.Projects.Logs(t.Context(), LogsInput{ID: result.Run.ID}, LogsFeedback{})
+    if err != nil || logs.View.Status != "queued" || logs.View.Queue == nil || logs.View.Queue.State != "queued" ||
+        logs.View.Log != nil || !slices.Equal((*remote.order)[len(*remote.order)-1:], []string{"show"}) {
+        t.Fatalf("logs did not report queue state: %+v %v", logs.View, err)
+    }
+    obs, err := q.Projects.State.RunObservation(result.Run.Ref.ProjectID, result.Run.ID)
+    if err != nil || obs.Last != nil || obs.Failure != nil {
+        t.Fatalf("queue-only logs overwrote execution facts: %+v %v", obs, err)
+    }
+}
+
+func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
+    for _, final := range []string{"submitted", "canceled", "interrupted"} {
+        t.Run(final, func(t *testing.T) {
+            ctx, cancel := context.WithCancel(t.Context())
+            defer cancel()
+            q, remote, _, _, _ := queueClientFixture(t)
+            result, err := submitQueuedForTest(ctx, q, RunInput{})
+            if err != nil {
+                t.Fatal(err)
+            }
+            id := result.Run.QueueRequestID
+            shows, follows, ends := 0, 0, 0
+            remote.onShow = func() {
+                shows++
+                if shows != 1 {
+                    return
+                }
+                switch final {
+                case "submitted":
+                    if entries, err := remote.store.Reserve(ctx, queue.FIFO{}); err != nil || len(entries) != 1 {
+                        t.Fatal(entries, err)
+                    }
+                    if _, err := remote.store.MarkAttempted(ctx, id); err != nil {
+                        t.Fatal(err)
+                    }
+                    if _, err := remote.store.Confirm(ctx, id, false); err != nil {
+                        t.Fatal(err)
+                    }
+                case "canceled":
+                    if _, err := remote.store.Cancel(ctx, id); err != nil {
+                        t.Fatal(err)
+                    }
+                case "interrupted":
+                    cancel()
+                }
+            }
+            q.Projects.Runs.Remote = queuedRunObserverFollow{onFollow: func(req wire.Request) {
+                follows++
+                if shows < 2 || req.WaitMillis != 0 {
+                    t.Fatalf("logs -f must wait for dispatch and follow without a duration cap: shows=%d wait=%d", shows, req.WaitMillis)
+                }
+            }}
+            logs, err := q.Projects.Logs(ctx, LogsInput{ID: result.Run.ID, Follow: true}, LogsFeedback{Emit: func(v execution.View, kind string) error {
+                if kind != "end" || final != "canceled" || v.Status != "stopped" || v.Reason != "QUEUE_CANCELED" {
+                    t.Fatalf("unexpected follow event %q: %+v", kind, v)
+                }
+                ends++
+                return nil
+            }})
+            switch final {
+            case "submitted":
+                if err != nil || follows != 1 {
+                    t.Fatal(follows, err)
+                }
+            case "canceled":
+                if err != nil || follows != 0 || ends != 1 || logs.View.Status != "stopped" || logs.View.Reason != "QUEUE_CANCELED" {
+                    t.Fatal(follows, ends, logs.View, err)
+                }
+            case "interrupted":
+                var stopped *fault.Error
+                if follows != 0 || !errors.As(err, &stopped) || stopped.Code != "OBSERVATION_CANCELED" {
+                    t.Fatal(follows, err)
+                }
+            }
+        })
+    }
 }

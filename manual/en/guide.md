@@ -38,8 +38,8 @@ Connections with jump hosts, keys, ports, and `-F` configs work directly (use
 `--replace` to update an existing alias, or `loaf machine add -i` for inline
 prompts). Manage aliases locally with `loaf machine list`,
 `loaf machine show lab`, `loaf machine set lab --run-mode direct|queue`, and
-`loaf machine remove lab` (removing an alias keeps saved runs and remote files
-intact).
+`loaf machine remove lab`. Removing an alias keeps saved runs and remote files
+intact and removes its `Host` block from an existing `~/.ssh/config.d/loaf`.
 
 ### Export native OpenSSH config (`ssh-config`)
 
@@ -52,7 +52,9 @@ loaf machine ssh-config --write   # Write ~/.ssh/config.d/loaf and Include it in
 
 Static targets emit standard `Host`/`HostName`/`User`/`Port`/`IdentityFile`
 entries; cloud targets emit `ProxyCommand "<loaf>" __ssh-proxy <alias>` so your
-IDE and terminal always resolve the instance's current host and port.
+IDE and terminal resolve the instance's current host and port. On AutoDL,
+[binding](cloud.md) also attempts to authorize your default public key for
+native clients.
 
 ### Check health, runner deployment, and multi-target diagnostics
 
@@ -96,12 +98,17 @@ Key flags on `loaf run`:
 - `--wait <duration>` + `--pull [--into <dir>]`: wait up to the observation
   budget (0s–24h) and automatically download outputs if the task finishes with
   `succeeded`, returning `data.pull` in the same JSON envelope.
+- `--max-runtime <duration>`: cap remote execution for a direct or queued run
+  (default `0s`, unlimited; maximum `168h`). Unlike `--wait`, this stops the
+  workload: the Supervisor reports `status: "stopped"` and
+  `reason: "MAX_RUNTIME_EXCEEDED"` on expiry. Set a default in `[run] max_runtime`.
 - `--allow-large`: bypass the default 50 MiB/file and 200 MiB total sync
   guardrail for this invocation.
-- `--auto-stop`: stop the machine after the run finishes (`succeeded` or
-  `failed`) and any `--pull` completes—calling the cloud provider's `power_off`
-  API locally when waiting on a cloud target, or remote `shutdown` when detached
-  (also available on `loaf wait --auto-stop` for cloud targets).
+- `--auto-stop`: authorize machine shutdown after a direct run finishes
+  (`succeeded` or `failed`). A foreground cloud run prioritizes the provider
+  API after any pull and keeps a 60s remote fallback. Queued runs reject this
+  flag; use `queue enable --idle-shutdown` or `wait --auto-stop` instead. See
+  [shutdown rules](async.md).
 - `--webhook <url>`: override `[notify] webhook` for a stateless terminal JSON
   notification.
 - `--dry-run`: preview the resolved plan, files, environment variable **names**,
@@ -118,31 +125,36 @@ shared_dirs = [".venv", "data"]
 command = "python3 train.py"
 setup = "conda activate ml"
 wait = "30s"
+max_runtime = "2h"
 
 [run.env]
 EXPERIMENT_NAME = "baseline"
 ```
 
-- **Persistent `shared_dirs`:** Each path in `shared_dirs` is created once
+- **Persistent `shared_dirs`:** Use top-level directory names that do not
+  overlap `outputs.paths`. Each shared directory is created
   under `<remote-project>/shared/<dir>` and symlinked into every run's isolated
   `runs/<run-id>/work/<dir>`. Dependencies in `.venv` and datasets in `data/`
-  persist across runs without being re-uploaded or copied.
+  persist across runs without being re-uploaded or copied. Concurrent runs
+  see the same live directories; treat them as read-only while jobs overlap.
 - **Unified `setup` chaining:** When `[run] setup` is set, Loaf executes in
   `bash` (falling back to `/bin/sh`), auto-sources `conda.sh` if present, runs
   `setup` with `set -e`, and chains into your command via `exec "$@"`.
-  `conda activate`, `export`, and `cd` all persist into your training process
-  while arguments after `loaf run --` stay 100% literal without shell
-  interpolation.
+  `conda activate`, `export`, and `cd` persist into your training process.
+  `setup` and the scripts it sources receive no workload positional arguments;
+  the command receives literal argv after `loaf run --`.
 - **Zero-config PATH & caches:** Unless overridden in `[run.env]`, Loaf
   automatically prepends existing `<project>/shared/.venv/bin`,
   `~/.local/bin`, Conda (`/root/miniconda3/bin`, `/opt/conda/bin`,
   `~/miniconda3/bin`, `~/anaconda3/bin`), and `/usr/local/cuda/bin` to `PATH`;
   sets `PYTHONUNBUFFERED=1`; and defaults `UV_CACHE_DIR`, `PIP_CACHE_DIR`,
-  `HF_HOME`, and `TORCH_HOME` under `<remote_base>/.cache/`.
+  `HF_HOME`, and `TORCH_HOME` under the writable, user-owned project base's
+  `.cache/` (or `<remote-project>/shared/.cache/` if the parent is unsuitable).
 
 Try the [CPU example](../../examples/cpu/), [setup example](../../examples/setup/),
-or [PyTorch GPU example](../../examples/torch/). Coding agents can use the
-standalone ~45-line [Loaf Skill](../../skills/loaf/SKILL.md).
+or [PyTorch GPU example](../../examples/torch/). Give coding agents
+[loaf](../../skills/loaf/SKILL.md) to run and retrieve workloads, and
+[loaf-cloud](../../skills/loaf-cloud/SKILL.md) only when managing AutoDL.
 
 ## Observe status, logs, and batch waits
 
@@ -178,9 +190,9 @@ loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull 
   (RFC3339), and `--limit` (default 20, range 1–1000).
 - **Batch `wait`:** Freezes explicit run IDs or tag-matched runs (1–1000),
   waits through queuing and execution up to `--timeout` (default `30m`, max
-  `24h`), optionally auto-pulls succeeded runs (`--pull [--into dir]`), and
-  optionally posts a stateless `--webhook`. Canceling `wait` or `logs -f` never
-  stops remote execution.
+  `24h`), and optionally auto-pulls succeeded runs (`--pull [--into dir]`).
+  An explicit `--webhook URL` notifies only for newly observed terminal results.
+  Canceling `wait` or `logs -f` never stops remote execution.
 
 ## Foreground machine commands, SSH, and port forwarding
 
@@ -254,9 +266,9 @@ confirmation). It unifies all run cleanup cases:
 - **Unstarted preparations & canceled queued runs:** writes a durable
   `no_start_at` fence so delayed requests can never start, then deletes any
   prepared payload under `runs/<run-id>/`.
-- **Dead or unreachable machines (`--force`):** reclaims stuck or unreachable
-  run records cleanly (marking them force-cleaned locally if the remote host is
-  permanently gone).
+- **Dead or unreachable machines (`--force`):** may record cleanup locally
+  when the remote host cannot be reached. It preserves any previously verified
+  terminal status, exit code, and reason.
 
 Cleanup never touches `cache/`, `shared/`, other runs, or local downloads in
 `loaf-results/`.

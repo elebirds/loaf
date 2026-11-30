@@ -44,6 +44,8 @@ other = "Opening SSH forwarding on {{.Target}}: {{.Value}}. Keep this process ru
 other = "The SSH forwarding connection failed. Check authentication, the local port, and the server's forwarding policy."
 [invalid_wait]
 other = "Waiting must be a duration between 0s and 24h; it never stops the remote task."
+[invalid_max_runtime]
+other = "Maximum runtime must be a duration between 0s and 168h; use 0s for no limit."
 [invalid_tail]
 other = "Log tail must be between 0 and 10000 lines."
 [run_state]
@@ -287,6 +289,9 @@ other = "Read a bounded log tail or follow one run."
 
 [flag_wait]
 other = "Wait up to this duration after acceptance; never stop the task."
+
+[flag_max_runtime]
+other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
 
 [flag_ps_wait]
 other = "With a run ID, wait up to this duration for completion (0s to 24h)."
@@ -1664,6 +1669,9 @@ other = "Outputs: {{.Paths}}"
 [preview_wait]
 other = "Observation budget: {{.Value}} (not a runtime limit)."
 
+[preview_max_runtime]
+other = "Remote runtime limit: {{.Value}} ({{.Source}}; 0s means unlimited)."
+
 [preview_provenance]
 other = "Setting sources:"
 
@@ -2403,25 +2411,33 @@ other = "Check current stock once (--wait=0s)"
 [flag_allow_large]
 other = "Allow source transfers exceeding the default size guard."
 [flag_auto_stop]
-other = "Stop the machine after this run finishes (uses cloud power-off API when waiting on a cloud target, or remote shutdown when detached)."
+other = "Stop the machine after a direct run succeeds or fails. On cloud targets with --wait, try cloud power-off first, with remote shutdown as a fallback."
 [flag_wait_auto_stop]
-other = "Stop the cloud instance via provider API after all waited runs finish and any requested --pull completes."
+other = "Stop the cloud instance after all waited runs and requested pulls finish, if no queue work is pending or active."
 [wait_auto_stop_cloud_only]
 other = "--auto-stop on wait requires at least one cloud-managed target."
+[wait_auto_stop_queue_busy]
+other = "Kept {{.Target}} running: its queue has active or pending work."
+[wait_auto_stop_queue_check]
+other = "Kept {{.Target}} running: could not confirm that its queue is idle."
 [run_auto_stop_cloud_api]
 other = "Auto-stop requested via cloud API for {{.Target}} ({{.ID}}, request {{.Request}})."
 [run_auto_stop_remote]
 other = "Auto-stop scheduled via remote shutdown on {{.Target}}."
 [run_auto_stop_failed]
 other = "Cloud API auto-stop failed for {{.Target}} ({{.Code}})."
+[run_auto_stop_skipped]
+other = "Skipped auto-stop for {{.Target}} ({{.Code}})."
 [flag_ps_refresh]
 other = "Force a live remote check even for cached terminal runs."
 [flag_queue_gpus]
 other = "Comma-separated GPU IDs managed by the queue (auto-detected if omitted)."
 [flag_queue_gpus_per_slot]
-other = "Number of GPUs assigned to each concurrent queue slot."
+other = "GPUs per slot. By default, divide available GPUs by slots, rounding down to at least 1."
 [flag_queue_idle_shutdown]
-other = "Shut down the remote machine after the queue stays idle for this duration."
+other = "Shut down the machine after the queue stays idle for this duration (0s disables shutdown)."
+[flag_queue_webhook]
+other = "Webhook URL for idle shutdown; pass an empty value to clear it."
 [flag_queue_limit]
 other = "Maximum queue requests to list."
 [flag_run_direct]
@@ -2437,7 +2453,9 @@ other = "Compare files by checksum instead of size and modification time."
 [flag_wait_pull]
 other = "Automatically pull configured outputs for succeeded runs."
 [flag_webhook]
-other = "Webhook URL notified when the run or queue completes."
+other = "Webhook URL for the remote run's terminal notification."
+[flag_wait_webhook]
+other = "Send a webhook to this URL for runs newly observed to finish during this wait."
 [health_autodl_tmp]
 other = "AutoDL data disk (/root/autodl-tmp): available"
 [health_disk]
@@ -2458,6 +2476,8 @@ other = "Wrote OpenSSH config for {{.Count}} target(s) to {{.Path}}."
 other = "  GPUs: {{.Value}} ({{.Count}} per slot)"
 [queue_idle_shutdown]
 other = "  Idle shutdown: {{.Value}}"
+[queue_position]
+other = "pos=#{{.Value}}"
 [queue_reset_short]
 other = "Reset an orphaned or migrated target queue."
 [queue_status]
@@ -2466,6 +2486,8 @@ other = "Queue {{.Target}} ({{.State}}): {{.Count}}/{{.Total}} active, {{.Queued
 other = "Last log lines:"
 [run_mode_conflict]
 other = "Choose at most one of --queue or --direct."
+[run_queue_auto_stop_conflict]
+other = "A queued run cannot stop a shared machine. Use queue enable --idle-shutdown instead."
 [run_pull_requires_wait]
 other = "--pull requires waiting for completion (set --wait > 0s)."
 [run_reason_CANCELED_BEFORE_START]
@@ -2511,6 +2533,9 @@ other = "Source instance released"
 
 [run_reason_QUEUE_CANCELED]
 other = "canceled while queued"
+
+[run_reason_MAX_RUNTIME_EXCEEDED]
+other = "maximum runtime exceeded"
 
 [run_reason_FORCE_CLEANED]
 other = "record force-cleaned locally"

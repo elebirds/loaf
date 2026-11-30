@@ -206,10 +206,32 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
             }
         }
     }
-    for _, args := range [][]string{{"run", "python"}, {"run", "--wait", "-1s"}, {"status", "--wait", "1s"}, {"status", "--limit", "0"}, {"logs", "--tail", "-1"}, {"logs", "--target", "lab"}} {
-        code, out, stderr := run(t, o, append(args, "--json")...)
+    for _, args := range [][]string{{"run", "--json", "python"}, {"run", "--wait", "-1s", "--json"}, {"status", "--wait", "1s", "--json"}, {"status", "--limit", "0", "--json"}, {"logs", "--tail", "-1", "--json"}, {"logs", "--target", "lab", "--json"}} {
+        code, out, stderr := run(t, o, args...)
         if code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
+        }
+    }
+}
+
+func TestRunMaxRuntimeAndWebhookIdentityReachWireAndQueueAutoStopIsRejected(t *testing.T) {
+    o, remote := runFixture(t)
+    o.Runs.Metadata = o.State
+    code, out, stderr := run(t, o, "run", "--wait", "0s", "--max-runtime", "1ns", "--name", "Pilot 1",
+        "--job-key", "train/pilot-1", "--webhook", "https://example.invalid/terminal", "--json", "--", "true")
+    if code != 0 || stderr != "" || remote.req.MaxRuntimeMillis != 1 || remote.req.JobKey != "train/pilot-1" ||
+        remote.req.Name != "Pilot 1" || remote.req.Target != "lab" || remote.req.WebhookURL != "https://example.invalid/terminal" {
+        t.Fatal(code, out, stderr, remote.req)
+    }
+    launched := remote.req.RunID
+    for _, input := range []struct{ flag, value, message string }{
+        {"--max-runtime", "169h", "168h"},
+        {"--max-runtime", "bad", "168h"},
+        {"--queue", "--auto-stop", "A queued run cannot stop a shared machine"},
+    } {
+        code, out, stderr = run(t, o, "run", "--lang", "en", input.flag, input.value, "--json", "--", "true")
+        if code != 2 || stderr != "" || !strings.Contains(out, input.message) || remote.req.RunID != launched {
+            t.Fatal(input, code, out, stderr, remote.req)
         }
     }
 }

@@ -15,9 +15,9 @@ loaf: Kong declarations → command adapters / inline huh prompts / rendering
                                       │
 loaf-runner: short control request ← SSH / rsync (ControlMaster + runner cache)
           → cache/ + shared/ + runs/<id>/work (FICLONE CoW)
-          → event-driven Supervisor (cmd.Wait + SIGUSR1 + boot_id → lost + bash exec "$@")
-          → optional on-demand Coordinator (queue.sock + CUDA_VISIBLE_DEVICES slots)
-          → project SQLite (.loaf-control-v3) + machine queue SQLite (queue-v2)
+          → event-driven Supervisor (process group + SIGUSR1 + runtime cap)
+          → on-demand Coordinator (SIGUSR1 + coordinator.pid + GPU slots)
+          → project SQLite (.loaf-control-v3) + machine queue SQLite (per release series)
 ```
 
 The CLI is the shared workflow for people and agents. Only GPU acquisition
@@ -70,12 +70,13 @@ own settings after an explicit save.
 
 ### Submission, state schemas, and cleanup
 
-The client saves the Run ID and frozen binding as `preparing` (or `queued`)
+The client saves the Run ID and frozen binding as `preparing`
 before sync; source sync populates `cache/` and creates an independent CoW work
 copy (`runs/<id>/work`) under the project lock (committing `sync_state` before
-`copyWork`). Direct submission records `uncertain` before attempting one launch,
-then records confirmed acceptance as `submitted`. Lost responses observe the
-same ID rather than replaying a launch.
+`copyWork`). The client records `uncertain` before sending a launch or enqueue
+request, then records acceptance as `submitted` or `queued`, respectively.
+An unstarted preparation stays out of history and tag waits. If a response is
+lost, observe the same ID rather than replaying the mutation.
 
 SQLite layouts in v1.0:
 - **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 5**,
@@ -83,8 +84,10 @@ SQLite layouts in v1.0:
   pooled `*sql.DB` per store lifecycle.
 - **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 5**,
   3 tables (`ownership`, `sync_state`, `runs`).
-- **Remote machine queue database** (`queue-v2/state.sqlite3`): **schema 3**,
-  2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
+- **Remote machine queue database** (under `~/.local/share/loaf`):
+  `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
+  for development and RC. **Schema 3**, 2 tables (`queue_owner`,
+  `queue_requests`), with `FileControlPersistWAL`.
 
 SQL transactions cover short metadata updates only; they never span SSH, HTTP,
 file copying, or process lifetimes. OS locks own sync/copy, Supervisor
@@ -131,9 +134,10 @@ go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumenta
 ```
 
 The integration fixture runs isolated Docker SSH containers with temporary keys
-and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup`
-chaining, `FICLONE`, sync size guardrails, multi-slot GPU queues, Supervisor
-lifecycle and `boot_id` recovery, `wait --pull`, inline failure `log_tail`,
+and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup` argv
+isolation, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
+assignment, Supervisor loss and runtime limits, `boot_id` recovery,
+`wait --pull`, inline failure `log_tail`,
 `machine ssh-config`, `check` health, and simulated AutoDL flows without
 touching real servers or paid accounts.
 

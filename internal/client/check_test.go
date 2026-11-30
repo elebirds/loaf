@@ -233,6 +233,7 @@ func TestCheckPopulatesMachineHealthWhenAvailable(t *testing.T) {
 func TestMachinesSSHConfigRenderAndWrite(t *testing.T) {
     home := t.TempDir()
     t.Setenv("HOME", home)
+    t.Setenv("USERPROFILE", home)
     machines := uxBMachines(t, nil)
     machines.Settings.Targets = map[string]config.Target{
         "lab": {Destination: "alice@10.0.0.9", Args: []string{"-p", "2222"}},
@@ -260,6 +261,55 @@ func TestMachinesSSHConfigRenderAndWrite(t *testing.T) {
     again, err := machines.SSHConfig(context.Background(), true)
     if err != nil || !again.Written || again.IncludeAdded {
         t.Fatalf("unexpected second SSHConfig write: %+v %v", again, err)
+    }
+}
+
+func TestMachinesRemoveTargetUpdatesOnlyExistingSSHConfig(t *testing.T) {
+    for _, tc := range []struct {
+        name    string
+        written bool
+    }{
+        {"updates_existing_export", true},
+        {"does_not_create_export", false},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            ctx := context.Background()
+            home := t.TempDir()
+            t.Setenv("HOME", home)
+            t.Setenv("USERPROFILE", home)
+            machines := uxBMachines(t, nil)
+            for _, name := range []string{"one", "two"} {
+                if err := machines.Config.Add(ctx, name, machines.Settings.Targets[name], false); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            const otherEntries = "Host elsewhere\n    HostName not-in-loaf.example\n"
+            if tc.written {
+                if _, _, err := ssh.WriteConfig(home, "Host one\n    HostName old.example\n"+otherEntries); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            if got, err := machines.RemoveTarget(ctx, "one"); err != nil || got.Target != "one" {
+                t.Fatalf("RemoveTarget: result=%+v err=%v", got, err)
+            }
+            settings, err := machines.Config.Load()
+            if err != nil {
+                t.Fatal(err)
+            }
+            if _, exists := settings.Targets["one"]; exists || len(settings.Targets) != 1 {
+                t.Fatalf("unexpected targets after removal: %v", settings.Targets)
+            }
+            sshDir := filepath.Join(home, ".ssh")
+            if !tc.written {
+                if _, err := os.Stat(sshDir); !errors.Is(err, os.ErrNotExist) {
+                    t.Fatalf("removal created export directory: %v", err)
+                }
+                return
+            }
+            if got, err := os.ReadFile(filepath.Join(sshDir, "config.d", "loaf")); err != nil || string(got) != otherEntries {
+                t.Fatalf("expected only the removed alias to disappear: %q (%v)", got, err)
+            }
+        })
     }
 }
 

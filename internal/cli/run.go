@@ -89,6 +89,8 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
 
 func printAutoStop(out io.Writer, a execution.AutoStopResult, l *i18n.Localizer) {
     switch {
+    case a.Status == "skipped":
+        fmt.Fprintln(out, l.Text("run_auto_stop_skipped", map[string]any{"Target": a.Target, "Code": a.Error}))
     case a.Error != "":
         fmt.Fprintln(out, l.Text("run_auto_stop_failed", map[string]any{"Target": a.Target, "Code": a.Error}))
     case a.Method == "cloud_api":

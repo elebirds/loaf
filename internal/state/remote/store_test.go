@@ -220,3 +220,25 @@ func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t 
         t.Fatalf("Runs silently skipped mismatched run_id: %v", err)
     }
 }
+
+func TestMarkLostScrubsWebhookBearer(t *testing.T) {
+    root, r := fixture(t)
+    r.Status = "running"
+    r.Request.WebhookURL = "https://hooks.example/loaf"
+    r.Request.WebhookBearer = "secret-bearer"
+    s, err := Open(root, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer s.Close()
+    if err := s.CreateRun(r); err != nil {
+        t.Fatal(err)
+    }
+    if err := s.MarkLost(r.Request.RunID, "HOST_REBOOTED", time.Now().UTC()); err != nil {
+        t.Fatal(err)
+    }
+    got, err := s.Run(r.Request.RunID)
+    if err != nil || got.Status != "lost" || got.Reason != "HOST_REBOOTED" || got.Request.WebhookBearer != "" || got.Request.WebhookURL != "https://hooks.example/loaf" {
+        t.Fatalf("MarkLost did not scrub bearer cleanly: %+v err=%v", got, err)
+    }
+}

@@ -114,6 +114,9 @@ func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
     if req.Name != "" {
         fmt.Fprintf(out, "  %q", req.Name)
     }
+    if req.Position != nil {
+        fmt.Fprintf(out, "  %s", l.Text("queue_position", map[string]any{"Value": *req.Position}))
+    }
     if len(req.GPUIDs) > 0 {
         fmt.Fprintf(out, "  GPU=%s", strings.Join(req.GPUIDs, ","))
     }

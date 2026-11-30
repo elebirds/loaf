@@ -5,10 +5,11 @@ or owning state. Command details live in the public guide and nearby tests.
 
 ## Identity, execution and ownership
 
-- Save the Run ID and frozen location as `preparing` (or `queued` for queued runs)
-  before sync; save `uncertain` before the single direct launch, then `submitted`
-  after acceptance. Preparation failures keep their identity. Never resume or launch
-  work from an observation.
+- Save the Run ID and frozen location as `preparing` before sync; save
+  `uncertain` before sending launch or enqueue. Record `submitted` after launch
+  acceptance, or `queued` after enqueue acceptance. Preparation failures keep
+  their identity but stay out of history and tag wait. Per-Run observations
+  never start or wake work.
 - Receive holds the project lock through source syncing into `cache/` and CoW
   (`FICLONE` with `copy_file_range` fallback) copying into an independent run work
   directory (`runs/<id>/work`). Commit `sync_state` completion before `copyWork` so
@@ -71,10 +72,13 @@ or owning state. Command details live in the public guide and nearby tests.
     `cloud_requests`).
   - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
     schema 5, 3 tables (`ownership`, `sync_state`, `runs`).
-  - Machine queue SQLite: `~/.local/share/loaf/queue-v2/state.sqlite3`,
-    schema 3, 2 tables (`queue_owner`, `queue_requests`), with
-    `FileControlPersistWAL`. On host clone/migration with no active jobs,
-    `enable`/`reset` cleanly rebind host identity and clear stale reservations.
+  - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
+    formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 3,
+    2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
+    Machine queue status/list can rebind a clone with no reserved, queued, or
+    preparing requests, and wake an unpaused backlog after reboot. `enable`
+    can rebind when there are no reservations; only `reset` can clear stale
+    reservations to adopt a clone. Per-Run show never rebinds or wakes the queue.
 - Compatibility begins at formal `v1.0.0`: newer formal `1.x` clients manage older
   formal `1.x` work through supported formats. Reject unsupported series and
   unknown formats before writes; do not import `v0.x`, development or RC work.

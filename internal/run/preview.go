@@ -21,6 +21,7 @@ type RunPreview struct {
     RemoteDirectory   string              `json:"remote_directory,omitempty"`
     ExistingProjectID string              `json:"existing_project_id,omitempty"`
     WaitMillis        int64               `json:"wait_millis"`
+    MaxRuntimeMillis  int64               `json:"max_runtime_millis"`
     Tail              int                 `json:"tail"`
     Outputs           []string            `json:"outputs"`
     Pull              config.PullPolicy   `json:"pull"`

@@ -1,6 +1,7 @@
 package remote
 
 import (
+    "bufio"
     "bytes"
     "os"
     "path/filepath"
@@ -12,6 +13,56 @@ import (
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
 )
+
+func TestSuperviseStopsAtMaxRuntime(t *testing.T) {
+    dir, _ := supervisorFixture(t, wire.Request{
+        Args: []string{"/bin/sleep", "3"}, MaxRuntimeMillis: 100, WebhookBearer: "unused-test-token",
+    })
+    if err := Supervise(dir); err != nil {
+        t.Fatal(err)
+    }
+    record, err := read(dir)
+    if err != nil || record.Status != "stopped" || record.Reason != "MAX_RUNTIME_EXCEEDED" ||
+        record.StopGraceMillis == nil || *record.StopGraceMillis != wire.DefaultStopGrace.Milliseconds() ||
+        record.Signal != unix.SIGTERM.String() || record.CompletedAt == nil || record.Request.WebhookBearer != "" {
+        t.Fatalf("record=%+v err=%v", record, err)
+    }
+}
+
+func TestWaitCommandKeepsExplicitStopWhenMaxRuntimeExpires(t *testing.T) {
+    dir, record := supervisorFixture(t, wire.Request{
+        Args: []string{"/bin/sh", "-c", `trap '' TERM; printf 'ready\n'; exec /bin/sleep 3`}, MaxRuntimeMillis: 25,
+    })
+    log, err := openCappedLog(filepath.Join(dir, "output.log"))
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer log.SyncAndClose()
+    cmd, reader, writer, err := startCommand(dir, record, log)
+    if err != nil || cmd == nil {
+        t.Fatalf("could not start command: record=%+v err=%v", record, err)
+    }
+    defer reader.Close()
+    writer.Close()
+    defer func() {
+        if cmd.ProcessState == nil {
+            _ = unix.Kill(-record.ChildPID, unix.SIGKILL)
+            _ = cmd.Wait()
+        }
+    }()
+    if ready, err := bufio.NewReader(reader).ReadString('\n'); err != nil || ready != "ready\n" {
+        t.Fatalf("workload was not ready: %q (%v)", ready, err)
+    }
+    const graceMillis = 150
+    testSQL(t, record.Request.Root, "UPDATE runs SET stop_requested_grace=? WHERE run_id=?", graceMillis, record.Request.RunID)
+    if err := waitCommand(dir, record, cmd, nil); err != nil {
+        t.Fatal(err)
+    }
+    if record.Status != "stopped" || record.Reason != "" || record.Signal != unix.SIGKILL.String() ||
+        record.StopGraceMillis == nil || *record.StopGraceMillis != graceMillis {
+        t.Fatalf("runtime limit changed an earlier stop: %+v", record)
+    }
+}
 
 func ownedRun(t *testing.T) (wire.Request, string) {
     t.Helper()

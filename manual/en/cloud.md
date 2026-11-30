@@ -18,6 +18,8 @@ choosing GPUs, environments, and budgets (or cloning an existing cloud alias).
 Other operations execute directly with explicit arguments and single
 confirmations when needed. Bare `loaf cloud`, with or without `-i`, shows
 offline help. Use `--json` for automation; it cannot combine with `-i`.
+Give agents the [loaf-cloud Skill](../../skills/loaf-cloud/SKILL.md) for
+discovery and explicitly authorized instance changes.
 
 ## Rent or clone a GPU interactively (`-i`)
 
@@ -76,6 +78,9 @@ Use `--pool` to express ordered GPU/price priority tiers in a single command
 # Offline validation: no credentials, network, IDs, or state writes.
 loaf cloud acquire gpu --profile train --dry-run --json
 
+# Get a bounded, read-only stock and price snapshot first.
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
+
 # Multi-tier priority pool sniping (prefers RTX 4090 <= 2.6, else RTX 4090D <= 2.2):
 loaf cloud acquire gpu \
   --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
@@ -92,9 +97,11 @@ How fast acquisition works in v1.0:
 - **Priority pool matching:** Tiers in `--pool` are evaluated in order; within
   the highest-priority tier that has stock, offers are ranked by hourly compute
   price ascending. `--pool` cannot combine with `--gpu-model` in the same layer.
-- **Top-K concurrent quoting:** `SearchWindow` filters and ranks candidates
-  first, then quotes only the Top-K candidates concurrently instead of serially
-  quoting an entire 100-item page.
+- **Bounded concurrent quotes (Standard):** `cloud search` quotes up to 25
+  shortlisted candidates, with at most 5 live quotes in flight. An above-cap
+  list price can still make the shortlist if a potential 15% member or
+  student discount would put it within budget. The live quote, not the list
+  hint, must meet the effective price cap.
 - **Direct ordering without redundant rescans:** Loaf writes a durable local
   intent receipt, performs one exact pre-creation quote check on the winning
   offer, and submits immediately without a second full-page rescan.
@@ -169,10 +176,17 @@ loaf ssh --target gpu                           # Passwordless via memory askpas
   OpenSSH `accept-new` on first connect, prefer keys, and automatically supply
   fetched passwords through a private in-memory askpass helper (including for
   interactive `loaf ssh`). Passwords are never written to TOML, argv, or logs.
-  Run `loaf machine ssh-config --write` to write `~/.ssh/config.d/loaf` (and
-  idempotently add `Include ~/.ssh/config.d/loaf` to `~/.ssh/config`) so VS Code
-  Remote, Cursor, and native `ssh`/`scp` resolve the live AutoDL host and port
-  through `loaf __ssh-proxy <alias>`.
+- **Authorize a key on bind:** Once SSH is ready, `cloud bind` attempts to
+  append the first usable local public key in this order: `id_ed25519.pub`,
+  `id_ecdsa.pub`, `id_rsa.pub`. It adds the line to the remote user's
+  `~/.ssh/authorized_keys` only if absent. Native clients with the
+  corresponding private key can then log in without the instance password.
+  Binding can still succeed if no public key is available or the append fails.
+- **Export native SSH hosts:** `loaf machine ssh-config --write` writes
+  `~/.ssh/config.d/loaf` and adds its `Include` to `~/.ssh/config` once. Native
+  `ssh`/`scp`, VS Code Remote, and Cursor resolve the live instance through
+  `loaf __ssh-proxy <alias>`. `machine remove <alias>` removes the matching
+  `Host` block from an existing export without touching the instance.
 - **Private ControlMaster:** Unix/macOS/WSL2 reuse one command-scoped private
   OpenSSH master per target across probes, runner RPCs, and rsync.
 - **Resume binding without re-renting:** If SSH readiness times out after an
@@ -242,8 +256,10 @@ loaf cloud acquire gpu --clone-from gpu \
   e.g. `1h` for very large disks) and separates `starting`, `copying` (with
   stall detection), and `connecting` stages. If observation times out, resume
   with `loaf cloud bind gpu --request <request-id> --ready-timeout 1h`.
-- Cloned containers automatically rebind their queue ledger on the next
-  `loaf queue enable` or `loaf queue reset`.
+- After cloning, `loaf queue list` can automatically rebind an empty queue
+  ledger. Use `queue enable` if the ledger has queued or preparing requests
+  but no reservations; use `queue reset` only to clear stale reservations
+  from the old host. See [queue rebinding](async.md).
 
 ### Out-of-stock rescue (`--no-gpu`), power control, and release
 
@@ -258,18 +274,19 @@ loaf cloud release gpu -y                      # Permanently destroy instance
   actionable `next_actions` for both `loaf cloud start <alias> --no-gpu` (to
   boot cheaply and pull data) and
   `loaf cloud acquire <alias> --clone-from <alias> --replace`.
-- `loaf cloud release <alias> -y` permanently destroys an instance. Like all
-  paid/destructive cloud mutations, it writes a pre-mutation intent receipt and
-  requires explicit `-y` or interactive confirmation.
-- For overnight cost control after training finishes, combine with
-  `loaf run --auto-stop` or `loaf queue enable --idle-shutdown <duration>`
-  (see [Queues and webhooks](async.md)).
+- `loaf cloud release <alias> -y` permanently destroys an instance. Finish
+  active work and pull needed outputs first. For `acquire`, `start`, `stop`,
+  and `release`, agents must obtain explicit user authorization, then pass
+  both `-y` and `--json`. Loaf writes an intent receipt before the mutation.
+- When shutdown is authorized, use `run --auto-stop` for a direct run, or
+  `queue enable --idle-shutdown <duration>` or `wait --auto-stop` for queued
+  work. See [shutdown and queue safety rules](async.md).
 
 ## Monitoring, Pro APIs, and reconciliation
 
 | Operation | Behavior |
 | --- | --- |
-| `cloud search` | Single read-only bounded inventory query with Top-K concurrent quoting. |
+| `cloud search` | Bounded read-only inventory and price snapshot. |
 | `cloud watch` | Foreground read-only monitoring (`--wait` required); never rents. |
 | `cloud acquire <alias>` | Explicitly authorized allocation for at most one instance. |
 

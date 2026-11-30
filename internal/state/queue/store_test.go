@@ -4,7 +4,6 @@ import (
     "context"
     "database/sql"
     "fmt"
-    "github.com/elebirds/loaf/internal/testutil"
     "path/filepath"
     "slices"
     "sync"
@@ -12,6 +11,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/queue"
+    "github.com/elebirds/loaf/internal/testutil"
 )
 
 func newStore(t *testing.T) *Store {
@@ -168,6 +168,171 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
     }
 }
 
+func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
+    for _, state := range []string{"preparing", "queued", "dispatching", "submitted", "unconfirmed"} {
+        t.Run(state, func(t *testing.T) {
+            ctx := t.Context()
+            s := newStore(t)
+            r := prepare(t, s, "q_donor", "project").Request
+            if state != "preparing" {
+                if _, err := s.Admit(ctx, r.ID); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            if state == "dispatching" || state == "submitted" || state == "unconfirmed" {
+                if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            if state == "submitted" || state == "unconfirmed" {
+                if _, err := s.MarkAttempted(ctx, r.ID); err != nil {
+                    t.Fatal(err)
+                }
+                var err error
+                if state == "submitted" {
+                    _, err = s.Confirm(ctx, r.ID, false)
+                } else {
+                    _, err = s.Unconfirmed(ctx, r.ID, "QUEUE_DISPATCH_UNCONFIRMED")
+                }
+                if err != nil {
+                    t.Fatal(err)
+                }
+            }
+            clone := Identity{Host: "clone-host", Binding: "standard:clone"}
+            rebound, err := OpenAutoRebindIfEmpty(ctx, s.Path, clone)
+            if rebound != nil {
+                rebound.Close()
+            }
+            if err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+                t.Fatalf("adopted %s work on clone: %v", state, err)
+            }
+            donor, err := Open(ctx, s.Path, Identity{Host: "host-user-1", Binding: "standard:instance-1"}, false)
+            if err != nil {
+                t.Fatalf("refused rebind still changed owner: %v", err)
+            }
+            defer donor.Close()
+            retained, err := donor.Entry(ctx, r.ID)
+            if err != nil || retained.Request.State != state {
+                t.Fatalf("donor work changed: %+v %v", retained.Request, err)
+            }
+        })
+    }
+}
+
+func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
+    for _, tc := range []struct {
+        name    string
+        gpus    []string
+        perSlot int
+        want    [][]string
+    }{
+        {name: "one_gpu_each", gpus: []string{"2", "7"}, perSlot: 1, want: [][]string{{"2"}, {"7"}, {"2"}, {"7"}}},
+        {name: "multi_gpu_wrap", gpus: []string{"2", "7", "9"}, perSlot: 2, want: [][]string{{"2", "7"}, {"9", "2"}, {"7", "9"}, {"2", "7"}}},
+        {name: "cpu_slots", perSlot: 1, want: [][]string{nil, nil}},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            ctx := t.Context()
+            s := newStore(t)
+            if _, err := s.ConfigureOptions(ctx, len(tc.want), tc.gpus, tc.perSlot, nil); err != nil {
+                t.Fatal(err)
+            }
+            for i := range tc.want {
+                r := prepare(t, s, fmt.Sprintf("q_gpu_%d", i), "project").Request
+                if _, err := s.Admit(ctx, r.ID); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            reserved, err := s.Reserve(ctx, queue.FIFO{})
+            if err != nil || len(reserved) != len(tc.want) {
+                t.Fatalf("reserve: %v %v", reserved, err)
+            }
+            for slot, e := range reserved {
+                if e.Request.SlotIndex == nil || *e.Request.SlotIndex != slot || !slices.Equal(e.Request.GPUIDs, tc.want[slot]) {
+                    t.Fatalf("slot %d got %v, want %v", slot, e.Request.GPUIDs, tc.want[slot])
+                }
+            }
+        })
+    }
+}
+
+func TestConfigureOptionsRejectsWidthLargerThanEffectiveGPUPool(t *testing.T) {
+    ctx := t.Context()
+    s := newStore(t)
+    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2"}, 2, nil); err != nil {
+        t.Fatal(err)
+    }
+    for _, tc := range []struct {
+        pool  []string
+        width int
+    }{
+        {nil, 4},                // using the prior pool, not the omitted input
+        {[]string{"0"}, 0},      // using the prior width, not the omitted input
+        {[]string{"0", "1"}, 3}, // both replaced
+    } {
+        if _, err := s.ConfigureOptions(ctx, 1, tc.pool, tc.width, nil); err == nil || err.Error() != "QUEUE_INVALID_SLOTS" {
+            t.Fatalf("accepted impossible pool %v and width %d: %v", tc.pool, tc.width, err)
+        }
+    }
+    status, err := s.Status(ctx)
+    if err != nil || status.Slots != 2 || status.GPUsPerSlot != 2 || !slices.Equal(status.GPUs, []string{"0", "1", "2"}) {
+        t.Fatalf("invalid configuration changed live capacity: %+v %v", status, err)
+    }
+}
+
+func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
+    for _, transition := range []string{"confirm", "fail", "complete", "clean_unstarted", "cancel", "rebind"} {
+        t.Run(transition, func(t *testing.T) {
+            s := newStore(t)
+            ctx := t.Context()
+            q := queue.Request{FormatVersion: queue.Version, ID: "q_scrub", ProjectID: "project", RunID: "r_scrub", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
+            spec := queue.Execution{Version: "test", Root: "/project", Args: []string{"train"}, WebhookURL: "https://example.invalid", WebhookBearer: "private-token"}
+            if _, err := s.Prepare(ctx, q, spec); err != nil {
+                t.Fatal(err)
+            }
+            if _, err := s.Admit(ctx, q.ID); err != nil {
+                t.Fatal(err)
+            }
+            terminal := "completed"
+            if transition == "cancel" || transition == "clean_unstarted" {
+                terminal = "canceled"
+            } else {
+                if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+                    t.Fatal(err)
+                }
+                e, err := s.MarkAttempted(ctx, q.ID)
+                if err != nil || e.Execution.WebhookBearer != spec.WebhookBearer {
+                    t.Fatalf("bearer was lost before dispatch: %v", err)
+                }
+            }
+            var err error
+            switch transition {
+            case "confirm":
+                _, err = s.Confirm(ctx, q.ID, true)
+            case "fail":
+                _, err = s.Fail(ctx, q.ID, "RUN_NOT_FOUND")
+            case "complete", "clean_unstarted":
+                err = s.CompleteByRunID(ctx, q.RunID, "RUN_CLEANED")
+            case "cancel":
+                _, err = s.Cancel(ctx, q.ID)
+            case "rebind":
+                _, err = s.Reset(ctx, Identity{Host: "clone"})
+            }
+            if err != nil {
+                t.Fatal(err)
+            }
+            saved, err := s.Run(ctx, q.RunID)
+            if err != nil || saved.Request.State != terminal || saved.Execution.WebhookBearer != "" ||
+                saved.Execution.WebhookURL != spec.WebhookURL || !slices.Equal(saved.Execution.Args, spec.Args) {
+                t.Fatalf("terminal state did not preserve scrubbed execution: %+v %v", saved, err)
+            }
+            var removed bool
+            if err := s.database.QueryRowContext(ctx, "SELECT json_type(execution,'$.webhook_bearer') IS NULL FROM queue_requests WHERE id=?", q.ID).Scan(&removed); err != nil || !removed {
+                t.Fatalf("bearer field remains in SQLite: %v", err)
+            }
+        })
+    }
+}
+
 func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
@@ -295,16 +460,40 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     ids := []string{}
     for _, e := range entries {
         ids = append(ids, e.Request.ID)
+        if e.Request.State != "queued" && (e.Request.Position != nil || e.Request.Ahead != nil) {
+            t.Fatalf("non-queued state received a rank: %+v", e.Request)
+        }
     }
     if !slices.Equal(ids, []string{"q_active", "q_second", "q_first", "q_preparing"}) {
         t.Fatalf("current work buried or FIFO order lost: %v", ids)
     }
+    checkRank := func(e Entry, want int, err error) {
+        t.Helper()
+        if err != nil || e.Request.Position == nil || *e.Request.Position != want || e.Request.Ahead == nil || *e.Request.Ahead != want-1 {
+            t.Fatalf("rank for %s: %+v %v, want position %d", e.Request.ID, e.Request, err, want)
+        }
+    }
+    checkRank(entries[1], 1, nil)
+    checkRank(entries[2], 2, nil)
+    selected, err := s.Entry(ctx, "q_first")
+    checkRank(selected, 2, err)
+    selected, err = s.Run(ctx, "r_q_first")
+    checkRank(selected, 2, err)
     entries, more, err = s.List(ctx, 29)
     if err != nil || more || len(entries) != 29 {
         t.Fatalf("exact coverage: count=%d more=%v error=%v", len(entries), more, err)
     }
     if _, _, err = s.List(ctx, 0); err == nil {
         t.Fatal("unbounded list accepted")
+    }
+    if _, err := s.Cancel(ctx, "q_second"); err != nil {
+        t.Fatal(err)
+    }
+    selected, err = s.Entry(ctx, "q_first")
+    checkRank(selected, 1, err)
+    var persisted bool
+    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL OR json_type(public,'$.ahead') IS NOT NULL FROM queue_requests WHERE id='q_first'").Scan(&persisted); err != nil || persisted {
+        t.Fatalf("derived rank was persisted: %v", err)
     }
 }
 

@@ -340,6 +340,53 @@ func WriteConfig(home string, content string) (string, bool, error) {
     return loafPath, true, nil
 }
 
+// RemoveHost removes a single-alias Host block from an existing Loaf export.
+// It leaves shared patterns, other entries and ~/.ssh/config untouched.
+func RemoveHost(home, name string) error {
+    if strings.TrimSpace(home) == "" {
+        return fault.New("BAD_CONFIG", "ssh_config_home", nil)
+    }
+    if !config.ValidName(name) {
+        return fault.New("BAD_CONFIG", "invalid_target", nil)
+    }
+    dest := filepath.Join(home, ".ssh", "config.d", "loaf")
+    info, err := os.Lstat(dest)
+    if errors.Is(err, os.ErrNotExist) {
+        return nil
+    }
+    if err != nil {
+        return err
+    }
+    if !info.Mode().IsRegular() {
+        return nil
+    }
+    data, err := os.ReadFile(dest)
+    if err != nil {
+        return err
+    }
+    var kept strings.Builder
+    removing, changed := false, false
+    for line := range strings.SplitAfterSeq(string(data), "\n") {
+        if key, value, ok := splitSSHOption(line); ok {
+            switch {
+            case strings.EqualFold(key, "Host"):
+                removing = value == name
+                changed = changed || removing
+            case strings.EqualFold(key, "Match"):
+                removing = false
+            }
+        }
+        trimmed := strings.TrimSpace(line)
+        if !removing || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+            kept.WriteString(line)
+        }
+    }
+    if !changed {
+        return nil
+    }
+    return writeSSHConfigAtomic(dest, []byte(kept.String()), 0600)
+}
+
 func writeSSHConfigAtomic(dest string, data []byte, mode os.FileMode) error {
     dir := filepath.Dir(dest)
     f, err := os.CreateTemp(dir, ".loaf-ssh-*")

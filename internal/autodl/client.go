@@ -7,6 +7,7 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "fmt"
     "io"
     "math"
     "net/http"
@@ -21,7 +22,10 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
 )
 
-const maxParallelQuotes = 5
+const (
+    maxParallelQuotes        = 5
+    discountedHintPercentage = 85
+)
 
 // Factory manually composes the two concrete products. HTTP is an injectable
 // transport for contract tests, not a configurable platform/token destination.
@@ -718,11 +722,12 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
     }
     eligibleReq := stripPriceRequirements(plan.Requirements)
     type candidate struct {
-        index    int
-        tier     int
-        paygHint int64
-        hasHint  bool
-        pinned   bool
+        index     int
+        tier      int
+        paygHint  int64
+        hasHint   bool
+        pinned    bool
+        withinCap bool
     }
     candidates := []candidate{}
     size := min(100, limit)
@@ -793,27 +798,44 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
             result.Offers = append(result.Offers, offer)
             if len(cloud.Match(offer, eligibleReq)) == 0 {
                 c := candidate{
-                    index:  idx,
-                    tier:   cloud.PoolModelTier(offer.Model, plan.Requirements),
-                    pinned: plan.OfferID != "" && offer.ID == plan.OfferID,
+                    index:     idx,
+                    tier:      cloud.PoolModelTier(offer.Model, plan.Requirements),
+                    pinned:    plan.OfferID != "" && offer.ID == plan.OfferID,
+                    withinCap: true, // Deprioritize only known above-cap hints.
                 }
                 if hint := integer64(o, "payg_price"); hint != nil && *hint > 0 {
                     c.paygHint = *hint
                     c.hasHint = true
                 }
                 if !c.pinned && c.hasHint {
-                    if hintPrice, err := cloud.MilliCNY(c.paygHint, offer.GPUCount); err == nil && hintPrice != nil {
+                    if hintPrice, err := cloud.MilliCNY(c.paygHint, offer.GPUCount); err == nil &&
+                        offer.GPUCount > 0 && c.paygHint <= math.MaxInt64/(int64(offer.GPUCount)*discountedHintPercentage) {
+                        // List prices omit member/student discounts. Allow up to
+                        // 15% off for shortlisting; only the live quote can match.
+                        scaled := c.paygHint * int64(offer.GPUCount) * discountedHintPercentage
                         if len(plan.Requirements.Pool) > 0 {
                             hintOffer := offer
                             hintOffer.ComputeHourlyPrice = hintPrice
-                            tier := cloud.PoolTierIndex(hintOffer, plan.Requirements)
-                            if tier < 0 {
+                            c.tier = cloud.PoolTierIndex(hintOffer, plan.Requirements)
+                            if c.tier < 0 {
+                                hintOffer.ComputeHourlyPrice, _ = cloud.MilliCNY(scaled/100, 1)
+                                c.tier = cloud.PoolTierIndex(hintOffer, plan.Requirements)
+                                if c.tier < 0 {
+                                    continue
+                                }
+                                c.withinCap = false
+                            }
+                        } else if cap := plan.Requirements.MaxComputeHourlyPrice; cap != nil {
+                            if hintPrice.Currency != cap.Currency {
                                 continue
                             }
-                            c.tier = tier
-                        } else if cap := plan.Requirements.MaxComputeHourlyPrice; cap != nil {
-                            if hintPrice.Currency != cap.Currency || cloud.Less(*cap, *hintPrice) {
-                                continue
+                            if cloud.Less(*cap, *hintPrice) {
+                                // Keep sub-milli precision against a decimal cap.
+                                discounted := cloud.Money{Amount: fmt.Sprintf("%d.%05d", scaled/100000, scaled%100000), Currency: hintPrice.Currency}
+                                if cloud.Less(*cap, discounted) {
+                                    continue
+                                }
+                                c.withinCap = false
                             }
                         }
                     }
@@ -842,6 +864,9 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
             if a.pinned != b.pinned {
                 return a.pinned
             }
+            if a.withinCap != b.withinCap {
+                return a.withinCap
+            }
             if a.tier != b.tier {
                 if a.tier < 0 {
                     return false
@@ -859,7 +884,8 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
             }
             return a.index < b.index
         })
-        topK := candidates[:min(len(candidates), maxParallelQuotes)]
+        quoteBudget := max(maxParallelQuotes, plan.QuoteLimit)
+        topK := candidates[:min(len(candidates), quoteBudget)]
         type quoteResult struct {
             compute *cloud.Money
             storage *cloud.Money

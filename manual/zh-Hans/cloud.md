@@ -13,7 +13,7 @@ loaf cloud info INSTANCE_ID
 loaf cloud acquire -i
 ```
 
-`loaf cloud acquire -i` 提供精简的 4 步行内交互流程，用于选择 GPU、镜像与预算（或从已有云机器克隆）。其他云操作均按参数直接执行，必要时单步确认。裸 `loaf cloud` 无论是否带 `-i` 都只显示离线帮助；自动化调用使用 `--json`（不可与 `-i` 合用）。
+`loaf cloud acquire -i` 提供精简的 4 步行内交互流程，用于选择 GPU、镜像与预算（或从已有云机器克隆）。其他云操作均按参数直接执行，必要时单步确认。裸 `loaf cloud` 无论是否带 `-i` 都只显示离线帮助；自动化调用使用 `--json`（不可与 `-i` 合用）。Agent 可用 [loaf-cloud Skill](../../skills/loaf-cloud/SKILL.md) 查询资源并执行已获明确授权的实例变更。
 
 ## 行内交互租卡或克隆（`-i`）
 
@@ -54,6 +54,9 @@ loaf cloud profile remove train -y
 # 离线本地校验：不读凭据、不联网、不分配 ID、不写状态
 loaf cloud acquire gpu --profile train --dry-run --json
 
+# 下单前只读查询库存和报价
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
+
 # 多级优先级池抢卡（优先 RTX 4090 <= 2.6，其次 RTX 4090D <= 2.2）：
 loaf cloud acquire gpu \
   --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
@@ -68,7 +71,7 @@ loaf cloud acquire gpu --offer OFFER_ID \
 
 v1.0 高速抢卡机制：
 - **优先级池匹配：** 按 `--pool` 声明顺序优先匹配高优先级卡型，同级内按每小时算力价格升序排列。同一配置层内 `--pool` 与 `--gpu-model` 不可混用。
-- **Top-K 并发核价：** `SearchWindow` 先利用列表页字段筛选排序，再仅对 Top-K 候选并发调用核价接口，告别整页 100 台串行询价。
+- **有界并发核价（标准实例）：** `cloud search` 最多为 25 个候选核价，并发上限为 5。列表价略超预算的卡型，如果按最高 15% 会员／学生折扣估算能进入预算，仍可入围；最终以实时核价为准，不放宽实际预算上限。
 - **扫到即下单：** 写入本地写前 `intent` 收据并对胜出候选执行一次精准下单前核价后立即下单，省去冗余的整页二次重扫。
 - **高频抖动轮询：** `poll_interval` 默认 **`2s`**（支持最低 `1s`、最高 `10m`），带随机抖动并在 429/5xx 时指数退避。`--continuous` 持续等待至成功或取消，`--wait` 最长 24h，`--wait 0s` 仅尝试一次。
 - **401 会话静默续期：** 通宵 `--continuous` 抢卡遇到会话过期且已存登录 SHA-1 摘要时，自动静默换新 Token 并更新本地凭据库（遇 `AUTH_CHALLENGE_REQUIRED` 立即显式报错，绝不死循环）。
@@ -117,7 +120,9 @@ loaf ssh --target gpu                           # 通过内存 askpass 自动免
 ```
 
 - **自动探测 `/root/autodl-tmp`：** 首次 SSH 探活成功且未显式指定 `--remote-dir` 时，Loaf 自动探测 `/root/autodl-tmp` 是否可写，并将其设为 `remote_base = "/root/autodl-tmp/loaf/projects"`，避免写爆 30 GB 系统盘。
-- **免密 SSH 与生态互通：** 云连接首次默认使用 OpenSSH `accept-new`，优先密钥认证，并通过进程内私有内存 askpass 自动提供拉取的实例密码（包含交互式 `loaf ssh`），密码绝不落盘或打印。运行 `loaf machine ssh-config --write` 生成 `~/.ssh/config.d/loaf`（并幂等在 `~/.ssh/config` 顶部加入 `Include ~/.ssh/config.d/loaf`），使 VS Code Remote、Cursor 和原生 `ssh`／`scp` 通过 `loaf __ssh-proxy <alias>` 自动解析实例最新主机与端口。
+- **Loaf 免输入密码：** 云连接首次默认使用 OpenSSH `accept-new`，优先密钥认证，并通过进程内私有 askpass 自动提供实例密码（包括交互式 `loaf ssh`）。密码不会落盘或打印。
+- **绑定时授权公钥：** SSH 就绪后，`cloud bind` 按 `id_ed25519.pub`、`id_ecdsa.pub`、`id_rsa.pub` 的顺序查找首个可用本地公钥，尝试将其追加到远端用户的 `~/.ssh/authorized_keys`（已有相同行则不重复写入）。成功后，持有对应私钥的原生客户端无需输入实例密码。没有公钥或写入失败时，绑定仍可成功。
+- **导出原生 SSH 主机：** `loaf machine ssh-config --write` 生成 `~/.ssh/config.d/loaf`，并在 `~/.ssh/config` 中加入一次 `Include`。VS Code Remote、Cursor 和原生 `ssh`／`scp` 通过 `loaf __ssh-proxy <alias>` 解析实例当前主机和端口。`machine remove <alias>` 会从已有导出文件中移除对应 `Host` 块，不会释放实例。
 - **私有 ControlMaster：** Unix／macOS／WSL2 为每个目标复用命令级私有 OpenSSH 主连接，贯穿探活、Runner RPC 与 rsync。
 - **失败断点续连（不重租）：** 若实例已创建但 SSH 就绪超时，用原请求 ID 续连即可：
   ```bash
@@ -168,7 +173,7 @@ loaf cloud acquire gpu --clone-from gpu \
 - **原位接管（`--replace`）：** 新实例就绪后直接更新别名 `gpu` 指向新实例，旧任务依然保留各自的原始冻结实例绑定。
 - **自动止血释放旧卡（`--release-source`）：** **仅在**新机数据盘拷贝成功且 SSH 就绪后才自动释放旧源实例，并在结果 `source_release` 中返回释放收据。
 - **支持大盘拷贝时长：** 克隆 `--ready-timeout` 上限放宽至 **`2h`**（指定 `--clone-from` 时默认 `30m`，新建实例默认 `5m`，超大盘可设 `1h`），清晰区分 `starting`、`copying`（带停滞检测）和 `connecting` 阶段；超时后可用 `loaf cloud bind gpu --request <request-id> --ready-timeout 1h` 续等。
-- 克隆出的新容器会在下次 `loaf queue enable` 或 `loaf queue reset` 时自动重绑队列主机指纹。
+- 克隆后，`loaf queue list` 可自动重绑空账本；如有排队或准备中的请求但无占位，用 `queue enable`；仅在仍有旧主机的陈旧占位时用 `queue reset` 显式重绑，详见[队列说明](async.md)。
 
 ### 无卡救数据（`--no-gpu`）、开关机与销毁实例
 
@@ -180,14 +185,14 @@ loaf cloud release gpu -y                      # 永久释放（销毁）实例
 ```
 
 - 当 `loaf cloud start <alias>` 遇 `NO_STOCK` 时，Loaf 自动返回两条结构化 `next_actions`：`loaf cloud start <alias> --no-gpu` 与 `loaf cloud acquire <alias> --clone-from <alias> --replace`。
-- `loaf cloud release <alias> -y` 永久销毁云实例；与所有付费／破坏性云变更一样，调用前先写入本地 `intent` 收据并要求显式 `-y` 或交互确认。
-- 需要训练结束后自动停计费时，请配合 `loaf run --auto-stop` 或 `loaf queue enable --idle-shutdown <时长>`（详见[多卡排队与 Webhook](async.md)）。
+- `loaf cloud release <alias> -y` 永久销毁云实例；先结束活跃任务并拉回所需产物。Agent 执行 `acquire`、`start`、`stop`、`release` 前须获得用户明确授权，再同时传 `-y` 与 `--json`。Loaf 在变更前写入本地意图收据。
+- 已获关机授权时，直连任务用 `run --auto-stop`；排队任务用 `queue enable --idle-shutdown <时长>` 或 `wait --auto-stop`，详见[关机与队列规则](async.md)。
 
 ## 监测、Pro 接口与不确定对账
 
 | 操作 | 行为 |
 | --- | --- |
-| `cloud search` | 单次只读库存查询，结合 Top-K 并发核价筛选排序。 |
+| `cloud search` | 有界的只读库存与报价查询。 |
 | `cloud watch` | 前台只读监测（需指定 `--wait`），绝不下单。 |
 | `cloud acquire <alias>` | 显式授权最多租用一台实例。 |
 

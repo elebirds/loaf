@@ -3,12 +3,14 @@ package client
 import (
     "context"
     "path/filepath"
+    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
@@ -178,7 +180,7 @@ type WaitInput struct {
     Policy   CallPolicy
 }
 
-// Wait observes a frozen set without scheduling or stopping workloads.
+// Wait observes a frozen set, then applies the requested pull, cloud stop, and notification.
 func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(execution.View)) (execution.WaitResult, error) {
     if in.Timeout <= 0 || in.Timeout > 24*time.Hour {
         return execution.WaitResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
@@ -190,19 +192,11 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if err != nil {
         return execution.WaitResult{}, err
     }
-    webhookCfg, err := resolveWebhook(c.Settings.Notify, file.Notify, in.Webhook, c.LookupEnv)
-    if err != nil {
-        return execution.WaitResult{}, err
-    }
     refs, err := c.Runs.Freeze(project.ID, in.IDs, in.Tags)
     if err != nil {
         return execution.WaitResult{}, err
     }
-    type cloudTargetStop struct {
-        target  string
-        binding cloud.Binding
-    }
-    var cloudTargets []cloudTargetStop
+    var cloudTargets []task.RunRef
     if in.AutoStop {
         seen := map[cloud.Ref]bool{}
         for _, ref := range refs {
@@ -210,10 +204,32 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
                 continue
             }
             seen[ref.Connection.Cloud.Ref] = true
-            cloudTargets = append(cloudTargets, cloudTargetStop{target: ref.Target, binding: *ref.Connection.Cloud})
+            cloudTargets = append(cloudTargets, ref)
         }
         if len(cloudTargets) == 0 || c.Cloud == nil {
             return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
+        }
+    }
+    var webhookCfg webhook.Config
+    var alreadyTerminal map[string]bool
+    // Configured run notifications belong to the remote Supervisor. Wait sends
+    // independently only when the caller explicitly provides an endpoint for this wait.
+    if in.Webhook != nil && strings.TrimSpace(*in.Webhook) != "" {
+        webhookCfg, err = resolveWebhook(c.Settings.Notify, file.Notify, in.Webhook, c.LookupEnv)
+        if err != nil {
+            return execution.WaitResult{}, err
+        }
+        alreadyTerminal = make(map[string]bool, len(refs))
+        for _, ref := range refs {
+            if ref.Cleanup != nil {
+                alreadyTerminal[ref.ID] = true
+                continue
+            }
+            obs, err := c.State.RunObservation(ref.ProjectID, ref.ID)
+            if err != nil {
+                return execution.WaitResult{}, fault.At(err, "local_state")
+            }
+            alreadyTerminal[ref.ID] = obs.Last != nil && wire.Terminal(obs.Last.Status)
         }
     }
     result, waitErr := c.Runs.Wait(ctx, refs, in.Timeout, in.Policy.Batch, changed)
@@ -255,8 +271,20 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
             }
         }
         if allNaturalTerminal {
-            for _, target := range cloudTargets {
-                res, err := c.stopCloudInstance(ctx, target.target, target.binding)
+            for _, ref := range cloudTargets {
+                binding := *ref.Connection.Cloud
+                if c.queues != nil {
+                    if blocked := c.queues.autoStopBlocker(ctx, ref, in.Policy.Batch); blocked != nil {
+                        result.AutoStops = append(result.AutoStops, execution.AutoStopResult{
+                            Target: ref.Target, Instance: binding.Ref.ID, Method: "cloud_api", Status: "skipped", Error: blocked.Code,
+                        })
+                        if stopErr == nil {
+                            stopErr = blocked
+                        }
+                        continue
+                    }
+                }
+                res, err := c.stopCloudInstance(ctx, ref.Target, binding)
                 result.AutoStops = append(result.AutoStops, res)
                 if err != nil && stopErr == nil {
                     stopErr = err
@@ -267,7 +295,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if webhookCfg.URL != "" && len(result.Runs) > 0 {
         sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
         for _, v := range result.Runs {
-            if !wire.Terminal(v.Status) {
+            if !wire.Terminal(v.Status) || alreadyTerminal[v.ID] {
                 continue
             }
             _ = webhook.Send(sendCtx, nil, webhookCfg, webhook.Payload{
@@ -337,7 +365,7 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
         return LogsResult{}, err
     }
     if !in.Follow {
-        observed, err := c.Runs.Observe(ctx, ref, 0, tail, in.Policy.Batch)
+        observed, err := c.Runs.ObserveLifecycle(ctx, ref, 0, tail, in.Policy.Batch)
         return LogsResult{View: observed}, err
     }
     observed, err := c.Runs.Follow(ctx, ref, 0, tail, in.Policy.Batch, feedback.Emit)

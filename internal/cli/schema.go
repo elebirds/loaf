@@ -103,14 +103,15 @@ type runCommand struct {
     Name       string   `help:"flag_run_name"`
     Tag        []string `sep:"none" help:"flag_run_tag"`
     JobKey     *string  `help:"flag_job_key"`
-    Queue      *bool    `help:"flag_run_queue" conflicts-with:"--direct" ux-group:"common"`
+    Queue      *bool    `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
     Direct     *bool    `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
     Wait       *string  `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
+    MaxRuntime *string  `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull       bool     `help:"flag_run_pull" ux-group:"common"`
     Into       *string  `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
     Checksum   *bool    `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
     AllowLarge *bool    `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
-    AutoStop   bool     `help:"flag_auto_stop" ux-group:"advanced"`
+    AutoStop   bool     `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
     Webhook    *string  `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
     Argv       []string `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
@@ -153,7 +154,7 @@ type waitCommand struct {
     Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
     Into     *string       `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
     AutoStop bool          `help:"flag_wait_auto_stop" ux-group:"advanced"`
-    Webhook  *string       `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
+    Webhook  *string       `help:"flag_wait_webhook" ux-group:"advanced"`
 }
 
 type pullCommand struct {
@@ -197,9 +198,9 @@ type queueListCommand struct {
 type queueEnableCommand struct {
     Slots        int            `default:"1" help:"flag_queue_slots"`
     GPUs         csvList        `name:"gpus" help:"flag_queue_gpus" value-type:"csv" ux-group:"common"`
-    GPUsPerSlot  int            `name:"gpus-per-slot" default:"1" help:"flag_queue_gpus_per_slot" ux-group:"common"`
+    GPUsPerSlot  *int           `name:"gpus-per-slot" help:"flag_queue_gpus_per_slot" ux-group:"common"`
     IdleShutdown *time.Duration `help:"flag_queue_idle_shutdown" value-type:"duration" ux-group:"advanced"`
-    Webhook      *string        `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
+    Webhook      *string        `help:"flag_queue_webhook" config:"notify.webhook" ux-group:"advanced"`
 }
 
 type cloudCommand struct {

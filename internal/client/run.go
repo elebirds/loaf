@@ -21,6 +21,7 @@ import (
 type RunInput struct {
     Target     *string
     Wait       *string
+    MaxRuntime *string
     Args       []string
     Name       string
     Tags       []string
@@ -52,20 +53,21 @@ type RunResult struct {
 }
 
 type runPlan struct {
-    root      string
-    file      config.ProjectFile
-    project   config.Project
-    target    string
-    machine   config.Target
-    source    sources.Plan
-    pull      config.PullPolicy
-    metadata  task.RunMetadata
-    execution execution.ExecutionSpec
-    wait      time.Duration
-    tail      int
-    mode      config.RunMode
-    webhook   webhook.Config
-    existing  task.RunRef
+    root             string
+    file             config.ProjectFile
+    project          config.Project
+    target           string
+    machine          config.Target
+    source           sources.Plan
+    pull             config.PullPolicy
+    metadata         task.RunMetadata
+    execution        execution.ExecutionSpec
+    wait             time.Duration
+    maxRuntimeMillis int64
+    tail             int
+    mode             config.RunMode
+    webhook          webhook.Config
+    existing         task.RunRef
 }
 
 func resolveWebhook(global config.NotifySettings, project config.ProjectNotifySettings, flagURL *string, lookup func(string) (string, bool)) (webhook.Config, error) {
@@ -153,6 +155,20 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
+    limits := []string{c.Settings.Run.MaxRuntime, p.file.Run.MaxRuntime}
+    if in.MaxRuntime != nil {
+        limit := *in.MaxRuntime
+        if limit == "" {
+            limit = "0s"
+        }
+        limits = append(limits, limit)
+    }
+    maxRuntime, err := config.ResolveMaxRuntime(limits...)
+    if err != nil {
+        return p, err
+    }
+    // Rounding a positive submillisecond duration down would disable the limit.
+    p.maxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
     if in.Pull && p.wait == 0 && !in.DryRun {
         return p, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
     }
@@ -169,21 +185,24 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    p.source, err = c.sourcePlan(ctx, p.root, p.file, policy, p.pull)
-    if err != nil {
-        return p, err
-    }
     p.project, err = c.State.Existing(p.root)
     if err != nil {
         return p, err
     }
     p.target, p.machine, err = config.Resolve(value(in.Target), p.project, p.file, c.Settings)
+    if err != nil {
+        return p, err
+    }
     p.mode = c.Settings.RunMode(p.target)
     if in.Queue != nil && *in.Queue {
         p.mode = config.RunQueue
     } else if in.Direct != nil && *in.Direct {
         p.mode = config.RunDirect
     }
+    if in.AutoStop && p.mode == config.RunQueue {
+        return p, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
+    }
+    p.source, err = c.sourcePlan(ctx, p.root, p.file, policy, p.pull)
     return p, err
 }
 
@@ -218,9 +237,6 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     if p.source.Policy.Mode == "update" {
         progress(feedback.Progress, Progress{Stage: "sync_update"})
     }
-    // Single-path auto-stop: foreground --wait on a cloud target stops via cloud power_off API
-    // locally after pull completes; detached runs and static SSH targets use remote shutdown.
-    remoteAutoStop := in.AutoStop && (p.wait == 0 || p.machine.Cloud == nil || c.Cloud == nil)
     submit := execution.SubmitInput{
         Project:                  p.project,
         File:                     p.file,
@@ -231,10 +247,17 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         Args:                     in.Args,
         Metadata:                 p.metadata,
         Batch:                    in.Policy.Batch,
-        AutoStop:                 remoteAutoStop,
+        JobKey:                   value(in.JobKey),
+        MaxRuntimeMillis:         p.maxRuntimeMillis,
+        AutoStop:                 in.AutoStop,
         WebhookURL:               p.webhook.URL,
         WebhookBearer:            p.webhook.BearerToken,
         WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
+    }
+    if in.AutoStop && p.wait > 0 && p.machine.Cloud != nil && c.Cloud != nil {
+        // Give foreground pull and cloud power-off priority. The Supervisor
+        // still owns the fallback if the client times out or disconnects.
+        submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
     }
     if in.JobKey != nil {
         submit.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
@@ -272,11 +295,11 @@ func (c *Projects) runQueued(ctx context.Context, p runPlan, in RunInput, feedba
     if c.queues == nil {
         return RunResult{}, queueFailure("QUEUE_UNAVAILABLE", nil)
     }
-    remoteAutoStop := in.AutoStop && (p.wait == 0 || p.machine.Cloud == nil || c.Cloud == nil)
     submitted, err := c.queues.submitPlanned(ctx, p, QueueSubmitInput{
+        Name:                     p.metadata.Name,
+        Target:                   p.target,
         JobKey:                   in.JobKey,
-        AllowLarge:               in.AllowLarge,
-        AutoStop:                 remoteAutoStop,
+        MaxRuntimeMillis:         p.maxRuntimeMillis,
         WebhookURL:               p.webhook.URL,
         WebhookBearer:            p.webhook.BearerToken,
         WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
@@ -296,62 +319,7 @@ func (c *Projects) runQueued(ctx context.Context, p runPlan, in RunInput, feedba
         return c.finalizeRun(ctx, result, p.machine, in, feedback.Progress)
     }
     progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: submitted.Run.ID})
-    deadline := time.Now().Add(p.wait)
-    ref := submitted.Run.Ref
-    for {
-        req, qErr := c.queues.ObserveQueue(ctx, ref, in.Policy.Batch)
-        if qErr != nil {
-            observed := execution.SavedView(ref)
-            result.Run = &observed
-            if ctx.Err() != nil {
-                return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
-            }
-            return result, qErr
-        }
-        if req != nil && req.AttemptedAt != nil {
-            if req.State == "submitted" || req.State == "completed" {
-                ref.Submission = "submitted"
-            } else {
-                ref.Submission = "uncertain"
-            }
-            ref.AttemptedAt = req.AttemptedAt
-            break
-        }
-        if req != nil && req.State == "canceled" && req.AttemptedAt == nil {
-            observed := execution.SavedView(ref)
-            observed.Queue = req
-            observed.Status = "stopped"
-            observed.Reason = "QUEUE_CANCELED"
-            result.Run = &observed
-            return result, nil
-        }
-        remaining := time.Until(deadline)
-        if remaining <= 0 {
-            observed := execution.SavedView(ref)
-            observed.Queue = req
-            if req != nil && (req.State == "queued" || req.State == "preparing") {
-                observed.Status = req.State
-            }
-            result.Run = &observed
-            return result, nil
-        }
-        delay := min(time.Second, remaining)
-        timer := time.NewTimer(delay)
-        select {
-        case <-ctx.Done():
-            timer.Stop()
-            observed := execution.SavedView(ref)
-            observed.Queue = req
-            if req != nil && (req.State == "queued" || req.State == "preparing") {
-                observed.Status = req.State
-            }
-            result.Run = &observed
-            return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
-        case <-timer.C:
-        }
-    }
-    remaining := max(time.Until(deadline), time.Millisecond)
-    observed, obsErr := c.Runs.Follow(ctx, ref, remaining, p.tail, in.Policy.Batch, feedback.Log)
+    observed, obsErr := c.Runs.Follow(ctx, submitted.Run.Ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
     observed.Log = nil
     result.Run = &observed
     if obsErr != nil {
@@ -484,6 +452,9 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     if in.AutoStop {
         provenance["auto_stop"] = []string{"flag"}
     }
+    if in.MaxRuntime != nil || f.Run.MaxRuntime != "" || g.Run.MaxRuntime != "" {
+        provenance["max_runtime"] = source(in.MaxRuntime != nil, f.Run.MaxRuntime != "", g.Run.MaxRuntime != "")
+    }
     if p.webhook.URL != "" {
         provenance["webhook"] = source(in.Webhook != nil, f.Notify.Webhook != "", g.Notify.Webhook != "")
     }
@@ -504,6 +475,7 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         RemoteDirectory:   remote,
         ExistingProjectID: p.project.ID,
         WaitMillis:        p.wait.Milliseconds(),
+        MaxRuntimeMillis:  p.maxRuntimeMillis,
         Tail:              p.tail,
         Outputs:           p.execution.Outputs,
         Pull:              p.pull,

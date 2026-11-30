@@ -6,6 +6,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/state/local"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
@@ -14,6 +15,68 @@ import (
 type queuedObservation struct {
     Remote
     record *wire.RunRecord
+}
+
+type queueObserverFunc struct {
+    QueueObserver
+    observe func() *queue.Request
+}
+
+func (f queueObserverFunc) ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error) {
+    return f.observe(), nil
+}
+
+func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
+    for _, tc := range []struct {
+        name   string
+        wait   time.Duration
+        settle bool
+    }{
+        {name: "snapshot"},
+        {name: "expires_while_dispatching", wait: 30 * time.Millisecond},
+        {name: "waits_for_submission", wait: 5 * time.Second, settle: true},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            service, input, _, _ := executionFixture(t)
+            state := service.Index.(*local.Store)
+            t.Cleanup(func() { state.Close() })
+            service.Observations = state
+            now := time.Now().UTC()
+            ref := task.RunRef{
+                ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001",
+                Version: wire.Version, CreatedAt: now, Submission: "queued",
+            }
+            if err := state.SaveRun(t.Context(), ref); err != nil {
+                t.Fatal(err)
+            }
+            shows, observes := 0, 0
+            service.Queue = queueObserverFunc{observe: func() *queue.Request {
+                shows++
+                state := "dispatching"
+                if tc.settle && shows > 1 {
+                    state = "submitted"
+                }
+                return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: state, AttemptedAt: &now}
+            }}
+            service.Remote = observeFuncRemote(func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+                observes++
+                if !tc.settle || shows != 2 || req.WaitMillis <= 0 {
+                    t.Fatalf("status RPC before dispatch settled or without a budget: shows=%d wait=%d", shows, req.WaitMillis)
+                }
+                req.QueueRequestID, req.AttemptedAt = ref.QueueRequestID, &now
+                return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", SupervisorPID: 42}}, nil
+            })
+            got, err := service.ObserveLifecycle(t.Context(), ref, tc.wait, 0, true)
+            if tc.settle {
+                if err != nil || observes != 1 || got.Status != "running" || got.Submission != "submitted" {
+                    t.Fatalf("live Run after dispatch: %+v %v", got, err)
+                }
+            } else if err != nil || shows != 1 || observes != 0 || got.Status != "queued" || got.QueueState() != "dispatching" || !got.ObservedAt.IsZero() {
+                t.Fatalf("pending dispatch should be a queue snapshot: %+v %v", got, err)
+            }
+        })
+    }
 }
 
 func (q queuedObservation) Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {

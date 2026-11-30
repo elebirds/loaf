@@ -150,6 +150,10 @@ func (c *Machines) RemoveTarget(ctx context.Context, name string) (RemoveResult,
     if err := c.Config.Remove(ctx, name); err != nil {
         return RemoveResult{}, err
     }
+    if home, err := sshHomeDir(c.HomeDir); err == nil {
+        // An export is optional; failure to update it does not undo removal.
+        _ = ssh.RemoveHost(home, name)
+    }
     return RemoveResult{Target: name, Selected: choice.Target == name}, nil
 }
 

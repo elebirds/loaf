@@ -24,14 +24,15 @@ return to the same task ID for status, logs, and outputs.
   automatically on AutoDL.
 - **Fast and safe sync.** Excludes secrets and `loaf.toml`, blocks accidental
   large uploads (50 MiB/file, 200 MiB total), creates CoW (`FICLONE`) per-run
-  snapshots, and symlinks persistent `shared_dirs` (`.venv`, `data`).
+  snapshots, and symlinks persistent `shared_dirs` (`.venv`, `data`). Treat
+  shared directories as read-only during concurrent runs.
 - **One-turn Agent loop.** Structured `--json` responses, `--wait --pull` in a
   single command, automatic 60-line `log_tail` on failure, idempotent `--job-key`,
-  and a concise [Agent Skill](skills/loaf/SKILL.md).
+  and a concise [execution Skill](skills/loaf/SKILL.md).
 - **Multi-GPU FIFO queue & auto-shutdown.** Opt-in per-machine queue with
-  automatic `CUDA_VISIBLE_DEVICES` slot assignment, `--idle-shutdown`,
-  cloud-API `run --wait --auto-stop` / `wait --auto-stop`, detached remote
-  `--auto-stop`, and optional stateless webhooks.
+  automatic `CUDA_VISIBLE_DEVICES` slot assignment and visible FIFO positions.
+  Cap a run with `--max-runtime`, or shut down an empty queue with
+  `--idle-shutdown`.
 - **AutoDL lifecycle built in.** Multi-tier `--pool` sniping, in-place
   `--clone-from --replace --release-source`, `--no-gpu` data rescue, explicit
   `cloud release`, passwordless `loaf ssh`, and `loaf machine ssh-config --write`
@@ -78,8 +79,8 @@ The task finishes with `succeeded` and downloads
 
 ### Human AutoDL workflow
 
-Snipe a GPU across a price-tiered pool, connect native SSH/IDE tools, rescue or
-clone when stock changes, and shut down automatically after overnight jobs:
+Rent a GPU from a price-tiered pool, connect native SSH/IDE tools, and recover
+when stock changes. Use source release and auto-shutdown only when intended:
 
 ```bash
 loaf cloud login --prompt main --default
@@ -95,7 +96,7 @@ loaf ssh --target gpu
 
 # Out of stock on restart? Boot without GPU to rescue data, or clone & replace:
 loaf cloud start gpu --no-gpu -y
-loaf cloud acquire gpu --clone-from gpu --replace --release-source -y
+loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # Pull outputs then stop the cloud instance via AutoDL API, or run an overnight queue:
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
@@ -105,19 +106,21 @@ loaf run --target gpu --queue -- python3 train.py
 
 ### Coding Agent 1-turn loop
 
-Give your coding agent the standalone [Loaf Skill](skills/loaf/SKILL.md). Agents
-check GPU/disk health, submit with idempotent `--job-key`, wait, and pull outputs
-or inspect inline failure tracebacks in one structured call:
+Give your coding agent [loaf](skills/loaf/SKILL.md) for execution and
+[loaf-cloud](skills/loaf-cloud/SKILL.md) only when it needs to manage AutoDL.
+The agent can check health, submit with an idempotent job key, and pull results
+or inspect failure logs within a single bounded run call:
 
 ```bash
 loaf check --target gpu --json
-loaf run --target gpu --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
-loaf wait --tag sweep --pull --auto-stop --json
+loaf run --target gpu --tag sweep --job-key lr-1e-4 --max-runtime 2h --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf wait --tag sweep --pull --json
 ```
 
-Failed or host-rebooted (`lost`) tasks automatically include the last 60 lines
-in `data.log_tail`. Discover any command's flags with `loaf help <cmd> --json`;
-see the [JSON reference](manual/en/json.md) and [command list](manual/en/commands.md).
+If a run is still active when `--wait` ends, keep its ID and use `wait` later.
+Failed and `lost` runs include up to 60 lines in `data.log_tail`. See
+`loaf help <cmd> --json`, the [JSON reference](manual/en/json.md), and the
+[command list](manual/en/commands.md).
 
 ## Compatibility
 

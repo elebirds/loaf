@@ -17,9 +17,9 @@ Loaf 将云 GPU 租用、SSH 接入、快速代码同步、持久环境、多卡
 ## 为什么是 Loaf
 
 - **开箱即用，低配置摩擦。** 远端自动识别 `.venv`／Conda／CUDA 路径并复用 Python/HF/Torch 缓存；AutoDL 实例自动探测 `/root/autodl-tmp`。
-- **快速且安全的同步。** 默认排除凭据文件与 `loaf.toml`，内置大文件护栏（单文件 50 MiB、总计 200 MiB），远端采用 CoW（`FICLONE`）独立快照并通过 `shared_dirs` 共享 `.venv`／`data`。
-- **Agent 单轮闭环。** 稳定的 `--json` 结构化输出、单命令 `--wait --pull`、失败自动内联 60 行报错栈 `log_tail`、幂等 `--job-key`，以及面向 Agent 优化的单文件 [Agent Skill](skills/loaf/SKILL.md)。
-- **多卡 FIFO 队列与自动关机。** 按需启用单机队列并自动分配 `CUDA_VISIBLE_DEVICES`，支持 `--idle-shutdown`、前台云 API 自动关机（`run --wait --auto-stop`／`wait --auto-stop`）、离手远端 `--auto-stop` 以及可选无状态 Webhook。
+- **快速且安全的同步。** 默认排除凭据文件与 `loaf.toml`，内置大文件护栏（单文件 50 MiB、总计 200 MiB），远端采用 CoW（`FICLONE`）独立快照，并通过 `shared_dirs` 共享 `.venv`／`data`。并发运行时应只读这些目录。
+- **Agent 单轮闭环。** 稳定的 `--json` 输出、单命令 `--wait --pull`、失败自动内联 60 行 `log_tail`、幂等 `--job-key`，以及精简的[任务执行 Skill](skills/loaf/SKILL.md)。
+- **多卡 FIFO 队列与自动关机。** 按需启用单机队列，自动分配 `CUDA_VISIBLE_DEVICES`，并可查询任务排位。用 `--max-runtime` 限制运行时长，或用 `--idle-shutdown` 在队列空闲后关机。
 - **AutoDL 全流程闭环。** 多级 `--pool` 抢卡、原位 `--clone-from --replace --release-source` 克隆换卡、`--no-gpu` 救数据、显式 `cloud release`、免密 `loaf ssh`，以及 `loaf machine ssh-config --write` 打通原生 `ssh`／VS Code／Cursor。
 - **零常驻基础设施。** 直接复用 OpenSSH、rsync 与内置 Linux helper，无需额外部署守护服务。
 
@@ -57,7 +57,7 @@ loaf run --wait 10s --pull
 
 ### 人类 AutoDL 科研闭环
 
-按价格优先级池抢卡、打通本地 SSH 与 IDE、无卡时一键救数据或原位克隆换卡、睡前挂机自动关机停计费：
+按价格优先级池租卡，接入原生 SSH 与 IDE，缺卡时取回数据或原位克隆换卡。只有确认需要时才释放源实例或启用自动关机：
 
 ```bash
 loaf cloud login --prompt main --default
@@ -73,7 +73,7 @@ loaf ssh --target gpu
 
 # 次日开机无卡？无卡开机救数据，或原位克隆换卡并自动释放旧实例：
 loaf cloud start gpu --no-gpu -y
-loaf cloud acquire gpu --clone-from gpu --replace --release-source -y
+loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # 前台拉完产物后直接调用 AutoDL API 关机，或启用睡前多卡排队与空闲关机：
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
@@ -83,16 +83,16 @@ loaf run --target gpu --queue -- python3 train.py
 
 ### Coding Agent 单轮闭环
 
-将单文件 [Loaf Skill](skills/loaf/SKILL.md) 交给 Coding Agent。
-Agent 可一次性探测磁盘与 GPU 显存、用幂等 `--job-key` 提交任务、等待并在同一 JSON 响应中拉回产物或拿到失败报错栈：
+给 Coding Agent 使用 [loaf](skills/loaf/SKILL.md) 执行任务；需要管理 AutoDL 时再用 [loaf-cloud](skills/loaf-cloud/SKILL.md)。
+先探测磁盘与 GPU 健康，再用幂等 `--job-key` 提交任务，在一次有界等待中拉回成功产物或读取失败日志：
 
 ```bash
 loaf check --target gpu --json
-loaf run --target gpu --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
-loaf wait --tag sweep --pull --auto-stop --json
+loaf run --target gpu --tag sweep --job-key lr-1e-4 --max-runtime 2h --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf wait --tag sweep --pull --json
 ```
 
-失败或宿主机重启导致 `lost` 的任务会自动在 `data.log_tail` 内联最后 60 行日志。
+若 `--wait` 到期任务仍在运行，保留原 ID，稍后再用 `wait`。失败或 `lost` 的任务会在 `data.log_tail` 内联最多 60 行日志。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 
 ## 兼容性

@@ -21,17 +21,19 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
         t.Fatal(out, stderr)
     }
     global, _ := os.ReadFile(o.Config.ConfigFile)
-    _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nwait='30s'\n[sync]\nmode='update'\nrespect_gitignore=false\n[pull]\nchecksum=true\n")...), 0600)
-    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'\n[run]\ncommand='printf done'\nsetup='true'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n[pull]\nchecksum=false\n"), 0600)
+    _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nwait='30s'\nmax_runtime='3h'\n[sync]\nmode='update'\nrespect_gitignore=false\n[pull]\nchecksum=true\n")...), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'\n[run]\ncommand='printf done'\nsetup='true'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n[pull]\nchecksum=false\n"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, "actual.py"), []byte("print('x')"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, ".env"), []byte("credential-secret"), 0600)
     o.Runs = nil
     o.Checker = nil
-    code, out, stderr = run(t, o, "run", "--dry-run", "--wait", "0s", "--json")
+    code, out, stderr = run(t, o, "run", "--dry-run", "--wait", "0s", "--max-runtime", "0s", "--json")
     var r struct {
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.WaitMillis != 0 || r.Data.Pull.Checksum || r.Data.Provenance["wait"][0] != "flag" || r.Data.Provenance["sync.mode"][0] != "user" || r.Data.Provenance["pull.checksum"][0] != "project" || r.Data.Source.Bytes <= 0 {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.WaitMillis != 0 ||
+        r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Join(r.Data.Provenance["max_runtime"], "") != "flag" ||
+        r.Data.Pull.Checksum || r.Data.Provenance["wait"][0] != "flag" || r.Data.Provenance["sync.mode"][0] != "user" || r.Data.Provenance["pull.checksum"][0] != "project" || r.Data.Source.Bytes <= 0 {
         t.Fatal(code, out, stderr)
     }
     for _, secret := range []string{"must-not-print-value", "credential-secret", "host-secret", "credential_ref", "run_id"} {
@@ -44,7 +46,7 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
     }
     for _, lang := range []string{"en", "zh-Hans"} {
         code, out, stderr = run(t, o, "run", "--dry-run", "--lang", lang, "--", "echo", "literal")
-        if code != 0 || stderr != "" || !strings.Contains(out, "literal") {
+        if code != 0 || stderr != "" || !strings.Contains(out, "literal") || !strings.Contains(out, "1h0m0s") {
             t.Fatal(code, out, stderr)
         }
     }

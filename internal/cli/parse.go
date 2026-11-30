@@ -3,7 +3,6 @@ package cli
 import (
     "errors"
     "io"
-    "strconv"
     "strings"
 
     "github.com/alecthomas/kong"
@@ -35,21 +34,47 @@ func newParser(g *grammar) (*kong.Kong, error) {
 func bootstrap(model *kong.Application, args []string) bootstrapOptions {
     result := bootstrapOptions{}
     node := model.Node
+scan:
     for i := 0; i < len(args); i++ {
         token := args[i]
         if token == "--" {
             break
         }
-        if !strings.HasPrefix(token, "-") {
+        if token == "-" || !strings.HasPrefix(token, "-") {
             for _, child := range node.Children {
                 if child.Name == token {
                     node = child
-                    break
+                    continue scan
+                }
+            }
+            for _, arg := range node.Positional {
+                if arg.PassthroughMode != kong.PassThroughModeNone {
+                    // Kong passes the entire argv through from this positional on.
+                    break scan
                 }
             }
             continue
         }
         key, inline, hasInline := strings.Cut(token, "=")
+        if len(key) > 2 && key[1] != '-' {
+            shorts := key[1:]
+            for j, short := range shorts {
+                letter := string(short)
+                flag := findFlag(node, "-"+letter)
+                if flag == nil {
+                    break
+                }
+                if !flag.IsBool() {
+                    // Its value is the rest of this token, or the next token.
+                    if j+len(letter) == len(shorts) && !hasInline && i+1 < len(args) {
+                        i++
+                    }
+                    break
+                }
+                result.apply(flag.Name, "true")
+            }
+            continue
+        }
         flag := findFlag(node, key)
         if flag == nil {
             continue
@@ -64,30 +89,37 @@ func bootstrap(model *kong.Application, args []string) bootstrapOptions {
             i++
             raw = args[i]
         }
-        switch flag.Name {
-        case "json":
-            if v, err := strconv.ParseBool(raw); err == nil {
-                result.json = v
-            }
-        case "interactive":
-            if v, err := strconv.ParseBool(raw); err == nil {
-                result.interactive = v
-            }
-        case "lang":
-            result.language = raw
-            result.languageSet = true
-        case "version":
-            if v, err := strconv.ParseBool(raw); err == nil {
-                result.version = v
-            }
-        case "help":
-            if v, err := strconv.ParseBool(raw); err == nil {
-                result.help = v
-            }
-        }
+        result.apply(flag.Name, raw)
     }
     result.command = node.Path()
     return result
+}
+
+func (o *bootstrapOptions) apply(name, raw string) {
+    if name == "lang" {
+        o.language = raw
+        o.languageSet = true
+        return
+    }
+    // Match the boolean values accepted by Kong.
+    var enabled bool
+    switch strings.ToLower(raw) {
+    case "true", "1", "yes":
+        enabled = true
+    case "false", "0", "no":
+    default:
+        return
+    }
+    switch name {
+    case "json":
+        o.json = enabled
+    case "interactive":
+        o.interactive = enabled
+    case "version":
+        o.version = enabled
+    case "help":
+        o.help = enabled
+    }
 }
 
 func findFlag(node *kong.Node, key string) *kong.Flag {
@@ -128,6 +160,12 @@ func parse(parser *kong.Kong, g *grammar, args []string, early bootstrapOptions)
         return parsedCommand{}, diagnoseParse(traced)
     }
     node = tracedNode(context)
+    if g.VersionFlag {
+        return parsedCommand{g, parser.Model.Node, "version", false}, nil
+    }
+    if g.HelpFlag {
+        return parsedCommand{g, node, node.Path(), true}, nil
+    }
     path := node.Path()
     if path == "help" {
         node = parser.Model.Node

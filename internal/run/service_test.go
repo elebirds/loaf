@@ -332,3 +332,43 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
         t.Fatalf("persisted queued run not promoted: %+v err=%v", saved, err)
     }
 }
+
+func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
+    for _, tc := range []struct {
+        status, before, after, want string
+    }{
+        {"failed", strings.Repeat("omit\n", 30) + strings.Repeat("keep\n", 30), strings.Repeat("last\n", 30), strings.Repeat("keep\n", 30) + strings.Repeat("last\n", 30)},
+        {"lost", "outdated\n" + strings.Repeat("界", 12000), "host rebooted\n", strings.Repeat("界", (32*1024-len("host rebooted\n"))/len("界")) + "host rebooted\n"},
+    } {
+        t.Run(tc.status, func(t *testing.T) {
+            service, input, _, _ := executionFixture(t)
+            store := service.Index.(*local.Store)
+            t.Cleanup(func() { store.Close() })
+            service.Observations = store
+            submitted, err := service.Submit(t.Context(), input, nil)
+            if err != nil {
+                t.Fatal(err)
+            }
+            started := &wire.RunRecord{
+                FormatVersion: wire.FormatVersion, Request: request(submitted.Ref, 0, 100), Status: "running", Phase: "command", SupervisorPID: 123,
+            }
+            ended := *started
+            ended.Status = tc.status
+            service.Remote = followEventRemote{events: []wire.LogEvent{
+                {Type: "chunk", Record: started, Log: wire.LogChunk{Text: tc.before}},
+                {Type: "chunk", Record: &ended, Log: wire.LogChunk{Text: tc.after}},
+                {Type: "end", Record: &ended},
+            }}
+            got, err := service.Follow(t.Context(), submitted.Ref, time.Second, 100, true, nil)
+            if err != nil || got.Status != tc.status || got.LogTail != tc.want || !utf8.ValidString(got.LogTail) {
+                t.Fatalf("follow %s: tail=%d bytes (want %d) err=%v", got.Status, len(got.LogTail), len(tc.want), err)
+            }
+            // No Remote is needed for the subsequent terminal status query.
+            service.Remote = nil
+            cached, err := service.ObserveCached(t.Context(), submitted.Ref, 0, 0, true, false)
+            if err != nil || cached.Status != tc.status || cached.LogTail != tc.want {
+                t.Fatalf("status cache lost the streamed tail: status=%s, bytes=%d, err=%v", cached.Status, len(cached.LogTail), err)
+            }
+        })
+    }
+}

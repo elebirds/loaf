@@ -78,7 +78,9 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     add("--poll-interval", plan.PollInterval)
     add("--ready-timeout", in.ReadyTimeout.String())
     add("--limit", strconv.Itoa(in.Limit))
-    add("--remote-dir", in.RemoteBase)
+    if in.RemoteBaseExplicit || (in.RemoteBase != "" && in.RemoteBase != client.DefaultRemoteBase) {
+        add("--remote-dir", in.RemoteBase)
+    }
     if in.OfferID != "" {
         add("--offer", encodeOfferSelection(in.OfferID, in.Plan.InventoryOffset))
     } else {

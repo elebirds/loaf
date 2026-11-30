@@ -5,6 +5,8 @@ import (
     "context"
     "errors"
     "io"
+    "os"
+    "path/filepath"
     "slices"
     "strings"
     "time"
@@ -29,6 +31,25 @@ const (
 
     autoDLTmpMarker   = "LOAF_AUTODL_TMP_WRITABLE"
     autoDLProbeScript = `if [ -d /root/autodl-tmp ] && [ -w /root/autodl-tmp ]; then printf "LOAF_AUTODL_TMP_WRITABLE\n"; fi`
+
+    authorizeSSHKeyScript = `set -eu
+IFS= read -r key
+umask 077
+dir="${HOME:?}/.ssh"
+keys="$dir/authorized_keys"
+mkdir -p "$dir"
+chmod 700 "$dir"
+: >> "$keys"
+chmod 600 "$keys"
+if grep -qxF -- "$key" "$keys"; then
+    exit 0
+else
+    [ "$?" -eq 1 ] || exit 1
+fi
+{
+    if [ -n "$(tail -c 1 "$keys")" ]; then printf '\n'; fi
+    printf '%s\n' "$key"
+} >> "$keys"`
 
     cloneStoppedStallPolls = 3
     cloneErrorStallPolls   = 6
@@ -306,6 +327,7 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                     result.RemoteBase = target.RemoteBase
                 }
                 result.Status = "ready"
+                c.authorizeDefaultSSHKey(deadline, target)
                 return result, nil
             }
             if !retry {
@@ -334,6 +356,49 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
         }
         waited += step
     }
+}
+
+// Authorizing a public key helps native SSH clients that cannot use Loaf's
+// askpass. The authenticated readiness probe remains sufficient for binding.
+func (c *Resources) authorizeDefaultSSHKey(ctx context.Context, target config.Target) {
+    if ctx.Err() != nil {
+        return
+    }
+    home, err := sshHomeDir(c.HomeDir)
+    if err != nil {
+        return
+    }
+    key := defaultSSHPublicKey(home)
+    if key == "" {
+        return
+    }
+    attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+    defer cancel()
+    _, _ = c.Operations.Exec(attempt, target, ssh.ExecInput{
+        Args: []string{"/bin/sh", "-c", authorizeSSHKeyScript}, Batch: true,
+    }, strings.NewReader(key+"\n"), io.Discard, io.Discard)
+}
+
+func defaultSSHPublicKey(home string) string {
+    for _, name := range []string{"id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"} {
+        path := filepath.Join(home, ".ssh", name)
+        info, err := os.Stat(path)
+        if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 64<<10 {
+            continue
+        }
+        data, err := os.ReadFile(path)
+        if err != nil {
+            continue
+        }
+        key, crlf := strings.CutSuffix(string(data), "\r\n")
+        if !crlf {
+            key = strings.TrimSuffix(key, "\n")
+        }
+        if !strings.ContainsAny(key, "\r\n\x00") && (strings.HasPrefix(key, "ssh-") || strings.HasPrefix(key, "ecdsa-") || strings.HasPrefix(key, "sk-")) {
+            return key
+        }
+    }
+    return ""
 }
 
 func retryableReadiness(err error) bool {

@@ -2,10 +2,15 @@ package client
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "io"
+    "os"
+    "os/exec"
     "path/filepath"
     "reflect"
+    "runtime"
+    "strings"
     "testing"
     "time"
 
@@ -88,15 +93,21 @@ func (p *m4MockProvider) Clone(_ context.Context, plan cloud.Plan, _ *cloud.Offe
 }
 
 type m4MockOps struct {
-    stdout string
-    err    error
-    lastIn ssh.ExecInput
-    calls  int
+    stdout       string
+    err          error
+    lastIn       ssh.ExecInput
+    calls        int
+    authorizeKey func(context.Context, config.Target, ssh.ExecInput, io.Reader) error
 }
 
-func (o *m4MockOps) Exec(_ context.Context, _ config.Target, in ssh.ExecInput, _ io.Reader, stdout, _ io.Writer) (ssh.ExecResult, error) {
+func (o *m4MockOps) Exec(ctx context.Context, target config.Target, in ssh.ExecInput, stdin io.Reader, stdout, _ io.Writer) (ssh.ExecResult, error) {
     o.calls++
     o.lastIn = in
+    if stdin != nil && o.authorizeKey != nil {
+        if err := o.authorizeKey(ctx, target, in, stdin); err != nil {
+            return ssh.ExecResult{Status: "failed"}, err
+        }
+    }
     if o.stdout != "" && stdout != nil {
         _, _ = io.WriteString(stdout, o.stdout)
     }
@@ -141,6 +152,7 @@ func m4ResourcesFixture(t *testing.T, p *m4MockProvider, ops *m4MockOps) (*Resou
         Settings:   settings,
         Operations: ops,
         CWD:        t.TempDir(),
+        HomeDir:    t.TempDir(),
         ReadyWait:  func(context.Context, time.Duration) error { return nil },
         Cloud: &cloud.Service{
             Open:     func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return p, nil },
@@ -355,6 +367,137 @@ func TestCloudBindAutoDLTmpAutoDetectAndExplicitOverride(t *testing.T) {
     })
 }
 
+func writeTestPublicKey(t *testing.T, home, name, content string) {
+    t.Helper()
+    dir := filepath.Join(home, ".ssh")
+    if err := os.MkdirAll(dir, 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+        t.Fatal(err)
+    }
+}
+
+func TestCloudBindAuthorizesDefaultSSHKey(t *testing.T) {
+    if runtime.GOOS == "windows" {
+        t.Skip("exercise the command in a POSIX remote shell")
+    }
+    const key = `ssh-ed25519 AAAAfixture comment "$HOME" \ [.*] $(printf text) `
+    const prior = "ssh-rsa AAAAprior existing key"
+    for _, tc := range []struct{ name, existing string }{
+        {"creates_remote_files", ""},
+        {"preserves_unterminated_key", prior},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            ops := &m4MockOps{}
+            r, _, _ := m4ResourcesFixture(t, &m4MockProvider{}, ops)
+            writeTestPublicKey(t, r.HomeDir, "id_ed25519.pub", key+"\n")
+            writeTestPublicKey(t, r.HomeDir, "id_ecdsa.pub", "ecdsa-sha2-nistp256 AAAAfallback\n")
+            remoteHome := t.TempDir()
+            sshDir := filepath.Join(remoteHome, ".ssh")
+            keys := filepath.Join(sshDir, "authorized_keys")
+            if tc.existing != "" {
+                if err := os.Mkdir(sshDir, 0755); err != nil {
+                    t.Fatal(err)
+                }
+                if err := os.WriteFile(keys, []byte(tc.existing), 0644); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            in := CloudBindInput{Name: "native", Instance: "inst-native", ReadyTimeout: time.Minute}
+            authorized := 0
+            ops.authorizeKey = func(ctx context.Context, target config.Target, inSSH ssh.ExecInput, stdin io.Reader) error {
+                if ops.calls != 2*(authorized+1) || target.Cloud == nil || target.Cloud.Ref.ID != in.Instance || !inSSH.Batch {
+                    t.Fatalf("authorization did not follow readiness on the bound instance: calls=%d target=%+v", ops.calls, target)
+                }
+                if len(inSSH.Args) != 3 || inSSH.Args[0] != "/bin/sh" || inSSH.Args[1] != "-c" || strings.Contains(inSSH.Args[2], "AAAAfixture") {
+                    t.Fatalf("expected a fixed shell command without interpolated key: %v", inSSH.Args)
+                }
+                sent, err := io.ReadAll(stdin)
+                if err != nil || string(sent) != key+"\n" {
+                    t.Fatalf("expected the first key on stdin: %q, %v", sent, err)
+                }
+                cmd := exec.CommandContext(ctx, inSSH.Args[0], inSSH.Args[1:]...)
+                cmd.Env = append(os.Environ(), "HOME="+remoteHome)
+                cmd.Stdin = strings.NewReader(string(sent))
+                if output, err := cmd.CombinedOutput(); err != nil {
+                    t.Fatalf("remote command: %s (%v)", output, err)
+                }
+                authorized++
+                return nil
+            }
+            for range 2 {
+                if got, err := r.CloudBind(context.Background(), in); err != nil || got.Status != "ready" {
+                    t.Fatalf("bind: status=%s err=%v", got.Status, err)
+                }
+            }
+            want := key + "\n"
+            if tc.existing != "" {
+                want = tc.existing + "\n" + want
+            }
+            if contents, err := os.ReadFile(keys); err != nil || string(contents) != want || authorized != 2 {
+                t.Fatalf("authorization did not preserve exactly one copy of the key: %q, attempts=%d, err=%v", contents, authorized, err)
+            }
+            for path, perm := range map[string]os.FileMode{sshDir: 0700, keys: 0600} {
+                info, err := os.Stat(path)
+                if err != nil {
+                    t.Fatal(err)
+                }
+                if got := info.Mode().Perm(); got != perm {
+                    t.Fatalf("%s mode is %o, want %o", path, got, perm)
+                }
+            }
+        })
+    }
+}
+
+func TestDefaultSSHPublicKeySkipsUnsafeLines(t *testing.T) {
+    const fallback = "sk-ssh-ed25519@openssh.com AAAAlater"
+    const preferred = "ssh-ed25519 AAAAfirst"
+    home := t.TempDir()
+    writeTestPublicKey(t, home, "id_rsa.pub", fallback+"\r\n")
+    for _, bad := range []string{
+        preferred + "\n" + fallback + "\n",
+        preferred + "\rcomment\n",
+        preferred + "\x00\n",
+        preferred + "\n\n",
+        "command=\"echo nope\" " + preferred + "\n",
+    } {
+        writeTestPublicKey(t, home, "id_ed25519.pub", bad)
+        if got := defaultSSHPublicKey(home); got != fallback {
+            t.Errorf("unsafe key %q was not skipped: got %q", bad, got)
+        }
+    }
+    writeTestPublicKey(t, home, "id_ecdsa.pub", "ecdsa-sha2-nistp256 AAAAmiddle")
+    if got := defaultSSHPublicKey(home); got != "ecdsa-sha2-nistp256 AAAAmiddle" {
+        t.Fatalf("expected ECDSA before RSA and accepted without a newline, got %q", got)
+    }
+}
+
+func TestCloudBindSSHKeyAuthorizationIsBestEffort(t *testing.T) {
+    for _, probeFails := range []bool{false, true} {
+        ops := &m4MockOps{}
+        if probeFails {
+            ops.err = errors.New("SSH probe failed")
+        }
+        authorized := false
+        ops.authorizeKey = func(context.Context, config.Target, ssh.ExecInput, io.Reader) error {
+            authorized = true
+            return errors.New("authorized_keys is read-only")
+        }
+        r, _, _ := m4ResourcesFixture(t, &m4MockProvider{}, ops)
+        writeTestPublicKey(t, r.HomeDir, "id_ed25519.pub", "ssh-ed25519 AAAAfixture\n")
+        got, err := r.CloudBind(context.Background(), CloudBindInput{Name: "native", Instance: "inst-native"})
+        if probeFails {
+            if authorized || err == nil || got.Status != "bound" {
+                t.Fatalf("failed readiness probe must prevent authorization: status=%s err=%v authorized=%v", got.Status, err, authorized)
+            }
+        } else if !authorized || err != nil || got.Status != "ready" {
+            t.Fatalf("authorization failure must keep binding ready: status=%s err=%v authorized=%v", got.Status, err, authorized)
+        }
+    }
+}
+
 func TestCloudPowerNoGPUStartNoStockHintAndCloudRelease(t *testing.T) {
     p := &m4MockProvider{
         getStatus: func(_ int, r cloud.Ref) (cloud.Instance, error) {
@@ -418,6 +561,9 @@ func TestCloudSearchAndAcquirePopulateImageCompatibility(t *testing.T) {
     if p.searchPlan.AutoDL.Compatibility == nil || p.searchPlan.AutoDL.Compatibility.CUDA != "12.8" || p.searchPlan.AutoDL.Compatibility.Architecture != "x86" {
         t.Fatalf("CloudSearch did not populate image compatibility: %+v", p.searchPlan.AutoDL)
     }
+    if p.searchPlan.QuoteLimit != 20 {
+        t.Fatalf("CloudSearch quote limit = %d, want the scan limit of 20", p.searchPlan.QuoteLimit)
+    }
 
     p.searchPlan = cloud.Plan{}
     res, err := r.CloudAcquire(context.Background(), CloudAcquireInput{
@@ -432,6 +578,37 @@ func TestCloudSearchAndAcquirePopulateImageCompatibility(t *testing.T) {
     }
     if p.searchPlan.AutoDL.Compatibility == nil || p.searchPlan.AutoDL.Compatibility.CUDA != "12.8" {
         t.Fatalf("single-shot CloudAcquire did not populate image compatibility: %+v", p.searchPlan.AutoDL)
+    }
+    if p.searchPlan.QuoteLimit != 0 {
+        t.Fatalf("CloudAcquire set a non-default quote limit: %d", p.searchPlan.QuoteLimit)
+    }
+}
+
+func TestCloudSearchCapsQuotesWithoutChangingWatchOrJSON(t *testing.T) {
+    p := &m4MockProvider{}
+    r, _, _ := m4ResourcesFixture(t, p, &m4MockOps{})
+    ctx := context.Background()
+    out, err := r.CloudSearch(ctx, CloudSearchInput{Limit: 100})
+    if err != nil || p.searchPlan.QuoteLimit != 25 {
+        t.Fatalf("CloudSearch quote limit = %d, err = %v", p.searchPlan.QuoteLimit, err)
+    }
+    data, err := json.Marshal(out.Plan)
+    if err != nil {
+        t.Fatal(err)
+    }
+    out.Plan.QuoteLimit = 0
+    withoutLimit, err := json.Marshal(out.Plan)
+    if err != nil || string(data) != string(withoutLimit) {
+        t.Fatalf("ephemeral quote limit leaked to JSON: %s (%v)", data, err)
+    }
+
+    r.Cloud.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+    wait := "1m"
+    p.searchPlan = cloud.Plan{}
+    if _, err := r.CloudWatch(ctx, CloudSearchInput{
+        Limit: 100, Plan: CloudPlanInput{Explicit: cloud.Profile{WaitTimeout: &wait}},
+    }, nil); err != nil || p.searchPlan.QuoteLimit != 0 {
+        t.Fatalf("CloudWatch quote limit = %d, err = %v", p.searchPlan.QuoteLimit, err)
     }
 }
 

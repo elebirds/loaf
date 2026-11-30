@@ -88,9 +88,11 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
     if err := validateObservation(req); err != nil {
         return err
     }
+    start := time.Now()
+    startupDeadline := start.Add(3 * time.Second)
     deadline := time.Time{}
     if req.WaitMillis > 0 {
-        deadline = time.Now().Add(time.Duration(req.WaitMillis) * time.Millisecond)
+        deadline = start.Add(time.Duration(req.WaitMillis) * time.Millisecond)
     }
     var offset *int64
     encoder := json.NewEncoder(out)
@@ -121,8 +123,10 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
         }
         lastPhase, lastStatus = record.Phase, record.Status
         offset = &next
-        ended := terminal(record.Status) || record.Status == "unknown" || record.SupervisorPID == 0
-        expired := !deadline.IsZero() && !time.Now().Before(deadline)
+        now := time.Now()
+        awaitingOwner := record.SupervisorPID == 0 && (record.Phase == "starting" || record.Phase == "prepared") && now.Before(startupDeadline)
+        ended := terminal(record.Status) || record.Status == "unknown" || (record.SupervisorPID == 0 && !awaitingOwner)
+        expired := !deadline.IsZero() && !now.Before(deadline)
         if ended || expired {
             final, err := readLogFile(dir, req.Tail, offset, logLimit)
             if err != nil {
@@ -143,10 +147,17 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
         if chunk.Truncated {
             continue
         }
+        delay := 150 * time.Millisecond
+        if awaitingOwner {
+            delay = min(delay, startupDeadline.Sub(now))
+        }
+        if !deadline.IsZero() {
+            delay = min(delay, deadline.Sub(now))
+        }
         select {
         case <-ctx.Done():
             return ctx.Err()
-        case <-time.After(150 * time.Millisecond):
+        case <-time.After(delay):
         }
     }
 }

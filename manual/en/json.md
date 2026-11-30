@@ -36,8 +36,12 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `cleanup_pending`, `last_observation`, `last_query_failure`, `observed_at`, and
 `query_interrupted`.
 
-- `status`: `queued`, `starting`, `running`, `succeeded`, `failed`, `stopped`,
-  `lost`, or `unknown`.
+- `status`: `preparing`, `queued`, `starting`, `running`, `succeeded`, `failed`,
+  `stopped`, `lost`, `cleaned`, or `unknown`.
+  - `queued` includes a request still awaiting dispatch. Finite `logs` can
+    report it before any workload log exists.
+  - `stopped` with `reason: "MAX_RUNTIME_EXCEEDED"` means the Supervisor
+    stopped the run at its remote execution limit, not that a wait expired.
   - `lost` (with `reason: "HOST_REBOOTED"`) is a confirmed terminal state set
     automatically when the remote host's `boot_id` changed.
 - `submission`: `preparing`, `queued`, `uncertain`, or `submitted`. Confirmed
@@ -48,11 +52,15 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   when `status` is `failed` or `lost` in `status <id>`, `wait`, and `run --wait`.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
-- `auto_stop`: populated when `run --auto-stop` triggers post-run shutdown
-  (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, optional
-  `instance`, `request_id`, and `error`).
+- `auto_stop`: populated when `run --auto-stop` reports post-run shutdown
+  (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, `status`, optional
+  `instance_id`, `request_id`, and `error`).
 - `queue`: queue request metadata (`request_id`, `target_id`, `state`,
-  `sequence`, `slot_index`, `gpu_ids`, `reason_code`) for queued runs.
+  `sequence`, `slot_index`, `gpu_ids`, `reason_code`) for queued runs. When
+  `state` is `queued`, the machine ledger derives `position` (1-based) and
+  `ahead` (0-based count of queued requests before this one). They are present
+  in live queue observations, including `queue list` and per-run `data.queue`
+  from the runner's `show`.
 - `query_error`: remote observation failed; not a training failure.
 - `state_error`: local persistence failed; verified remote status/exit still
   counts.
@@ -63,7 +71,7 @@ For saved work, `version` retains its origin software identity. From formal
 `v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see
 [upgrading](upgrading.md).
 
-Timestamps are RFC3339 with an explicit timezone. `wait_millis`,
+Timestamps are RFC3339 with an explicit timezone. `wait_millis`, `max_runtime_millis`,
 `stop_grace_millis`, `idle_shutdown_millis`, and `elapsed_millis` are
 milliseconds; log offsets and file sizes are bytes. Resource prices are decimal
 CNY strings (compute per whole instance/hour; storage per day). GPU memory is
@@ -76,7 +84,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `run`, `status ID`, `stop`, `logs` | Task `View` (finite `logs` uses `data.log`; failures inline `data.log_tail`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` includes `data.auto_stop`) |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `inspect ID`, `inspect --job-key KEY`, `status ID --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination` |
-| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `auto_stop`, `webhook`, and per-field `provenance` |
+| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook`, and per-field `provenance` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
 | `machine set` | `target` and `run_mode` (`direct` or `queue`) |
@@ -86,9 +94,9 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `pull` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
 | Batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts |
 | `check` | Single target report including optional `health` (`remote_dir`, `free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, `gpus[]`); batch uses `checks[]` + counts |
-| `wait` | `runs[]` (each with inline `log_tail` on failure and `pull` when `--pull` succeeded), optional `auto_stops[]` (`target`, `method`, `instance`, `request_id`, `error`), plus `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out` |
+| `wait` | `runs[]` (each with inline `log_tail` on failure and `pull` when `--pull` succeeded), optional `auto_stops[]` (`target`, `method`, `status`, `instance_id`, `request_id`, `error`), plus `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out` |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
-| `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`slot_index`, `gpu_ids`) |
+| `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
 | `cloud search` | Frozen `plan` (with `requirements.pool` tiers), `matches`, `rejected`, `observed_at`, and pagination coverage |
 | `cloud catalog gpu/region/image` | Account/product, canonical `items`, `examined`/`complete` coverage, and `observed_at` |
 | `cloud profile list/show/save/remove` | Profile names/scopes and merged `plan` with field sources |
@@ -113,6 +121,9 @@ transfer completion is unverified.
   `JOB_KEY_EXISTS` (includes existing `data` run view), `JOB_KEY_NOT_FOUND`,
   `OUTPUT_MISSING`, `RUN_CLEANED`, `RUN_NOT_FOUND`, `QUERY_PARTIAL`,
   `WAIT_TIMEOUT`, `CHECK_PARTIAL`, `EXEC_FAILED`.
+- **Cloud batch shutdown skipped (exit 1):** `QUEUE_NOT_IDLE` or
+  `QUEUE_STATUS_UNAVAILABLE`. Inspect `data.auto_stops[]`
+  (`status: "skipped"`), then use the returned run and pull results as usual.
 - **Cloud (exit 1):** `NO_STOCK`, `NO_MATCH`, `PRICE_UNVERIFIABLE`,
   `CLOUD_AUTH_REQUIRED`, `AUTH_CHALLENGE_REQUIRED`, `CLONE_FAILED`,
   `CLONE_SOURCE_NOT_STOPPED`, `UNSUPPORTED_CAPABILITY`.

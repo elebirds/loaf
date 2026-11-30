@@ -485,6 +485,8 @@ func existingStart(req wire.Request, dir string) (*wire.RunRecord, error) {
 
 func sameExecution(a, b wire.Request) bool {
     return a.Version == b.Version && a.Root == b.Root && a.ProjectID == b.ProjectID && a.RunID == b.RunID &&
+        a.JobKey == b.JobKey && a.Name == b.Name && a.Target == b.Target &&
+        a.MaxRuntimeMillis == b.MaxRuntimeMillis && a.AutoStopDelayMillis == b.AutoStopDelayMillis &&
         a.Setup == b.Setup && a.AutoStop == b.AutoStop && a.WebhookURL == b.WebhookURL &&
         a.WebhookAllowInsecureHTTP == b.WebhookAllowInsecureHTTP &&
         slices.Equal(a.Args, b.Args) && slices.Equal(a.Outputs, b.Outputs) &&

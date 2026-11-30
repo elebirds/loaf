@@ -118,7 +118,7 @@ func (c *Machines) SSHConfig(ctx context.Context, write bool) (SSHConfigResult, 
     if !write {
         return result, nil
     }
-    home, err := os.UserHomeDir()
+    home, err := sshHomeDir(c.HomeDir)
     if err != nil {
         return result, err
     }
@@ -130,4 +130,11 @@ func (c *Machines) SSHConfig(ctx context.Context, write bool) (SSHConfigResult, 
     result.Written = true
     result.IncludeAdded = includeAdded
     return result, nil
+}
+
+func sshHomeDir(override string) (string, error) {
+    if override != "" {
+        return override, nil
+    }
+    return os.UserHomeDir()
 }

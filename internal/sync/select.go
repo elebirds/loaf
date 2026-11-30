@@ -193,8 +193,11 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
     sharedDirs := make([]string, 0, len(o.SharedDirs))
     for _, dir := range o.SharedDirs {
         dir = strings.TrimSuffix(strings.TrimSpace(dir), "/")
-        if dir == "" || !wire.ValidOutputPath(dir) {
+        if !wire.ValidSharedDir(dir) {
             return p, fault.Invalid("shared_dirs", "invalid_value", "invalid_shared_dir")
+        }
+        if wire.SharedDirOverlapsOutputs(dir, outputs) {
+            return p, fault.Invalid("shared_dirs", "conflicting_arguments", "invalid_shared_dir")
         }
         sharedDirs = append(sharedDirs, dir)
     }

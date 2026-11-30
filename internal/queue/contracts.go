@@ -20,6 +20,8 @@ type Request struct {
     Tags          []string   `json:"tags,omitempty"`
     State         string     `json:"state"`
     Sequence      uint64     `json:"sequence"`
+    Position      *int       `json:"position,omitempty"`
+    Ahead         *int       `json:"ahead,omitempty"`
     SlotIndex     *int       `json:"slot_index,omitempty"`
     GPUIDs        []string   `json:"gpu_ids,omitempty"`
     CreatedAt     time.Time  `json:"created_at"`
@@ -79,12 +81,17 @@ func ValidateSelection(candidates []Candidate, slots int, selected []string) err
 type Execution struct {
     Version                  string            `json:"version"`
     Root                     string            `json:"root"`
+    JobKey                   string            `json:"job_key,omitempty"`
+    Name                     string            `json:"name,omitempty"`
+    Target                   string            `json:"target,omitempty"`
     Args                     []string          `json:"args"`
     Setup                    string            `json:"setup,omitempty"`
     Env                      map[string]string `json:"env,omitempty"`
     SharedDirs               []string          `json:"shared_dirs,omitempty"`
     Outputs                  []string          `json:"outputs"`
+    MaxRuntimeMillis         int64             `json:"max_runtime_millis,omitempty"`
     AutoStop                 bool              `json:"auto_stop,omitempty"`
+    AutoStopDelayMillis      int64             `json:"auto_stop_delay_millis,omitempty"`
     WebhookURL               string            `json:"webhook_url,omitempty"`
     WebhookBearer            string            `json:"webhook_bearer,omitempty"`
     WebhookAllowInsecureHTTP bool              `json:"webhook_allow_insecure_http,omitempty"`
@@ -100,6 +107,7 @@ type Command struct {
     GPUs                     []string   `json:"gpus,omitempty"`
     GPUsPerSlot              *int       `json:"gpus_per_slot,omitempty"`
     IdleShutdownMillis       *int64     `json:"idle_shutdown_millis,omitempty"`
+    ClearWebhook             bool       `json:"clear_webhook,omitempty"`
     WebhookURL               string     `json:"webhook_url,omitempty"`
     WebhookBearer            string     `json:"webhook_bearer,omitempty"`
     WebhookAllowInsecureHTTP bool       `json:"webhook_allow_insecure_http,omitempty"`

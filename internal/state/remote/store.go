@@ -455,7 +455,9 @@ func (s *Store) SaveRun(r *wire.RunRecord) error {
 
 // MarkLost transitions a non-terminal run to terminal lost after verified host reboot.
 func (s *Store) MarkLost(id, reason string, at time.Time) error {
-    _, err := s.db.Exec(`UPDATE runs SET status='lost', reason=?, completed_at=? WHERE run_id=? AND status NOT IN ('succeeded','failed','stopped','lost','cleaned','fenced')`, reason, at.UTC().Format(time.RFC3339Nano), id)
+    _, err := s.db.Exec(`UPDATE runs SET status='lost', reason=?, completed_at=?,
+        request=CASE WHEN request IS NOT NULL THEN json_remove(request,'$.webhook_bearer') ELSE request END
+        WHERE run_id=? AND status NOT IN ('succeeded','failed','stopped','lost','cleaned','fenced')`, reason, at.UTC().Format(time.RFC3339Nano), id)
     if err != nil {
         return errors.New("WRITE_FAILED")
     }

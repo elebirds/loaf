@@ -64,6 +64,9 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
             if _, err := ResolveWait(c.Run.Wait); err != nil {
                 return "", c, err
             }
+            if _, err := ResolveMaxRuntime(c.Run.MaxRuntime); err != nil {
+                return "", c, err
+            }
             if _, err := ResolveStatusLimit(c.Status); err != nil {
                 return "", c, err
             }

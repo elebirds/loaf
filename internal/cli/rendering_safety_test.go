@@ -164,7 +164,7 @@ func TestSchemaDefaultsAndAllowLargeFalseParsing(t *testing.T) {
     if _, err := parse(p, m, []string{"queue", "enable"}, bootstrap(p.Model, []string{"queue", "enable"})); err != nil {
         t.Fatal(err)
     }
-    if m.Queue.Enable.GPUsPerSlot != 1 {
-        t.Fatalf("expected default --gpus-per-slot=1, got %d", m.Queue.Enable.GPUsPerSlot)
+    if m.Queue.Enable.GPUsPerSlot != nil {
+        t.Fatalf("omitted --gpus-per-slot must reach the machine as an automatic default")
     }
 }

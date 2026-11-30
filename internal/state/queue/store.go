@@ -82,6 +82,7 @@ type rebindMode int
 const (
     rebindNever rebindMode = iota
     rebindIfIdle
+    rebindIfEmpty
     rebindReset
 )
 
@@ -96,6 +97,12 @@ func OpenAutoRebind(ctx context.Context, path string, identity Identity, write b
     return open(ctx, path, identity, write, rebindIfIdle)
 }
 
+// OpenAutoRebindIfEmpty lets a machine query adopt an existing clone only when
+// it has no unfinished requests to inherit.
+func OpenAutoRebindIfEmpty(ctx context.Context, path string, identity Identity) (*Store, error) {
+    return open(ctx, path, identity, true, rebindIfEmpty)
+}
+
 // OpenForReset opens a writable queue ledger for an explicit host rebind/reset,
 // allowing caller target verification before clearing stale reservations.
 func OpenForReset(ctx context.Context, path string, identity Identity) (*Store, error) {
@@ -106,7 +113,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if !filepath.IsAbs(path) || write && identity.Host == "" {
         return nil, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    if write {
+    if write && rebind != rebindIfEmpty {
         if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
             return nil, err
         }
@@ -117,7 +124,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
         }
         return nil, err
     }
-    if write {
+    if write && rebind != rebindIfEmpty {
         file, err := privatefs.Create(path)
         if err == nil {
             err = file.Close()
@@ -156,7 +163,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if err = database.QueryRowContext(ctx, "SELECT user_version, application_id FROM pragma_user_version, pragma_application_id").Scan(&version, &app); err != nil {
         return fail(err)
     }
-    if version == 0 && app == 0 && write {
+    if version == 0 && app == 0 && write && rebind != rebindIfEmpty {
         tx, err := database.BeginTx(ctx, nil)
         if err != nil {
             return fail(err)
@@ -197,19 +204,12 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if series != wire.StateSeries(wire.Version) {
         return fail(errors.New("QUEUE_BAD_SCHEMA"))
     }
-    hostChanged := (identity.Host != "" && savedHost != identity.Host) || (identity.Binding != "" && savedBinding != "" && identity.Binding != savedBinding)
-    if hostChanged {
-        if !write || rebind == rebindNever {
-            return fail(errors.New("QUEUE_IDENTITY_MISMATCH"))
-        }
-        if rebind == rebindIfIdle {
-            if err = s.rebindIfIdle(ctx, identity); err != nil {
-                return fail(err)
-            }
-        }
-    }
     if identity.Version != "" && !wire.CompatibleVersion(identity.Version, savedVersion) {
         return fail(errors.New("VERSION_MISMATCH"))
+    }
+    hostChanged := (identity.Host != "" && savedHost != identity.Host) || (identity.Binding != "" && savedBinding != "" && identity.Binding != savedBinding)
+    if hostChanged && (!write || rebind == rebindNever) {
+        return fail(errors.New("QUEUE_IDENTITY_MISMATCH"))
     }
     if write {
         var journal string
@@ -234,20 +234,26 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
             return fail(errors.New("QUEUE_WRITE_FAILED"))
         }
     }
+    if hostChanged && (rebind == rebindIfIdle || rebind == rebindIfEmpty) {
+        if err = s.rebindIfIdle(ctx, identity, rebind == rebindIfEmpty); err != nil {
+            return fail(err)
+        }
+    }
     return s, nil
 }
 
-func (s *Store) rebindIfIdle(ctx context.Context, identity Identity) error {
+func (s *Store) rebindIfIdle(ctx context.Context, identity Identity, requireEmpty bool) error {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
         return err
     }
     defer tx.Rollback()
-    var reserved int
-    if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')").Scan(&reserved); err != nil {
+    var busy bool
+    if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM queue_requests
+        WHERE state IN('dispatching','unconfirmed','submitted') OR (? AND state IN('preparing','queued')))`, requireEmpty).Scan(&busy); err != nil {
         return err
     }
-    if reserved > 0 {
+    if busy {
         return errors.New("QUEUE_IDENTITY_MISMATCH")
     }
     if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=? WHERE singleton=1",
@@ -293,7 +299,7 @@ func (s *Store) rebindIdentity(ctx context.Context, identity Identity) error {
         e.Request.SlotIndex = nil
         e.Request.GPUIDs = nil
         e.Request.UpdatedAt = now
-        if err = saveEntry(ctx, tx, e); err != nil {
+        if err = saveEntry(ctx, tx, &e); err != nil {
             return err
         }
     }
@@ -368,6 +374,7 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
     if slots < reserved {
         return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
     }
+    effectiveGPUs := curGPUs
     if gpus != nil {
         if reserved > 0 && !slices.Equal(curGPUs, gpus) {
             return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
@@ -376,6 +383,7 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         if err != nil {
             return queue.Status{}, errors.New("QUEUE_BAD_REQUEST")
         }
+        effectiveGPUs = gpus
         curGPUsRaw = string(encoded)
     }
     if gpusPerSlot > 0 {
@@ -383,6 +391,9 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
             return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
         }
         curGPUsPerSlot = gpusPerSlot
+    }
+    if len(effectiveGPUs) > 0 && curGPUsPerSlot > len(effectiveGPUs) {
+        return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
     }
     if idleShutdownMillis != nil {
         curIdle = *idleShutdownMillis
@@ -412,6 +423,7 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     }
     r.State = "preparing"
     r.Sequence = 0
+    r.Position, r.Ahead = nil, nil
     r.UpdatedAt = r.CreatedAt
     r.AttemptedAt = nil
     r.SlotIndex = nil
@@ -450,23 +462,38 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
 
 type row interface{ Scan(...any) error }
 
-func entry(r row) (Entry, error) {
+func entry(r row, extra ...any) (Entry, error) {
     var e Entry
     var public, private []byte
-    if err := r.Scan(&public, &private, &e.Attempted); err != nil {
+    if err := r.Scan(append([]any{&public, &private, &e.Attempted}, extra...)...); err != nil {
         return e, err
     }
     if json.Unmarshal(public, &e.Request) != nil || json.Unmarshal(private, &e.Execution) != nil || e.Request.FormatVersion != queue.Version {
         return Entry{}, errors.New("QUEUE_BAD_SCHEMA")
     }
+    e.Request.Position, e.Request.Ahead = nil, nil
     return e, nil
 }
 
+// Positions are derived from the same database snapshot as the returned request.
+const aheadColumn = `CASE WHEN q.state='queued' THEN
+    (SELECT count(*) FROM queue_requests preceding WHERE preceding.state='queued' AND preceding.sequence>0 AND preceding.sequence<q.sequence) END`
+
+func rankedEntry(r row) (Entry, error) {
+    var ahead sql.NullInt64
+    e, err := entry(r, &ahead)
+    if err == nil && ahead.Valid {
+        n := int(ahead.Int64)
+        e.Request.Ahead, e.Request.Position = &n, new(n+1)
+    }
+    return e, err
+}
+
 func (s *Store) Entry(ctx context.Context, id string) (Entry, error) {
-    return entry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", id))
+    return rankedEntry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE id=?", id))
 }
 func (s *Store) Run(ctx context.Context, id string) (Entry, error) {
-    return entry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE run_id=?", id))
+    return rankedEntry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE run_id=?", id))
 }
 
 // List returns live work before history, across project aliases.
@@ -474,7 +501,7 @@ func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     if limit < 1 || limit > 1000 {
         return nil, false, errors.New("QUEUE_BAD_REQUEST")
     }
-    rows, err := s.database.QueryContext(ctx, `SELECT public,execution,attempted FROM queue_requests ORDER BY
+    rows, err := s.database.QueryContext(ctx, `SELECT public,execution,attempted,`+aheadColumn+` FROM queue_requests q ORDER BY
         CASE WHEN state IN('dispatching','unconfirmed','submitted') THEN 0 WHEN state='queued' THEN 1 WHEN state='preparing' THEN 2 ELSE 3 END,
         CASE WHEN state IN('dispatching','unconfirmed','submitted','queued') THEN sequence ELSE 0 END,
         julianday(json_extract(public,'$.updated_at')) DESC,id LIMIT ?`, limit+1)
@@ -487,7 +514,7 @@ func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
         if len(result) == limit {
             return result, true, nil
         }
-        e, err := entry(rows)
+        e, err := rankedEntry(rows)
         if err != nil {
             return result, false, err
         }
@@ -496,7 +523,8 @@ func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     return result, false, rows.Err()
 }
 
-func saveEntry(ctx context.Context, tx *sql.Tx, e Entry) error {
+func saveEntry(ctx context.Context, tx *sql.Tx, e *Entry) error {
+    e.Request.Position, e.Request.Ahead = nil, nil
     b, err := json.Marshal(e.Request)
     if err != nil {
         return err
@@ -509,8 +537,13 @@ func saveEntry(ctx context.Context, tx *sql.Tx, e Entry) error {
     if e.Request.SlotIndex != nil {
         slot = *e.Request.SlotIndex
     }
-    _, err = tx.ExecContext(ctx, "UPDATE queue_requests SET state=?,sequence=?,slot_index=?,gpu_ids=?,public=?,attempted=? WHERE id=?",
-        e.Request.State, e.Request.Sequence, slot, string(gpuBytes), b, e.Attempted, e.Request.ID)
+    scrubBearer := e.Execution.WebhookBearer != "" && (e.Request.State == "completed" || e.Request.State == "canceled")
+    if scrubBearer {
+        e.Execution.WebhookBearer = ""
+    }
+    _, err = tx.ExecContext(ctx, `UPDATE queue_requests SET state=?,sequence=?,slot_index=?,gpu_ids=?,public=?,attempted=?,
+        execution=CASE WHEN ? THEN CAST(json_remove(execution,'$.webhook_bearer') AS BLOB) ELSE execution END WHERE id=?`,
+        e.Request.State, e.Request.Sequence, slot, string(gpuBytes), b, e.Attempted, scrubBearer, e.Request.ID)
     return err
 }
 
@@ -536,7 +569,7 @@ func (s *Store) Admit(ctx context.Context, id string) (Entry, error) {
     }
     e.Request.State = "queued"
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err != nil {
+    if err = saveEntry(ctx, tx, &e); err != nil {
         return e, err
     }
     err = tx.Commit()
@@ -631,13 +664,15 @@ func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, erro
         if i < len(freeSlots) {
             slot := freeSlots[i]
             e.Request.SlotIndex = &slot
-            start := slot * gpusPerSlot
-            end := start + gpusPerSlot
-            if len(gpus) >= end {
-                e.Request.GPUIDs = slices.Clone(gpus[start:end])
+            if len(gpus) > 0 && gpusPerSlot > 0 && gpusPerSlot <= len(gpus) {
+                assigned := make([]string, gpusPerSlot)
+                for k := range assigned {
+                    assigned[k] = gpus[(slot*gpusPerSlot+k)%len(gpus)]
+                }
+                e.Request.GPUIDs = assigned
             }
         }
-        if err = saveEntry(ctx, tx, e); err != nil {
+        if err = saveEntry(ctx, tx, &e); err != nil {
             return nil, err
         }
         selected = append(selected, e)
@@ -684,7 +719,7 @@ func (s *Store) MarkAttempted(ctx context.Context, id string) (Entry, error) {
     e.Attempted = true
     e.Request.AttemptedAt = &now
     e.Request.UpdatedAt = now
-    if err = saveEntry(ctx, tx, e); err != nil {
+    if err = saveEntry(ctx, tx, &e); err != nil {
         return e, err
     }
     err = tx.Commit()
@@ -731,7 +766,7 @@ func (s *Store) CompleteByRunID(ctx context.Context, runID, reason string) error
     e.Request.SlotIndex = nil
     e.Request.GPUIDs = nil
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err != nil {
+    if err = saveEntry(ctx, tx, &e); err != nil {
         return err
     }
     return tx.Commit()
@@ -772,7 +807,7 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
         return e, nil
     }
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err != nil {
+    if err = saveEntry(ctx, tx, &e); err != nil {
         return e, err
     }
     err = tx.Commit()
@@ -824,7 +859,7 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
     e.Request.SlotIndex = nil
     e.Request.GPUIDs = nil
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err != nil {
+    if err = saveEntry(ctx, tx, &e); err != nil {
         return e, err
     }
     err = tx.Commit()

@@ -2,11 +2,13 @@ package client
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "net/http"
     "net/http/httptest"
     "os"
     "path/filepath"
+    "slices"
     "sync/atomic"
     "testing"
     "time"
@@ -14,10 +16,13 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/queue"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
+    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -161,7 +166,7 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
         Target: &target, Wait: &wait, Pull: true, AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
     }, RunFeedback{})
     if !errors.Is(err, pullErr) || len(p.stopped) != 0 || (res.Run != nil && res.Run.AutoStop != nil) {
-        t.Fatalf("pull error must preserve cloud instance without stopping: err=%v stopped=%v autoStop=%+v", err, p.stopped, res.Run)
+        t.Fatalf("failed pull must skip foreground cloud stop: err=%v stopped=%v autoStop=%+v", err, p.stopped, res.Run)
     }
 
     // When pull is not requested (or succeeds) and cloud stop fails, stopErr is returned cleanly.
@@ -233,14 +238,218 @@ func TestWaitDoesNotEmitWebhookForNonTerminalTimedOutRuns(t *testing.T) {
         t.Fatal(submitted, err)
     }
     hookURL := srv.URL
-    _, _ = projects.Wait(context.Background(), WaitInput{
+    waited, err := projects.Wait(context.Background(), WaitInput{
         IDs:     []string{submitted.Run.ID},
         Timeout: 50 * time.Millisecond,
         Webhook: &hookURL,
         Policy:  CallPolicy{Batch: true},
     }, nil)
-    if webhookHits.Load() != 0 {
-        t.Fatalf("emitted %d webhooks for non-terminal timed-out run", webhookHits.Load())
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Code != "WAIT_TIMEOUT" || !waited.TimedOut || webhookHits.Load() != 0 {
+        t.Fatalf("expected timeout without notification: %+v, hits=%d, err=%v", waited, webhookHits.Load(), err)
     }
-    _ = cloud.Ref{}
+}
+
+func TestWaitWebhookMustBeExplicitAndDoesNotReplayTerminalRuns(t *testing.T) {
+    for _, mode := range []string{"global_config", "project_config", "explicit_empty", "explicit_url", "already_cleaned"} {
+        t.Run(mode, func(t *testing.T) {
+            messages := make(chan webhook.Payload, 4)
+            endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+                var payload webhook.Payload
+                if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+                    t.Error(err)
+                    w.WriteHeader(http.StatusBadRequest)
+                    return
+                }
+                messages <- payload
+                w.WriteHeader(http.StatusNoContent)
+            }))
+            defer endpoint.Close()
+
+            q, _, _, _, cwd := queueClientFixture(t)
+            projects := q.Projects
+            projects.Runs.Remote = runningRemote{}
+            switch mode {
+            case "global_config", "explicit_empty":
+                projects.Settings.Notify = config.NotifySettings{Webhook: endpoint.URL}
+            case "project_config":
+                toml := "target='lab'\n[run]\ncommand='true'\n[notify]\nwebhook='" + endpoint.URL + "'\n"
+                if err := os.WriteFile(filepath.Join(cwd, "loaf.toml"), []byte(toml), 0600); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            submitted, err := projects.Run(t.Context(), RunInput{Name: "Pilot 1", JobKey: new("sweep/pilot-1"), Wait: new("0s")}, RunFeedback{})
+            if err != nil || submitted.Run == nil {
+                t.Fatal(submitted, err)
+            }
+            ref := submitted.Run.Ref
+            if _, err := projects.PS(t.Context(), PSInput{ID: ref.ID}); err != nil {
+                t.Fatal(err)
+            }
+            projects.Runs.Remote = autoStopFakeRemote{}
+            wait := WaitInput{IDs: []string{ref.ID}, Timeout: time.Second}
+            switch mode {
+            case "explicit_empty":
+                wait.Webhook = new(" ")
+            case "explicit_url", "already_cleaned":
+                wait.Webhook = &endpoint.URL
+            }
+            if mode == "already_cleaned" {
+                completed := time.Now().UTC()
+                cleanup := task.RunCleanup{
+                    RequestedAt: completed, CleanedAt: &completed,
+                    Summary: wire.RunSummary{Status: "succeeded", CreatedAt: ref.CreatedAt, CompletedAt: &completed, ExitCode: new(0)},
+                }
+                if err := projects.State.RecordCleanup(t.Context(), ref, &cleanup); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            result, err := projects.Wait(t.Context(), wait, nil)
+            if err != nil || result.Completed != 1 || result.Runs[0].Status != "succeeded" {
+                t.Fatalf("wait did not observe completion: %+v %v", result, err)
+            }
+            if mode == "explicit_url" {
+                select {
+                case payload := <-messages:
+                    if payload.Event != "run.completed" || payload.RunID != ref.ID || payload.JobKey != ref.JobKey ||
+                        payload.Name != "Pilot 1" || payload.Target != "lab" || payload.Status != "succeeded" {
+                        t.Fatalf("wrong webhook for completed Run: %+v", payload)
+                    }
+                default:
+                    t.Fatal("explicit wait webhook was not sent")
+                }
+                if repeat, err := projects.Wait(t.Context(), wait, nil); err != nil || repeat.Completed != 1 {
+                    t.Fatal(repeat, err)
+                }
+            }
+            select {
+            case payload := <-messages:
+                t.Fatalf("unexpected implicit or historical webhook: %+v", payload)
+            default:
+            }
+        })
+    }
+}
+
+type launchCapture struct {
+    execution.Remote
+    request wire.Request
+}
+
+func (r *launchCapture) Control(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
+    r.request = req
+    return r.Remote.Control(ctx, target, runner, req, batch)
+}
+
+func cloudRunFixture(t *testing.T, p *m4MockProvider, remote execution.Remote) (*Projects, cloud.Binding) {
+    t.Helper()
+    r, _, binding := m4ResourcesFixture(t, p, &m4MockOps{})
+    state := local.New(r.Config.StateDir)
+    t.Cleanup(func() { state.Close() })
+    runs := &execution.Service{
+        Index: state, Metadata: state, Observations: state, Check: autoStopFakeCheck{}, Send: autoStopFakeSender{}, Remote: remote,
+        Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
+    }
+    return &Projects{Config: r.Config, State: state, Settings: r.Settings, Runs: runs, Cloud: r.Cloud, CWD: r.CWD}, binding
+}
+
+func TestRunAutoStopArmsSupervisorWhenCloudWaitDoesNotReachTerminal(t *testing.T) {
+    for _, tc := range []struct {
+        wait      string
+        wantDelay int64
+    }{{"1s", 60000}, {"0s", 0}} {
+        t.Run(tc.wait, func(t *testing.T) {
+            provider := &m4MockProvider{}
+            remote := &launchCapture{Remote: runningRemote{}}
+            projects, _ := cloudRunFixture(t, provider, remote)
+            result, err := projects.Run(t.Context(), RunInput{
+                Target: new("gpu"), Wait: &tc.wait, AutoStop: true, Args: []string{"sleep", "60"},
+            }, RunFeedback{})
+            if err != nil || result.Run == nil || result.Run.Status != "running" || len(provider.stopped) != 0 ||
+                !remote.request.AutoStop || remote.request.AutoStopDelayMillis != tc.wantDelay {
+                t.Fatalf("auto-stop fallback not armed (or instance stopped too early): outcome=%+v delay=%d remote=%v stops=%v err=%v",
+                    result.Run, remote.request.AutoStopDelayMillis, remote.request.AutoStop, provider.stopped, err)
+            }
+        })
+    }
+}
+
+func TestRunAutoStopRejectsConfiguredQueueModeButAllowsExplicitDirect(t *testing.T) {
+    q, remote, _, _, _ := queueClientFixture(t)
+    q.Projects.Settings.RunModes = map[string]config.RunMode{"lab": config.RunQueue}
+    in := RunInput{AutoStop: true, DryRun: true}
+    _, err := q.Projects.Run(t.Context(), in, RunFeedback{})
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Message != "run_queue_auto_stop_conflict" || len(*remote.order) != 0 {
+        t.Fatalf("configured queue mode accepted per-job stop: %v", err)
+    }
+    in.Direct = new(true)
+    result, err := q.Projects.Run(t.Context(), in, RunFeedback{})
+    if err != nil || result.Preview == nil || result.Preview.RunMode != config.RunDirect || !result.Preview.AutoStop {
+        t.Fatalf("could not explicitly select direct auto-stop: %+v %v", result.Preview, err)
+    }
+}
+
+type stopQueueProbe func(config.Target, string, wire.Request) (queue.Result, error)
+
+func (p stopQueueProbe) QueueControl(_ context.Context, target config.Target, runner string, request wire.Request, _ bool) (queue.Result, error) {
+    return p(target, runner, request)
+}
+
+func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
+    for _, tc := range []struct {
+        name             string
+        queued, reserved int
+        probeError       error
+        wantCode         string
+    }{
+        {name: "pending", queued: 1, wantCode: "QUEUE_NOT_IDLE"},
+        {name: "reserved", reserved: 1, wantCode: "QUEUE_NOT_IDLE"},
+        {name: "idle"},
+        {name: "not_enabled", probeError: &ssh.RemoteError{Code: "QUEUE_NOT_ENABLED"}},
+        {name: "read_failure", probeError: errors.New("connection lost"), wantCode: "QUEUE_STATUS_UNAVAILABLE"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            provider := &m4MockProvider{}
+            projects, binding := cloudRunFixture(t, provider, autoStopFakeRemote{})
+            result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}}, RunFeedback{})
+            if err != nil || result.Run == nil {
+                t.Fatal(result, err)
+            }
+            replacement := binding
+            replacement.Ref.ID = "other-instance"
+            projects.Settings.Targets["gpu"] = config.Target{Cloud: &replacement}
+            probes := 0
+            NewQueueService(projects, stopQueueProbe(func(target config.Target, runner string, req wire.Request) (queue.Result, error) {
+                probes++
+                if target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != result.Run.Ref.Runner ||
+                    req.Queue.Action != "status" || req.Queue.HostBinding != queueHostBinding(result.Run.Ref.Connection) {
+                    t.Fatalf("did not check the saved cloud target: %+v %q %+v", target, runner, req.Queue)
+                }
+                if tc.probeError != nil {
+                    return queue.Result{}, tc.probeError
+                }
+                return queue.Result{Status: &queue.Status{TargetID: "target-test", Slots: 1, Queued: tc.queued, Reserved: tc.reserved}}, nil
+            }))
+            waited, err := projects.Wait(t.Context(), WaitInput{IDs: []string{result.Run.ID}, Timeout: time.Second, AutoStop: true}, nil)
+            if waited.Completed != 1 || len(waited.AutoStops) != 1 || probes != 1 {
+                t.Fatalf("missing attempted stop or queue status check: %+v probes=%d err=%v", waited, probes, err)
+            }
+            stop := waited.AutoStops[0]
+            if stop.Method != "cloud_api" || stop.Target != "gpu" || stop.Instance != binding.Ref.ID {
+                t.Fatalf("auto-stop lost the frozen binding: %+v", stop)
+            }
+            if tc.wantCode == "" {
+                if err != nil || !slices.Equal(provider.stopped, []cloud.Ref{binding.Ref}) || stop.Status != "accepted" {
+                    t.Fatalf("idle/nonexistent queue prevented stop: %+v, stops=%v, err=%v", stop, provider.stopped, err)
+                }
+            } else {
+                var failure *fault.Error
+                if !errors.As(err, &failure) || failure.Code != tc.wantCode || stop.Status != "skipped" ||
+                    stop.Error != tc.wantCode || len(provider.stopped) != 0 {
+                    t.Fatalf("unsafe stop despite queue work or unknown queue state: %+v, stops=%v, err=%v", stop, provider.stopped, err)
+                }
+            }
+        })
+    }
 }

@@ -27,10 +27,11 @@ preview target.
 
 The default package directories are `~/.local/share/loaf/cli` on Unix and
 `%LOCALAPPDATA%\Loaf\bin` on Windows. They contain `loaf`/`loaf.exe`, manuals,
-examples, the standalone [Agent Skill](../../skills/loaf/SKILL.md), and
-licenses. The installer adds that directory to user PATH without duplicates. On
-Unix, open a new terminal or run the activation command it prints; PowerShell
-also updates PATH in the current session.
+examples, and licenses, plus Skills for [run execution](../../skills/loaf/SKILL.md)
+and [AutoDL lifecycle](../../skills/loaf-cloud/SKILL.md). The installer adds
+that directory to user PATH without duplicates. On Unix, open a new terminal
+or run the activation command it prints; PowerShell also updates PATH in the
+current session.
 
 Optional environment variables:
 - `LOAF_INSTALL_DIR`: absolute package directory override.
@@ -54,8 +55,9 @@ Use the manuals inside that archive for its available commands. The repository's
 updates preserve access to supported earlier formal `1.x` work. Development,
 `0.x`, and RC state is not imported; see [upgrading](upgrading.md).
 
-Archives contain one executable, both READMEs, the standalone Skill, examples,
-`BUILD.json`, and third-party license texts. From an extracted archive directory:
+Archives contain one executable, both READMEs, manuals, examples, both Skills
+(`skills/loaf` and `skills/loaf-cloud`), `BUILD.json`, and third-party license
+texts. From an extracted archive directory:
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -91,8 +93,7 @@ verifiable with `gh attestation verify "$archive" --repo elebirds/loaf`. See
 Formal `1.x` builds use `stable-v1/state.db` under the platform's Loaf state
 directory; development and RC builds use `state-v4/state.db`. Configuration and
 credentials remain separate. Neither layout imports older development stores.
-See [upgrading](upgrading.md) for remote project (`.loaf-control-v3`) and queue
-(`queue-v2`) boundaries.
+See [upgrading](upgrading.md) for the remote project and queue state boundaries.
 
 ### Native Windows
 

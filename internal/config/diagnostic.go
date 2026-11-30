@@ -37,6 +37,8 @@ func locateConfig(file string, err error) error {
     switch f.Message {
     case "invalid_wait":
         loc.Field = "run.wait"
+    case "invalid_max_runtime":
+        loc.Field = "run.max_runtime"
     case "invalid_tail":
         loc.Field = "logs.tail"
     case "invalid_stop_grace":

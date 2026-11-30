@@ -37,7 +37,7 @@ func (s Service) remember(ctx context.Context, ref task.RunRef, v View, queryErr
     if !v.ObservedAt.IsZero() {
         logTail := ""
         if v.Status == "failed" || v.Status == "lost" {
-            logTail = trimTailBytes(v.LogTail, 32*1024)
+            logTail = trimTailBytes(v.LogTail, maxFailureLogTailBytes)
         }
         next.Last = &task.ObservedRun{ObservedAt: v.ObservedAt, Status: v.Status, Phase: v.Phase, ExitCode: v.ExitCode, Signal: v.Signal, Reason: v.Reason, StopGraceMillis: v.StopGraceMillis, LogTail: logTail, CompletedAt: v.CompletedAt}
     }

@@ -9,6 +9,7 @@ import (
     "os/exec"
     "os/signal"
     "path/filepath"
+    "strconv"
     "sync"
     "syscall"
     "time"
@@ -155,6 +156,9 @@ func Supervise(dir string) error {
         }
         r.CompletedAt = &now
     }
+    // Keep the token only in memory for the one post-completion delivery.
+    bearer := r.Request.WebhookBearer
+    r.Request.WebhookBearer = ""
     saveErr := save(dir, r)
     lock.Close()
     if saveErr != nil {
@@ -162,15 +166,19 @@ func Supervise(dir string) error {
     }
 
     if r.Request.QueueRequestID != "" {
-        wakeCoordinatorIfPresent()
+        if terminal(r.Status) {
+            releaseQueueSlotBestEffort(r.Request.RunID, "")
+        } else {
+            wakeCoordinatorIfPresent()
+        }
     }
 
     shouldShutdown := r.Request.AutoStop && (r.Status == "succeeded" || r.Status == "failed")
     if r.Request.WebhookURL != "" {
-        sendRunWebhook(dir, r, shouldShutdown)
+        sendRunWebhook(dir, r, bearer, shouldShutdown)
     }
     if shouldShutdown {
-        waitBeforeAutoStop(dir)
+        waitBeforeAutoStop(dir, time.Duration(r.Request.AutoStopDelayMillis)*time.Millisecond)
         triggerRemoteShutdown()
     }
     return logErr
@@ -180,9 +188,13 @@ var autoStopDelay = 15 * time.Second
 
 // waitBeforeAutoStop gives an active observer/puller a short window to notice
 // completion and then waits for any active output pull (shared flock on dir) to drain.
-func waitBeforeAutoStop(dir string) {
-    if autoStopDelay > 0 {
-        time.Sleep(autoStopDelay)
+func waitBeforeAutoStop(dir string, delayOverride time.Duration) {
+    delay := autoStopDelay
+    if delayOverride > 0 {
+        delay = delayOverride
+    }
+    if delay > 0 {
+        time.Sleep(delay)
     }
     deadline := time.Now().Add(30 * time.Minute)
     for {
@@ -228,7 +240,10 @@ func executeRun(dir string, r *wire.RunRecord, logWriter *cappedLogWriter, sigCh
     copyDone := make(chan struct{})
     go func() {
         defer close(copyDone)
-        _, _ = io.Copy(logWriter, pipeReader)
+        if _, err := io.Copy(logWriter, pipeReader); err != nil {
+            // A failed log sink must not break the workload's stdout/stderr.
+            _, _ = io.Copy(io.Discard, pipeReader)
+        }
         _ = pipeReader.Close()
     }()
     _ = pipeWriter.Close()
@@ -289,8 +304,22 @@ func startCommand(dir string, r *wire.RunRecord, logWriter *cappedLogWriter) (*e
 func waitCommand(dir string, r *wire.RunRecord, command *exec.Cmd, sigCh <-chan os.Signal) error {
     done := make(chan error, 1)
     go func() {
-        done <- command.Wait()
+        var info unix.Siginfo
+        for {
+            err := unix.Waitid(unix.P_PID, command.Process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+            if !errors.Is(err, unix.EINTR) {
+                done <- err
+                return
+            }
+        }
     }()
+
+    var maxRuntimeCh <-chan time.Time
+    if r.Request.MaxRuntimeMillis > 0 {
+        maxRuntimeTimer := time.NewTimer(time.Duration(r.Request.MaxRuntimeMillis) * time.Millisecond)
+        defer maxRuntimeTimer.Stop()
+        maxRuntimeCh = maxRuntimeTimer.C
+    }
 
     stopped := false
     terminatedByHost := false
@@ -329,6 +358,23 @@ func waitCommand(dir string, r *wire.RunRecord, command *exec.Cmd, sigCh <-chan 
         initiateStop(time.Duration(request.GraceMillis)*time.Millisecond, false)
     }
 
+    handleSignal := func(sig os.Signal) {
+        if sig == syscall.SIGUSR1 {
+            checkSQLiteStop()
+        } else {
+            initiateStop(5*time.Second, true)
+        }
+    }
+
+    stopForRuntime := func() {
+        // Honor a previously accepted stop even if SIGUSR1 is still pending.
+        checkSQLiteStop()
+        if !stopped {
+            initiateStop(wire.DefaultStopGrace, false)
+            r.Reason = "MAX_RUNTIME_EXCEEDED"
+        }
+    }
+
     // Check once immediately in case stop raced before signal registration.
     checkSQLiteStop()
 
@@ -340,49 +386,57 @@ func waitCommand(dir string, r *wire.RunRecord, command *exec.Cmd, sigCh <-chan 
 
     for {
         select {
-        case <-done:
+        case err := <-done:
+            if err != nil {
+                // No verified PID anchor: do not signal the group after reaping.
+                _ = command.Wait()
+                r.Status = "unknown"
+                r.Reason = "WAIT_FAILED"
+                return nil
+            }
             goto exited
         case sig := <-sigCh:
-            if sig == syscall.SIGUSR1 {
-                checkSQLiteStop()
-            } else {
-                initiateStop(5*time.Second, true)
-            }
+            handleSignal(sig)
         case <-killCh:
             killCh = nil
             if !killed {
                 _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
                 killed = true
             }
+        case <-maxRuntimeCh:
+            stopForRuntime()
         }
     }
 
 exited:
-    // Reap complete; check if any descendant processes remain in the process group via O(1) kill(-pgid, 0).
-    unconfirmed := false
-    if groupAlive(r.ChildPID) {
+    // The unreaped leader anchors the group ID. Kill(-pgid, 0) would still
+    // see that zombie, so count live descendants before reaping the leader.
+    unconfirmed := groupHasOtherMembers(r.ChildPID)
+    if unconfirmed {
         if graceDeadline.IsZero() {
             _ = unix.Kill(-r.ChildPID, unix.SIGTERM)
             graceDeadline = time.Now().Add(wire.DefaultStopGrace)
         }
-        for groupAlive(r.ChildPID) && time.Now().Before(graceDeadline) {
-            checkSQLiteStop()
-            if !time.Now().Before(graceDeadline) {
-                break
+        for unconfirmed && time.Now().Before(graceDeadline) {
+            select {
+            case sig := <-sigCh:
+                handleSignal(sig)
+            case <-maxRuntimeCh:
+                stopForRuntime()
+            case <-time.After(min(50*time.Millisecond, time.Until(graceDeadline))):
+                unconfirmed = groupHasOtherMembers(r.ChildPID)
             }
-            time.Sleep(50 * time.Millisecond)
         }
-        if groupAlive(r.ChildPID) && !killed {
+        if unconfirmed && !killed {
             _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
         }
         killEnd := time.Now().Add(5 * time.Second)
-        for groupAlive(r.ChildPID) && time.Now().Before(killEnd) {
+        for unconfirmed && time.Now().Before(killEnd) {
             time.Sleep(50 * time.Millisecond)
-        }
-        if groupAlive(r.ChildPID) {
-            unconfirmed = true
+            unconfirmed = groupHasOtherMembers(r.ChildPID)
         }
     }
+    _ = command.Wait()
 
     if command.ProcessState == nil {
         r.Status = "unknown"
@@ -414,6 +468,27 @@ exited:
     return nil
 }
 
+// groupHasOtherMembers is only used during teardown, with pgid still anchored.
+func groupHasOtherMembers(pgid int) bool {
+    entries, err := os.ReadDir("/proc")
+    if err != nil {
+        return true // Unable to confirm there are no live descendants.
+    }
+    for _, entry := range entries {
+        if !entry.IsDir() {
+            continue
+        }
+        pid, err := strconv.Atoi(entry.Name())
+        if err != nil || pid == pgid {
+            continue
+        }
+        if p, err := process(pid); err == nil && p.group == pgid && p.state != "Z" {
+            return true
+        }
+    }
+    return false
+}
+
 // groupAlive checks whether any process still belongs to process group pgid in O(1) time.
 func groupAlive(pgid int) bool {
     if pgid <= 1 {
@@ -423,7 +498,7 @@ func groupAlive(pgid int) bool {
     return !errors.Is(err, unix.ESRCH)
 }
 
-func sendRunWebhook(dir string, r *wire.RunRecord, autoStopped bool) {
+func sendRunWebhook(dir string, r *wire.RunRecord, bearer string, autoStopped bool) {
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer cancel()
     tail := ""
@@ -432,12 +507,15 @@ func sendRunWebhook(dir string, r *wire.RunRecord, autoStopped bool) {
     }
     cfg := webhook.Config{
         URL:               r.Request.WebhookURL,
-        BearerToken:       r.Request.WebhookBearer,
+        BearerToken:       bearer,
         AllowInsecureHTTP: r.Request.WebhookAllowInsecureHTTP,
     }
     _ = webhook.Send(ctx, nil, cfg, webhook.Payload{
         Event:       "run.completed",
         RunID:       r.Request.RunID,
+        JobKey:      r.Request.JobKey,
+        Name:        r.Request.Name,
+        Target:      r.Request.Target,
         Status:      r.Status,
         ExitCode:    r.ExitCode,
         Reason:      r.Reason,

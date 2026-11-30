@@ -7,17 +7,19 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-// RunPreferences contains personal waiting behavior, not executable commands.
+// RunPreferences contains personal execution limits, not executable commands.
 type RunPreferences struct {
-    Wait string `toml:"wait,omitempty"`
+    Wait       string `toml:"wait,omitempty"`
+    MaxRuntime string `toml:"max_runtime,omitempty"`
 }
 
-// RunSettings describes explicit project execution and optional waiting.
+// RunSettings describes explicit project execution and its time limits.
 type RunSettings struct {
-    Command string            `toml:"command,omitempty"`
-    Setup   string            `toml:"setup,omitempty"`
-    Env     map[string]string `toml:"env,omitempty"`
-    Wait    string            `toml:"wait,omitempty"`
+    Command    string            `toml:"command,omitempty"`
+    Setup      string            `toml:"setup,omitempty"`
+    Env        map[string]string `toml:"env,omitempty"`
+    Wait       string            `toml:"wait,omitempty"`
+    MaxRuntime string            `toml:"max_runtime,omitempty"`
 }
 
 // LogSettings controls bounded initial log reads. Zero means no initial lines.
@@ -65,6 +67,26 @@ func ResolveWait(layers ...string) (time.Duration, error) {
                 reason = "invalid_type"
             }
             return 0, fault.Invalid("--wait", reason, "invalid_wait")
+        }
+        result = duration
+    }
+    return result, nil
+}
+
+// ResolveMaxRuntime applies execution-limit overrides. An absent limit or
+// explicit 0s allows the remote command to run without a time limit.
+func ResolveMaxRuntime(layers ...string) (time.Duration, error) {
+    var result time.Duration
+    for _, value := range layers {
+        if value == "" {
+            continue
+        }
+        duration, err := time.ParseDuration(value)
+        if err != nil {
+            return 0, fault.Invalid("--max-runtime", "invalid_type", "invalid_max_runtime")
+        }
+        if duration < 0 || duration > 168*time.Hour {
+            return 0, fault.Invalid("--max-runtime", "out_of_range", "invalid_max_runtime")
         }
         result = duration
     }

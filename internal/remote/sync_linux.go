@@ -231,7 +231,7 @@ func ensureSharedDirs(projectRoot, workDir string, dirs []string) error {
         return errors.New("WRITE_FAILED")
     }
     for _, rel := range dirs {
-        if !wire.ValidOutputPath(rel) {
+        if !wire.ValidSharedDir(rel) {
             return errors.New("UNSAFE_PATH")
         }
         target := filepath.Join(sharedRoot, filepath.FromSlash(rel))

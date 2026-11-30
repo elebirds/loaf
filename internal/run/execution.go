@@ -32,7 +32,7 @@ func ResolveExecution(file config.ProjectFile, args []string) (ExecutionSpec, er
     seenShared := map[string]bool{}
     for _, dir := range file.Shared {
         dir = strings.TrimSuffix(strings.TrimSpace(dir), "/")
-        if dir == "" || !wire.ValidOutputPath(dir) {
+        if !wire.ValidSharedDir(dir) {
             return ExecutionSpec{}, fault.Invalid("shared_dirs", "invalid_value", "invalid_shared_dir")
         }
         if !seenShared[dir] {
@@ -48,9 +48,17 @@ func ResolveExecution(file config.ProjectFile, args []string) (ExecutionSpec, er
     if len(outputs) == 0 {
         outputs = []string{"outputs"}
     }
-    var err error
-    spec.Outputs, err = sources.OutputPaths(outputs)
-    return spec, err
+    normalized, err := sources.OutputPaths(outputs)
+    if err != nil {
+        return ExecutionSpec{}, err
+    }
+    for _, dir := range spec.SharedDirs {
+        if wire.SharedDirOverlapsOutputs(dir, normalized) {
+            return ExecutionSpec{}, fault.Invalid("shared_dirs", "conflicting_arguments", "invalid_shared_dir")
+        }
+    }
+    spec.Outputs = normalized
+    return spec, nil
 }
 
 // EnvironmentKeys exposes the configured names without their private values.

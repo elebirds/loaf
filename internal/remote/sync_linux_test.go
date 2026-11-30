@@ -192,15 +192,15 @@ func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T
         t.Fatal(err)
     }
 
-    if err := ensureSharedDirs(root, work, []string{".venv", "data/datasets", "empty_dir"}); err != nil {
+    if err := ensureSharedDirs(root, work, []string{".venv", "data", "empty_dir"}); err != nil {
         t.Fatal(err)
     }
     // Second call must be idempotent.
-    if err := ensureSharedDirs(root, work, []string{".venv", "data/datasets", "empty_dir"}); err != nil {
+    if err := ensureSharedDirs(root, work, []string{".venv", "data", "empty_dir"}); err != nil {
         t.Fatal(err)
     }
 
-    for _, rel := range []string{".venv", "data/datasets", "empty_dir"} {
+    for _, rel := range []string{".venv", "data", "empty_dir"} {
         wantTarget := filepath.Join(root, "shared", filepath.FromSlash(rel))
         info, err := os.Stat(wantTarget)
         if err != nil || !info.IsDir() {
@@ -236,7 +236,7 @@ func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T
     }
 
     // Invalid shared dir paths are rejected.
-    for _, bad := range []string{"../escape", "/abs/path", "."} {
+    for _, bad := range []string{"../escape", "/abs/path", ".", "data/datasets"} {
         expectCode(t, ensureSharedDirs(root, work, []string{bad}), "UNSAFE_PATH")
     }
 }

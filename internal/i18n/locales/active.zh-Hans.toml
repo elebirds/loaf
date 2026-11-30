@@ -44,6 +44,8 @@ other = "正在为 {{.Target}} 建立 SSH 转发：{{.Value}}。请保持本进�
 other = "SSH 转发连接失败，请检查认证、本地端口和服务器转发策略。"
 [invalid_wait]
 other = "等待时长必须在 0s 到 24h 之间；等待到期不会停止远端任务。"
+[invalid_max_runtime]
+other = "运行时限必须在 0s 到 168h 之间；0s 表示不限时。"
 [invalid_tail]
 other = "日志尾部行数必须在 0 到 10000 之间。"
 [run_state]
@@ -287,6 +289,9 @@ other = "读取有限日志尾部或持续查看任务日志。"
 
 [flag_wait]
 other = "远端接管后最多等待此时长；到期不停止任务。"
+
+[flag_max_runtime]
+other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
 
 [flag_ps_wait]
 other = "指定任务 ID 时最多等待此时长（0s 到 24h）。"
@@ -1664,6 +1669,9 @@ other = "输出：{{.Paths}}"
 [preview_wait]
 other = "观察预算：{{.Value}}（不是运行时限）。"
 
+[preview_max_runtime]
+other = "远端运行时限：{{.Value}}（{{.Source}}；0s 表示不限时）。"
+
 [preview_provenance]
 other = "配置来源："
 
@@ -2403,25 +2411,33 @@ other = "仅检查当前库存一次（--wait=0s）"
 [flag_allow_large]
 other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
-other = "任务结束后自动关机停计费（云目标前台等待时调用云 API 关机，不带 --wait 离手提交时由远端 shutdown 关机）。"
+other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
 [flag_wait_auto_stop]
-other = "全部等待任务结束并完成 --pull 后，直接调用云 API 关机停计费。"
+other = "等待任务和指定的拉取操作完成后关机；仅在没有排队或活跃任务时调用云 API。"
 [wait_auto_stop_cloud_only]
 other = "wait --auto-stop 需要至少一个云托管目标。"
+[wait_auto_stop_queue_busy]
+other = "{{.Target}} 仍有排队或活跃任务，已保留运行。"
+[wait_auto_stop_queue_check]
+other = "无法确认 {{.Target}} 的队列空闲，已保留运行。"
 [run_auto_stop_cloud_api]
 other = "已通过云 API 请求关闭 {{.Target}}（{{.ID}}，请求 {{.Request}}）。"
 [run_auto_stop_remote]
 other = "已安排 {{.Target}} 在远端执行自动关机。"
 [run_auto_stop_failed]
 other = "调用云 API 自动关闭 {{.Target}} 失败（{{.Code}}）。"
+[run_auto_stop_skipped]
+other = "已跳过 {{.Target}} 的自动关机（{{.Code}}）。"
 [flag_ps_refresh]
 other = "强制向远端复查状态，忽略已缓存的终态结果。"
 [flag_queue_gpus]
 other = "队列管理的逗号分隔 GPU ID（省略时自动探测）。"
 [flag_queue_gpus_per_slot]
-other = "每个并发队列槽位分配的 GPU 数量。"
+other = "每槽 GPU 数量。默认用可用 GPU 数除以槽数，向下取整，最少为 1。"
 [flag_queue_idle_shutdown]
-other = "队列持续空闲达到该时长后自动关闭远端机器。"
+other = "队列持续空闲达到该时长后自动关机（0s 禁用）。"
+[flag_queue_webhook]
+other = "空闲关机时通知的 Webhook 地址；传入空值可清除。"
 [flag_queue_limit]
 other = "最多列出的队列请求数。"
 [flag_run_direct]
@@ -2437,7 +2453,9 @@ other = "按校验和而非大小和修改时间比对文件。"
 [flag_wait_pull]
 other = "等待结束后自动拉取成功任务的输出文件。"
 [flag_webhook]
-other = "任务或队列完成时发送 JSON POST 通知的 Webhook 地址。"
+other = "远端任务结束时发送通知的 Webhook 地址。"
+[flag_wait_webhook]
+other = "本次等待中新观察到任务结束时，发送通知到此 Webhook 地址。"
 [health_autodl_tmp]
 other = "AutoDL 数据盘（/root/autodl-tmp）：可用"
 [health_disk]
@@ -2458,6 +2476,8 @@ other = "已将 {{.Count}} 台机器的 OpenSSH 配置写入 {{.Path}}。"
 other = "  GPU：{{.Value}}（每槽位 {{.Count}} 卡）"
 [queue_idle_shutdown]
 other = "  空闲自动关机：{{.Value}}"
+[queue_position]
+other = "第 {{.Value}} 位"
 [queue_reset_short]
 other = "重置孤立或克隆迁移后的目标队列。"
 [queue_status]
@@ -2466,6 +2486,8 @@ other = "队列 {{.Target}}（{{.State}}）：{{.Count}}/{{.Total}} 运行中，
 other = "最后日志片段："
 [run_mode_conflict]
 other = "--queue 和 --direct 最多只能指定一个。"
+[run_queue_auto_stop_conflict]
+other = "排队任务不能关闭共享机器。请改用 queue enable --idle-shutdown。"
 [run_pull_requires_wait]
 other = "--pull 需要等待任务完成（请设置 --wait 大于 0s）。"
 [run_reason_CANCELED_BEFORE_START]
@@ -2511,6 +2533,9 @@ other = "已释放原实例"
 
 [run_reason_QUEUE_CANCELED]
 other = "排队期间已取消"
+
+[run_reason_MAX_RUNTIME_EXCEEDED]
+other = "超过运行时限"
 
 [run_reason_FORCE_CLEANED]
 other = "已在本地强制清理记录"

@@ -120,7 +120,7 @@ func TestUXJHelpExamplesUseSafeDisplayAndRetainHelpOnFailure(t *testing.T) {
 
 func TestUXJCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
     cases := [][]string{
-        {"loaf", "run", "--wait=0s", "--name=种子 1", "--tag=a,b", "--tag=seed1", "--queue", "--auto-stop", "--json", "--", "python3", "a b.py", "", "--json", "--rate", "-1"},
+        {"loaf", "run", "--wait=0s", "--max-runtime=0s", "--name=种子 1", "--tag=a,b", "--tag=seed1", "--direct", "--auto-stop", "--json", "--", "python3", "a b.py", "", "--json", "--rate", "-1"},
         {"loaf", "run", "--", "/bin/sh", "-c", `printf '%s' "$HOME"`},
         {"loaf", "exec", "--cwd=", "--", "printf", "%s", "双引号\"", ""},
         {"loaf", "queue", "enable", "--slots=2", "--gpus=0,1", "--gpus-per-slot=1", "--idle-shutdown=15m"},

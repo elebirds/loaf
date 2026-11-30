@@ -32,6 +32,13 @@ func (o *readinessOperations) Exec(_ context.Context, target config.Target, in s
     return ssh.ExecResult{Status: "succeeded", ExitCode: &zero}, nil
 }
 
+func readinessApp(t *testing.T, o testOptions, settings config.Global) *client.App {
+    t.Helper()
+    app := client.New(o.Dependencies, settings)
+    app.Resources.HomeDir = t.TempDir()
+    return app
+}
+
 func TestCloudReadinessRetriesOnlyTransientAndSameBindingIsIdempotent(t *testing.T) {
     for _, tc := range []struct {
         detail         string
@@ -43,7 +50,7 @@ func TestCloudReadinessRetriesOnlyTransientAndSameBindingIsIdempotent(t *testing
         operations := &readinessOperations{failures: tc.failures, detail: tc.detail}
         o.Operations = operations
         settings, _ := o.Config.Load()
-        app := client.New(o.Dependencies, settings)
+        app := readinessApp(t, o, settings)
         waits := 0
         app.Resources.ReadyWait = func(ctx context.Context, d time.Duration) error {
             if d != 5*time.Second {
@@ -76,7 +83,7 @@ func TestCloudDirectBindingRecoveryKeepsNewAliasAndOriginalIdentity(t *testing.T
     ops := &readinessOperations{failures: 1, detail: "Permission denied"}
     o.Operations = ops
     settings, _ := o.Config.Load()
-    app := client.New(o.Dependencies, settings)
+    app := readinessApp(t, o, settings)
     input := client.CloudBindInput{Name: "new-alias", Instance: "original-instance", ReadyTimeout: 0}
     binding, err := app.Resources.CloudBind(context.Background(), input)
     if err == nil || binding.Status != "bound" {
@@ -98,7 +105,7 @@ func TestCloudDirectBindingRecoveryKeepsNewAliasAndOriginalIdentity(t *testing.T
     if err != nil {
         t.Fatal(err)
     }
-    app = client.New(o.Dependencies, current)
+    app = readinessApp(t, o, current)
     calls := ops.calls
     if _, err = app.Resources.CloudBind(context.Background(), input); err == nil || calls != ops.calls || p.observed.ID != "original-instance" || p.creates != 0 {
         t.Fatal("alias change redirected recovery", err, p.observed, p.creates)
@@ -109,7 +116,7 @@ func TestCloudRecoveryBeforeAliasSavedUsesFrozenResource(t *testing.T) {
     o, p := uxFixture(t)
     p.getError = &cloud.APIError{Code: "TRANSPORT", Transient: true}
     settings, _ := o.Config.Load()
-    app := client.New(o.Dependencies, settings)
+    app := readinessApp(t, o, settings)
     binding, err := app.Resources.CloudBind(context.Background(), client.CloudBindInput{Name: "late-alias", Instance: "original", ReadyTimeout: 0})
     if err == nil || binding.Status != "not_bound" {
         t.Fatal(binding, err)
@@ -140,7 +147,7 @@ func TestCloudReadinessRetriesTransientPlatformReadWithoutAllocating(t *testing.
     p := &transientReadinessCloud{base}
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return p, nil }
     settings, _ := o.Config.Load()
-    app := client.New(o.Dependencies, settings)
+    app := readinessApp(t, o, settings)
     waits := 0
     app.Resources.ReadyWait = func(context.Context, time.Duration) error { waits++; return nil }
     result, err := app.Resources.CloudBind(context.Background(), client.CloudBindInput{Name: "api-recovery", Instance: "original", ReadyTimeout: time.Minute})

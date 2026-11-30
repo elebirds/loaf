@@ -62,7 +62,8 @@ var queueIDPattern = regexp.MustCompile(`^q_[0-9a-f]{24}$`)
 func ValidRun(ref RunRef) bool {
     validSubmission := ref.Submission == "preparing" ||
         (ref.Submission == "queued" && ref.QueueRequestID != "") ||
-        ((ref.Submission == "submitted" || ref.Submission == "uncertain") && ref.AttemptedAt != nil)
+        (ref.Submission == "submitted" && ref.AttemptedAt != nil) ||
+        (ref.Submission == "uncertain" && (ref.AttemptedAt != nil || ref.QueueRequestID != ""))
     return runIDPattern.MatchString(ref.ID) && projectIDPattern.MatchString(ref.ProjectID) &&
         (ref.QueueRequestID == "" || queueIDPattern.MatchString(ref.QueueRequestID)) &&
         config.ValidName(ref.Target) && config.ValidRemotePath(ref.RemoteDir) && path.IsAbs(ref.Runner) &&
@@ -73,5 +74,5 @@ func ValidRun(ref RunRef) bool {
 
 // Visible reports whether a run should appear in history, tag wait, and latest selection.
 func (ref RunRef) Visible() bool {
-    return ref.Submission != "preparing" || ref.QueueRequestID != ""
+    return ref.Submission != "preparing"
 }

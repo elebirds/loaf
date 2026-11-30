@@ -200,7 +200,7 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
         }
         if old.Cleanup != nil || old.Submission == "submitted" && ref.Submission != "submitted" {
             ref = old
-        } else if old.Submission == "queued" && ref.Submission == "preparing" {
+        } else if old.Submission == "queued" && (ref.Submission == "preparing" || ref.Submission == "uncertain") {
             ref = old
         }
     } else if !errors.Is(err, sql.ErrNoRows) {
@@ -250,7 +250,7 @@ func (s *Store) Runs(projectID string) ([]task.RunRef, error) {
     if err != nil {
         return nil, stateError(err)
     }
-    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND (submission!='preparing' OR queue_request_id!='') ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
+    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND submission!='preparing' ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
     if err != nil {
         return nil, stateError(err)
     }

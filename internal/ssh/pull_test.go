@@ -117,6 +117,33 @@ func TestNativeOutputDownloadIsLiteralIncrementalAndNeverDeletesExtras(t *testin
     }
 }
 
+func TestNativeOutputDownloadTransfersInternalAbsoluteSymlink(t *testing.T) {
+    r, remote, sender, destination := nativePullFixture(t)
+    work := filepath.Join(remote, "runs", "run", "work")
+    targetFile := filepath.Join(work, "checkpoints", "model.bin")
+    if err := os.MkdirAll(filepath.Dir(targetFile), 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(targetFile, []byte("weights-payload"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.MkdirAll(filepath.Join(work, "outputs"), 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Symlink(targetFile, filepath.Join(work, "outputs", "latest-abs")); err != nil {
+        t.Fatal(err)
+    }
+    input := PullInput{Root: remote, ProjectID: "project", RunID: "run", Paths: []string{"outputs"}}
+    result, err := r.Pull(context.Background(), config.Target{Destination: "fixture"}, sender, destination, input, true)
+    if err != nil || result.ChangedFiles != 1 {
+        t.Fatalf("pull internal absolute symlink: result=%+v err=%v", result, err)
+    }
+    data, err := os.ReadFile(filepath.Join(destination, "outputs", "latest-abs"))
+    if err != nil || string(data) != "weights-payload" {
+        t.Fatalf("downloaded file=%q err=%v", string(data), err)
+    }
+}
+
 func TestDownloadDiagnosticsAndBoundedItemizedOutput(t *testing.T) {
     var count changeCounter
     for _, text := range []string{"LOAF_", "CHANGE:>f+++++++++\n", "LOAF_CHANGE:cd+++++++++\nLOAF_CHANGE:cL+++++++++\n", strings.Repeat("noise", 1000) + "\n"} {

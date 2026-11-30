@@ -261,7 +261,8 @@ func TestSSHAndDetachedRunner(t *testing.T) {
         }
         return f.client.Control(ctx, f.target, runner, req, true)
     }
-    record, err := control("start", "completed", "/bin/sh", "train.sh")
+    f.prepareRun(ctx, runner, root, "project", "completed")
+    record, err := control("launch", "completed", "/bin/sh", "train.sh")
     if err != nil || record.Status != "running" {
         t.Fatal(record, err)
     }
@@ -283,12 +284,13 @@ func TestSSHAndDetachedRunner(t *testing.T) {
     }
     t.Logf("embedded runner %d bytes; isolated source copy %d ms; disconnected run exit=%d", checked.Data.Runner.Bytes, record.CopyMillis, *record.ExitCode)
     f.shell(`printf '%s\n' original >"$1/cache/data"`, root)
+    f.prepareRun(ctx, runner, root, "project", "duplicate")
     reqArgs := []string{"/bin/sh", "-c", "echo once >> launch-count; while [ ! -f release ]; do sleep .05; done"}
     var wg sync.WaitGroup
     errs := make(chan error, 2)
     for n := 0; n < 2; n++ {
         wg.Add(1)
-        go func() { defer wg.Done(); _, err := control("start", "duplicate", reqArgs...); errs <- err }()
+        go func() { defer wg.Done(); _, err := control("launch", "duplicate", reqArgs...); errs <- err }()
     }
     wg.Wait()
     close(errs)
@@ -299,7 +301,8 @@ func TestSSHAndDetachedRunner(t *testing.T) {
     }
     f.shell(`test "$(wc -l <"$1/runs/duplicate/work/launch-count")" -eq 1; touch "$1/runs/duplicate/work/release"`, root)
     command(t, "docker", "exec", "-d", "--user", "researcher", f.id, "/bin/sh", "-c", `echo $$ >"$1/sentinel.pid"; exec sleep 60`, "--", root)
-    record, err = control("start", "stoppable", "/bin/sh", "-c", `trap '' TERM; sh -c 'trap "" TERM; echo $$ > worker.pid; while :; do sleep .1; done' & wait`)
+    f.prepareRun(ctx, runner, root, "project", "stoppable")
+    record, err = control("launch", "stoppable", "/bin/sh", "-c", `trap '' TERM; sh -c 'trap "" TERM; echo $$ > worker.pid; while :; do sleep .1; done' & wait`)
     if err != nil {
         t.Fatal(err)
     }

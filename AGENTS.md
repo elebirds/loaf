@@ -18,11 +18,12 @@ complexity only when a concrete requirement justifies it.
   discoverable parameters, actionable errors and explicit next actions. Minimize
   implicit effects, blocking input, repeated calls and context consumption.
   A Skill cannot substitute for a usable programmatic CLI.
-- **Selective TUI.** Use multi-step forms only where continuous human decisions
-  benefit, currently GPU selection, images and budget review via `cloud acquire -i`.
-  Run, Status, Logs, Pull, Queue and Notify stay direct CLI workflows. Do not add
-  dashboards, management centers, cross-command menus or a general form engine.
-  Forms edit a draft; business rules and facts belong to the same use cases as flags.
+- **Selective inline prompts.** Use lightweight inline `huh` prompts only where
+  human choices benefit, currently GPU/image/budget selection via `cloud acquire -i`
+  and simple local input/confirmation (`machine add -i`, login, destructive confirms).
+  Run, Status, Logs, Pull, Queue and Webhooks stay direct CLI workflows. Do not add
+  full-screen wizards, dashboards, cross-command menus or a general form engine.
+  Prompts fill a typed input; business rules and facts belong to the same use cases as flags.
 - **Proportionate reliability.** Queries and presentation need simple, accurate
   results; repeatable network reads may fail and be queried again. Submission,
   payment and destructive actions need stronger identity and authorization rules.
@@ -39,9 +40,9 @@ complexity only when a concrete requirement justifies it.
   Reuse OpenSSH, rsync and existing remote environments; do not expose internal
   complexity as user setup.
 - **Scope discipline.** Own the external compute lifecycle: acquisition,
-  connection, transfer, execution, queuing, observation and notification. Do not
+  connection, transfer, execution, queuing, observation and stateless webhooks. Do not
   take over workload logic or grow into a general cloud orchestrator, training or
-  experiment-management system, or Agent Runtime. Optional FIFO queuing and delivery
+  experiment-management system, or Agent Runtime. Optional FIFO queuing and webhooks
   do not authorize experiment retries, preemption, DAGs, multi-node policies or
   central services.
 - **Fast, maintainable iteration.** Extend existing use cases instead of parallel
@@ -56,42 +57,47 @@ complexity only when a concrete requirement justifies it.
 
 ## Responsibilities and contracts
 
-- `cmd/` composes dependencies; `internal/cli` parses and renders; `internal/client`
-  owns Projects, Machines and Resources workflows. Domain packages own execution,
-  cloud selection and transfer; SSH, AutoDL and state packages implement boundaries.
-  Use consumer-owned interfaces for actual side effects, not plain values.
-- Keep parser, forms, locale and output-mode flags out of application requests.
+- `cmd/` composes dependencies; `internal/cli` parses and renders (with thin inline
+  prompts in `internal/cli/prompt`); `internal/client` owns Projects, Machines,
+  Queues and Resources workflows. Domain packages own execution, cloud selection,
+  queue policy, webhooks and transfer; SSH, AutoDL and state packages implement
+  boundaries. Use consumer-owned interfaces for actual side effects, not plain values.
+- Keep parser, prompts, locale and output-mode flags out of application requests.
   `run`/`remote` do not depend on CLI or i18n; remote code does not depend on local
-  config or transport. The delivery SDK is not a public Loaf control SDK. Avoid
-  generic repositories, provider registries and DI containers without a concrete need.
+  config or transport. Avoid generic repositories, provider registries and DI
+  containers without a concrete need.
 - Keep configuration command-local; a Resources workflow may refresh its own
-  settings after an explicit save. UI and flags call the same typed workflows.
+  settings after an explicit save. Prompts and flags call the same typed workflows.
   Preserve public argv, literal program arguments, JSON keys/codes, stream contracts
   and explicit zero/false/empty overrides when extending existing commands.
-- Forms require explicit opt-in; `-i` never implies `--yes`. Bare root/cloud show
-  offline help, and queries remain finite even with `-i`. JSON does not prompt;
-  native SSH/authentication and login input keep their separate existing contracts.
+- Interactive prompts require explicit opt-in; `-i` never implies `--yes`. Bare
+  root/cloud show offline help, and queries remain finite even with `-i`. JSON does
+  not prompt; native SSH/authentication and login input keep their separate existing
+  contracts.
 
 ## Essential invariants
 
-- Keep Run identity and frozen binding through preparation, uncertain submission
-  and observation. Remote execution facts, query failure and local-save failure
-  remain distinct. Never automatically replay a possibly accepted launch, payment,
-  stop or deletion. Canceling observation does not stop accepted work. Queue dispatch
-  retains its fixed Run identity and separate Coordinator/Supervisor ownership;
-  cancellation requires no-start, not an expired lease.
-- Paid operations require explicit authority. Preserve the original request,
-  account/product and instance when the outcome is uncertain; do not buy a
-  replacement automatically. Acquisition stays foreground-only; it never starts
-  training, releases instances or shuts machines down automatically.
-- Deletion requires explicit IDs and the existing confirmation rules. `clean`
-  needs a confirmed terminal run; `abandon` needs durable no-start before payload
-  removal. Stop verifies the saved process identity and scope. Run cleanup must not
-  reclaim shared cache, local downloads or adjacent data, or treat uncertainty as
-  permission.
-- Preserve verified facts when local persistence fails. State transitions and their
-  events share the owning short transaction, not a network or process lifetime.
-  Keep secrets/private execution values out of public output, events and source sync.
+- Keep Run identity and frozen binding through preparation, queuing, uncertain
+  submission and observation. Remote execution facts, query failure and local-save
+  failure remain distinct. Never automatically replay a possibly accepted launch,
+  payment, stop or deletion. Canceling observation does not stop accepted work.
+  Queue dispatch retains its fixed Run identity and separate Coordinator/Supervisor
+  ownership; cancellation requires no-start, not an expired lease.
+- Paid and destructive cloud operations require explicit authority. Preserve the
+  original request, account/product and instance when the outcome is uncertain; do
+  not buy a replacement automatically. Acquisition stays foreground-only; it never
+  starts training automatically, and only releases a clone source or shuts a machine
+  down when explicitly requested (`--release-source`, `--auto-stop`,
+  `--idle-shutdown`, or `cloud release`).
+- Deletion requires explicit IDs and the existing confirmation rules. Unified
+  `clean` handles confirmed terminal runs, canceled queued runs, unstarted
+  preparations (via durable no-start fence), and explicit `--force` cleanup of
+  dead/lost records. Unified `stop` cancels unstarted queued runs or terminates a
+  verified running process group. Run cleanup must not reclaim shared cache,
+  `shared_dirs`, local downloads or adjacent data, or treat uncertainty as permission.
+- Preserve verified facts when local persistence fails. State transitions share
+  their owning short SQLite transaction, not a network or process lifetime. Keep
+  secrets/private execution values out of public output, webhooks and source sync.
 - Compatibility starts with formal `v1.0.0`: a new formal `1.x` CLI must manage
   earlier formal `1.x` work through supported formats. Software identity records
   origin; it is not the protocol or schema. Preserve frozen bindings and active
@@ -114,8 +120,7 @@ complexity only when a concrete requirement justifies it.
    Authorized commits use English `type(module): description` subjects and bodies.
 
 Use reviewed `mise.toml`/PATH tools; check `command -v` before diagnosing a missing
-runtime. Root and `sdk/agentdelivery` share `go.work`; inspect declaration changes
-with `go work sync`, not unrelated standalone-module tidies. Go uses the four-space
+runtime. The repository is a single Go module (`go.mod`). Go uses the four-space
 formatter `go run ./scripts/format.go -- path.go directory/`, not standalone gofmt.
 Existing entry points are `scripts/check.sh`, `scripts/integration.sh` and the sole
 complete build owner `scripts/build.sh`. These are tools to choose for the task,
@@ -128,8 +133,7 @@ Read only the task-relevant contracts:
   [development](manual/en/development.md), including their client callers.
 - Cloud/account/provider changes: [cloud contracts](internal/cloud/AGENTS.md),
   [cloud guide](manual/en/cloud.md), including adapters outside that directory.
-- Queue/delivery: [async guide](manual/en/async.md),
-  [SDK compatibility](sdk/agentdelivery/COMPATIBILITY.md).
+- Queue/webhooks: [async guide](manual/en/async.md).
 - Packaging/upgrades: [installation](manual/en/installation.md),
   [upgrading](manual/en/upgrading.md). Do not advertise plain `go install` as a
   complete build.

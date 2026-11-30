@@ -18,8 +18,8 @@ import (
     "github.com/elebirds/loaf/internal/fault"
 )
 
-// Connections owns cloud SSH masters for one CLI invocation. Static targets
-// retain their native SSH configuration, including user-owned multiplexing.
+// Connections owns private SSH masters for one CLI invocation (both cloud and
+// static targets) on Unix/macOS/WSL2 without touching any user-owned master.
 // Each frozen binding and argument set gets its own private connection.
 type Connections struct {
     mu      sync.Mutex
@@ -36,6 +36,7 @@ type connectionEntry struct {
 type commandConnection struct {
     session  connectionSession
     process  *exec.Cmd
+    ownGroup bool
     lifeline io.Closer
     dir      string
     done     chan struct{}
@@ -151,9 +152,14 @@ func (c *Client) startConnection(ctx context.Context, target config.Target, batc
     diagnostic := &lockedDiagnostic{}
     cmd.Stdin, cmd.Stdout, cmd.Stderr = input, io.Discard, diagnostic
     cmd.Env = direct.env
-    cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+    // Keep interactive static masters in the foreground process group so OpenSSH
+    // can prompt /dev/tty once if needed; isolate non-interactive/cloud masters.
+    ownGroup := direct.batch || target.Cloud != nil
+    if ownGroup {
+        cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+    }
     cmd.WaitDelay = time.Second
-    master := &commandConnection{process: cmd, lifeline: lifeline, dir: dir, done: make(chan struct{})}
+    master := &commandConnection{process: cmd, ownGroup: ownGroup, lifeline: lifeline, dir: dir, done: make(chan struct{})}
     if err := cmd.Start(); err != nil {
         input.Close()
         lifeline.Close()
@@ -174,7 +180,7 @@ func (c *Client) startConnection(ctx context.Context, target config.Target, batc
             return nil, fault.At(fault.Wrap("SSH_FAILED", "ssh_failed", ctx.Err()), "ssh_connect")
         case <-master.done:
             master.close()
-            return nil, connectionFailure(master.err, diagnostic.String())
+            return nil, connectionFailure(master.err, diagnostic.String(), target.Cloud != nil)
         case <-ticker.C:
             check := exec.CommandContext(ctx, c.Binary, "-S", socket, "-O", "check", "--", direct.target.Destination)
             check.Env = direct.env
@@ -185,7 +191,11 @@ func (c *Client) startConnection(ctx context.Context, target config.Target, batc
             shared.close = func() {} // Connections, not a single request, owns it.
             shared.masterDone = master.done
             shared.batch = true
-            shared.env = withoutEnv(withoutEnv(withoutEnv(direct.env, "SSH_ASKPASS"), "SSH_ASKPASS_REQUIRE"), "LOAF_ASKPASS_SOCKET")
+            sharedEnv := direct.env
+            if sharedEnv == nil {
+                sharedEnv = os.Environ()
+            }
+            shared.env = withoutEnv(withoutEnv(withoutEnv(sharedEnv, "SSH_ASKPASS"), "SSH_ASKPASS_REQUIRE"), "LOAF_ASKPASS_SOCKET")
             shared.env = append(shared.env, "SSH_ASKPASS_REQUIRE=never")
             // Native SSH normally falls back to a new connection if a mux
             // socket dies. Refuse that fallback: a mutation must not silently
@@ -232,11 +242,25 @@ func muxArguments(args []string) []string {
     return result
 }
 
-func connectionFailure(cause error, detail string) error {
+func connectionFailure(cause error, detail string, cloudTarget bool) error {
     f := fault.Wrap("SSH_FAILED", "ssh_failed", cause)
-    f.Hint = "cloud_ssh_hint"
+    f.Hint = "ssh_hint"
+    if cloudTarget {
+        f.Hint = "cloud_ssh_hint"
+    }
     f.Params = map[string]any{"Detail": detail}
     return fault.At(f, "ssh_connect")
+}
+
+func (m *commandConnection) signal(sig syscall.Signal) {
+    if m.process == nil || m.process.Process == nil {
+        return
+    }
+    if m.ownGroup {
+        _ = syscall.Kill(-m.process.Process.Pid, sig)
+        return
+    }
+    _ = m.process.Process.Signal(sig)
 }
 
 func (m *commandConnection) close() {
@@ -244,12 +268,12 @@ func (m *commandConnection) close() {
         m.lifeline.Close()
         select {
         case <-m.done:
-        case <-time.After(time.Second):
-            _ = syscall.Kill(-m.process.Process.Pid, syscall.SIGTERM)
+        case <-time.After(150 * time.Millisecond):
+            m.signal(syscall.SIGTERM)
             select {
             case <-m.done:
-            case <-time.After(time.Second):
-                _ = syscall.Kill(-m.process.Process.Pid, syscall.SIGKILL)
+            case <-time.After(250 * time.Millisecond):
+                m.signal(syscall.SIGKILL)
                 <-m.done
             }
         }

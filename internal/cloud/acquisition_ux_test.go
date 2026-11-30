@@ -53,7 +53,7 @@ func TestContinuousAcquisitionSurvivesReadBackoffAndCreatesOnce(t *testing.T) {
 func TestAcceptedPowerRetainsReceiptWhenProgressConsumerFails(t *testing.T) {
     s, in := serviceFixture(t, &fakeProvider{})
     ref := Ref{Provider: "autodl", Account: in.Account, Product: "pro", ID: "existing"}
-    r, err := s.Power(context.Background(), Binding{Ref: ref, Settings: in.Settings}, false, time.Minute, func(Event) error { return io.ErrClosedPipe })
+    r, err := s.PowerWith(context.Background(), PowerInput{Binding: Binding{Ref: ref, Settings: in.Settings}, On: false, Wait: time.Minute, Progress: func(Event) error { return io.ErrClosedPipe }})
     if errorCode(err) != "CLOUD_UNCONFIRMED" || r.Status != "accepted" || r.Instance == nil || *r.Instance != ref {
         t.Fatal(r, err)
     }
@@ -106,9 +106,9 @@ func TestPinnedOfferNeverSubstitutesCheapestOrDisappearedHost(t *testing.T) {
             s, in := serviceFixture(t, p)
             in.Plan.OfferID = "wanted"
             in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "2.50", Currency: "CNY"}
-            p.search = func(n int) (InventoryPage, error) {
+            p.search = func(int) (InventoryPage, error) {
                 rows := []Offer{{ID: "cheap", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "1.00", Currency: "CNY"}}}
-                if !disappears || n == 1 {
+                if !disappears {
                     rows = append(rows, Offer{ID: "wanted", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2.00", Currency: "CNY"}})
                 }
                 return InventoryPage{Offers: rows, Complete: true}, nil
@@ -191,7 +191,7 @@ func TestContinuousInventoryWaitDoesNotBlockDifferentInstancePower(t *testing.T)
     }
     powerCtx, powerCancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer powerCancel()
-    r, err := s.Power(powerCtx, Binding{Ref: Ref{Provider: "autodl", Account: in.Account, Product: "pro", ID: "existing"}, Settings: in.Settings}, false, 0)
+    r, err := s.PowerWith(powerCtx, PowerInput{Binding: Binding{Ref: Ref{Provider: "autodl", Account: in.Account, Product: "pro", ID: "existing"}, Settings: in.Settings}, On: false})
     if err != nil || r.Status != "accepted" {
         t.Fatal(r, err)
     }

@@ -11,12 +11,30 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-// Stop sends one stop request to the bound runner, then observes that same run.
-// Neither lost confirmation nor cancellation replays or withdraws the request.
+// Stop terminates a running task OR cancels a queued task that has not yet dispatched.
 func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration, batch bool) (View, error) {
     result := view(ref, nil)
     if err := AvailabilityError(ref); err != nil {
         return result, err
+    }
+    if ref.QueueRequestID != "" && ref.Submission != "submitted" && s.Queue != nil {
+        canceled, err := s.Queue.CancelQueuedRun(ctx, ref, batch)
+        if err == nil && canceled != nil && canceled.State == "canceled" {
+            result.Queue = canceled
+            result.Status = "stopped"
+            result.Reason = "QUEUE_CANCELED"
+            result.ObservedAt = time.Now().UTC()
+            now := result.ObservedAt
+            result.CompletedAt = &now
+            if remErr := s.remember(ctx, ref, result, nil); remErr != nil {
+                return result, recordStateError(&result, remErr)
+            }
+            return result, nil
+        }
+        // If already dispatched (QUEUE_NOT_CANCELABLE), fall through to live process stop.
+        if err != nil && errorCode(err) != "QUEUE_NOT_CANCELABLE" {
+            return result, err
+        }
     }
     prepared, prepareErr := s.prepareRef(ctx, ref, batch)
     if prepareErr != nil {
@@ -58,7 +76,6 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     if grace != nil {
         budget = *grace
     }
-    // A repeated request must wait on the first accepted policy, not its override.
     if result.StopGraceMillis != nil {
         if *result.StopGraceMillis < 0 || *result.StopGraceMillis > wire.MaxStopGrace.Milliseconds() {
             return result, unconfirmedStop(fault.New("BAD_RESPONSE", "run_query", nil))
@@ -67,8 +84,6 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     }
     budget = min(budget+5*time.Second, 5*time.Minute)
     observer := s
-    // Reuse the verified control helper without making it the saved Run's
-    // execution binding when an uncertain submission becomes confirmed.
     observer.Runner = func(context.Context, config.Target, string, bool) (string, error) { return prepared.Runner, nil }
     observed, observeErr := observer.Observe(ctx, ref, budget, 0, batch)
     observed.Log = nil

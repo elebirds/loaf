@@ -32,6 +32,7 @@ func (c *Projects) OutputsList(ctx context.Context, id string, depth, limit int,
 type CleanInput struct {
     IDs           []string
     PrepareRunner bool
+    Force         bool
     Policy        CallPolicy
 }
 
@@ -76,7 +77,7 @@ func (c *Projects) PrepareClean(ctx context.Context, in CleanInput) (CleanBatch,
             }
             continue
         }
-        item, err := c.Cleaner.Preview(ctx, ref, in.Policy.Batch, in.PrepareRunner)
+        item, err := c.Cleaner.Preview(ctx, ref, in.Policy.Batch, in.PrepareRunner, in.Force)
         if err != nil {
             item.Eligible = false
             item.ErrorCode = cleanErrorCode(err)

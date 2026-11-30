@@ -43,7 +43,7 @@ other = "正在为 {{.Target}} 建立 SSH 转发：{{.Value}}。请保持本进�
 [forward_failed]
 other = "SSH 转发连接失败，请检查认证、本地端口和服务器转发策略。"
 [invalid_wait]
-other = "等待时长必须在 0s 到 5m 之间；等待到期不会停止远端任务。"
+other = "等待时长必须在 0s 到 24h 之间；等待到期不会停止远端任务。"
 [invalid_tail]
 other = "日志尾部行数必须在 0 到 10000 之间。"
 [run_state]
@@ -66,8 +66,6 @@ other = "用法："
 other = "命令："
 [flags]
 other = "选项："
-[value]
-other = "值"
 [default_value]
 other = "默认：{{.Value}}"
 [name_arg]
@@ -81,7 +79,7 @@ other = "显示帮助。"
 [flag_lang]
 other = "界面语言：auto、en 或 zh-Hans。"
 [flag_json]
-other = "输出 JSON；exec、logs -f、cloud watch 和持续 notify serve 使用 NDJSON。"
+other = "输出 JSON；exec、logs -f 和 cloud watch 使用 NDJSON。"
 
 [flag_interactive]
 other = "允许按需补齐当前命令的输入和确认；提示需要终端，不可与 --json 合用。"
@@ -107,8 +105,6 @@ other = "同时验证内置远端封装；会在远端写入带版本的 Loaf �
 other = "缺少远端封装资源，请使用 bash scripts/build.sh 构建完整 CLI。"
 [runner_failed]
 other = "远端封装部署或版本验证失败，请检查私有目录的执行权限及 SSH 访问。"
-[runner_verified]
-other = "已验证远端封装 {{.Version}}：{{.Path}}"
 [runner_version_mismatch]
 other = "任务或远端封装版本 {{.Actual}} 与本地 CLI 版本 {{.Expected}} 不一致。"
 [runner_version_hint]
@@ -119,16 +115,12 @@ other = "无法解析命令选项，请检查选项名称及取值。"
 other = "未知命令。"
 [argument_count]
 other = "{{.Command}} 的参数数量不正确。"
-[help_hint]
-other = "请使用 loaf help 或 loaf <命令> --help。"
 [language_invalid]
 other = "不支持该界面语言。可用语言：{{.Languages}}。"
 [config_read]
 other = "无法读取 Loaf 配置或状态，请检查文件权限及 TOML 语法。"
 [project_config]
 other = "无法读取项目配置，请检查 loaf.toml 及字段名称。"
-[state_write]
-other = "无法保存项目状态，请检查状态目录权限及可用空间。"
 [unknown_format]
 other = "不支持该数据格式版本，原文件保持不变。"
 [invalid_target]
@@ -143,8 +135,6 @@ other = "未知目标：{{.Target}}。使用 loaf machine list 查找已保存�
 other = "当前项目尚未选择目标。先用 loaf machine list 查看别名，再用 loaf machine use NAME 选择；新连接使用 loaf machine add NAME --ssh HOST 添加。"
 [ssh_input]
 other = "请仅输入 SSH 连接或 Host 别名，不接受远端命令、变量展开、端口转发或不安全的 SSH 选项。"
-[ssh_prompt]
-other = "SSH 命令或 Host 别名："
 [ssh_required]
 other = "非交互终端中请提供 --ssh。"
 [ssh_missing]
@@ -163,14 +153,10 @@ other = "操作失败，请检查文件访问权限后重试。"
 other = "已保存目标 {{.Target}}（{{.Destination}}）。"
 [selected]
 other = "项目 {{.Root}} 已选择 {{.Target}}。"
-[check_heading]
-other = "目标：{{.Target}}"
 [platform]
 other = "远端平台"
 [remote_directory]
 other = "远端目录"
-[writable]
-other = "目录可写"
 [yes]
 other = "是"
 [no]
@@ -185,8 +171,6 @@ other = "远端工具"
 other = "未找到（除非列为问题，否则为可选项）"
 [gpu]
 other = "GPU / 驱动"
-[check_ok]
-other = "连接与必要工具已就绪。"
 [LOCAL_RSYNC_MISSING]
 other = "本地缺少 rsync，请在同步前安装。"
 [LOCAL_RSYNC_FAILED]
@@ -205,10 +189,8 @@ other = "无法选择项目源码，请检查项目目录及文件读取权限�
 other = "无法枚举 Git 工作文件，请检查原生 git 是否能够访问该仓库。"
 [source_encoding]
 other = "源码路径不是有效的 UTF-8，请重命名后再同步。"
-[source_submodule]
-other = "嵌套仓库或子模块 {{.Path}} 需要作为独立项目同步。"
 [sync_exclude]
-other = "sync.exclude 仅接受追加的 Gitignore 风格排除规则，不支持否定规则或内嵌换行。"
+other = "sync.exclude 仅接受追加的 Gitignore 风格排除规则，不能包含内嵌换行。"
 [sync_outputs]
 other = "输出路径须为项目内的相对子路径，不允许 . 或 .. 路径分量。"
 [sync_rsync_missing]
@@ -307,7 +289,7 @@ other = "读取有限日志尾部或持续查看任务日志。"
 other = "远端接管后最多等待此时长；到期不停止任务。"
 
 [flag_ps_wait]
-other = "指定任务 ID 时最多等待此时长（0s 到 5m）。"
+other = "指定任务 ID 时最多等待此时长（0s 到 24h）。"
 
 [flag_limit]
 other = "最多查询多少条最近任务（1 到 1000）。"
@@ -358,9 +340,6 @@ other = "已保留任务观察结果，但部分本地状态保存失败。请�
 
 [run_state_save_failed]
 other = "本地状态保存失败：{{.Code}}"
-
-[run_bound_target]
-other = "任务操作使用提交时保存的机器和位置，不能通过 --target 改向。"
 
 [run_not_found]
 other = "当前项目中没有匹配的已保存任务。用 loaf status --local 查看已保存任务；其他项目的任务请在其目录中操作。"
@@ -545,17 +524,8 @@ other = "传输的文件内容或链接目标：{{.Count}}"
 [pull_missing_paths]
 other = "缺失的输出路径："
 
-[targets_name_arg]
-other = "[名称]"
-
-[targets_short]
-other = "列出已保存的机器或查看连接，不发起远程连接。"
-
 [remove_short]
 other = "移除本地机器别名，保留任务和远端文件。"
-
-[targets_flag_target]
-other = "请使用 targets [名称] 或 remove <名称>，不要使用 --target。"
 
 [targets_no_choice]
 other = "当前项目尚未选择机器。"
@@ -568,9 +538,6 @@ other = "当前项目机器：{{.Target}}"
 
 [targets_empty]
 other = "尚未保存机器。"
-
-[targets_destination]
-other = "SSH 目标"
 
 [targets_remote_base]
 other = "远端项目基目录"
@@ -597,7 +564,7 @@ other = "包含此 RFC3339 时间及之前的已保存提交尝试。"
 other = "列表模式按已保存的机器别名筛选，不改变任务连接。"
 
 [ps_invalid_status]
-other = "状态必须为 starting、running、succeeded、failed、stopped 或 unknown；可重复指定 --status。"
+other = "状态必须为 queued、starting、running、succeeded、failed、stopped、lost 或 unknown；可重复指定 --status。"
 
 [ps_invalid_time]
 other = "提交时间筛选需要包含时区的 RFC3339 时间，例如 2026-10-21T00:00:00Z。"
@@ -606,10 +573,10 @@ other = "提交时间筛选需要包含时区的 RFC3339 时间，例如 2026-10
 other = "--since 不能晚于 --until。"
 
 [ps_invalid_limit]
-other = "ps.limit 和 --limit 必须在 1 到 1000 之间；零不表示无限查询。"
+other = "status.limit 和 --limit 必须在 1 到 1000 之间；零不表示无限查询。"
 
 [ps_list_only]
-other = "--status、--since、--until、--target 和 --limit 仅适用于不带任务 ID 的 ps 列表。"
+other = "--status、--name、--tag、--since、--until、--target 和 --limit 仅适用于不带任务 ID 的 status 列表。"
 
 [ps_no_matches]
 other = "本次有界查询中没有匹配的观测结果。"
@@ -666,55 +633,6 @@ other = "清理未确认"
 [clean_confirm_submission]
 other = "先用 loaf status 查询同一任务 ID，确认已接受后再清理；不要提交替代任务。"
 
-[abandon_short]
-other = "放弃准备并回收其远端数据。"
-[abandon_flag_dry_run]
-other = "检查准备状态和指定路径，不更改文件或部署辅助程序"
-[abandon_flag_yes]
-other = "确认永久禁止指定准备任务启动并回收其数据"
-[abandon_confirmation_required]
-other = "直接放弃准备需要 --yes；使用 --dry-run 预览，或 --interactive 审查并确认。"
-[abandon_confirm]
-other = "永久禁止这些准备任务启动并删除其远端工作副本？[y/N] "
-[abandon_preview]
-other = "{{.Target}} 上的 {{.ID}}：禁止启动并回收 {{.Path}} 中的准备数据"
-[abandon_preview_note]
-other = "仅预览：实际执行时重新检查归属、启动准入和锁。保留共享源码缓存及本地下载。"
-[abandon_done]
-other = "{{.Target}} 上的 {{.ID}}：已禁止启动，已回收 {{.Path}} 中的准备数据"
-[abandon_fenced]
-other = "{{.Target}} 上的 {{.ID}}：已禁止启动，{{.Path}} 中的数据尚未完全回收"
-[abandon_incomplete]
-other = "{{.Target}} 上的 {{.ID}}：尚未确认放弃 {{.Path}} 中的准备任务"
-[abandon_failed]
-other = "无法核实或放弃指定的准备任务。"
-[abandon_not_prepared]
-other = "任务已经进入启动准入或已经提交，不能放弃准备。已接受的任务请使用 status、stop 或 clean。"
-[abandon_use_queue]
-other = "此任务由队列管理，请使用已保存的队列请求 ID 执行 queue cancel 和 queue clean。"
-[abandon_busy]
-other = "准备、启动或其他操作仍持有此任务的锁，本次未放弃准备。"
-[abandon_unsafe]
-other = "无法核实准备任务的身份、格式或路径，已拒绝放弃准备。"
-[abandon_unconfirmed]
-other = "尚未确认放弃准备或数据回收尚未完成；已保留的禁止启动证据仍然有效。"
-[abandon_canceled]
-other = "已取消放弃准备。"
-[abandon_retry]
-other = "使用相同的明确任务 ID 重试 loaf abandon，确认禁止启动并完成回收。不要重新提交此 ID。"
-[run_abandoned]
-other = "此准备任务已被永久放弃，不能再启动。"
-[abandon_status_pending]
-other = "放弃准备尚未确认"
-[abandon_status_fenced]
-other = "已放弃准备，待完成回收"
-[abandon_status_cleaned]
-other = "已放弃准备并回收数据"
-[event_type_run_preparation_abandoned]
-other = "已放弃准备"
-[operation_stage_abandon]
-other = "放弃准备"
-
 [cloud_short]
 other = "查询和管理云资源。"
 
@@ -769,9 +687,6 @@ other = "指定产品与此机器保存的实例绑定不一致。"
 [cloud_flag_auth]
 other = "凭据类型：session 或 developer；不根据产品推断"
 
-[cloud_target_flag]
-other = "云命令使用显式实例 ID 或别名，不接受 --target。"
-
 [cloud_profile_unknown]
 other = "项目或用户配置中不存在所选资源模板。"
 
@@ -786,15 +701,6 @@ other = "请修复报告的 SSH 连接问题，再用同一个 --instance 或 --
 
 [cloud_confirm_required]
 other = "此操作需要明确授权：直接调用须传入 --yes，或使用 --interactive 核对并确认。"
-
-[cloud_power_confirm]
-other = "对整个实例 {{.ID}} 执行 {{.Value}}？这可能开始计费或停止实例上的所有实验。输入 yes 继续。"
-
-[cloud_acquire_confirm]
-other = "是否按这些条件授权租用最多一台按量计费实例？存储另计，没有总费用上限或自动关机。输入 yes 继续。"
-
-[cloud_no_instance_confirm]
-other = "是否已在平台控制台确认此请求未创建实例？此操作将解除重复计费保护。输入 yes 继续。"
 
 [cloud_list_short]
 other = "分页查看此账号的实例"
@@ -859,9 +765,6 @@ other = "未报价"
 [cloud_coverage]
 other = "已检查 {{.Count}} 条记录；列表完整：{{.Value}}。"
 
-[cloud_binding]
-other = "{{.Target}} → {{.ID}}：{{.Value}}"
-
 [cloud_plan_summary]
 other = "{{.Count}} 张 GPU；每小时计算费用上限：{{.Value}}；租用等待范围：{{.Mode}}。"
 
@@ -873,21 +776,6 @@ other = "符合条件的资源：{{.Count}}。"
 
 [cloud_observed]
 other = "最近成功查询时间：{{.Value}}。"
-
-[cloud_progress_waiting]
-other = "正在检查符合条件的库存……"
-
-[cloud_progress_creating]
-other = "正在提交一次已授权的分配请求……"
-
-[cloud_progress_created]
-other = "实例已创建，正在检查 SSH 连接。"
-
-[cloud_progress_change]
-other = "库存已变化。"
-
-[cloud_progress_heartbeat]
-other = "仍在监测，库存未变化。"
 
 [cloud_flag_account]
 other = "云账号名称（用户配置）"
@@ -959,7 +847,7 @@ other = "价格币种（CNY）"
 other = "授权的前台监测或分配等待范围（0s–24h）"
 
 [cloud_flag_poll_interval]
-other = "最小查询间隔（10s–10m），退避可能增大间隔"
+other = "最小查询间隔（1s–10m），退避可能增大间隔"
 
 [cloud_flag_image]
 other = "显式指定普通实例基础镜像 UUID 或 Pro 镜像 UUID"
@@ -1087,9 +975,6 @@ other = "价格超限或币种不符"
 [cloud_status_not_bound]
 other = "尚未绑定"
 
-[cloud_progress_allocation_attempt]
-other = "Pro 将执行已授权的分配尝试，而非只读库存监测；租前价格未报价。"
-
 [cloud_no_observation]
 other = "监测时间范围已结束，但没有成功获取库存。"
 
@@ -1216,7 +1101,7 @@ other = "克隆已关机的普通实例 ID 或云机器别名，仅限同区并�
 other = "克隆模式继承源实例镜像，不接受镜像、规格、CUDA、系统盘参数或 --allow-unquoted。请指定云实例 ID 或云机器别名。"
 
 [cloud_clone_region]
-other = "克隆仅允许在源实例所在区进行。请移除冲突的地区配置；目标不能是源实例本身。"
+other = "克隆仅允许在源实例所在区进行。请移除冲突的地区配置（如需跨区迁移，可在控制台保存私有镜像后使用 --private-image 跨区开卡）；目标不能是源实例本身。"
 
 [cloud_clone_disk]
 other = "目标数据盘扩容量不能小于源实例。省略该配置可继承源盘大小。"
@@ -1232,9 +1117,6 @@ other = "源实例的地区、镜像或磁盘配置在授权后发生变化，�
 
 [cloud_clone_source_invalid]
 other = "无法核实源实例的镜像、架构或数据盘大小，未申请克隆。"
-
-[cloud_clone_confirm]
-other = "是否授权在 {{.Region}} 克隆 {{.ID}}，最多一台，并复制系统盘和数据盘？存储另计，保留源实例。输入 yes 继续。"
 
 [cloud_clone_summary]
 other = "在 {{.Region}} 克隆 {{.ID}}；复制系统盘和数据盘，保留源实例。"
@@ -1359,9 +1241,6 @@ other = "本地资料不能满足实时状态筛选，请去掉 --status 或 --l
 [inspect_short]
 other = "离线查看已保存任务的详情。"
 
-[inspect_args]
-other = "<任务 ID>"
-
 [inspect_instance]
 other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{.ID}}。"
 
@@ -1422,53 +1301,8 @@ other = "SSH 操作"
 [operation_stage_read_retry]
 other = "只读恢复"
 
-[flag_log_resume]
-other = "从此日志游标续读，须配合 --follow，不能同时指定 --tail。"
-
-[flag_log_reconnect]
-other = "允许从最后确认的日志游标重连一次，须配合 --follow。"
-
-[log_resume_flags]
-other = "日志续接／重连须配合 --follow；--resume 游标不能为空，也不能同时指定 --tail。"
-
-[log_cursor_invalid]
-other = "日志游标无效，或属于其他任务／软件版本。"
-
-[log_changed]
-other = "日志已被替换、截断，或游标处内容被改写。"
-
-[log_changed_hint]
-other = "请去掉 --resume 重新读取日志尾部，并保存新的游标后续读。"
-
-[flag_resume_file]
-other = "读取已确认处理的游标文件；仅人类终端输出会自动保存。"
-
-[flag_ack_cursor]
-other = "将已处理的游标写入 --resume-file，完全离线（不使用 --follow）。"
-
-[flag_recovery_budget]
-other = "断线重连的累计等待预算，最多 24h；0 保持只重试一次。"
-
-[log_recovery_budget]
-other = "恢复预算必须在 0s 到 24h 之间。"
-
-[log_checkpoint_invalid]
-other = "游标文件无效、属于其他日志流，或会回退已确认的输出。"
-
-[log_checkpoint_failed]
-other = "无法保存已消费的日志游标。请修复游标文件，再从最后保存的位置恢复；远端任务继续运行。"
-
 [log_consumer_failed]
 other = "日志接收端处理失败，已停止观察且未确认当前块；远端任务继续运行。"
-
-[log_recovery_reconnecting]
-other = "连接中断；正在从最后已送达的游标重连……"
-
-[log_recovery_recovered]
-other = "日志连接已恢复。"
-
-[log_recovery_exhausted]
-other = "日志恢复预算已耗尽；保留游标后可继续恢复。"
 
 [wait_args]
 other = "<任务 ID>... | --tag <标签>"
@@ -1563,9 +1397,6 @@ other = "字面入口参数：{{.Value}}"
 [run_preview_environment]
 other = "环境变量名（隐藏值）：{{.Value}}"
 
-[run_preview_policies]
-other = "等待 {{.Millis}} 毫秒；日志尾部 {{.Count}} 行；同步 {{.Mode}}；输出 {{.Paths}}。"
-
 [run_preview_source]
 other = "在 {{.Root}} 下选择 {{.Count}} 个文件，源码大小 {{.Bytes}} 字节。"
 
@@ -1583,9 +1414,6 @@ other = "请使用正超时和 1–32 个不同的 --targets，不同时使用 -
 
 [check_batch_partial]
 other = "部分目标检查失败或未执行；成功观察结果已保留。"
-
-[check_batch_summary]
-other = "检查通过 {{.Count}}/{{.Total}}；失败 {{.Value}}，未执行 {{.Matched}}。"
 
 [diagnostic_report_invalid]
 other = "报告路径必须不存在，或是已知格式的普通 Loaf 诊断报告文件。"
@@ -1671,9 +1499,6 @@ other = "远端基础目录：{{.Root}}；已解析项目位置：{{.Remote}}"
 [run_preview_pull]
 other = "下载基础目录：{{.Root}}；校验和：{{.Value}}"
 
-[pull_args]
-other = "[任务 ID ...]"
-
 [wait_interrupted_row]
 other = "末轮查询中断；保留带时间的上次观察"
 
@@ -1709,10 +1534,6 @@ other = "取消前未执行此下载，不计为已完成传输。"
 
 [operation_canceled]
 other = "操作已取消。"
-
-[log_acknowledged]
-other = "已确认任务 {{.ID}} 的日志消费至字节 {{.Offset}}。"
-
 
 [machine_short]
 other = "管理已保存的机器与当前项目的机器选择。"
@@ -1758,9 +1579,6 @@ other = "{{.Argument}} 必须是以下值之一：{{.Value}}。"
 
 [input_extra_arguments]
 other = "出现多余的位置参数，请检查此命令的用法。"
-
-[input_command_replaced]
-other = "{{.Argument}} 命令已调整，请使用 {{.Value}}。"
 
 [input_help_hint]
 other = "用法与示例：{{.Command}}"
@@ -1810,18 +1628,8 @@ other = "请求ID"
 [type_name]
 other = "别名"
 
-[type_cursor]
-other = "游标"
-
-
-[ssh_prompt_help]
-other = "例如 lab-gpu 或 ssh -p 2222 user@host。按 Enter 提交，Ctrl-C 取消。"
-
 [clean_scope]
 other = "将删除 {{.Count}} 个明确选定任务的数据："
-
-[cloud_approval_identity]
-other = "账号：{{.Account}}；产品：{{.Product}}；机器别名：{{.Target}}；实例：{{.ID}}；请求：{{.Request}}。"
 
 [run_submission_uncertain]
 other = "提交未确认，请查询此 ID"
@@ -1859,7 +1667,6 @@ other = "观察预算：{{.Value}}（不是运行时限）。"
 [preview_provenance]
 other = "配置来源："
 
-
 [preview_new_location]
 other = "提交时分配；预览不创建 ID"
 
@@ -1881,203 +1688,14 @@ other = "列出所选机器的队列和共享并发额度。"
 [queue_enable_short]
 other = "显式启用固定并发额度的 FIFO 派发。"
 
-[queue_submit_short]
-other = "固定项目输入并将一个后台任务加入队列。"
-
-[queue_show_short]
-other = "查看已保存请求及其 Run 身份。"
-
-[queue_cancel_short]
-other = "取消尚未进入派发的请求。"
-
 [queue_pause_short]
 other = "暂停新派发，运行中任务继续。"
 
 [queue_resume_short]
 other = "从持久队列恢复派发。"
 
-[queue_clean_short]
-other = "删除明确已取消请求的准备输入。"
-
-[events_short]
-other = "读取运行、队列与资源的持久事件。"
-
-[events_list_short]
-other = "使用可选游标读取有界事件页。"
-
-[notify_short]
-other = "管理明确的目的地和事件投递。"
-
-[notify_bind_short]
-other = "验证并绑定当前实验性 Codex 桌面会话"
-
-[flag_notify_current]
-other = "使用当前 Codex 桌面工具 Shell 提供的精确线程身份。"
-
-[notify_current_required]
-other = "使用 --current 绑定调用此命令的 Codex 桌面会话。"
-
-[notify_current_context_required]
-other = "请在希望接收通知的 Codex 桌面会话中执行 loaf notify bind NAME --current。"
-
-[notify_current_unavailable]
-other = "无法验证当前 Codex 桌面会话。请保持此会话开启。若工具沙箱限制本机桌面 IPC，请批准访问后，在原会话重试绑定。"
-
-[notify_current_exists]
-other = "目的地 {{.Value}} 已绑定其他会话。请选择其他名称，或显式使用 --replace；已有订阅仍保留原冻结目的地。"
-
-[notify_current_bound]
-other = "已将 {{.Value}} 绑定到验证过的当前 Codex 桌面会话 {{.ID}}。后续操作使用 --notify {{.Value}}。"
-
-[notify_next_start_bridge]
-other = "复用已运行的 Bridge，或在单独的本地终端启动：{{.Value}}"
-
-[notify_next_deliveries]
-other = "查看投递证据：{{.Value}}"
-
-[notify_destination_short]
-other = "管理指向明确目的地的私有绑定。"
-
-[notify_destination_list_short]
-other = "列出目的地，不显示私有连接详情。"
-
-[notify_destination_add_short]
-other = "保存明确的 Agent 会话或 Webhook 目的地。"
-
-[notify_subscribe_short]
-other = "为指定主体登记通知目的地。"
-
-[notify_subscriptions_short]
-other = "列出持久通知订阅。"
-
-[notify_deliveries_short]
-other = "查看接收与处理证据。"
-
-[notify_serve_short]
-other = "接收并投递事件，Ctrl-C 仅停止当前 Bridge。"
-
-[flag_notify]
-other = "通知此已保存目的地，可重复指定。"
-
-[flag_event_source]
-other = "来源：local 接收箱、resources 云资源、project 项目或 queue 机器队列。"
-
-[flag_event_subject]
-other = "筛选明确主体，例如 run:r_example。"
-
-[flag_event_cursor]
-other = "从绑定此来源的事件游标继续。"
-
-[flag_event_limit]
-other = "最多读取条数，范围为 1 至 1000。"
-
-[flag_destination_kind]
-other = "接入类型：codex、codex-desktop、claude-channel 或 webhook。"
-
-[flag_destination_session]
-other = "明确 Agent 会话 ID，或 notify channel --session 的唯一标签；不会选择最近会话。"
-
-[flag_destination_endpoint]
-other = "私有本地接入端或 Webhook URL，不作为 Shell 命令执行。"
-
-[flag_destination_cwd]
-other = "受支持接入模式所用的明确工作目录。"
-
-[event_subject_arg]
-other = "<类型:标识>"
-
-[flag_subscription_destination]
-other = "已保存目的地名称，可重复指定多个。"
-
-[flag_subscription_replay]
-other = "包含保留的事实；--replay=false 仅订阅之后的事实。"
-
-[flag_notify_once]
-other = "接收并投递一轮，返回一个有限结果。"
-
-[flag_notify_interval]
-other = "各轮接收之间的正数等待时长。"
-
 [flag_queue_slots]
 other = "此机器及远端用户共享的正数任务并发上限。"
-
-[flag_queue_dry_run]
-other = "仅在本地预览，不连接或写入状态。"
-
-[queue_id_arg]
-other = "<队列请求标识>"
-
-[queue_ids_arg]
-other = "<队列请求标识>…"
-
-[flag_queue_clean_dry_run]
-other = "预览所选取消输入的删除范围，不删除文件。"
-
-[async_unavailable]
-other = "当前构建未接入 {{.Value}} 服务。请使用 bash scripts/build.sh 构建完整 CLI。"
-
-[event_subject_invalid]
-other = "请使用 类型:标识；类型为 run、queue_request、resource_operation 或 resource。"
-
-[event_local_target]
-other = "本地来源不接受 --target。远端来源请使用 --source project 或 queue。"
-
-[async_limit]
-other = "读取条数必须在 1 至 1000 之间。"
-
-[notify_destination_invalid]
-other = "必须指定明确 Agent 会话或 Webhook 接入端；不允许 NUL 或换行。"
-
-[notify_interval_invalid]
-other = "通知接收间隔必须是正数时长。"
-
-[queue_slots_invalid]
-other = "队列并发上限必须是正整数。"
-
-[queue_clean_confirmation_required]
-other = "删除已取消输入须指定 --yes，或使用 --interactive 确认；可先用 --dry-run 预览。"
-
-[queue_clean_scope]
-other = "仅删除已取消请求 {{.Value}} 的准备输入，不包括共享数据集、活跃 Run 或本地下载。"
-
-[queue_clean_confirm]
-other = "删除这些已取消请求的准备输入？"
-
-[events_empty]
-other = "本页没有匹配的持久事件。"
-
-[events_more]
-other = "还有后续事件。下一游标：{{.Value}}"
-
-[notify_destinations_empty]
-other = "尚无目的地。使用 loaf notify destination add NAME --kind KIND 添加。"
-
-[notify_subscriptions_empty]
-other = "尚无已保存的通知订阅。"
-
-[notify_deliveries_empty]
-other = "尚无已保存的投递记录。"
-
-[notify_summary]
-other = "已接收 {{.Count}}；尝试投递 {{.Total}}；明确接收 {{.Matched}}；未确认 {{.Value}}；待投递 {{.Bytes}}；拒绝 {{.Code}}。"
-
-[delivery_state_pending]
-other = "待投递"
-
-[delivery_state_written]
-other = "已写入传输，接收未确认"
-
-[delivery_state_accepted]
-other = "目的地已接收"
-
-[delivery_state_processed]
-other = "Agent 处理已确认"
-
-[delivery_state_unconfirmed]
-other = "投递未确认"
-
-[delivery_state_rejected]
-other = "已拒绝"
 
 [queue_state_preparing]
 other = "准备输入中"
@@ -2091,9 +1709,6 @@ other = "派发中"
 [queue_state_submitted]
 other = "Run 已接受"
 
-[queue_state_running]
-other = "运行中"
-
 [queue_state_completed]
 other = "Run 已结束"
 
@@ -2106,26 +1721,50 @@ other = "派发未确认"
 [queue_state_dispatch_unconfirmed]
 other = "派发未确认"
 
-[queue_next_show_request]
-other = "队列接纳不等于 Run 已被接管。请先检查此请求：{{.Value}}"
+[run_next_wait_run]
+other = "从排队一直等到任务结束：{{.Value}}"
+
+[machine_set_short]
+other = "设置 run 向此机器别名提交新任务的方式。"
+
+[flag_run_mode]
+other = "直接运行或加入机器上已有的队列"
+
+[run_mode_invalid]
+other = "已登记机器的运行模式只能是 direct 或 queue。"
+
+[machine_run_mode]
+other = "运行模式：{{.Mode}}"
+
+[machine_mode_saved]
+other = "{{.Target}} 的新任务使用 {{.Mode}} 模式。"
+
+[flag_job_key]
+other = "在本项目找回原提交的调用方任务键"
+
+[job_key_invalid]
+other = "--job-key 需为 1–128 个字符，以英文字母或数字开头，仅可包含英文字母、数字、点、下划线、连字符或斜线。"
+
+[job_key_exists]
+other = "该任务键已绑定到返回的 Run。请用原 ID 继续，或离线检查该键；只有明确重跑时才换新键。"
+
+[job_key_not_found]
+other = "当前项目没有保存该任务键对应的 Run。"
+
+[inspect_selection]
+other = "请提供一个 Run ID 或 --job-key。"
+
+[inspect_queue_request]
+other = "已保存的队列请求：{{.ID}}"
+
+[outputs_work_dir]
+other = "原绑定机器上的工作目录：{{.Path}}"
 
 [queue_active]
 other = "允许派发"
 
 [queue_paused]
 other = "派发已暂停"
-
-[queue_summary]
-other = "{{.Target}}  {{.Value}}  占用 {{.Count}}/{{.Total}}  等待 {{.Matched}}"
-
-[queue_capacity_scope]
-other = "额度仅约束队列参与任务，不隔离直接 Run 或外部程序。"
-
-[queue_coordinator_inactive]
-other = "未观察到 Coordinator 运行。请显式恢复派发；已接受的 Run 不受影响。"
-
-[queue_clean_done]
-other = "已删除取消输入：{{.Value}}；请求身份继续保留。"
 
 [queue_empty]
 other = "本页没有队列请求。"
@@ -2157,12 +1796,6 @@ other = "GPU {{.Count}}：{{.Value}}；显存 {{.Bytes}}/{{.Total}} GiB；利用
 [probe_unknown]
 other = "未知"
 
-[async_failed]
-other = "异步操作未能完成。重试前请检查已保存的请求或投递记录。"
-
-[notify_destination_unsupported]
-other = "此通知适配器不支持当前平台。请使用 Webhook，或在受支持的环境中使用已验证的适配器。"
-
 [probe_component_cpu]
 other = "CPU 数量"
 
@@ -2190,281 +1823,11 @@ other = "队列操作未能完成（{{.Code}}）。重试前请检查已保存�
 [queue_not_enabled]
 other = "此机器和远端用户尚未启用队列。需要 FIFO 调度时，请以已获准的并发数显式执行 loaf queue enable --slots N。直接使用 loaf run 不需要队列。"
 
-[delivery_dispatch_pending]
-other = "等待投递"
-
-[delivery_dispatch_in_flight]
-other = "投递进行中"
-
-[delivery_dispatch_accepted]
-other = "目的地已接收"
-
-[delivery_dispatch_processed]
-other = "处理已确认"
-
-[delivery_dispatch_unconfirmed]
-other = "投递未确认"
-
-[delivery_dispatch_rejected]
-other = "投递已拒绝"
-
-[delivery_evidence]
-other = "SDK 证据：{{.Value}}"
-
-[delivery_next_attempt]
-other = "下次安全投递时间：{{.Value}}"
-
-[event_type_run_accepted]
-other = "Run 已接受"
-
-[event_type_run_succeeded]
-other = "Run 已成功"
-
-[event_type_run_failed]
-other = "Run 已失败"
-
-[event_type_run_stopped]
-other = "Run 已停止"
-
-[event_type_queue_enqueued]
-other = "请求已入队"
-
-[event_type_queue_dispatched]
-other = "派发已确认"
-
-[event_type_queue_canceled]
-other = "请求已取消"
-
-[event_type_queue_attention_required]
-other = "队列请求需要处理"
-
-[event_type_resource_acquired]
-other = "资源已获取"
-
-[event_type_resource_ready]
-other = "资源已就绪"
-
-[event_type_resource_started]
-other = "实例已开机"
-
-[event_type_resource_stopped]
-other = "实例已关机"
-
-[event_type_resource_attention_required]
-other = "资源操作需要处理"
-
-[event_type_attention_required]
-other = "需要处理"
-
-[flag_destination_replace]
-other = "显式替换此已保存目的地；已有冻结投递保留原绑定。"
-
 [queue_checking_progress]
 other = "正在检查机器以准备队列输入…"
 
 [queue_syncing_progress]
 other = "正在准备独立队列输入副本（选中 {{.Count}} 个文件）…"
-
-[queue_state_save_failed]
-other = "本地队列状态保存失败（{{.Code}}）；请保留已确认的远端结果。"
-
-[queue_more]
-other = "队列列表已截断；可增大 --limit，或按请求 ID 查看详情。"
-
-[cloud_binding_next]
-other = "使用 loaf machine use {{.Target}} 为当前项目选定此机器，再用 loaf run 提交项目命令。"
-
-[notify_channel_short]
-other = "通过原生 MCP stdio 提供 Claude Channel；要求会话开启且平台允许。"
-
-[flag_channel_socket]
-other = "现有私有目录（0700）中的绝对 Unix socket 路径；新建 socket 权限为 0600。"
-
-[flag_channel_session]
-other = "当前开启 Claude 会话的唯一标签；目的地绑定需使用同一标签。"
-
-[notify_channel_native]
-other = "Claude Channel 使用原生 MCP 标准输入/输出，不使用 Loaf JSON 或 NDJSON。请去掉 --json 和 --trace；诊断写入 stderr。"
-
-[notify_source_synced]
-other = "最近来源同步：{{.Value}}。"
-
-[notify_source_error]
-other = "上次来源查询错误：{{.Code}}。"
-
-[notify_source_error_at]
-other = "上次来源查询错误（{{.Value}}）：{{.Code}}。"
-
-[notify_delivery_short]
-other = "查看和处置单条投递"
-
-[notify_subscription_short]
-other = "管理一个通知订阅"
-
-[notify_prune_short]
-other = "清理已结案的本地通知历史"
-
-[notify_delivery_show_short]
-other = "查看证据、尝试与重发关联"
-
-[notify_delivery_reconcile_short]
-other = "只读核对确认，不重新发送"
-
-[notify_delivery_resolve_short]
-other = "记录人工确认或放弃"
-
-[notify_delivery_resend_short]
-other = "明确授权后登记一条关联重发"
-
-[notify_subscription_show_short]
-other = "查看订阅及各个来源"
-
-[notify_subscription_disable_short]
-other = "暂停采集和新的投递"
-
-[notify_subscription_enable_short]
-other = "从保存的游标继续"
-
-[notify_subscription_remove_short]
-other = "归档订阅并关闭未发送项"
-
-[notify_destination_remove_short]
-other = "移除没有订阅引用的目的地"
-
-[notify_id_arg]
-other = "明确的通知记录 ID"
-
-[flag_bearer_env]
-other = "Bearer token 所在的环境变量名；仅限 HTTPS"
-
-[flag_allow_insecure_http]
-other = "明确允许不带 Bearer 认证的非 loopback HTTP"
-
-[flag_notify_resolution]
-other = "人工决定；不改变 SDK 证据"
-
-[flag_allow_duplicate]
-other = "接受可能重复投递及再次触发 Agent 的风险"
-
-[flag_notify_resend_yes]
-other = "确认一次明确重发的风险"
-
-[flag_notify_before]
-other = "清理此 RFC3339 时间之前的已结案历史"
-
-[flag_notify_prune_dry_run]
-other = "仅预览本地历史清理"
-
-[flag_notify_prune_yes]
-other = "确认清理本地历史"
-
-[notify_duplicate_required]
-other = "重发必须带 --allow-duplicate，可能再次触发 Agent。"
-
-[notify_resend_yes_required]
-other = "非交互重发还必须带 --yes。"
-
-[notify_prune_yes_required]
-other = "非交互清理必须带 --yes 或 --dry-run。"
-
-[notify_resend_confirm]
-other = "将 {{.ID}} 重发到 {{.Value}}？原消息可能已经送达，此操作可能再次触发 Agent。"
-
-[notify_prune_confirm]
-other = "删除 {{.Count}} 条已结案投递和 {{.Total}} 条无引用 inbox？去重标记继续保留。"
-
-[notify_before_invalid]
-other = "--before 必须为 RFC3339 时间。"
-
-[notify_canceled]
-other = "通知操作已取消。"
-
-[notify_destination_in_use]
-other = "目的地 {{.Value}} 仍被这些订阅引用：{{.Paths}}。请先移除相关订阅。"
-
-[notify_destination_removed]
-other = "已移除目的地 {{.Value}}。"
-
-[notify_subscription_changed]
-other = "{{.ID}}：{{.Value}}；已有 {{.Count}} 条投递在途，无法撤回。"
-
-[notify_status_enabled]
-other = "已启用"
-
-[notify_status_disabled]
-other = "已暂停"
-
-[notify_status_removed]
-other = "已移除"
-
-[notify_prune_preview]
-other = "将删除 {{.Count}} 条已结案投递和 {{.Total}} 条无引用 inbox。"
-
-[notify_pruned]
-other = "已删除 {{.Count}} 条已结案投递和 {{.Total}} 条无引用 inbox；去重标记已保留。"
-
-[notify_attempt_detail]
-other = "尝试 {{.Count}}：{{.Value}} {{.Code}}"
-
-[notify_experimental]
-other = "{{.Value}} 为实验性适配器。"
-
-[delivery_dispatch_resolved]
-other = "已人工处置"
-
-[notify_resolution_detail]
-other = "人工处置：{{.Value}} {{.ID}}；SDK 证据未改写。"
-
-[notify_resolution_confirmed]
-other = "人工确认已接收"
-
-[notify_resolution_abandoned]
-other = "已放弃"
-
-[notify_resolution_resent]
-other = "已登记明确重发"
-
-[notify_parent_detail]
-other = "重发关联原记录 {{.ID}}。"
-
-[type_time]
-other = "RFC3339 时间"
-
-[queue_submission_stage]
-other = "提交阶段：{{.Value}}"
-
-[queue_submit_stage_planning]
-other = "本地计划"
-
-[queue_submit_stage_saving_identity]
-other = "保存冻结身份"
-
-[queue_submit_stage_registering_notifications]
-other = "登记通知订阅"
-
-[queue_submit_stage_preparing_remote]
-other = "远端输入准备"
-
-[queue_submit_stage_syncing]
-other = "源码传输"
-
-[queue_submit_stage_enqueueing]
-other = "确认入队"
-
-[queue_submit_stage_admitted]
-other = "已确认入队"
-
-[queue_submit_next_inspect_original_request]
-other = "核对原请求 ID；准备无法继续时取消该请求。派发未确认时不要创建替代执行。"
-
-[queue_submit_next_repair_local_state]
-other = "请先修复本地状态写入失败；尚未请求远端准备或启动。"
-
-[flag_subscription_after]
-other = "从此订阅 ID 后继续列出"
-
-[notify_subscriptions_more]
-other = "还有更多订阅，请使用 --after {{.ID}}。"
 
 [cloud_catalog_short]
 other = "查找 GPU、地区和镜像选项。"
@@ -2541,36 +1904,6 @@ other = "开发者 Pro 创建需要 --gpu-spec。"
 [cloud_name_required]
 other = "请使用字母、数字、连字符或下划线指定机器别名。"
 
-[cloud_model_required]
-other = "请至少选择一个 GPU 型号。"
-
-[cloud_number_invalid]
-other = "请输入非负整数。"
-
-[cloud_gpu_count_invalid]
-other = "请输入 1–{{.Count}} 的整数。"
-
-[cloud_wait_invalid]
-other = "请输入不超过 24h 的正等待时长。"
-
-[cloud_candidate_changed]
-other = "候选已不满足条件，请重新选择。"
-
-[cloud_nav_retry]
-other = "刷新候选"
-
-[cloud_nav_next]
-other = "继续"
-
-[cloud_nav_back]
-other = "返回修改"
-
-[cloud_nav_cancel]
-other = "取消"
-
-[cloud_wizard_navigation]
-other = "下一步"
-
 [cloud_wizard_login]
 other = "登录其他账号"
 
@@ -2580,158 +1913,17 @@ other = "选择账号"
 [cloud_wizard_account_name]
 other = "本地账号名称"
 
-[cloud_wizard_mode]
-other = "怎样获取机器？"
-
-[cloud_mode_select]
-other = "选卡：从当前库存选择主机"
-
-[cloud_mode_auto]
-other = "抢卡：按确认的条件自动获取"
-
-[cloud_wizard_gpu]
-other = "GPU 型号"
-
-[cloud_wizard_count]
-other = "GPU 卡数"
-
-[cloud_wizard_regions]
-other = "允许的地区"
-
-[cloud_regions_any]
-other = "全部取消则不限地区（含企业区）。"
-
-[cloud_regions_default]
-other = "已预选公开地区；企业区可按需勾选。全部取消则不限地区。"
-
-[cloud_wizard_advanced]
-other = "配套资源条件"
-
-[cloud_defaults_keep]
-other = "沿用有效默认值"
-
-[cloud_conditions_edit]
-other = "修改资源下限"
-
-[cloud_wizard_gpu_memory]
-other = "单卡最低显存（GiB）"
-
-[cloud_wizard_cpus]
-other = "最低分配 CPU 数"
-
-[cloud_wizard_memory]
-other = "最低分配内存（GiB）"
-
-[cloud_wizard_disk]
-other = "最低分配磁盘（GiB）"
-
-[cloud_step_compute]
-other = "选择算力"
-
-[cloud_step_candidate]
-other = "选择主机或抢卡条件"
-
-[cloud_step_environment]
-other = "环境与存储"
-
-[cloud_step_review]
-other = "核对与授权"
-
-[cloud_wizard_price]
-other = "计算费用上限（CNY／整实例小时）"
-
-[cloud_wizard_wait]
-other = "等待方式"
-
 [cloud_wait_continuous]
 other = "直到成功或手动停止"
-
-[cloud_wait_bounded]
-other = "设置等待时长"
-
-[cloud_wizard_duration]
-other = "等待时长（例如 30m）："
-
-[cloud_wizard_host]
-other = "选择主机或规格"
-
-[cloud_wizard_image_source]
-other = "镜像来源"
-
-[cloud_image_base]
-other = "基础镜像"
 
 [cloud_image_private]
 other = "我的私有镜像"
 
-[cloud_wizard_image]
-other = "环境镜像"
-
-[cloud_wizard_expand]
-other = "扩盘容量（GB）"
-
-[cloud_expand_hint]
-other = "0 表示不付费扩盘；克隆默认沿用源实例的扩盘下限。"
-
-[cloud_wizard_storage_price]
-other = "存储费用上限（CNY／日）："
-
-[cloud_wizard_name]
-other = "机器别名"
-
-[cloud_wizard_after]
-other = "机器就绪后"
-
-[cloud_optional_choices]
-other = "可选；不勾选则不进行额外操作。"
-
-[cloud_after_select]
-other = "为当前项目选择此机器"
-
-[cloud_after_save]
-other = "将这些条件保存为个人模板"
-
 [cloud_loading_catalog]
 other = "正在读取算力目录……"
 
-[cloud_loading_stock]
-other = "正在查询当前库存和报价……"
-
 [cloud_loading_images]
 other = "正在读取环境镜像……"
-
-[cloud_progress_counts]
-other = "库存轮询：{{.Count}} 轮 · 申请：{{.Value}} 次"
-
-[cloud_progress_coverage]
-other = "匹配：{{.Total}} · 已检查：{{.Count}} · 完整覆盖：{{.Value}}"
-
-[cloud_progress_cancel]
-other = "Tab 查看详情 · Ctrl+C 停止等待或观察；已创建实例会保留。"
-
-[cloud_elapsed]
-other = "已等待："
-
-[cloud_next_check]
-other = "下次检查："
-
-[cloud_progress_starting]
-other = "正在等待实例启动……"
-
-[cloud_progress_copying]
-other = "正在等待克隆磁盘复制……"
-
-[cloud_progress_connecting]
-other = "正在验证 SSH 认证……"
-
-[cloud_progress_ready]
-other = "机器已就绪。"
-
-[cloud_progress_retrying]
-other = "查询失败，正在退避后重试。"
-
-[cloud_progress_poll]
-other = "正在等待符合条件的库存……"
 
 [cloud_next_action]
 other = "下一步：{{.Value}}"
@@ -2757,59 +1949,14 @@ other = "每日存储价格超出上限"
 [cloud_reject_storage_price_unknown]
 other = "每日存储价格未知"
 
-[cloud_coverage_complete]
-other = "完整"
-
-[cloud_coverage_partial]
-other = "部分"
-
-[cloud_choice_invalid]
-other = "请选择有效的选项编号。"
-
-[cloud_select_help]
-other = "↑↓ 选择 · / 搜索 · Enter 继续 · Ctrl+C 取消"
-
-[cloud_multi_help]
-other = "↑↓ 移动 · 空格勾选 · / 搜索 · Enter 继续 · Ctrl+C 取消"
-
-[cloud_multi_plain]
-other = "用逗号分隔编号；0 清空；Enter 保留选择。"
-
 [cloud_catalog_unsupported]
 other = "此产品或镜像来源暂不支持只读目录。"
 
 [cloud_instance_required]
 other = "请选择一个明确的已有实例。"
 
-[cloud_wizard_instance]
-other = "选择已有实例"
-
-[cloud_progress_stopping]
-other = "正在等待实例关机……"
-
-[cloud_profile_scopes]
-other = "个人：{{.Value}} · 项目：{{.Mode}}"
-
-[cloud_image_refine]
-other = "请缩小镜像搜索范围："
-
 [cloud_plan_resources]
 other = "下限：单卡显存 {{.Count}} GiB · CPU {{.Total}} · 内存 {{.Value}} GiB · 磁盘 {{.Mode}} GiB"
-
-[cloud_wizard_context]
-other = "{{.Account}}／{{.Product}} · {{.Target}} · 按量计费"
-
-[cloud_progress_conditions]
-other = "{{.Value}} × {{.Count}} · 计算价格上限 {{.Price}}"
-
-[cloud_progress_authorized]
-other = "条件已确认，正在准备获取资源……"
-
-[cloud_host_details]
-other = "显存 {{.GPU}} GiB/卡 · CPU {{.CPU}} 核 · 内存 {{.Memory}} GiB · 磁盘 {{.Disk}} GiB\n驱动 {{.Driver}} · 最高 CUDA {{.CUDA}}"
-
-[cloud_wizard_spec]
-other = "选择 Pro 规格（汇总库存，非预留主机）"
 
 [cloud_plan_inherited]
 other = "实时校验后从克隆源继承：{{.Value}}"
@@ -2828,12 +1975,6 @@ other = "高级与观察"
 
 [cloud_help_global]
 other = "作用域与全局选项"
-
-[cloud_profile_replace]
-other = "替换个人模板 {{.Value}}？"
-
-[cloud_ui_form_help]
-other = "Enter 继续 · Shift+Tab 返回 · Ctrl+C 取消"
 
 [cloud_ui_product_standard]
 other = "AutoDL 普通实例"
@@ -2859,32 +2000,11 @@ other = "数据盘 +{{.Count}} GB"
 [cloud_ui_system_disk]
 other = "系统盘 +{{.Count}} GB"
 
-[cloud_ui_min_gpu_memory]
-other = "显存 ≥ {{.Count}} GiB/卡"
-
-[cloud_ui_min_cpus]
-other = "CPU ≥ {{.Count}} 核"
-
-[cloud_ui_min_memory]
-other = "内存 ≥ {{.Count}} GiB"
-
-[cloud_ui_min_disk]
-other = "磁盘 ≥ {{.Count}} GiB"
-
 [cloud_ui_wait_continuous]
 other = "直到成功或取消"
 
 [cloud_ui_wait_once]
 other = "只尝试一次"
-
-[cloud_ui_coverage_partial]
-other = "已检查 {{.Count}} 个候选 · 部分库存"
-
-[cloud_ui_coverage_complete]
-other = "已检查 {{.Count}} 个候选 · 查询完整"
-
-[cloud_ui_cancel]
-other = "Ctrl+C 取消"
 
 [cloud_ui_result_ready]
 other = "✓ {{.Target}} 已就绪"
@@ -2964,35 +2084,8 @@ other = "复制系统盘和数据盘，保留源实例。"
 [cloud_ui_type_yes]
 other = "输入 yes 确认"
 
-[cloud_ui_elapsed]
-other = "本阶段耗时"
-
-[cloud_ui_progress_keys]
-other = "Tab 详情  ·  Ctrl+C 停止观察"
-
-[cloud_ui_progress_back]
-other = "Tab 返回概览  ·  Ctrl+C 停止观察"
-
-[cloud_ui_details]
-other = "操作详情"
-
 [cloud_ui_poll]
 other = "第 {{.Count}} 轮 · 申请尝试 {{.Value}} 次"
-
-[cloud_ui_read_retry]
-other = "查询暂时失败，将自动重试。"
-
-[cloud_ui_creating_notice]
-other = "请求已保存，正在申请一台实例。"
-
-[cloud_ui_instance_created]
-other = "✓ 实例已创建"
-
-[cloud_ui_instance_saved]
-other = "✓ 原实例已保留"
-
-[cloud_ui_rejections]
-other = "候选未匹配的主要原因"
 
 [cloud_ui_cancelled]
 other = "已取消租用"
@@ -3021,26 +2114,14 @@ other = "环境"
 [cloud_ui_label_disk]
 other = "扩容"
 
-[cloud_ui_label_minimum]
-other = "资源下限"
-
-[cloud_ui_label_spec]
-other = "规格"
-
 [cloud_ui_label_wait]
 other = "等待"
-
-[cloud_ui_label_vendor]
-other = "GPU 厂商"
 
 [cloud_ui_label_instance]
 other = "实例"
 
 [cloud_ui_label_request]
 other = "请求"
-
-[cloud_ui_label_image_id]
-other = "镜像 ID"
 
 [cloud_ui_stage_authorized]
 other = "正在查找符合条件的算力"
@@ -3108,27 +2189,6 @@ other = "开机请求被拒绝"
 [cloud_ui_result_stop_rejected]
 other = "关机请求被拒绝"
 
-[cloud_flow_mode]
-other = "方式"
-
-[cloud_flow_compute]
-other = "算力"
-
-[cloud_flow_candidate]
-other = "主机/条件"
-
-[cloud_flow_environment]
-other = "环境/磁盘"
-
-[cloud_flow_approval]
-other = "授权"
-
-[cloud_flow_connection]
-other = "接入"
-
-[cloud_flow_acquisition]
-other = "获取"
-
 [cloud_region_all]
 other = "{{.Value}}（全部）"
 
@@ -3143,21 +2203,6 @@ other = "主机密钥已变化。请独立核验后再处理信任记录，原�
 
 [cloud_connect_auth_hint]
 other = "SSH 认证失败。请检查实例凭据或 SSH 配置，再接入同一实例。"
-
-[cloud_recover_title]
-other = "继续接入已有实例"
-
-[cloud_recover_trust]
-other = "通过原生 SSH 核验指纹并继续"
-
-[cloud_recover_retry]
-other = "再检查此实例，最多等待 5 分钟"
-
-[cloud_recover_connection]
-other = "查看连接信息（密码隐藏）"
-
-[cloud_recover_leave]
-other = "保留实例并退出"
 
 [cloud_failure_host_trust]
 other = "SSH 主机密钥策略拒绝了连接。"
@@ -3204,197 +2249,8 @@ other = "删除个人资源模板"
 [cloud_profile_remove_confirm]
 other = "删除个人模板 {{.Target}}？项目模板和实例会保留。"
 
-[cloud_hub_title]
-other = "云资源"
-
-[cloud_hub_loading]
-other = "正在读取实例"
-
-[cloud_hub_count]
-other = "当前范围内有 {{.Count}} 个实例"
-
-[cloud_hub_no_account]
-other = "尚未选择账号，可进入“账号与模板”登录。"
-
-[cloud_hub_instances]
-other = "我的实例"
-
-[cloud_hub_market]
-other = "找算力／租用"
-
-[cloud_hub_requests]
-other = "待处理请求"
-
-[cloud_hub_settings]
-other = "账号与模板"
-
-[cloud_hub_scope]
-other = "切换账号／产品"
-
-[cloud_hub_exit]
-other = "退出"
-
-[cloud_hub_back]
-other = "返回"
-
-[cloud_hub_refresh]
-other = "刷新"
-
-[cloud_hub_filter]
-other = "按状态筛选"
-
-[cloud_hub_all]
-other = "全部状态"
-
-[cloud_hub_product]
-other = "计算产品"
-
-[cloud_hub_result]
-other = "操作结果"
-
-[cloud_hub_instance]
-other = "实例操作"
-
-[cloud_hub_info]
-other = "查看详情"
-
-[cloud_hub_bind]
-other = "接入／重试接入"
-
-[cloud_hub_connection]
-other = "连接信息（密码隐藏）"
-
-[cloud_hub_ssh]
-other = "打开原生 SSH"
-
-[cloud_hub_use]
-other = "为当前项目选用"
-
-[cloud_hub_start]
-other = "启动实例"
-
-[cloud_hub_stop]
-other = "关闭实例"
-
-[cloud_hub_clone]
-other = "克隆系统盘和数据盘"
-
-[cloud_hub_acquire]
-other = "选卡或抢卡"
-
-[cloud_hub_catalog_gpu]
-other = "浏览 GPU 型号"
-
-[cloud_hub_catalog_region]
-other = "浏览地区"
-
-[cloud_hub_catalog_image]
-other = "浏览镜像"
-
-[cloud_hub_search]
-other = "查询当前库存（只读）"
-
-[cloud_hub_watch]
-other = "观察库存（只读）"
-
-[cloud_hub_request]
-other = "请求恢复"
-
-[cloud_hub_request_info]
-other = "查看已保存的事实"
-
-[cloud_hub_resume]
-other = "继续接入原实例"
-
-[cloud_hub_associate]
-other = "关联已核实的实例 ID"
-
-[cloud_hub_absent]
-other = "确认没有创建实例"
-
-[cloud_hub_observe]
-other = "观察原电源操作"
-
-[cloud_hub_associate_id]
-other = "在平台核实的实例 ID"
-
-[cloud_hub_login]
-other = "登录／重新认证"
-
-[cloud_hub_default]
-other = "设为默认账号／产品"
-
-[cloud_hub_profiles]
-other = "资源模板"
-
-[cloud_hub_logout]
-other = "注销凭据"
-
-[cloud_hub_remove_account]
-other = "移除账号配置"
-
-[cloud_hub_confirm_logout]
-other = "注销 {{.Account}} 的凭据？使用此凭据的连接可能需要重新登录。"
-
-[cloud_hub_confirm_remove_account]
-other = "移除账号 {{.Account}} 的配置？凭据、实例和冻结绑定会保留。"
-
-[cloud_hub_profile_info]
-other = "查看生效偏好及来源"
-
-[cloud_hub_profile_rent]
-other = "用此模板租用"
-
-[cloud_hub_profile_remove]
-other = "删除个人模板副本"
-
 [operation_stage_cloud_readiness]
 other = "检查实例接入状态"
-
-[cloud_candidates_columns]
-other = "价格/时 · GPU × 卡数 · 显存 GiB · CPU · 内存 GiB · 地区 · ID"
-
-[cloud_candidates_refresh]
-other = "刷新当前窗口"
-
-[cloud_candidate_refresh]
-other = "刷新镜像"
-
-[cloud_candidates_sort]
-other = "候选排序"
-
-[cloud_candidates_more]
-other = "加载下一批库存"
-
-[cloud_candidates_sort_price]
-other = "价格：从低到高"
-
-[cloud_candidates_sort_cpu]
-other = "CPU：从多到少"
-
-[cloud_candidates_sort_memory]
-other = "内存：从大到小"
-
-[cloud_image_switch_private]
-other = "切换到我的镜像"
-
-[cloud_image_switch_base]
-other = "切换到基础镜像"
-
-[cloud_image_search]
-other = "搜索镜像版本"
-
-[cloud_compatibility_unknown]
-other = "兼容性待确认"
-
-[cloud_review_command]
-other = "查看等价命令"
-
-[cloud_review_save]
-other = "只保存模板，不租用"
-
-[cloud_profile_save_name]
-other = "个人模板名称"
 
 [cloud_profile_source_user]
 other = "个人"
@@ -3405,68 +2261,9 @@ other = "项目"
 [cloud_profile_user_overridden]
 other = "覆盖同名个人字段"
 
-[cloud_profile_create]
-other = "新建模板"
-
-[cloud_hub_profile_edit]
-other = "修改并保存偏好"
-
-[cloud_ui_edit_keys]
-other = "e 修改条件 · Tab 详情 · Ctrl+C 停止等待"
-
-[cloud_ui_blocker]
-other = "主要等待原因：{{.Value}}（{{.Count}} 个候选）"
-
-[cloud_ui_scan_window]
-other = "当前巡检从第 {{.Count}} 条开始；各轮库存可能变化。"
-
-[cloud_optional_price]
-other = "每小时价格上限（可留空）"
-
-[cloud_models_any]
-other = "不勾选表示不限 GPU 型号。"
-
-[cloud_trust_confirmed]
-other = "指纹核验完成，正在使用实例凭据验证 SSH。"
-
-[cloud_scope_environment_reset]
-other = "已重置不适用于当前产品的环境默认值。"
-
-[cloud_page_count]
-other = "第 {{.Count}} / {{.Value}} 页"
-
-[cloud_page_next]
-other = "下一页"
-
-[cloud_page_previous]
-other = "上一页"
-
-[cloud_browse_actions]
-other = "操作"
-
-[cloud_readonly_no_allocation]
-other = "只读查询，不租用实例。"
-
 [cloud_failure_cloud_api]
 other = "平台暂时无法提供实例或连接信息。"
 
-[ux_core_form_help]
-other = "Enter 继续 · Shift+Tab 返回 · Ctrl+C 取消"
-
-[ux_core_choice_invalid]
-other = "请选择列表中的有效选项。"
-
-[ux_core_select_help]
-other = "↑↓ 选择 · / 搜索 · Enter 继续 · Ctrl+C 取消"
-
-[ux_core_multi_help]
-other = "↑↓ 移动 · 空格勾选 · / 搜索 · Enter 继续 · Ctrl+C 取消"
-
-[ux_core_multi_plain]
-other = "Enter 保留当前选择；输入逗号分隔的编号，0 清空。"
-
-[ux_a_add]
-other = "添加机器"
 [ux_a_name]
 other = "别名"
 [ux_a_name_invalid]
@@ -3529,17 +2326,8 @@ other = "执行下一步前，先查看操作结果和机器设置。"
 [ux_e_read_tail]
 other = "先读尾部，再跟随新增内容"
 
-[ux_e_read_cursor]
-other = "从已保存的游标继续"
-
-[ux_e_read_file]
-other = "使用游标文件；新文件从尾部开始"
-
 [ux_e_following]
 other = "正在跟随 {{.ID}} · {{.Target}}\n{{.Mode}}。Ctrl+C 只退出观察，不停止任务。"
-
-[ux_e_tail_done]
-other = "最近日志读取完成。"
 
 [ux_e_eof]
 other = "日志连接结束，未收到结束事件；请查询任务状态。"
@@ -3550,26 +2338,200 @@ other = "日志观察结束。"
 [ux_e_outcome]
 other = "{{.ID}} · {{.Outcome}}"
 
-[ux_e_exhausted]
-other = "自动恢复已结束；再次尝试须由你选择。"
+[clean_flag_force]
+other = "强制清理监督进程已消失的失联或未知状态任务。"
+[cloud_flag_no_gpu]
+other = "以低成本无卡模式启动实例（不分配 GPU，用于备份或拉取数据）。"
+[cloud_flag_pool]
+other = "有序 GPU 与价格优先级池（例如 RTX 4090<=2.6,RTX 4090D<=2.2）。"
+[cloud_flag_release_source]
+other = "克隆实例就绪并绑定后自动释放原实例。"
+[cloud_flag_replace]
+other = "绑定新实例后原位覆盖已有的机器别名。"
+[cloud_mode_clone]
+other = "从已有云机器克隆"
+[cloud_mode_new]
+other = "新建实例"
+[cloud_release_short]
+other = "永久释放（销毁）一台云实例。"
+[cloud_step_alias]
+other = "绑定的本地机器别名"
+[cloud_step_budget]
+other = "最高单小时预算（元/小时）"
+[cloud_step_clone_source]
+other = "选择要克隆的源机器"
+[cloud_step_gpu]
+other = "选择 GPU 型号（留空表示不限）"
+[cloud_step_gpu_count]
+other = "GPU 卡数（1-8）"
+[cloud_step_image]
+other = "选择基础镜像"
+[cloud_step_mode]
+other = "请选择获取云机器的方式："
+[cloud_step_region]
+other = "选择地区"
+[cloud_step_release_source]
+other = "克隆成功后是否自动释放原实例？[y/N] "
+[cloud_step_replace]
+other = "是否原位覆盖已有别名 {{.Target}}？[y/N] "
+[cloud_step_wait]
+other = "库存等待策略"
+[cloud_ui_approve_release]
+other = "确认永久释放实例"
+[cloud_ui_equivalent_command]
+other = "等价命令行："
+[cloud_ui_notice_release]
+other = "释放操作将永久销毁该实例及其本地磁盘数据，不可恢复。"
+[cloud_ui_profile_name]
+other = "配置名称"
+[cloud_ui_result_release_accepted]
+other = "释放请求已受理。"
+[cloud_ui_result_release_completed]
+other = "实例已释放。"
+[cloud_ui_result_release_rejected]
+other = "释放请求被拒绝。"
+[cloud_ui_result_release_unconfirmed]
+other = "无法确认实例释放结果。"
+[cloud_ui_save_profile_prompt]
+other = "是否将本次条件保存为可复用配置？[y/N] "
+[cloud_wait_mode_30m]
+other = "等待有卡（最多 30 分钟）"
+[cloud_wait_mode_continuous]
+other = "持续高频抢卡直到命中（--continuous）"
+[cloud_wait_mode_once]
+other = "仅检查当前库存一次（--wait=0s）"
+[flag_allow_large]
+other = "允许超出默认大小保护上限的源码同步。"
+[flag_auto_stop]
+other = "任务结束后自动关机停计费（云目标前台等待时调用云 API 关机，不带 --wait 离手提交时由远端 shutdown 关机）。"
+[flag_wait_auto_stop]
+other = "全部等待任务结束并完成 --pull 后，直接调用云 API 关机停计费。"
+[wait_auto_stop_cloud_only]
+other = "wait --auto-stop 需要至少一个云托管目标。"
+[run_auto_stop_cloud_api]
+other = "已通过云 API 请求关闭 {{.Target}}（{{.ID}}，请求 {{.Request}}）。"
+[run_auto_stop_remote]
+other = "已安排 {{.Target}} 在远端执行自动关机。"
+[run_auto_stop_failed]
+other = "调用云 API 自动关闭 {{.Target}} 失败（{{.Code}}）。"
+[flag_ps_refresh]
+other = "强制向远端复查状态，忽略已缓存的终态结果。"
+[flag_queue_gpus]
+other = "队列管理的逗号分隔 GPU ID（省略时自动探测）。"
+[flag_queue_gpus_per_slot]
+other = "每个并发队列槽位分配的 GPU 数量。"
+[flag_queue_idle_shutdown]
+other = "队列持续空闲达到该时长后自动关闭远端机器。"
+[flag_queue_limit]
+other = "最多列出的队列请求数。"
+[flag_run_direct]
+other = "直接启动任务，不走目标机器队列。"
+[flag_run_pull]
+other = "等待任务成功后自动拉取已配置的输出文件。"
+[flag_run_queue]
+other = "将本次任务提交到目标机器的 FIFO 队列。"
+[flag_ssh_config_write]
+other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引入。"
+[flag_sync_checksum]
+other = "按校验和而非大小和修改时间比对文件。"
+[flag_wait_pull]
+other = "等待结束后自动拉取成功任务的输出文件。"
+[flag_webhook]
+other = "任务或队列完成时发送 JSON POST 通知的 Webhook 地址。"
+[health_autodl_tmp]
+other = "AutoDL 数据盘（/root/autodl-tmp）：可用"
+[health_disk]
+other = "远端磁盘：可用 {{.Value}} GB / 共 {{.Total}} GB"
+[health_gpu]
+other = "GPU {{.Count}}：{{.Name}}（已用 {{.Value}} / {{.Total}} MiB，利用率 {{.Matched}}%，进程数 {{.Pending}}）"
+[invalid_shared_dir]
+other = "shared_dirs 配置项必须是项目内的规范相对路径。"
+[invalid_webhook]
+other = "Webhook 地址必须是有效的 https:// URL（或在启用 allow_insecure_http 时使用 http://）。"
+[machine_ssh_config_include_added]
+other = "已在 ~/.ssh/config 中添加 Include ~/.ssh/config.d/loaf。"
+[machine_ssh_config_short]
+other = "为已配置机器生成 OpenSSH 配置片段。"
+[machine_ssh_config_written]
+other = "已将 {{.Count}} 台机器的 OpenSSH 配置写入 {{.Path}}。"
+[queue_gpu_slots]
+other = "  GPU：{{.Value}}（每槽位 {{.Count}} 卡）"
+[queue_idle_shutdown]
+other = "  空闲自动关机：{{.Value}}"
+[queue_reset_short]
+other = "重置孤立或克隆迁移后的目标队列。"
+[queue_status]
+other = "队列 {{.Target}}（{{.State}}）：{{.Count}}/{{.Total}} 运行中，{{.Queued}} 排队中"
+[run_log_tail]
+other = "最后日志片段："
+[run_mode_conflict]
+other = "--queue 和 --direct 最多只能指定一个。"
+[run_pull_requires_wait]
+other = "--pull 需要等待任务完成（请设置 --wait 大于 0s）。"
+[run_reason_CANCELED_BEFORE_START]
+other = "启动前已取消"
+[run_reason_HOST_REBOOTED]
+other = "任务完成前宿主机已重启"
+[run_status_lost]
+other = "已失联（宿主机重启）"
+[run_status_queued]
+other = "排队中"
+[sync_reason_submodule]
+other = "已跳过 Git 子模块"
+[sync_size]
+other = "同步大小限制必须是非负字节数。"
+[sync_too_large]
+other = "待同步源码超出大小保护上限。"
+[sync_too_large_hint]
+other = "请在 loaf.toml 的 [sync].exclude 中排除大文件，或本次显式传入 --allow-large 放行。"
+[cloud_clone_stalled]
+other = "克隆数据盘拷贝长时间停滞未完成。"
+[cloud_start_no_stock_hint]
+other = "{{.Target}} 当前无可用 GPU 库存。可使用 `loaf cloud start {{.Target}} --no-gpu` 无卡开机救数据，或使用 `loaf cloud acquire {{.Target}} --clone-from {{.Target}} --replace` 克隆迁移。"
+[cloud_clone_no_stock_hint]
+other = "源实例所在区当前无可用匹配 GPU 供克隆。可使用 --continuous 持续蹲守，或在 AutoDL 控制台保存私有镜像后使用 --private-image 跨区开卡。"
+[cloud_ui_label_pool]
+other = "优先级池"
+[cloud_ui_no_gpu_notice]
+other = "将以无卡模式（--no-gpu）启动，不分配 GPU。"
+[cloud_ui_release_source_notice]
+other = "克隆绑定成功后将自动永久释放原实例。"
+[cloud_ui_replace_notice]
+other = "新实例就绪后将原位覆盖现有机器别名。"
+[ssh_config_home]
+other = "无法确定用于写入 ~/.ssh/config 的用户主目录。"
+[sync_reason_shared_dir]
+other = "远端共享持久目录"
+[cloud_no_stock]
+other = "当前没有可用的匹配云 GPU 库存。"
+[cloud_source_released]
+other = "已自动释放原实例 {{.ID}}。"
+[cloud_ui_stage_source_released]
+other = "已释放原实例"
 
-[ux_e_cursor_kept]
-other = "最后已消费游标：字节 {{.Offset}}。观察断开，任务未被停止。"
+[run_reason_QUEUE_CANCELED]
+other = "排队期间已取消"
 
-[ux_e_resume]
-other = "从已消费游标继续（允许一次暂态重连）"
+[run_reason_FORCE_CLEANED]
+other = "已在本地强制清理记录"
 
-[ux_e_cursor_only]
-other = "此次仅按游标续读，不会更新原游标文件。"
+[run_reason_SUPERVISOR_TERMINATED]
+other = "监督进程在任务退出前终止"
 
-[ux_e_fresh_tail]
-other = "重新读取尾部（重置连续性）"
+[operation_stage_machine-health]
+other = "检测远端机器健康状态"
 
-[ux_h_name]
-other = "名称"
+[operation_stage_status-batch]
+other = "批量查询任务状态"
 
-[ux_h_tags]
-other = "标签"
+[cloud_failure_canceled]
+other = "观察已取消。"
 
-[ux_h_notifications]
-other = "通知目的地"
+[cloud_failure_private_master_exit]
+other = "私有 SSH 主连接已退出。"
+
+[cloud_failure_remote_prerequisite]
+other = "远端先决条件未满足。"
+
+[cloud_failure_runner]
+other = "远端 Runner 不可用或版本不匹配。"

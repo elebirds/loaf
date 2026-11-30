@@ -12,16 +12,17 @@ import (
 
 // WaitResult describes the complete frozen selection, including unresolved rows.
 type WaitResult struct {
-    Runs        []View `json:"runs"`
-    Selected    int    `json:"selected"`
-    Examined    int    `json:"examined"`
-    Unexamined  int    `json:"unexamined"`
-    Completed   int    `json:"completed"`
-    Pending     int    `json:"pending"`
-    Interrupted int    `json:"interrupted"`
-    QueryErrors int    `json:"query_errors"`
-    StateErrors int    `json:"state_errors"`
-    TimedOut    bool   `json:"timed_out"`
+    Runs        []View           `json:"runs"`
+    Selected    int              `json:"selected"`
+    Examined    int              `json:"examined"`
+    Unexamined  int              `json:"unexamined"`
+    Completed   int              `json:"completed"`
+    Pending     int              `json:"pending"`
+    Interrupted int              `json:"interrupted"`
+    QueryErrors int              `json:"query_errors"`
+    StateErrors int              `json:"state_errors"`
+    TimedOut    bool             `json:"timed_out"`
+    AutoStops   []AutoStopResult `json:"auto_stops,omitempty"`
 }
 
 // Freeze selects explicit IDs or all exact tags once, without remote access.
@@ -32,65 +33,64 @@ func (s Service) Freeze(projectID string, ids, tags []string) ([]task.RunRef, er
     if _, err := task.NormalizeRunMetadata(task.RunMetadata{Tags: tags}); err != nil {
         return nil, err
     }
+    if len(ids) > 0 {
+        return s.freezeIDs(projectID, ids)
+    }
     refs, err := s.Index.Runs(projectID)
     if err != nil {
         return nil, err
     }
     selected := []task.RunRef{}
-    seen := map[string]bool{}
-    if len(ids) > 0 {
-        for _, id := range ids {
-            if seen[id] {
-                return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
-            }
-            seen[id] = true
-            found := false
-            for _, ref := range refs {
-                if ref.ID == id {
-                    selected = append(selected, ref)
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                return nil, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-            }
+    for _, ref := range refs {
+        ref, err = s.describe(ref)
+        if err != nil {
+            return nil, err
         }
-    } else {
-        for _, ref := range refs {
-            ref, err = s.describe(ref)
-            if err != nil {
-                return nil, err
-            }
-            matches := true
-            for _, tag := range tags {
-                if !slices.Contains(ref.Tags, tag) {
-                    matches = false
-                    break
-                }
-            }
-            if matches {
-                selected = append(selected, ref)
-            }
+        if slices.ContainsFunc(tags, func(tag string) bool { return !slices.Contains(ref.Tags, tag) }) {
+            continue
         }
+        selected = append(selected, ref)
     }
     if len(selected) == 0 || len(selected) > 1000 {
         return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
     }
-    for i, ref := range selected {
-        selected[i], err = s.describe(ref)
+    return selected, nil
+}
+
+// SelectAttempts selects explicit visible runs (including queued runs) for batch pull.
+func (s Service) SelectAttempts(projectID string, ids []string) ([]task.RunRef, error) {
+    return s.freezeIDs(projectID, ids)
+}
+
+func (s Service) freezeIDs(projectID string, ids []string) ([]task.RunRef, error) {
+    if len(ids) == 0 || len(ids) > 1000 {
+        return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
+    }
+    selected := make([]task.RunRef, 0, len(ids))
+    seen := make(map[string]bool, len(ids))
+    for _, id := range ids {
+        if id == "" || seen[id] {
+            return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
+        }
+        seen[id] = true
+        ref, err := s.Select(projectID, id)
         if err != nil {
             return nil, err
         }
-        if selected[i].Abandonment != nil && selected[i].Abandonment.NoStartAt != nil {
-            return nil, abandonFault("RUN_ABANDONED", nil)
+        if !ref.Visible() {
+            return nil, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
         }
+        selected = append(selected, ref)
     }
     return selected, nil
 }
 
+func waitComplete(v View) bool {
+    return v.QueryError == "" && (wire.Terminal(v.Status) || v.QueueCanceled())
+}
+
 // Wait is foreground observation only. Query failures remain pending, and
-// cancellation never sends a stop. Every poll shares the bounded history pool.
+// cancellation never sends a stop.
 func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Duration, batch bool, changed func(View)) (WaitResult, error) {
     result := WaitResult{Runs: []View{}, Selected: len(refs)}
     if len(refs) == 0 || len(refs) > 1000 || timeout <= 0 || timeout > 24*time.Hour {
@@ -100,13 +100,14 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
         result.Runs = append(result.Runs, view(ref, nil))
     }
     seen := make([]bool, len(refs))
+    refs = slices.Clone(refs)
     waiting, cancel := context.WithTimeout(ctx, timeout)
     defer cancel()
     rotation := 0
     for {
         pending, indices := []task.RunRef{}, []int{}
         for i, v := range result.Runs {
-            if !wire.Terminal(v.Status) || v.QueryError != "" {
+            if !waitComplete(v) {
                 pending = append(pending, refs[i])
                 indices = append(indices, i)
             }
@@ -117,7 +118,7 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
             indices = append(indices[n:], indices[:n]...)
         }
         round, stop := context.WithTimeout(waiting, 20*time.Second)
-        observations := s.observeBounded(round, pending, batch, 20*time.Second)
+        observations := s.observeBounded(round, pending, batch, true, 20*time.Second, s.ObserveLifecycle)
         stop()
         rotation++
         for j, item := range observations {
@@ -125,9 +126,6 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
                 continue
             }
             i := indices[j]
-            // The enclosing observation budget is not evidence that a target
-            // failed. Keep the last completed query, dated and explicitly marked
-            // interrupted, rather than replacing it with local cancellation.
             if item.interrupted && seen[i] {
                 result.Runs[i].QueryInterrupted = true
                 continue
@@ -139,7 +137,10 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
                 next.QueryError = errorCode(item.err)
             }
             old := result.Runs[i]
-            if changed != nil && (old.Status != next.Status || old.Phase != next.Phase || old.QueryError != next.QueryError || old.StateError != next.StateError) {
+            if next.Ref.Submission == "submitted" && next.StateError == "" {
+                refs[i] = next.Ref
+            }
+            if changed != nil && (old.Status != next.Status || old.Phase != next.Phase || old.QueueState() != next.QueueState() || old.QueryError != next.QueryError || old.StateError != next.StateError) {
                 changed(next)
             }
             result.Runs[i] = next
@@ -152,7 +153,7 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, timeout time.Dura
             if seen[i] {
                 result.Examined++
             }
-            if wire.Terminal(v.Status) && v.QueryError == "" {
+            if waitComplete(v) {
                 result.Completed++
             }
             if v.QueryError != "" {

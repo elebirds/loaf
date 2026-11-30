@@ -17,7 +17,7 @@ func TestExecutionPreferencesAndProjectOnlyCommands(t *testing.T) {
     if err != nil || tail != 0 {
         t.Fatal(tail, err)
     }
-    for _, value := range []string{"-1s", "6m", "no"} {
+    for _, value := range []string{"-1s", "25h", "no"} {
         if _, err := ResolveWait(value); err == nil {
             t.Fatal(value)
         }

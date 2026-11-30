@@ -167,3 +167,78 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
         t.Fatalf("confirmed fact lost: %+v %+v %v", observed, status, err)
     }
 }
+
+type failingLaunchRuns struct {
+    launches      []string
+    launchOutcome map[string]Outcome
+    obsOutcome    map[string]Outcome
+}
+
+func (r *failingLaunchRuns) Launch(_ context.Context, e queuestate.Entry) (Outcome, error) {
+    r.launches = append(r.launches, e.Request.RunID)
+    if out, ok := r.launchOutcome[e.Request.RunID]; ok {
+        return out, errors.New(out.Code)
+    }
+    return Outcome{Accepted: true}, nil
+}
+
+func (r *failingLaunchRuns) Observe(_ context.Context, e queuestate.Entry) (Outcome, error) {
+    if out, ok := r.obsOutcome[e.Request.RunID]; ok {
+        return out, errors.New(out.Code)
+    }
+    return Outcome{Accepted: true}, nil
+}
+
+func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
+    ctx := context.Background()
+    s, err := queuestate.Open(ctx, filepath.Join(t.TempDir(), "queue", "state.sqlite3"), queuestate.Identity{Host: "host"}, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer s.Close()
+    for _, id := range []string{"q_1", "q_2", "q_3"} {
+        now := time.Now().UTC()
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, ID: id, RunID: "r_" + id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        if err != nil {
+            t.Fatal(err)
+        }
+        if _, err = s.Admit(ctx, id); err != nil {
+            t.Fatal(err)
+        }
+    }
+    adapter := &failingLaunchRuns{
+        launchOutcome: map[string]Outcome{
+            "r_q_1": {Terminal: true, Code: "RUN_CLEANED"},
+        },
+        obsOutcome: map[string]Outcome{
+            "r_q_2": {Terminal: true, Code: "RUN_NOT_FOUND"},
+        },
+    }
+    c := Coordinator{Store: s, Policy: queue.FIFO{}, Runs: adapter}
+    // Tick 1: q_1 fails permanently on Launch -> slot released immediately.
+    if err = c.Tick(ctx); err != nil {
+        t.Fatal(err)
+    }
+    e1, err := s.Entry(ctx, "q_1")
+    if err != nil || e1.Request.State != "completed" || e1.Request.ReasonCode != "RUN_CLEANED" {
+        t.Fatalf("q_1 not released: %+v err=%v", e1, err)
+    }
+    // Tick 2: q_2 is dispatched and accepted.
+    if err = c.Tick(ctx); err != nil {
+        t.Fatal(err)
+    }
+    if len(adapter.launches) != 2 || adapter.launches[1] != "r_q_2" {
+        t.Fatalf("q_2 was not dispatched after q_1 permanent rejection: %v", adapter.launches)
+    }
+    // Tick 3: q_2 observes permanent RUN_NOT_FOUND -> slot released and q_3 dispatched.
+    if err = c.Tick(ctx); err != nil {
+        t.Fatal(err)
+    }
+    e2, err := s.Entry(ctx, "q_2")
+    if err != nil || e2.Request.State != "completed" || e2.Request.ReasonCode != "RUN_NOT_FOUND" {
+        t.Fatalf("q_2 not released on permanent observe error: %+v err=%v", e2, err)
+    }
+    if len(adapter.launches) != 3 || adapter.launches[2] != "r_q_3" {
+        t.Fatalf("q_3 was not dispatched: %v", adapter.launches)
+    }
+}

@@ -52,8 +52,8 @@ func TestInteractiveFlagDoesNotReplaceFiniteCommands(t *testing.T) {
                 t.Fatal(code, out, diagnostic)
             }
             o.In, o.Interactive = uxCoreNoInput{t}, terminal
-            o.Queue, o.Notify, o.Events = &fakeQueue{}, &fakeNotify{}, &fakeEvents{}
-            for _, args := range [][]string{{"machine"}, {"machine", "list"}, {"status"}, {"queue"}, {"notify"}, {"events"}} {
+            o.Queue = &fakeQueue{}
+            for _, args := range [][]string{{"machine"}, {"machine", "list"}, {"status"}, {"queue"}} {
                 ordinary := append([]string{"--lang", language}, args...)
                 code, out, diagnostic := run(t, o, ordinary...)
                 interactive := append([]string{"-i"}, ordinary...)

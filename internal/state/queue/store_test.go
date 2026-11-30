@@ -11,7 +11,6 @@ import (
     "testing"
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/queue"
 )
 
@@ -63,15 +62,6 @@ func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     if _, err := s.Unconfirmed(ctx, "q_2", "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
         t.Fatal(err)
     }
-    page, err := s.Events(ctx, event.ReadInput{Limit: 100})
-    if err != nil || len(page.Events) != 3 {
-        t.Fatalf("facts=%v error=%v", page.Events, err)
-    }
-    for _, fact := range page.Events {
-        if err := fact.Validate(); err != nil {
-            t.Fatal(err)
-        }
-    }
     if _, err := s.Confirm(ctx, "q_2", true); err != nil {
         t.Fatal(err)
     }
@@ -103,21 +93,17 @@ func TestCanceledRequestRetainsNoStartAndPrivateFrozenInput(t *testing.T) {
     if _, err = s.Prepare(ctx, prepared.Request, changed); err == nil {
         t.Fatal("frozen input replaced")
     }
-    page, err := s.Events(ctx, event.ReadInput{Limit: 10})
-    if err != nil || len(page.Events) != 1 || page.Events[0].Type != "queue.canceled" {
-        t.Fatalf("bad cancel facts: %v %v", page, err)
-    }
 }
 
-func TestIdentityRefusesCloneAndCursorIncarnation(t *testing.T) {
+func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
     path := s.Path
     if _, err := Open(ctx, path, Identity{Host: "other-host", Binding: "standard:instance-1"}, true); err == nil {
-        t.Fatal("cloned host accepted")
+        t.Fatal("cloned host accepted without autoRebind")
     }
     if _, err := Open(ctx, path, Identity{Host: "host-user-1", Binding: "standard:instance-2"}, true); err == nil {
-        t.Fatal("cloned cloud instance accepted")
+        t.Fatal("cloned cloud instance accepted without autoRebind")
     }
     alias, err := Open(ctx, path, Identity{Host: "host-user-1"}, false)
     if err != nil {
@@ -127,13 +113,95 @@ func TestIdentityRefusesCloneAndCursorIncarnation(t *testing.T) {
     if alias.TargetID != s.TargetID {
         t.Fatal("static alias split machine identity")
     }
-    page, err := s.Events(ctx, event.ReadInput{Limit: 1})
+    // Configure GPU slots and verify distinct CUDA_VISIBLE_DEVICES slices.
+    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2", "3"}, 2, nil); err != nil {
+        t.Fatal(err)
+    }
+    prepare(t, s, "q_gpu1", "project_1")
+    prepare(t, s, "q_gpu2", "project_1")
+    _, _ = s.Admit(ctx, "q_gpu1")
+    _, _ = s.Admit(ctx, "q_gpu2")
+    selected, err := s.Reserve(ctx, queue.FIFO{})
+    if err != nil || len(selected) != 2 {
+        t.Fatalf("selected=%v err=%v", selected, err)
+    }
+    if !slices.Equal(selected[0].Request.GPUIDs, []string{"0", "1"}) || !slices.Equal(selected[1].Request.GPUIDs, []string{"2", "3"}) {
+        t.Fatalf("gpu allocation mismatch: %+v %+v", selected[0].Request.GPUIDs, selected[1].Request.GPUIDs)
+    }
+    // Changing GPUs or gpus-per-slot while active jobs are reserved must be rejected.
+    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1"}, 2, nil); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
+        t.Fatalf("allowed GPU change while reserved: %v", err)
+    }
+    if _, err := s.ConfigureOptions(ctx, 2, []string{"0", "1", "2", "3"}, 1, nil); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
+        t.Fatalf("allowed gpusPerSlot change while reserved: %v", err)
+    }
+    // Same GPU config while increasing slots is still allowed.
+    if _, err := s.ConfigureOptions(ctx, 3, []string{"0", "1", "2", "3"}, 2, nil); err != nil {
+        t.Fatalf("rejected compatible slot increase while reserved: %v", err)
+    }
+    // Read-only OpenAutoRebind must refuse host identity mismatch.
+    if _, err := OpenAutoRebind(ctx, path, Identity{Host: "cloned-host", Binding: "standard:instance-2"}, false); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+        t.Fatalf("read-only OpenAutoRebind bypassed identity check: %v", err)
+    }
+    // Writable OpenAutoRebind must refuse rebinding while active jobs exist (requires explicit reset).
+    if _, err := OpenAutoRebind(ctx, path, Identity{Host: "cloned-host", Binding: "standard:instance-2"}, true); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+        t.Fatalf("OpenAutoRebind rebound with active jobs: %v", err)
+    }
+    // Explicit OpenForReset + Reset clears stale reservations and adopts the new host identity.
+    resetStore, err := OpenForReset(ctx, path, Identity{Host: "cloned-host", Binding: "standard:instance-2"})
     if err != nil {
         t.Fatal(err)
     }
-    other := newStore(t)
-    if _, err = other.Events(ctx, event.ReadInput{Limit: 1, Cursor: page.NextCursor}); err == nil {
-        t.Fatal("cursor crossed queue incarnation")
+    defer resetStore.Close()
+    st, err := resetStore.Reset(ctx, Identity{Host: "cloned-host", Binding: "standard:instance-2"})
+    if err != nil || st.Reserved != 0 {
+        t.Fatalf("expected stale reservations cleared on reset: %+v err=%v", st, err)
+    }
+    // Once idle (reserved == 0), OpenAutoRebind cleanly adopts a new cloned host identity.
+    rebound, err := OpenAutoRebind(ctx, path, Identity{Host: "cloned-host-2", Binding: "standard:instance-3"}, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer rebound.Close()
+    if _, err := Open(ctx, path, Identity{Host: "cloned-host-2", Binding: "standard:instance-3"}, false); err != nil {
+        t.Fatalf("idle auto-rebind did not persist new identity: %v", err)
+    }
+}
+
+func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
+    ctx := context.Background()
+    s := newStore(t)
+    prepare(t, s, "q_fail", "project_1")
+    if _, err := s.Admit(ctx, "q_fail"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Reserve(ctx, queue.FIFO{}); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.MarkAttempted(ctx, "q_fail"); err != nil {
+        t.Fatal(err)
+    }
+    failed, err := s.Fail(ctx, "q_fail", "RUN_CLEANED")
+    if err != nil || failed.Request.State != "completed" || failed.Request.ReasonCode != "RUN_CLEANED" || failed.Request.SlotIndex != nil {
+        t.Fatalf("Fail did not release slot: %+v err=%v", failed, err)
+    }
+    st, err := s.Status(ctx)
+    if err != nil || st.Reserved != 0 {
+        t.Fatalf("slot remained reserved after Fail: %+v err=%v", st, err)
+    }
+
+    // Corrupt gpus JSON must return QUEUE_BAD_SCHEMA instead of silently clearing GPUs.
+    if _, err := s.database.Exec("UPDATE queue_owner SET gpus='not-json' WHERE singleton=1"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Status(ctx); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
+        t.Fatalf("Status accepted corrupt gpus JSON: %v", err)
+    }
+    if _, err := s.ConfigureOptions(ctx, 1, nil, 0, nil); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
+        t.Fatalf("ConfigureOptions accepted corrupt gpus JSON: %v", err)
+    }
+    if _, err := s.Reserve(ctx, queue.FIFO{}); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
+        t.Fatalf("Reserve accepted corrupt gpus JSON: %v", err)
     }
 }
 

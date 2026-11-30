@@ -3,15 +3,11 @@ package remote
 import (
     "bytes"
     "context"
-    "crypto/sha256"
-    "encoding/hex"
     "encoding/json"
     "errors"
-    "fmt"
     "io"
     "os"
     "path/filepath"
-    "syscall"
     "time"
     "unicode/utf8"
 
@@ -19,28 +15,38 @@ import (
     "golang.org/x/sys/unix"
 )
 
-const logLimit = 256 * 1024
+const (
+    logLimit            = 256 * 1024
+    failureTailLines    = 60
+    failureTailMaxBytes = 32 * 1024
+)
 
 func validateObservation(req wire.Request) error {
-    if req.WaitMillis < 0 || req.WaitMillis > 300000 || req.Tail < 0 || req.Tail > 10000 {
+    if req.WaitMillis < 0 || req.WaitMillis > 86400000 || req.Tail < 0 || req.Tail > 10000 {
         return errors.New("BAD_REQUEST")
     }
     return nil
 }
 
+func stripPrivateRecord(record *wire.RunRecord) {
+    if record == nil {
+        return
+    }
+    record.Request.Args = nil
+    record.Request.Setup = ""
+    record.Request.Env = nil
+    record.Request.WebhookBearer = ""
+}
+
 func observationStatus(req wire.Request) (*wire.RunRecord, error) {
     req.Action = "status"
     record, err := Handle(req)
-    if record != nil {
-        // Observation needs identity and outcome, not executable parameters.
-        record.Request.Args = nil
-        record.Request.Setup = ""
-        record.Request.Env = nil
-    }
+    stripPrivateRecord(record)
     return record, err
 }
 
 // Observe waits for at most the caller's budget, then returns one bounded tail.
+// Failed/lost runs automatically attach a 60-line tail when req.Tail == 0.
 func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
     var result wire.Observation
     if err := validateObservation(req); err != nil {
@@ -59,10 +65,20 @@ func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
         select {
         case <-ctx.Done():
             return result, ctx.Err()
-        case <-time.After(100 * time.Millisecond):
+        case <-time.After(150 * time.Millisecond):
         }
     }
-    log, err := readLogRequest(req, req.Resume)
+    root, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return result, err
+    }
+    tail := req.Tail
+    limit := logLimit
+    if tail == 0 && result.Record != nil && (result.Record.Status == "failed" || result.Record.Status == "lost") {
+        tail = failureTailLines
+        limit = failureTailMaxBytes
+    }
+    log, err := readLogFile(filepath.Join(root, "runs", req.RunID), tail, nil, limit)
     result.Log = log
     return result, err
 }
@@ -76,33 +92,39 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
     if req.WaitMillis > 0 {
         deadline = time.Now().Add(time.Duration(req.WaitMillis) * time.Millisecond)
     }
-    cursor := req.Resume
+    var offset *int64
     encoder := json.NewEncoder(out)
     lastPhase, lastStatus := "", ""
+    dir := ""
     for {
         record, err := observationStatus(req)
         if err != nil {
             return err
         }
-        chunk, err := readLogRequest(req, cursor)
+        if dir == "" {
+            root, rootErr := resolveSafeRoot(req.Root)
+            if rootErr != nil {
+                return rootErr
+            }
+            dir = filepath.Join(root, "runs", req.RunID)
+        }
+        chunk, err := readLogFile(dir, req.Tail, offset, logLimit)
         if err != nil {
             return err
         }
         next := chunk.Offset
         changed := lastPhase != record.Phase || lastStatus != record.Status
-        if cursor == "" || chunk.Text != "" || changed {
+        if offset == nil || chunk.Text != "" || changed {
             if err := encoder.Encode(wire.LogEvent{Type: "chunk", Record: record, Log: chunk}); err != nil {
                 return err
             }
         }
         lastPhase, lastStatus = record.Phase, record.Status
-        cursor = chunk.Cursor
+        offset = &next
         ended := terminal(record.Status) || record.Status == "unknown" || record.SupervisorPID == 0
         expired := !deadline.IsZero() && !time.Now().Before(deadline)
         if ended || expired {
-            // Terminal records are committed after log.Sync. Drain all remaining
-            // bytes before emitting end, including a final chunk over the limit.
-            final, err := readLogRequest(req, cursor)
+            final, err := readLogFile(dir, req.Tail, offset, logLimit)
             if err != nil {
                 return err
             }
@@ -111,12 +133,12 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
                     return err
                 }
                 next = final.Offset
-                cursor = final.Cursor
+                offset = &next
                 if final.Truncated {
                     continue
                 }
             }
-            return encoder.Encode(wire.LogEvent{Type: "end", Record: record, Log: wire.LogChunk{Offset: next, Cursor: cursor}})
+            return encoder.Encode(wire.LogEvent{Type: "end", Record: record, Log: wire.LogChunk{Offset: next}})
         }
         if chunk.Truncated {
             continue
@@ -129,43 +151,18 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
     }
 }
 
-func readLogRequest(req wire.Request, token string) (wire.LogChunk, error) {
-    var expected *wire.LogCursor
-    var offset *int64
-    if token != "" {
-        c, err := wire.DecodeLogCursor(token)
-        if err != nil || !c.Matches(req) {
-            return wire.LogChunk{}, errors.New("BAD_LOG_CURSOR")
-        }
-        expected, offset = &c, &c.Offset
+func readFailureTail(dir string) string {
+    chunk, err := readLogFile(dir, failureTailLines, nil, failureTailMaxBytes)
+    if err != nil {
+        return ""
     }
-    return readLogFile(filepath.Join(req.Root, "runs", req.RunID), req.Tail, offset, req, expected)
+    return chunk.Text
 }
 
-// The boundary digest is required for log continuity, including a truncate and
-// rewrite that has already grown past the saved position. It examines only the
-// 64 bytes preceding that position, not whole logs on every observation.
-func logBoundary(f *os.File, offset int64) (string, error) {
-    if offset == 0 {
-        return "", nil
-    }
-    data := make([]byte, min(offset, int64(64)))
-    n, err := f.ReadAt(data, offset-int64(len(data)))
-    if err != nil || n != len(data) {
-        return "", errors.New("LOG_CHANGED")
-    }
-    sum := sha256.Sum256(data)
-    return hex.EncodeToString(sum[:]), nil
-}
-
-func readLogFile(dir string, tail int, offset *int64, req wire.Request, expected *wire.LogCursor) (result wire.LogChunk, err error) {
+func readLogFile(dir string, tail int, offset *int64, maxBytes int) (result wire.LogChunk, err error) {
     f, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
     if errors.Is(err, os.ErrNotExist) {
-        if expected != nil && expected.FileID != "" {
-            return result, errors.New("LOG_CHANGED")
-        }
-        result.Cursor, err = wire.EncodeLogCursor(wire.LogCursor{FormatVersion: 1, Version: req.Version, Root: req.Root, ProjectID: req.ProjectID, RunID: req.RunID})
-        return result, err
+        return result, nil
     }
     if err != nil {
         return result, errors.New("LOG_READ_FAILED")
@@ -175,47 +172,23 @@ func readLogFile(dir string, tail int, offset *int64, req wire.Request, expected
     if err != nil || !info.Mode().IsRegular() {
         return result, errors.New("LOG_READ_FAILED")
     }
-    identity, ok := info.Sys().(*syscall.Stat_t)
-    if !ok {
-        return result, errors.New("LOG_READ_FAILED")
-    }
-    fileID := fmt.Sprintf("%d:%d", identity.Dev, identity.Ino)
-    if expected != nil && expected.FileID != "" {
-        if expected.FileID != fileID {
-            return result, errors.New("LOG_CHANGED")
-        }
-        boundary, err := logBoundary(f, expected.Offset)
-        if err != nil || boundary != expected.Boundary {
-            return result, errors.New("LOG_CHANGED")
-        }
-    }
-    defer func() {
-        if err != nil {
-            return
-        }
-        boundary, boundaryErr := logBoundary(f, result.Offset)
-        if boundaryErr != nil {
-            err = boundaryErr
-            return
-        }
-        result.Cursor, err = wire.EncodeLogCursor(wire.LogCursor{FormatVersion: 1, Version: req.Version, Root: req.Root, ProjectID: req.ProjectID, RunID: req.RunID, FileID: fileID, Offset: result.Offset, Boundary: boundary})
-    }()
     size := info.Size()
     start := int64(0)
     if offset != nil {
         start = *offset
         if start < 0 || start > size {
-            return result, errors.New("LOG_CHANGED")
+            // Log rotated or replaced cleanly; resume from current beginning.
+            start = 0
         }
     } else {
         if tail == 0 {
             return wire.LogChunk{Offset: size, Truncated: size > 0}, nil
         }
-        if size > logLimit {
-            start = size - logLimit
+        if size > int64(maxBytes) {
+            start = size - int64(maxBytes)
         }
     }
-    data := make([]byte, min(int64(logLimit), size-start))
+    data := make([]byte, min(int64(maxBytes), size-start))
     n, err := f.ReadAt(data, start)
     if err != nil && !errors.Is(err, io.EOF) {
         return result, errors.New("LOG_READ_FAILED")
@@ -235,8 +208,6 @@ func readLogFile(dir string, tail int, offset *int64, req wire.Request, expected
     }
     result.Offset = start + int64(n)
     if offset == nil {
-        // Drop a partial first line when there is a later boundary. A single
-        // oversized line still yields a bounded suffix rather than no output.
         if start > 0 {
             if i := bytes.IndexByte(data, '\n'); i >= 0 && i < len(data)-1 {
                 data = data[i+1:]

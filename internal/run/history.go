@@ -2,12 +2,15 @@ package run
 
 import (
     "context"
+    "encoding/json"
+    "errors"
     "slices"
     "sync"
     "time"
 
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/task"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 // HistoryFilters narrows saved submission attempts before querying their bound
@@ -19,6 +22,7 @@ type HistoryFilters struct {
     Until    *time.Time `json:"until,omitempty"`
     Name     string     `json:"name,omitempty"`
     Tags     []string   `json:"tags,omitempty"`
+    Refresh  bool       `json:"refresh,omitempty"`
 }
 
 // Validate rejects unknown statuses and inverted, inclusive submission boundaries.
@@ -28,7 +32,7 @@ func (f HistoryFilters) Validate() error {
     }
     for _, status := range f.Statuses {
         switch status {
-        case "starting", "running", "succeeded", "failed", "stopped", "unknown":
+        case "queued", "starting", "running", "succeeded", "failed", "stopped", "lost", "unknown":
         default:
             return fault.Invalid("--status", "invalid_value", "ps_invalid_status")
         }
@@ -39,10 +43,7 @@ func (f HistoryFilters) Validate() error {
     return nil
 }
 
-// History is one bounded current-project observation. Total is the complete local
-// locator count, Eligible applies local filters, and Examined counts remote/local
-// observations. Rows with QueryError are retained even when their status match
-// cannot be established; Matched excludes those Unresolved rows.
+// History is one bounded current-project observation.
 type History struct {
     Runs        []View         `json:"runs"`
     Total       int            `json:"total"`
@@ -57,14 +58,13 @@ type History struct {
     Source      string         `json:"source,omitempty"`
 }
 
-// History queries at most limit locally eligible entries and shares the existing
-// 20-second list budget. An unreachable machine never becomes a training failure.
+// History queries at most limit locally eligible entries and shares a 20-second
+// list budget. Already confirmed terminal runs use local cache unless Refresh is set.
 func (s Service) History(ctx context.Context, projectID string, filters HistoryFilters, limit int, batch bool) (History, error) {
     return s.history(ctx, projectID, filters, limit, batch, false)
 }
 
 // LocalHistory lists saved facts without SSH, credentials, or runner deployment.
-// Status filters require a fresh observation and are rejected in this mode.
 func (s Service) LocalHistory(ctx context.Context, projectID string, filters HistoryFilters, limit int) (History, error) {
     return s.history(ctx, projectID, filters, limit, true, true)
 }
@@ -93,7 +93,8 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
         if filters.Target != "" && ref.Target != filters.Target {
             continue
         }
-        if filters.Since != nil && ref.AttemptedAt.Before(*filters.Since) || filters.Until != nil && ref.AttemptedAt.After(*filters.Until) {
+        ts := refTimestamp(ref)
+        if filters.Since != nil && ts.Before(*filters.Since) || filters.Until != nil && ts.After(*filters.Until) {
             continue
         }
         ref, err = s.describe(ref)
@@ -131,7 +132,7 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
         result.Truncated = len(candidates) < result.Eligible
         return result, nil
     }
-    observations := s.observeHistory(queryCtx, candidates, batch)
+    observations := s.observeHistory(queryCtx, candidates, batch, filters.Refresh)
     failed := false
     for _, item := range observations {
         if !item.examined {
@@ -192,25 +193,153 @@ type historyObservation struct {
     interrupted bool
 }
 
-func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch bool) []historyObservation {
-    return s.observeBounded(ctx, refs, batch, 0)
+func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, refresh bool) []historyObservation {
+    return s.observeBounded(ctx, refs, batch, refresh, 0, func(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
+        return s.ObserveCached(ctx, ref, wait, tail, batch, refresh)
+    })
 }
 
-func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch bool, perRun time.Duration) []historyObservation {
+func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, refresh bool, perRun time.Duration, observe func(context.Context, task.RunRef, time.Duration, int, bool) (View, error)) []historyObservation {
     observations := make([]historyObservation, len(refs))
+    if len(refs) == 0 {
+        return observations
+    }
+    // Fast-path: group non-queued, non-cleaned direct runs by target+root for batch RPC if Remote supports it.
+    var remainingIdx []int
+    batchRemote, hasBatch := s.Remote.(BatchRemote)
+    type batchKey struct {
+        target, connection, runner, remoteDir, projectID, version string
+    }
+    groups := map[batchKey][]int{}
+    for i, ref := range refs {
+        if hasBatch && ref.Cleanup == nil && ref.QueueRequestID == "" && ref.Submission == "submitted" {
+            // Check cached terminal first when caller allows cached reads; Wait and --refresh always query live.
+            if !refresh && perRun == 0 {
+                if cached, ok := s.cachedTerminalView(ref); ok {
+                    observations[i] = historyObservation{view: cached, examined: true}
+                    continue
+                }
+            }
+            connBytes, err := json.Marshal(ref.Connection)
+            if err != nil {
+                remainingIdx = append(remainingIdx, i)
+                continue
+            }
+            key := batchKey{ref.Target, string(connBytes), ref.Runner, ref.RemoteDir, ref.ProjectID, ref.Version}
+            groups[key] = append(groups[key], i)
+        } else {
+            remainingIdx = append(remainingIdx, i)
+        }
+    }
+    if hasBatch && len(groups) > 0 {
+        for _, idxs := range groups {
+            if len(idxs) < 2 {
+                remainingIdx = append(remainingIdx, idxs...)
+                continue
+            }
+            first := refs[idxs[0]]
+            prepared, err := s.prepareRef(ctx, first, batch)
+            if err != nil {
+                for _, idx := range idxs {
+                    ref := refs[idx]
+                    v := view(ref, nil)
+                    v.QueryError = errorCode(err)
+                    var stateErr error
+                    if ctx.Err() == nil {
+                        if remErr := s.remember(ctx, ref, v, err); remErr != nil {
+                            stateErr = recordStateError(&v, remErr)
+                        }
+                    }
+                    observations[idx] = historyObservation{view: v, err: errors.Join(err, stateErr), examined: true, interrupted: ctx.Err() != nil}
+                }
+                continue
+            }
+            ids := make([]string, len(idxs))
+            for k, idx := range idxs {
+                ids[k] = refs[idx].ID
+            }
+            req := wire.Request{
+                FormatVersion: wire.FormatVersion,
+                Version:       first.Version,
+                Action:        "status-batch",
+                Root:          first.RemoteDir,
+                ProjectID:     first.ProjectID,
+                RunIDs:        ids,
+                Tail:          DefaultFailureLogTailLines,
+            }
+            records, tails, err := batchRemote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
+            if err != nil {
+                queryErr := err
+                if ctx.Err() == nil {
+                    queryErr = remoteFault(err)
+                }
+                for _, idx := range idxs {
+                    ref := refs[idx]
+                    v := view(ref, nil)
+                    v.QueryError = errorCode(queryErr)
+                    var stateErr error
+                    if ctx.Err() == nil {
+                        if remErr := s.remember(ctx, ref, v, queryErr); remErr != nil {
+                            stateErr = recordStateError(&v, remErr)
+                        }
+                    }
+                    observations[idx] = historyObservation{view: v, err: errors.Join(queryErr, stateErr), examined: true, interrupted: ctx.Err() != nil}
+                }
+                continue
+            }
+            now := time.Now().UTC()
+            for _, idx := range idxs {
+                ref := refs[idx]
+                rec := records[ref.ID]
+                if rec == nil {
+                    qErr := fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+                    v := view(ref, nil)
+                    v.QueryError = errorCode(qErr)
+                    var stateErr error
+                    if remErr := s.remember(ctx, ref, v, qErr); remErr != nil {
+                        stateErr = recordStateError(&v, remErr)
+                    }
+                    observations[idx] = historyObservation{view: v, err: errors.Join(qErr, stateErr), examined: true}
+                    continue
+                }
+                if !matching(ref, rec) {
+                    qErr := fault.New("BAD_RESPONSE", "run_query", nil)
+                    v := view(ref, nil)
+                    v.QueryError = errorCode(qErr)
+                    var stateErr error
+                    if remErr := s.remember(ctx, ref, v, qErr); remErr != nil {
+                        stateErr = recordStateError(&v, remErr)
+                    }
+                    observations[idx] = historyObservation{view: v, err: errors.Join(qErr, stateErr), examined: true}
+                    continue
+                }
+                v := view(ref, rec)
+                v.ObservedAt = now
+                if (v.Status == "failed" || v.Status == "lost") && tails[ref.ID] != "" {
+                    v.LogTail = trimTailBytes(tails[ref.ID], 32*1024)
+                }
+                var stateErr error
+                if remErr := s.remember(ctx, ref, v, nil); remErr != nil {
+                    stateErr = recordStateError(&v, remErr)
+                }
+                observations[idx] = historyObservation{view: v, err: stateErr, examined: true}
+            }
+        }
+    }
+    if len(remainingIdx) == 0 {
+        return observations
+    }
     jobs := make(chan int)
     var workers sync.WaitGroup
     count := 4
     if !batch {
-        // Native SSH authentication may read the terminal. Keep prompts serial
-        // rather than interleaving password or host-trust input across targets.
         count = 1
     }
-    for i := 0; i < min(count, len(refs)); i++ {
+    for i := 0; i < min(count, len(remainingIdx)); i++ {
         workers.Add(1)
         go func() {
             defer workers.Done()
-            for i := range jobs {
+            for idx := range jobs {
                 if ctx.Err() != nil {
                     return
                 }
@@ -219,30 +348,29 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch b
                     cancel()
                     query, cancel = context.WithTimeout(ctx, perRun)
                 }
-                observed, err := s.Observe(query, refs[i], 0, 0, batch)
+                observed, err := observe(query, refs[idx], 0, 0, batch)
                 cancel()
                 observed.Log = nil
-                observations[i] = historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil}
+                observations[idx] = historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil}
             }
         }()
     }
-    // Give each saved alias an early observation before additional entries from
-    // the same alias. A slow target must not monopolize all four workers.
-    order, remaining := []int{}, []int{}
+    order, rest := []int{}, []int{}
     seen := map[string]bool{}
-    for i, ref := range refs {
+    for _, idx := range remainingIdx {
+        ref := refs[idx]
         if seen[ref.Target] {
-            remaining = append(remaining, i)
+            rest = append(rest, idx)
         } else {
             seen[ref.Target] = true
-            order = append(order, i)
+            order = append(order, idx)
         }
     }
-    order = append(order, remaining...)
+    order = append(order, rest...)
 submit:
-    for _, i := range order {
+    for _, idx := range order {
         select {
-        case jobs <- i:
+        case jobs <- idx:
         case <-ctx.Done():
             break submit
         }

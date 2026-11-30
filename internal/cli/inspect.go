@@ -11,6 +11,9 @@ import (
 func printLocalDetails(out io.Writer, v execution.LocalDetails, l *i18n.Localizer) {
     printRun(out, v.View, l)
     fmt.Fprintln(out, l.Text("inspect_local"))
+    if v.QueueRequestID != "" {
+        fmt.Fprintln(out, l.Text("inspect_queue_request", map[string]any{"ID": v.QueueRequestID}))
+    }
     fmt.Fprintln(out, l.Text("inspect_version", map[string]any{"Version": v.Version, "Client": v.ClientVersion}))
     if v.Instance != nil {
         fmt.Fprintln(out, l.Text("inspect_instance", map[string]any{"Provider": v.Instance.Provider, "Product": v.Instance.Product, "Account": v.Instance.Account, "ID": v.Instance.ID}))

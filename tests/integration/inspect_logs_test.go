@@ -17,7 +17,7 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestPublicInspectionNamesTraceAndCursor(t *testing.T) {
+func TestPublicInspectionNamesTraceAndLogsFollow(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -34,7 +34,7 @@ func TestPublicInspectionNamesTraceAndCursor(t *testing.T) {
         Data  execution.View   `json:"data"`
         Trace *ssh.TraceReport `json:"trace"`
     }
-    if code != 0 || json.Unmarshal(out, &accepted) != nil || accepted.Data.Name != "seed A 中文" || accepted.Data.Version != wire.Version || accepted.Data.Log == nil || accepted.Data.Log.Cursor == "" || accepted.Trace == nil || len(accepted.Trace.Stages) == 0 {
+    if code != 0 || json.Unmarshal(out, &accepted) != nil || accepted.Data.Name != "seed A 中文" || accepted.Data.Version != wire.Version || accepted.Data.Log == nil || accepted.Trace == nil || len(accepted.Trace.Stages) == 0 {
         t.Fatal(code, string(out))
     }
     for _, args := range [][]string{{"inspect", accepted.Data.ID, "--json"}, {"status", accepted.Data.ID, "--local", "--json"}, {"status", "--name", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
@@ -42,9 +42,13 @@ func TestPublicInspectionNamesTraceAndCursor(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
+    tailView := runCLI(t, project, "logs", accepted.Data.ID, "-n", "1", "--json")
+    if tailView.Log == nil || tailView.Log.Text != "second 中文\n" {
+        t.Fatal("tail did not limit to last line", tailView)
+    }
     ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "logs", accepted.Data.ID, "-f", "--resume", accepted.Data.Log.Cursor, "--json")
+    cmd := stopCLICommand(ctx, project, "logs", accepted.Data.ID, "-f", "--json")
     var stderr bytes.Buffer
     cmd.Stderr = &stderr
     streamed, err := cmd.Output()
@@ -71,8 +75,8 @@ func TestPublicInspectionNamesTraceAndCursor(t *testing.T) {
             text += event.Data.Run.Log.Text
         }
     }
-    if ends != 1 || text != "" {
-        t.Fatal("resumed EOF replayed text", string(streamed))
+    if ends != 1 || text != "one\nsecond 中文\n" {
+        t.Fatal("follow stream lost or duplicated text", ends, text, string(streamed))
     }
     // Removing the alias cannot remove offline access or reinterpret binding.
     if code, out := cli(t, project, "machine", "remove", "lab", "--json"); code != 0 {

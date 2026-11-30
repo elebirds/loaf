@@ -116,7 +116,6 @@ func collect(out, version string, binaries []string) error {
         for {
             var module struct {
                 Path, Version, Dir string
-                Main               bool
             }
             err := decoder.Decode(&module)
             if errors.Is(err, io.EOF) {
@@ -126,7 +125,7 @@ func collect(out, version string, binaries []string) error {
                 return err
             }
             builtVersion := modules[module.Path]
-            if module.Dir == "" || !sourceVersionMatches(module.Path, builtVersion, module.Version, module.Main) {
+            if module.Dir == "" || !sourceVersionMatches(builtVersion, module.Version) {
                 return fmt.Errorf("dependency source unavailable or mismatched: %s", module.Path)
             }
             found[module.Path] = true
@@ -148,15 +147,9 @@ func collect(out, version string, binaries []string) error {
     return os.WriteFile(filepath.Join(out, "BUILD.json"), append(data, '\n'), 0644)
 }
 
-// sourceVersionMatches retains the binary's actual dependency identity. Go marks
-// a linked workspace main module as (devel), while go list leaves Version empty.
-// Only our independently versioned, source-distributed delivery SDK uses that
-// development path; arbitrary replaced or unversioned dependencies stay rejected.
-func sourceVersionMatches(path, built, resolved string, main bool) bool {
-    if built != "" && built == resolved {
-        return true
-    }
-    return path == "github.com/elebirds/loaf/sdk/agentdelivery" && built == "(devel)" && resolved == "" && main
+// sourceVersionMatches retains the binary's actual dependency identity.
+func sourceVersionMatches(built, resolved string) bool {
+    return built != "" && built == resolved
 }
 
 func noticePaths(module string, names []string) []string {

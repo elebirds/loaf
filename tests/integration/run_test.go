@@ -57,9 +57,9 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
         t.Fatalf("argv: %+v", argv)
     }
     f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\nsetup = \"export SETUP_ONLY=leaked; cd /; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_ONLY-unset}\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
+    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
     configured := runCLI(t, project, "run", "--json")
-    if configured.Status != "succeeded" || configured.Log == nil || !strings.Contains(configured.Log.Text, "baseline|unset") {
+    if configured.Status != "succeeded" || configured.Log == nil || !strings.Contains(configured.Log.Text, "baseline|kept|subdir") {
         t.Fatalf("setup: %+v", configured)
     }
     _, out := cli(t, project, "status", configured.ID, "--json")
@@ -68,7 +68,7 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     }
     sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\nsetup = 'echo setup-failed; exit 9'\n")
     failed := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "touch trained")
-    if failed.Phase != "setup" || failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
+    if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
         t.Fatalf("setup failure: %+v", failed)
     }
     f.shell(`test ! -e "$1/runs/$2/work/trained"`, failed.RemoteDir, failed.ID)
@@ -249,7 +249,7 @@ func TestPreparedLaunchClaimsAndStopDuringSetup(t *testing.T) {
     request.Setup = "echo setup-ready; while [ ! -f release-setup ]; do sleep .05; done"
     request.Args = []string{"/bin/sh", "-c", "touch trained"}
     r, err := f.client.Control(ctx, f.target, info.Path, request, true)
-    if err != nil || r.Phase != "setup" {
+    if err != nil || r.Status != "running" {
         t.Fatal(r, err)
     }
     request.Action = "stop"

@@ -186,8 +186,8 @@ type regionCloud struct {
 }
 
 func (p *regionCloud) Catalog(ctx context.Context, in cloud.CatalogInput) (cloud.CatalogPage, error) {
-    p.catalogs++
     if in.Category == "region" {
+        p.catalogs++
         items := p.regions
         if items == nil {
             items = regionFixture()
@@ -197,7 +197,7 @@ func (p *regionCloud) Catalog(ctx context.Context, in cloud.CatalogInput) (cloud
     return p.uxCloud.Catalog(ctx, in)
 }
 
-func (p *regionCloud) Search(_ context.Context, plan cloud.Plan, _ int) (cloud.InventoryPage, error) {
+func (p *regionCloud) Search(_ context.Context, plan cloud.Plan, _, _ int) (cloud.InventoryPage, error) {
     p.received = append([]string{}, plan.Requirements.Regions...)
     return cloud.InventoryPage{Offers: []cloud.Offer{}, Complete: true}, nil
 }
@@ -217,12 +217,13 @@ func TestRegionWizardSelectionReachesSearchWithoutGroupKeys(t *testing.T) {
             selectRegion = ""
         }
         o.Interactive = true
-        o.In = strings.NewReader(strings.Join([]string{"1", "1", "", selectRegion, "", "", "3"}, "\n") + "\n")
+        // GPU ("1"), count ("1"), region (selectRegion), budget ("3.00"), wait ("3"=0s), image ("1"), alias ("gpu"), save profile ("n"), confirm ("yes") -> Search runs with expanded regions and returns no match
+        o.In = strings.NewReader(strings.Join([]string{"1", "1", selectRegion, "3.00", "3", "1", "gpu", "n", "yes"}, "\n") + "\n")
         code, _, text := run(t, o, "-i", "--lang", "zh-Hans", "cloud", "acquire")
         if code == 0 || p.creates != 0 || !reflect.DeepEqual(p.received, want) {
             t.Fatal(exact, code, p.received, text)
         }
-        if !exact && (strings.Count(text, "西北B区") != 1 || strings.Count(text, "北京B区") != 1) {
+        if !exact && (strings.Count(text, "1) 西北B区") != 1 || strings.Count(text, "2) 北京B区") != 1) {
             t.Fatal("wizard leaked duplicate area names", text)
         }
     }
@@ -256,12 +257,12 @@ func TestRegionWizardDefaultsCanBeKeptOverriddenOrCleared(t *testing.T) {
                 }
             }
             o.Interactive = true
-            o.In = strings.NewReader(strings.Join([]string{"1", "1", "", tc.answer, "", "", "3"}, "\n") + "\n")
+            o.In = strings.NewReader(strings.Join([]string{"1", "1", tc.answer, "3.00", "3", "1", "gpu", "n", "yes"}, "\n") + "\n")
             code, _, text := run(t, o, "-i", "--lang", "zh-Hans", "cloud", "acquire")
             if code == 0 || p.creates != 0 || !reflect.DeepEqual(p.received, tc.want) {
                 t.Fatal(code, p.received, tc.want, text)
             }
-            if tc.prefill == nil && (!strings.Contains(text, "* 1. 西北B区") || !strings.Contains(text, "  9. 西北企业区")) {
+            if tc.prefill == nil && (!strings.Contains(text, "[x] 1) 西北B区") || !strings.Contains(text, "[ ] 9) 西北企业区")) {
                 t.Fatal("defaults were not visible and editable", text)
             }
         })

@@ -147,17 +147,110 @@ func TestPrivateMuxRefusesFallbackAndOtherCommandsRemainIndependent(t *testing.T
     }
 }
 
-func TestStaticConnectionsDoNotAcquireNewPreconditions(t *testing.T) {
-    c, _, calls, _ := scopedFixture(t)
-    target := config.Target{Destination: "native-alias", Args: []string{"-F", "/existing/config"}}
-    session, err := c.prepare(context.Background(), target, true)
-    if err != nil || calls.Load() != 0 || session.target.Destination != target.Destination || strings.Join(session.target.Args, " ") != strings.Join(target.Args, " ") {
-        t.Fatal(session, calls.Load(), err)
+func TestStaticConnectionsUseInvocationScopedControlMaster(t *testing.T) {
+    c, _, calls, events := scopedFixture(t)
+    c.SensitiveEnv = []string{"LOAF_TEST_PLATFORM_TOKEN"}
+    target := config.Target{Destination: "native-alias", Args: []string{"-F", "/existing/config", "-p", "2222"}}
+    var wg sync.WaitGroup
+    failures := make(chan error, 6)
+    for range 6 {
+        wg.Add(1)
+        go func() {
+            defer wg.Done()
+            out, err := c.Execute(context.Background(), target, "fixed-probe", nil, true)
+            if err != nil {
+                failures <- err
+            } else if string(out) != "ok" {
+                failures <- errors.New("wrong response")
+            }
+        }()
     }
-    session.close()
+    wg.Wait()
+    close(failures)
+    for err := range failures {
+        t.Error(err)
+    }
+    data, err := os.ReadFile(events)
+    if err != nil || calls.Load() != 0 || strings.Count(string(data), "master\n") != 1 || strings.Count(string(data), "request\n") != 6 {
+        t.Fatal(calls.Load(), string(data), err)
+    }
+    session, err := c.prepare(context.Background(), target, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if session.target.Destination != target.Destination || !containsArgument(session.target.Args, "/existing/config") || !containsArgument(session.target.Args, "2222") {
+        t.Fatal(session.target)
+    }
+    hasPath := false
+    for _, kv := range session.env {
+        if strings.HasPrefix(kv, "PATH=") {
+            hasPath = true
+        }
+        if strings.HasPrefix(kv, "LOAF_TEST_PLATFORM_TOKEN=") {
+            t.Fatal("sensitive env leaked into static mux session")
+        }
+    }
+    if !hasPath {
+        t.Fatal("static mux session lost process environment")
+    }
+    socket := privateSocket(session)
+    if socket == "" {
+        t.Fatal("static target missing private control socket", session.target.Args)
+    }
+    // Interactive (batch=false) static targets also multiplex cleanly.
+    interactiveOut, err := c.Execute(context.Background(), target, "fixed-probe", nil, false)
+    if err != nil || string(interactiveOut) != "ok" {
+        t.Fatal(string(interactiveOut), err)
+    }
     c.Connections.Close()
-    if _, err := c.prepare(context.Background(), target, true); err != nil {
-        t.Fatal("static target depends on cloud scope", err)
+    if _, err := os.Stat(filepath.Dir(socket)); !os.IsNotExist(err) {
+        t.Fatal("static private socket directory retained", err)
+    }
+    if _, err := c.prepare(context.Background(), target, true); err == nil {
+        t.Fatal("closed connection scope accepted static prepare")
+    }
+    // Without Connections, static prepareDirect still operates independently.
+    direct := &Client{Binary: c.Binary}
+    directSession, err := direct.prepare(context.Background(), target, true)
+    if err != nil || directSession.target.Destination != target.Destination {
+        t.Fatal(directSession, err)
+    }
+    directSession.close()
+}
+
+func TestStaticConnectionsWithoutSensitiveEnvPreserveEnvironment(t *testing.T) {
+    events := filepath.Join(t.TempDir(), "events")
+    t.Setenv("LOAF_TEST_EVENTS", events)
+    t.Setenv("LOAF_STATIC_MARKER", "present-in-env")
+    fake := filepath.Join(t.TempDir(), "ssh")
+    script := `#!/bin/sh
+socket=; master=; operation=; previous=
+for argument do
+    case "$argument" in
+        ControlPath=*) if [ -z "$socket" ]; then socket=${argument#ControlPath=}; fi ;;
+        ControlMaster=*) if [ -z "$master" ]; then master=${argument#ControlMaster=}; fi ;;
+    esac
+    case "$previous" in -S) socket=$argument ;; -O) operation=$argument ;; esac
+    previous=$argument
+done
+if [ "$operation" = check ]; then test -f "$socket"; exit; fi
+if [ "$master" = yes ]; then
+    : > "$socket"
+    trap 'rm -f "$socket"' EXIT
+    cat >/dev/null
+else
+    if [ "${LOAF_STATIC_MARKER-}" != "present-in-env" ]; then echo missing-env >&2; exit 1; fi
+    printf ok
+fi
+`
+    if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+        t.Fatal(err)
+    }
+    c := &Client{Binary: fake, Connections: NewConnections()}
+    defer c.Connections.Close()
+    out, err := c.Execute(context.Background(), config.Target{Destination: "static-host"}, "probe", nil, true)
+    if err != nil || string(out) != "ok" {
+        t.Fatal(string(out), err)
     }
 }
 

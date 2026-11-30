@@ -4,6 +4,7 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "os"
     "path/filepath"
     "strings"
     "sync"
@@ -55,6 +56,9 @@ func TestBatchPullIsolatesDestinationsAndRetainsPartialResults(t *testing.T) {
 
 func TestCanceledBatchPullDoesNotClaimUnexaminedRowsSucceeded(t *testing.T) {
     o, _, refs := psFixture(t)
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), nil, 0600); err != nil {
+        t.Fatal(err)
+    }
     puller := &batchPuller{destinations: map[string]string{}}
     o.Puller = puller
     ctx, cancel := context.WithCancel(context.Background())

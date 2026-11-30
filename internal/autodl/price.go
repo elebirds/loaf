@@ -61,25 +61,15 @@ func (s *Standard) quote(ctx context.Context, plan cloud.Plan, machine string) (
     return quotedPrices(raw, "instance", "data_disk")
 }
 
-func checkPrice(price *cloud.Money, r cloud.Requirements) error {
-    if price == nil {
-        return &cloud.APIError{Code: "PRICE_UNVERIFIABLE"}
-    }
-    if r.MaxComputeHourlyPrice != nil && (price.Currency != r.MaxComputeHourlyPrice.Currency || cloud.Less(*r.MaxComputeHourlyPrice, *price)) {
-        return &cloud.APIError{Code: "OFFER_CHANGED"}
-    }
-    return nil
-}
-
 func checkStorage(price *cloud.Money, r cloud.Requirements) error {
     if r.MaxStorageDailyPrice == nil {
         return nil
     }
     if price == nil {
-        return &cloud.APIError{Code: "PRICE_UNVERIFIABLE"}
+        return &cloud.APIError{Code: "PRICE_UNVERIFIABLE", BeforeMutation: true}
     }
     if price.Currency != r.MaxStorageDailyPrice.Currency || cloud.Less(*r.MaxStorageDailyPrice, *price) {
-        return &cloud.APIError{Code: "OFFER_CHANGED"}
+        return &cloud.APIError{Code: "OFFER_CHANGED", BeforeMutation: true}
     }
     return nil
 }

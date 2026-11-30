@@ -60,6 +60,7 @@ func (f Factory) Login(ctx context.Context, in cloud.LoginInput) (out cloud.Sess
     }
     settings := cloud.Account{Provider: "autodl", DefaultProduct: "standard", Credential: cloud.CredentialRef{Mode: "session", Identity: cloud.Identity{Kind: kind}}}
     a := f.newAPI(settings, "standard", "")
+    a.noRefresh = true
     path := "/api/v1/new_login"
     body := map[string]any{"phone": in.Username, "phone_area": in.PhoneArea, "password": digest, "v_code": in.Code, "device_fingerprint": in.DeviceID, "captcha_verify_param": nil}
     if kind == "sub" {
@@ -114,7 +115,7 @@ func (f Factory) Login(ctx context.Context, in cloud.LoginInput) (out cloud.Sess
     if json.Unmarshal(raw, &exchanged) != nil || exchanged.Token == "" || strings.ContainsAny(exchanged.Token, "\x00\r\n") {
         return out, &cloud.APIError{Code: "INVALID_SESSION_TOKEN"}
     }
-    a.token = exchanged.Token
+    a.setToken(exchanged.Token)
     stage = "identity"
     actual, standard, pro, err := a.inspectIdentity(ctx)
     if err != nil {

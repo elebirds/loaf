@@ -23,6 +23,7 @@ type CloudPlanInput struct {
 type CloudApproval struct {
     Operation, InstanceID               string
     Account, Product, Target, RequestID string
+    NoGPU, Replace, ReleaseSource       bool
     Plan                                *cloud.Plan
 }
 
@@ -38,11 +39,18 @@ type CloudInstanceInput struct {
 
 // CloudPowerInput requests one explicitly authorized instance operation.
 type CloudPowerInput struct {
-    Progress   func(cloud.Event) error
-    Select     CloudSelect
-    ID         string
-    Start, Yes bool
-    Wait       time.Duration
+    Progress          func(cloud.Event) error
+    Select            CloudSelect
+    ID                string
+    Start, NoGPU, Yes bool
+    Wait              time.Duration
+}
+
+// CloudReleaseInput requests one explicitly authorized instance deletion.
+type CloudReleaseInput struct {
+    Select CloudSelect
+    ID     string
+    Yes    bool
 }
 
 // CloudSearchInput freezes resource/profile selection for search or watch.
@@ -55,17 +63,20 @@ type CloudSearchInput struct {
 
 // CloudAcquireInput requests at most one resource and subsequent explicit binding.
 type CloudAcquireInput struct {
-    OfferID            string
-    DryRun             bool
-    Notify             []string
-    Select             CloudSelect
-    Plan               CloudPlanInput
-    Name               string
-    Limit              int
-    CloneFrom          *string
-    Yes, AllowUnquoted bool
-    RemoteBase         string
-    ReadyTimeout       time.Duration
+    OfferID              string
+    DryRun               bool
+    Select               CloudSelect
+    Plan                 CloudPlanInput
+    Name                 string
+    Limit                int
+    CloneFrom            *string
+    Replace              bool
+    ReleaseSource        bool
+    Yes, AllowUnquoted   bool
+    RemoteBase           string
+    RemoteBaseExplicit   bool
+    ReadyTimeout         time.Duration
+    ReadyTimeoutExplicit bool
 }
 
 // CloudBindInput binds an existing instance or saved acquisition request.
@@ -76,6 +87,7 @@ type CloudBindInput struct {
     RemoteBase              *string
     Replace                 bool
     ReadyTimeout            time.Duration
+    DefaultReadyTimeout     bool
 }
 
 // CloudReconcileInput recovers one saved mutation without replaying it.
@@ -108,9 +120,11 @@ type CloudBinding struct {
     Target          string              `json:"target"`
     Instance        cloud.Ref           `json:"instance"`
     Status          string              `json:"status"`
+    RemoteBase      string              `json:"remote_base,omitempty"`
     CloneDataStatus string              `json:"clone_data_status,omitempty"`
     Request         *cloud.Receipt      `json:"request,omitempty"`
     Observation     *cloud.SearchResult `json:"observation,omitempty"`
+    SourceRelease   *cloud.Receipt      `json:"source_release,omitempty"`
 }
 
 // CloudAcquisition retains the durable receipt and last read-only observation.
@@ -128,10 +142,11 @@ type CloudCredentials struct {
 
 // AcquisitionResult preserves progress at an interrupted application boundary.
 type AcquisitionResult struct {
-    Preview     *CloudPreview
-    Plan        *cloud.Plan
-    Acquisition *CloudAcquisition
-    Binding     *CloudBinding
+    Preview       *CloudPreview
+    Plan          *cloud.Plan
+    Acquisition   *CloudAcquisition
+    Binding       *CloudBinding
+    SourceRelease *cloud.Receipt
 }
 
 // PowerResult preserves the selected reference before mutation and its receipt afterwards.

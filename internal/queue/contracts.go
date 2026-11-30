@@ -1,5 +1,5 @@
 // Package queue defines admission and policy contracts independently of process
-// supervision. A queue request and its eventual Run retain separate identities.
+// supervision. A queue request and its eventual Run retain linked identities.
 package queue
 
 import (
@@ -20,20 +20,25 @@ type Request struct {
     Tags          []string   `json:"tags,omitempty"`
     State         string     `json:"state"`
     Sequence      uint64     `json:"sequence"`
+    SlotIndex     *int       `json:"slot_index,omitempty"`
+    GPUIDs        []string   `json:"gpu_ids,omitempty"`
     CreatedAt     time.Time  `json:"created_at"`
     UpdatedAt     time.Time  `json:"updated_at"`
     AttemptedAt   *time.Time `json:"attempted_at,omitempty"`
     ReasonCode    string     `json:"reason_code,omitempty"`
 }
 
-// Status describes the shared machine/user admission ledger, not GPU isolation.
+// Status describes the shared machine/user admission ledger and GPU slot configuration.
 type Status struct {
-    TargetID           string `json:"target_id"`
-    Slots              int    `json:"slots"`
-    Reserved           int    `json:"reserved"`
-    Queued             int    `json:"queued"`
-    Paused             bool   `json:"paused"`
-    CoordinatorRunning bool   `json:"coordinator_running"`
+    TargetID           string   `json:"target_id"`
+    Slots              int      `json:"slots"`
+    GPUs               []string `json:"gpus,omitempty"`
+    GPUsPerSlot        int      `json:"gpus_per_slot,omitempty"`
+    IdleShutdownMillis int64    `json:"idle_shutdown_millis,omitempty"`
+    Reserved           int      `json:"reserved"`
+    Queued             int      `json:"queued"`
+    Paused             bool     `json:"paused"`
+    CoordinatorRunning bool     `json:"coordinator_running"`
 }
 
 // Candidate has already passed admission checks before policy selection.
@@ -72,25 +77,36 @@ func ValidateSelection(candidates []Candidate, slots int, selected []string) err
 
 // Execution is private input for a queue-owned prepared Run, not a public view.
 type Execution struct {
-    Version string            `json:"version"`
-    Root    string            `json:"root"`
-    Args    []string          `json:"args"`
-    Setup   string            `json:"setup,omitempty"`
-    Env     map[string]string `json:"env,omitempty"`
-    Outputs []string          `json:"outputs"`
+    Version                  string            `json:"version"`
+    Root                     string            `json:"root"`
+    Args                     []string          `json:"args"`
+    Setup                    string            `json:"setup,omitempty"`
+    Env                      map[string]string `json:"env,omitempty"`
+    SharedDirs               []string          `json:"shared_dirs,omitempty"`
+    Outputs                  []string          `json:"outputs"`
+    AutoStop                 bool              `json:"auto_stop,omitempty"`
+    WebhookURL               string            `json:"webhook_url,omitempty"`
+    WebhookBearer            string            `json:"webhook_bearer,omitempty"`
+    WebhookAllowInsecureHTTP bool              `json:"webhook_allow_insecure_http,omitempty"`
 }
 
 // Command is the private machine-level control input carried over SSH.
 type Command struct {
-    Action      string     `json:"action"`
-    ID          string     `json:"request_id,omitempty"`
-    TargetID    string     `json:"target_id,omitempty"`
-    HostBinding string     `json:"host_binding,omitempty"`
-    Slots       *int       `json:"slots,omitempty"`
-    Paused      *bool      `json:"paused,omitempty"`
-    Request     *Request   `json:"request,omitempty"`
-    Execution   *Execution `json:"execution,omitempty"`
-    Limit       int        `json:"limit,omitempty"`
+    Action                   string     `json:"action"`
+    ID                       string     `json:"request_id,omitempty"`
+    TargetID                 string     `json:"target_id,omitempty"`
+    HostBinding              string     `json:"host_binding,omitempty"`
+    Slots                    *int       `json:"slots,omitempty"`
+    GPUs                     []string   `json:"gpus,omitempty"`
+    GPUsPerSlot              *int       `json:"gpus_per_slot,omitempty"`
+    IdleShutdownMillis       *int64     `json:"idle_shutdown_millis,omitempty"`
+    WebhookURL               string     `json:"webhook_url,omitempty"`
+    WebhookBearer            string     `json:"webhook_bearer,omitempty"`
+    WebhookAllowInsecureHTTP bool       `json:"webhook_allow_insecure_http,omitempty"`
+    Paused                   *bool      `json:"paused,omitempty"`
+    Request                  *Request   `json:"request,omitempty"`
+    Execution                *Execution `json:"execution,omitempty"`
+    Limit                    int        `json:"limit,omitempty"`
 }
 
 // Result preserves selected identities and admission facts on partial failures.

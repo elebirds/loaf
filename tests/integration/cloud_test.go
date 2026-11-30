@@ -18,7 +18,6 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/credentials"
-    "github.com/elebirds/loaf/internal/event"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
@@ -171,7 +170,8 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             state := local.New(store.StateDir)
             auth := &cloud.Authentication{Files: credentials.File{Dir: filepath.Join(store.StateDir, "credentials")}}
             auth.Authenticate = factory.Login
-            factory.ReadSecret = auth.Token
+            factory.ReadSession = auth.Read
+            factory.SaveSession = auth.UpdateSession
             f.client.AskpassExecutable = os.Getenv("LOAF_BIN")
             f.client.SensitiveEnv = []string{"LOAF_FIXTURE_TOKEN"}
             t.Setenv("LOAF_FIXTURE_TOKEN", "mock-platform-token")
@@ -210,7 +210,6 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             execute := func(args []string) int {
                 settings, err := store.Load()
                 invocation := dependencies
-                invocation.Events, invocation.Notify = application.NewEventServices(application.EventDependencies{State: state, Settings: settings, CWD: project, Runs: runs, Remote: f.client})
                 o.App = application.New(invocation, settings)
                 o.Language, o.InitError = settings.Language, err
                 return commands.Execute(context.Background(), args, o)
@@ -258,24 +257,8 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             if known, err := os.ReadFile(f.known); err != nil || len(known) == 0 {
                 t.Fatal("JSON acquisition did not establish first-use provider trust", err)
             }
-            // Resource acquisition is an event source before any project Run or
-            // queue request exists. Its confirmed created/ready facts are distinct.
-            var resourceFacts struct {
-                Data event.Page `json:"data"`
-            }
-            if err := json.Unmarshal(invoke("events", "list", "--source", "resources"), &resourceFacts); err != nil {
-                t.Fatal(err)
-            }
-            acquired, ready := false, false
-            for _, fact := range resourceFacts.Data.Events {
-                if fact.Correlation.RunID != "" || fact.Correlation.QueueRequestID != "" {
-                    t.Fatal("resource event requires a Job", fact)
-                }
-                acquired = acquired || fact.Type == "resource.acquired"
-                ready = ready || fact.Type == "resource.ready"
-            }
-            if !acquired || !ready {
-                t.Fatal("missing distinct confirmed resource facts", resourceFacts.Data)
+            if listed := invoke("machine", "list"); !strings.Contains(string(listed), `"name":"gpu"`) || !strings.Contains(string(listed), `"id":"instance-fixture"`) {
+                t.Fatal("acquired machine binding missing", string(listed))
             }
             invoke("machine", "use", "gpu")
             var started struct{ Data execution.View }

@@ -82,7 +82,7 @@ func TestWebProCatalogQuoteCreateAndPowerForBothIdentities(t *testing.T) {
             p := provider.(*WebPro)
             request := webProPlan()
             request.Requirements.MaxStorageDailyPrice = &cloud.Money{Amount: "0.30", Currency: "CNY"}
-            page, err := p.Search(context.Background(), request, 10)
+            page, err := p.Search(context.Background(), request, 10, 0)
             if err != nil || !page.Complete || page.Examined != 1 || len(page.Offers) != 1 {
                 t.Fatal(page, err)
             }
@@ -174,7 +174,7 @@ func TestWebProDoesNotQuoteIneligibleOrOutOfStockSpecs(t *testing.T) {
         if !noStock {
             plan.Requirements.MinGPUMemoryGiB = 24
         }
-        page, err := provider.(cloud.Inventory).Search(context.Background(), plan, 10)
+        page, err := provider.(cloud.Inventory).Search(context.Background(), plan, 10, 0)
         if err != nil || !page.Complete || page.Examined != 1 {
             t.Fatal(page, err)
         }
@@ -238,7 +238,7 @@ func TestWebProWithoutRegionQueriesBothConsoleDataCenters(t *testing.T) {
     }
     plan := webProPlan()
     plan.Requirements.Regions = nil
-    page, err := p.(cloud.Inventory).Search(context.Background(), plan, 10)
+    page, err := p.(cloud.Inventory).Search(context.Background(), plan, 10, 0)
     if err != nil || !page.Complete || strings.Join(regions, ",") != "westDC3,beijingDC2" {
         t.Fatal(page, regions, err)
     }

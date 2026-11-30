@@ -29,7 +29,7 @@ func writeTarGZ(destination, directory string) (err error) {
         if walkErr != nil {
             return walkErr
         }
-        if name == directory {
+        if name == directory || entry.Name() == ".DS_Store" {
             return nil
         }
         info, err := entry.Info()

@@ -1,415 +1,192 @@
 # 运行并取回实验
 
-[首页](../../README.zh-Hans.md) · [命令参考](commands.md) · [通知与队列](async.md) · [English](../en/guide.md)
+[首页](../../README.zh-Hans.md) · [命令参考](commands.md) · [队列与 Webhook](async.md) · [English](../en/guide.md)
 
 ## 使用同一套命令
 
-人和 Agent 使用相同的命令运行实验：
+直接运行实验，人与 Coding Agent 共用同一套命令：
 
 ```bash
-loaf run -- python3 train.py
+loaf run --wait 30m --pull -- python3 train.py
 loaf status
 loaf logs -f
 loaf pull
 ```
 
-需要结构化结果时加 `--json`；`loaf help run --json` 提供参数信息。
-`-i` 允许当前操作请求输入或确认，不打开应用大厅。普通查询带 `-i` 仍返回有限结果。
-裸 `loaf` 和 `loaf cloud` 无论是否带该标记都显示离线帮助。
-
-比较 GPU、选择环境和核对费用时使用 `loaf cloud acquire -i`。
-登录、添加机器和删除确认使用就地提示。交互输入需要终端，不可与 `--json` 合用；
-原生 SSH／exec 流保留各自的认证约定。
+加 `--json` 获取结构化结果，用 `loaf help <命令> --json` 查看参数元数据。`-i`／`--interactive` 仅为适合交互的命令开启轻量化行内提示（`loaf cloud acquire -i`、`loaf machine add -i`、登录与删除确认）；普通查询即使带 `-i` 也保持有限查询，裸 `loaf` 与 `loaf cloud` 显示离线帮助。`--json` 永不交互且不可与 `-i` 合用。
 
 ## 配置科研机器
 
-在科研项目目录中执行：
+在项目目录中执行：
 
 ```bash
-# 保存平台提供的 SSH 连接
+# 注册 SSH Host 别名或直接粘贴平台 SSH 命令
+loaf machine add lab --ssh lab-gpu
 loaf machine add autodl --ssh "ssh -p 12345 root@example.com"
-loaf machine use autodl
+loaf machine use lab
 
-# 可选：检查连接、远端目录、工具和磁盘
+# 检查连通性、磁盘余量与每张 GPU 显存／利用率
 loaf check
 ```
 
-已有 SSH Host 别名时，使用 `loaf machine add lab --ssh lab-gpu`。跳板配置仍由 SSH Config 管理，也接受 `-J`、密钥、端口和显式 `-F` 配置文件。粘贴内容只能包含连接参数，不能夹带远端命令或 Shell 表达式。修改已有别名时使用 `--replace`。
+支持跳板机（`-J`）、密钥、端口与 `-F` 配置文件（更新已有别名加 `--replace`，或用 `loaf machine add -i` 补齐输入）。通过 `loaf machine list`、`loaf machine show lab`、`loaf machine set lab --run-mode direct|queue` 和 `loaf machine remove lab` 管理本地配置（移除别名不删除已保存任务或远端文件）。
 
-用 `loaf machine list` 列出已保存机器，`loaf machine show lab` 查看一项，`loaf machine remove lab` 移除别名。这些命令只读写本地设置，不连接远端。移除别名不删除历史任务或远端数据；仍选择该别名的项目需要显式重新选机，不改写项目 TOML，也不暗中选择其他机器。
+### 导出原生 OpenSSH 配置（`ssh-config`）
 
-需要引导注册时使用 `loaf machine add -i`，其他机器操作明确填写名称。
-别名为 1–64 个英文字母、数字、`_` 或 `-`，首字符须为字母或数字。
-注册别名不会为项目选机；`machine use NAME` 才保存选择。替换别名影响未来操作，
-已有任务仍保留原绑定。
-
-`machine add` 仅在本地保存连接，`check` 才会实际连接。JSON 和非交互终端命令不会询问密码或主机信任；请先用原生 SSH 建立主机信任。这些静态机器之后的认证需要通过密钥、SSH agent 或原生 SSH 连接复用完成；没有连接复用的单次密码登录不会让后续命令自动获得认证。Loaf 不保存密码，也不关闭主机密钥验证。
-
-需要新租用 AutoDL 实例时，请看[租用并接入 AutoDL 算力](cloud.md)。
-
-### 显式检查远端封装部署
+一键打通原生 `ssh`、`scp`、VS Code Remote 与 Cursor：
 
 ```bash
-loaf check --runner
+loaf machine ssh-config           # 预览生成的 OpenSSH 配置块
+loaf machine ssh-config --write   # 写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 加入 Include
 ```
 
-普通 `check` 只读取远端环境。`--runner` 会额外将匹配的内置封装上传到私有、带版本的 Loaf 目录，并验证版本；不启动实验，也不安装 Python、uv、CUDA 或项目依赖。
+静态目标生成标准 `Host`/`HostName`/`User`/`Port`/`IdentityFile` 配置；云目标生成 `ProxyCommand "<loaf>" __ssh-proxy <alias>`，让终端和 IDE 始终动态解析实例最新地址和端口。
 
-Python、uv 和 GPU 工具属于可选检查项，缺失时不会让能够执行 CPU 程序的机器检查失败。缺少 rsync、不支持的平台或不可写的远端位置则会报告问题。
-
-普通 `check` 还会报告带时间戳的 CPU 数量、总计/可用内存及可读取的逐卡显存和利用率。
-缺失值保持未知，不表示为零。这些观察不预留资源，也不证明可以安全抢占外部任务。
-Run 的最小前置检查不执行这些额外探针。
-
-### 多目标连接检查与诊断导出
+### 健康检查、Runner 部署与多目标诊断
 
 ```bash
+loaf check --json
+loaf check --runner
 loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
 ```
 
-`--targets` 一次检查 1–32 个不同别名，不能与 `--target` 同用。每个目标拥有独立超时，机器模式最多并发 4 个，交互认证串行；失败行与未执行行不会掩盖成功结果。逐项报告连接、认证、平台与 runner 检查状态；普通 check 远端只读，部署／修复仍须 `--runner`。
+- `loaf check` 检查 SSH 连通性、平台、本地／远端工具以及实时健康状态（`free_disk_gb`、`total_disk_gb`、`has_autodl_tmp`，以及来自 `nvidia-smi` 的逐卡显存、利用率与进程数）。
+- `--runner` 显式上传并校验内置 Linux helper。
+- `--targets` 并发检查 1–32 个别名（批量模式最多 4 并发）。
+- `--report` 原子写入脱敏 `0600` 白名单诊断报告（不含别名、地址、路径、命令与凭据）。
 
-`error.failure_kind` 和 trace 区分认证、主机信任、名称解析、拒绝、超时、重置、关闭及原因未知的传输故障，不推断是网关还是本地网络。首次连接失败后的成功不计作已建立连接的重连，后者单独计数。
-
-`--report` 原子写入 0600 的白名单诊断：目标仅保留输入序号、已知平台标签、各检查状态、稳定错误分类、时间与安全 trace。报告不含别名、端点、路径、命令、请求正文、环境或凭据；普通 check JSON 仍保留自己的可用诊断。报告文件必须不存在或已有已知格式的 Loaf 诊断，拒绝符号链接与未知文件；报告不依赖 `--trace` 才能采集安全 trace。
-
+需要新租或克隆 AutoDL GPU？见[显式使用 AutoDL 资源](cloud.md)。
 
 ## 运行实验
 
-在项目目录中提交原本准备在远端运行的命令：
-
 ```bash
-loaf run -- python3 train.py
-loaf status
-loaf logs
+loaf run --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
 ```
 
-`run` 自动检查执行前提、部署匹配封装、同步工作源码，并在同一项目锁内复制独立工作目录，随后启动脱离连接的监督进程并返回任务 ID。每次运行前无须另行执行 `check`、`sync`、初始化项目或编写启动脚本。后续同步不改变已有任务的代码。
+`loaf run` 自动完成前置检查、校验缓存的 Linux helper、按护栏同步工作代码、在项目锁下使用 CoW（`FICLONE`）创建独立工作副本、挂载 `shared_dirs`，并启动事件驱动的后台 Supervisor，无需事先 `init`、`check` 或 `sync`。
 
-在 `--` 后给出命令，或在项目中保存 `run.command`；使用 `machine use` 或
-`--target` 选择机器。缺项返回可操作的错误，不进入独立的运行编辑器。
-`--dry-run` 是按需使用的预览，不是提交前的必经步骤。
+`loaf run` 核心参数：
+- `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和批量等待（`loaf wait --tag sweep`）。
+- `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 及原任务视图而非重复运行，可用 `loaf inspect --job-key <key> --json` 离线查询。
+- `--queue` / `--direct`：单次强制走队列或直连（覆盖 `loaf machine set <alias> --run-mode`）。
+- `--wait <时长>` + `--pull [--into <目录>]`：等待最多指定时长（0s–24h），若以 `succeeded` 结束则自动拉回输出并在同一 JSON 中返回 `data.pull`。
+- `--allow-large`：本次放行默认 50 MiB／单文件与 200 MiB 总量同步护栏。
+- `--auto-stop`：任务以 `succeeded` 或 `failed` 结束并完成可选 `--pull` 后自动停机停计费——云目标前台等待时直接调用云 API（`power_off`）关机，不带 `--wait` 离手提交时由远端 `shutdown` 关机（云目标同样支持 `loaf wait --auto-stop`）。
+- `--webhook <url>`：单次覆盖 `[notify] webhook` 接收终态通知。
+- `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**及逐字段来源。
 
-接管成功不表示训练成功。关闭本地终端或 SSH 后，仍可凭 ID 查询：
+### 持久环境、`setup` 串联与自动 PATH
 
-```bash
-loaf status <任务ID>
-loaf logs <任务ID> -f
-```
-
-直接 `status` 查询默认查看当前项目最近 20 个已提交或提交未确认任务，可用 `--limit` 或 `[ps].limit` 调整数量上限；指定 ID 时只查询该任务，`-i` 不会把查询变成浏览器。部分查询失败会保留其他成功结果，不会把训练标成失败。`logs` 省略 ID 时选择最近一次已提交或提交未确认任务，不会退回更旧任务；明确的检查、同步失败不替换最近任务。已有任务保留提交时的连接及远端位置，不随项目默认值改变，指定 ID 的查询不能用 `--target` 改向。
-
-任务 ID 保存到本地后若准备失败，错误结果仍保留该 ID 和原绑定。已保存的 `submission: "preparing"` 记录可通过 `inspect <任务ID>` 或 `status <任务ID> --local` 精确查看，但不进入历史列表或最近任务选择。实时 `status <任务ID>` 查询同一绑定，不会启动或续启执行。准备完成不等于确认提交。
-
-需要时 Loaf 自动部署并验证内置控制 helper，修复缺失或版本不符的程序，不热替换
-活跃 Supervisor。从 `v1.0.0` 正式版起，新正式 `1.x` 客户端通过受支持格式管理旧正式
-`1.x` 任务，任务保留其来源软件版本。开发版与 RC 工作仍需匹配的构建，不导入正式
-状态；请保留操作这些工作所需的原 CLI。未知格式明确拒绝，不改写数据，详见[升级说明](upgrading.md)。
-
-### 提交前完全离线预览
-
-```bash
-loaf run --dry-run --json -- python3 train.py
-```
-
-预览包含目标及选择来源、字面入口 argv、setup 是否配置、环境变量名（不含值）、实际工作文件及源码字节数、输出选择、等待和同步／下载策略，以及逐字段的 `flag`／`project`／`user`／`default` 来源；本地 `loaf machine use` 为 `local_selection`。未注册项目不分配 ID，也不会读取凭据、连接 SSH、部署 helper 或写入状态。它不冻结快照、不估计网络流量，也不证明远端依赖可用。普通提交仍自动执行先决检查与同步。
-
-### 寻找任务与离线查看
-
-使用 `loaf status` 读取实时状态，`loaf status --local` 读取保存的事实，
-`loaf inspect ID` 查看一个已保存的绑定。带日期的旧观察不是实时状态；
-后续操作通过任务 ID 保持原机器绑定。
-
-提交时为任务指定便于识别的名称和可重复标签：
-
-```bash
-loaf run --name "ablation-seed1" --tag ablation --tag seed1 -- python3 train.py
-loaf status --name "ablation-seed1" --tag seed1 --json
-loaf status --local --tag ablation --json
-loaf inspect <任务ID> --json
-```
-
-名称和标签在提交时保存于本地，之后不可替换。名称不必唯一，任务操作仍以 ID 为身份。名称／标签按精确值在有界查询前筛选，重复标签要求全部匹配；不改变命令、远端环境、路径或最近任务选择。
-
-`status --local`（含指定 ID）与 `inspect <任务ID>` 只读取本地资料，不启动 SSH、不查询
-云平台、不访问凭据或部署封装。它们也可查看所选受支持存储中已记录的来源软件版本
-和已删除别名，即使实时控制不兼容；但不导入其他状态库。JSON 标记 `source: "local"`；
-除已有清理收据保留的终态外，执行状态为 `unknown`。本地模式拒绝实时 `--status`
-筛选及非零 `--wait`。
-
-`inspect` 包含保存的 `version`、当前 `client_version`、`compatible`、冻结的机器／实例
-身份、提交确认、位置和输出路径，不暴露 SSH 参数、凭据引用或私有执行环境。
-兼容的正式 `1.x` 软件版本可以不同。保存任务的版本错误还提供
-`error.expected_version`、`error.actual_version`；不兼容的开发工作需保留匹配的原二进制。
-这些命令不下载 CLI，也不迁移任务。
-
-### 筛选任务历史
-
-```bash
-loaf status --status failed --status stopped --limit 50 --json
-loaf status --since 2026-10-01T00:00:00Z --target lab --json
-```
-
-`--since`、`--until` 接受 RFC3339 时间，筛选保存的提交尝试时间，而非结束时间。列表的 `--target` 按原绑定别名筛选，包括已经移除的别名。先按时间、别名选择，再进行有界远端查询；状态筛选只作用于这些观察，不会无限往前搜索以填满数量上限。JSON 显示候选、已查、匹配、未确认及未检查范围；查询失败的行即使不匹配状态也会保留 `query_error`，不会伪装成没有任务。指定单个 ID 时不能叠加列表筛选。
-
-### 短任务：有界等待结果
-
-```bash
-loaf run --wait 10s --json -- python3 smoke.py
-loaf status <任务ID> --wait 30s --json
-```
-
-从远端确认接管后计算等待预算：窗口内结束时，一次返回终态、退出结果和有限日志；尚未结束时，返回已观察到的状态和原任务 ID，任务继续运行。`--wait 0s` 在接管后返回，最长可等待 5 分钟。这是观察预算，不是训练时限；取消观察不会停止已接管任务。JSON 在确认接管后保留 `submission: "submitted"`，即使之后观察失败、返回 `status: "unknown"` 和错误；`submission: "uncertain"` 则表示仍需查询同一 ID 确认接管。
-
-普通模式显示准备阶段，并在 `run --wait` 期间持续显示日志。JSON 模式只返回一份有限结果，不混入进度文字。持续日志使用 NDJSON：
-
-```bash
-loaf logs <任务ID> --tail 100 --json
-loaf logs <任务ID> -f --json
-```
-
-日志默认取最后 100 行，日志文本最多 256 KiB，`log.truncated` 表示省略了输出。持续读取产生 `data.type = "chunk"`，结束时为 `"end"`，任务查询结果在 `data.run` 中；流错误为 `"error"`，带普通错误对象。偏移量按原日志字节计算。程序输出不翻译、不解析成指标；及时看到日志还需要程序主动刷新输出。
-
-若实时日志需要承受一次临时断线，可显式启用续接：
-
-```bash
-loaf logs <任务ID> -f --reconnect
-loaf logs <任务ID> -f --resume "$cursor" --json
-```
-
-有限日志查询通过 `data.log.cursor` 返回游标，流式 chunk 使用 `data.run.log.cursor`。应在消费完该块后保存游标。`--resume` 须配合 `--follow`，不能与显式 `--tail` 同用，并从已确认的原始日志字节偏移续读；与 `--reconnect` 一样，最多允许一次临时断线重连。默认 `logs -f` 仍保持单连接行为。
-
-游标绑定任务的来源软件身份、任务、位置与日志文件，并校验偏移边界内容。
-兼容的正式 `1.x` CLI 可继续使用它，不改写来源身份。文件被替换、截断或边界内容
-被改写时返回 `LOG_CHANGED`，不会悄悄从尾部重新开始；此时须显式读取新尾部以获取
-新游标。输出消费失败、取消、认证／信任失败或已交付 end 事件都不触发重启。
-已接管任务独立继续运行。
-
-显式重新取尾部会重置连续性，不能补齐整个断线缺口。日志流未收到 `end` 就关闭，不代表
-训练已经结束，应查询同一任务状态。Ctrl+C 只结束观察，不停止执行。
-
-提交回执丢失时，Loaf 查询同一个已保存 ID 一次。仍无法确认就返回 `SUBMISSION_UNKNOWN`、原 ID 和操作退出码 3。此时应查询原任务，不要自动另开一次运行。
-
-### 恢复日志会话与多任务等待
-
-```bash
-loaf logs <任务ID> -f --resume-file /tmp/loaf-cursor.json --recovery-budget 2m
-loaf wait r_A r_B --timeout 30m --json
-loaf wait --tag ablation --timeout 1h
-```
-
-`--resume-file` 读取已确认处理的游标并启用恢复。人类终端输出仅在写入成功后保存游标。JSON 和管道输出**不会自动确认下游已处理**：先处理一块数据，再用 `loaf logs <任务ID> --resume-file /tmp/loaf-cursor.json --ack-cursor "$cursor" --json` 保存其 `data.run.log.cursor`。确认操作完全离线。游标文件应放在源码树之外；原子写入不能回退，未知格式和符号链接会被拒绝。
-
-未显式指定 `--recovery-budget` 时，启用恢复仍只重试一次。正预算允许在累计断线等待时间内连续恢复（最多 24h），正常日志流不消耗预算；恢复提示写入 stderr。默认 `logs -f` 不变。输出接收失败、取消、认证或信任失败、结束事件及 `LOG_CHANGED` 均不会重启流。
-
-成功观察在 SQLite 中保存公开的 `last_observation`，包含观察时间、阶段和退出结果；`last_query_failure` 只记录最近失败查询的时间、错误码和阶段。离线 `status --local` 和 `inspect` 展示这些带时间的事实，不将其作为实时状态；不缓存日志正文或执行环境。
-
-本地状态或游标 checkpoint 写入失败单独通过 `state_error` 返回稳定错误码，历史列表和 `wait` 用 `state_errors` 计数，不计为查询失败。本地保存或输出消费失败可以使本次操作失败，但不抹掉已验证的远端状态或退出结果，也不写成 `last_query_failure`。消费失败的日志块不会被确认处理。
-
-checkpoint 保存失败时，修复游标文件后从其已保存位置恢复；刚显示的块尚未确认，可能再次
-出现。另起一次 `--resume "$cursor"` 不会更新原文件；需要继续保存 checkpoint 时，应改用
-`--resume-file`，两者不能组合。
-
-`wait` 在开始时冻结明确 ID 或精确标签匹配的本地集合（1–1000 个任务），轮询各自保存的连接，并返回全部任务、已完成／待完成／查询失败及已观察／未观察覆盖数。不可达任务不会妨碍其他任务的观察。人类输出只报告变化，JSON 为单个有限结果。总预算打断后续查询时，保留该行此前完成的观察及 `observed_at`，并用 `query_interrupted` 和 `interrupted` 数量标明，不将本地取消误报为目标故障。超时或取消不会停止任务；这不是作业调度器。
-
-### 可选的项目准备命令
+在项目 `loaf.toml` 中按需配置：
 
 ```toml
+shared_dirs = [".venv", "data"]
+
 [run]
-command = "uv run python train.py"
-setup = "uv sync"                 # 每次任务前显式执行
-wait = "10s"
+command = "python3 train.py"
+setup = "conda activate ml"
+wait = "30s"
 
 [run.env]
 EXPERIMENT_NAME = "baseline"
-
-[logs]
-tail = 100
 ```
 
-设置默认命令后可直接 `loaf run`。`run --` 后的显式 argv 替换默认命令，不再经过额外 Shell 解释；TOML 的 `run.command`、`run.setup` 是 `/bin/sh -c` 命令。setup 每个任务执行一次，失败则不启动训练；其 `cd`、导出变量和环境激活不会延续到独立的训练进程，应使用明确解释器或 `uv run`。项目 `run.env` 同时作用于二者，Loaf 查询不回显变量值，程序自身仍可能打印它们。
+- **持久 `shared_dirs`：** 每个声明目录在远端 `<remote-project>/shared/<dir>` 创建一次，并以相对软链挂载到每次任务的 `runs/<run-id>/work/<dir>`，让 `.venv` 和 `data/` 跨任务复用且不重复上传或拷贝。
+- **统一 `setup` 串联：** 配置 `[run] setup` 时，Loaf 使用 `bash`（无则回退 `/bin/sh`）自动加载已存在的 `conda.sh`，以 `set -e` 执行 `setup`，再通过 `exec "$@"` 衔接主命令——`conda activate`、`export`、`cd` 全部延续到训练进程，同时 `loaf run --` 后的字面 argv 绝不经 Shell 二次解析。
+- **零配置 PATH 与共享缓存：** 除非 `[run.env]` 显式覆盖，Loaf 自动将已存在的 `<project>/shared/.venv/bin`、`~/.local/bin`、Conda（`/root/miniconda3/bin`、`/opt/conda/bin`、`~/miniconda3/bin`、`~/anaconda3/bin`）与 `/usr/local/cuda/bin` 前置到 `PATH`，默认注入 `PYTHONUNBUFFERED=1`，并将 `UV_CACHE_DIR`、`PIP_CACHE_DIR`、`HF_HOME`、`TORCH_HOME` 默认指向 `<remote_base>/.cache/`。
 
-Loaf 不自动安装 Python、uv，不猜测环境激活，也不上传数据集，请显式准备。数据和共享环境可放在 `cache/` 旁边，并通过绝对路径引用，因为执行目录是 `<remote_dir>/runs/<run-id>/work/`。提交时保存输出路径选择，之后可以用 `loaf pull` 取回。
+可试用 [CPU 示例](../../examples/cpu/)、[准备命令示例](../../examples/setup/) 或 [PyTorch GPU 示例](../../examples/torch/)。Coding Agent 可直接使用约 45 行的单文件 [Loaf Skill](../../skills/loaf/SKILL.md)。
 
-可先运行[无依赖 CPU 示例](../../examples/cpu/)或[显式准备示例](../../examples/setup/)。Agent 可使用简短的 [Loaf Skill](../../skills/loaf/SKILL.md)，不需要读取内部文件、PID 或锁。
+## 观察状态、日志与批量等待
 
-### 训练并使用一个小型 GPU 模型
+```bash
+loaf status                                 # 最近任务（已终态走本地缓存）
+loaf status <run-id> --wait 5m --json       # 实时状态／有界等待
+loaf status --refresh --json                # 强制远端复查已终态任务
+loaf status --local --tag sweep --json      # 离线查看本地保存事实
+loaf inspect <run-id> --json                # 离线查看绑定与版本信息
+loaf inspect --job-key lr-1e-4 --json       # 按 job key 离线反查
+loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
+loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
+loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动拉回产物
+```
 
-[PyTorch 示例](../../examples/torch/)使用生成的数据训练分类器，无须下载数据，但需要已有的 CUDA/PyTorch 环境。进入示例目录，选择机器后按前述方式执行 `loaf run`、`loaf logs` 和 `loaf pull`。若非交互 SSH 的 PATH 中没有 `python3`，请在 `run.command` 或 `run --` 后显式指定已有解释器；Loaf 不读取猜测的 Shell 启动文件，也不自动激活环境。
+- **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
+- **失败自动内联 `log_tail`：** 当 `status <id>`、`wait` 或 `run --wait` 观察到 `failed` 或 `lost` 任务时，自动附带最后 60 行（≤ 32 KiB）到 `data.log_tail`。
+- **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
+- **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
+- **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
+- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`），可选 `--pull [--into dir]` 自动下载成功产物及 `--webhook`。取消 `wait` 或 `logs -f` 绝不会停止远端任务。
 
-输出包含 PyTorch checkpoint、指标、模型参数和留出推理样本。训练脚本会重新加载 checkpoint；取回结果后，将下载的任务目录作为参数运行 `python3 verify.py`，即可在本地独立使用模型参数推理。验证只需要 Python 标准库，不需要本地 PyTorch。GPU 示例由用户显式运行，不进入仅用 CPU 的 CI fixture。
-
-
-## 检查机器与转发服务
-
-通过直接命令检查或访问选中的机器：
+## 前台机器操作、交互 SSH 与端口转发
 
 ```bash
 loaf exec -- nvidia-smi
-loaf exec -- printf '%s\n' 'a b' '$HOME' ''
+loaf exec --cwd /root/autodl-tmp -- ls -la
 loaf ssh
 loaf forward 6006 --local-port 16006
 ```
 
-`exec` 是前台机器命令：及时显示 stdout/stderr，结果包含远端退出码。默认在远端用户主目录执行，`--cwd` 可以指定其他目录，相对路径从该主目录解析。它不同步源码、不运行 setup、不生成任务 ID，也不承诺断线后的持久执行。需要这些能力的实验应使用 `run`，短实验可加 `--wait`。`exec --` 后的参数不隐式经过 Shell；需要 Shell 语法时显式调用 Shell。
+- `loaf exec` 复用与 `run` 一致的增强 `PATH`（直接命中 `python`、`uv`、Conda 和 `nvidia-smi`），不同步代码也不创建任务 ID。`exec --json` 流式输出 32 KiB NDJSON 分块；SSH 255 或取消返回 `EXEC_UNCONFIRMED`（退出码 3）。
+- `loaf ssh` 打开原生交互终端；云目标自动通过内存 askpass 免密直连。
+- `loaf forward <远端端口> [--local-port <本地端口>]` 建立独立前台回环隧道，退出即关闭隧道且不影响后台任务。`ssh` 和 `forward` 拒绝 `--json`。
 
-`exec --json` 输出有界 NDJSON 数据块及最终结果或错误。数据块区分 stdout/stderr，以文本或 base64 保留原始字节。确认的远端非零退出返回 `EXEC_FAILED`（操作退出码 1）；SSH 返回 255 或取消观察时，保守返回 `EXEC_UNCONFIRMED`（退出码 3）。结果未确认时不要自动重放命令。
-
-`ssh` 打开所选机器的原生交互终端，不是进入已有实验。`forward` 使用原生 OpenSSH，将远端已经运行的回环服务转到本地回环端口；省略 `--local-port` 时两端端口相同。示例通过本地 `http://127.0.0.1:16006` 访问远端 6006。它不自动启动 TensorBoard/Jupyter，转发端口在监听也不等于应用已经健康。
-
-转发以前台独立连接运行，关闭 SSH 后台化和连接复用，退出只撤销本次转发，不关闭用户其他 master 或停止训练。密钥、agent、跳板及主机密钥检查仍生效；非交互的独立连接不能借用另一个仅密码认证 master 的认证状态。交互 `ssh` 和 `forward` 明确拒绝 `--json`。
-
-
-## 停止实验
+## 停止任务或取消排队
 
 ```bash
-loaf stop                    # 当前项目最近一次提交的任务
-loaf stop <任务ID> --json
+loaf stop                    # 当前项目最近一次提交／排队的任务
+loaf stop <run-id> --grace 30s --json
 ```
 
-停止始终使用任务保存的机器和位置，不随项目默认值改变。Loaf 请求所属监督进程终止受管进程组，等待确认，并保留日志和真实退出结果。setup 期间接收停止后，不再启动训练阶段；主动脱离受管进程组的进程不在清理范围内。
+`loaf stop` 统一覆盖两种状态：
+- 若任务仍在排队尚未派发，原子取消排队请求（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）。
+- 若任务已在运行，通过 `SIGUSR1` 立即唤醒事件驱动 Supervisor，向子进程组发 `SIGTERM`，等待 `--grace`（默认 `10s`，0s–5m）后必要时升级 `SIGKILL`。
+- 丢失确认返回 `STOP_UNCONFIRMED`（退出码 3）；请查询原 `run_id`。
 
-新任务从 TERM 到 KILL 默认留出 10 秒。可以在项目或用户配置中设置，也可以只覆盖本次请求：
-
-```toml
-[stop]
-grace = "10s"
-```
+## 浏览与取回实验输出
 
 ```bash
-loaf stop <任务ID> --grace 30s
-```
-
-优先级为显式参数、项目设置、用户设置、封装默认值。宽限期支持 0s 到 5m，`0s` 允许立即升级为 KILL。首次接收的请求确定宽限期，重复请求不会重新计时或更改它；停止已结束任务会返回原结果。
-
-除 SSH 连接时间外，确认最多等待宽限期加 5 秒，上限为 5 分钟。超时、确认丢失或客户端取消时，返回 `STOP_UNCONFIRMED` 和操作退出码 3；远端已接收的请求继续执行。请用 `loaf status <任务ID> --json` 查询同一任务。监督进程身份失效时如实报告，不按可能复用的 PID 盲目发信号。已知接收策略时，JSON 包含 `data.stop_grace_millis`。
-
-
-## 取回实验输出
-
-```bash
-loaf pull                    # 当前项目最近一次提交的任务
-loaf pull <任务ID> --json
-loaf pull <任务ID> --path outputs --path checkpoints --to ./export
-```
-
-默认下载 `outputs/`，或该任务提交时保存的 `[outputs].paths`。之后修改项目输出配置或默认机器，不会改变已有任务的下载来源。重复指定 `--path` 可仅覆盖本次选择；路径是工作目录内的字面相对子路径，不展开 Shell 通配符。无须先检查或停止任务。
-
-默认下载到 `<项目>/loaf-results/<run-id>/`，保留输出子路径。`--to` 指定准确的目的地，不再追加任务 ID；相对路径以当前目录为基准。根目录、主目录及包含项目源码的目录不能作为目的地。重复下载更新变更文件，不删除本地额外文件或远端输出。文件传输完成后才替换原文件，不原地覆盖；取消或失败后，对同一任务重新执行 pull 即可。取消下载不会停止训练。
-
-项目和用户配置均支持以下独立偏好：
-
-```toml
-[pull]
-base_dir = "loaf-results"
-checksum = false
-```
-
-相对 `base_dir` 以项目根目录为基准，Loaf 在其下追加任务 ID。结果根目录应独立于源码，不能是项目根目录或其上级。配置在项目内的结果根目录会排除出源码上传，即使已被 Git 跟踪。临时 `--to` 若位于项目内且不应上传，请将其加入 `.gitignore` 或 `sync.exclude`。
-
-默认按大小和修改时间判断文件变化。`--checksum` 可识别同大小、同时间戳的内容变化，代价是两端读取文件。按显式参数、项目偏好、用户偏好顺序覆盖；`--checksum=false` 可以关闭已启用的偏好，`--to` 覆盖默认目的地。
-
-路径缺失时返回 `OUTPUT_MISSING`（退出码 1），存在的选定输出会尽可能下载。JSON 在错误旁保留 `data`，包含 `paths`、`downloaded_paths`、`missing_paths`、目的地及生效策略；只有 rsync 首次传输成功后才提供 `changed_files`，经过恢复重试时不报告只覆盖最后一次尝试的变更计数。全部缺失不会被当成空下载成功。不安全路径或特殊文件会在传输前拒绝整组选择；相对链接的实际目标必须在选定输出范围内，本地已有链接也不能将写入导向结果目录之外。
-
-运行中、失败、停止的任务都可以取回已有输出。运行中下载是当前内容的拷贝，不是完整 checkpoint 的一致快照；需要一致性时，应等待结束，或让训练脚本原子发布 checkpoint。两个下载写入同一目的地时返回 `PULL_BUSY`；下载通过独立数据锁与清理互斥，不占用远端源码同步锁或执行控制锁。
-
-### 浏览输出与批量对比
-
-```bash
-loaf outputs <任务ID> --depth 2 --limit 200 --json
-loaf outputs <任务ID> --prepare-runner --json  # 明确允许部署或修复辅助程序
-loaf pull r_A r_B --into ./comparison --json
+loaf outputs <run-id> --depth 2 --limit 200 --json
+loaf pull <run-id> --json
+loaf pull <run-id> --path outputs --path checkpoints --to ./export
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
-`outputs` 仅浏览任务冻结的输出范围，返回相对路径、类型、大小、修改时间及缺失根目录，并报告已检查根目录与条目的覆盖情况。深度相对于各输出根目录（根为 0），范围 0–20，条目上限 1–1000。`truncated` 和 `depth_limited` 明确标出未访问部分。不读取内容、不计算校验和、不遍历符号链接，也不要求任务成功或仍在运行。默认不会上传辅助程序，缺失或不匹配时返回 `RUNNER_REQUIRED`；只有 `--prepare-runner` 明确允许修复。`pull` 的自动准备行为不变。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`，下载到 `<project>/loaf-results/<run-id>/`（或 `[pull] base_dir`），可用 `--to`（单任务）或 `--into`（批量）覆盖。
+- **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
+- 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径返回 `OUTPUT_MISSING`（退出码 1），同时保留已下载成功的路径。
 
-用引号保留文件名中的空格和通配符字符：
-
-```bash
-loaf pull r_A --path 'outputs/模型 [1]*?,.txt' --to './review copy' --checksum=false --json
-```
-
-文件将写入 `./review copy/outputs/模型 [1]*?,.txt`，不会追加 `r_A`。
-
-多个明确 ID 必须使用 `--into`，各自根据保存的连接和输出路径下载到 `<into>/<任务ID>/`。JSON 保留每个结果或错误及完成、失败、未执行数量，单个失败不会丢弃成功结果。默认串行，`--concurrency 1–4` 显式启用并发，交互认证保持串行。重复下载是增量更新，不删除本地额外文件。单任务 `--to` 仍表示精确目录，不能与批量 `--into` 混用。一次性下载目录若位于源码树中，需要普通忽略或排除规则。
-
-若批量下载只有 `r_B` 失败，重试时保留它原来的子目录：
-
-```bash
-loaf pull r_B --into ./comparison --json
-```
-
-不要改用 `--to ./comparison`，否则目的地会改变。缺少 `changed_files` 表示计数不可用，
-不能当成零。
-
-人类输出还会合计实际访问到的普通输出文件。此有界统计不包括未访问的输出内容、
-工作输入和日志，不代表整个 Run 占用。规划下载前请同时检查覆盖范围。
-
-## 回收已结束任务的数据
+## 回收任务数据（`clean`）
 
 ```bash
 loaf clean <run-id> --dry-run --json
 loaf clean <run-id> -i
-loaf clean <run-id> --yes --json
+loaf clean <run-id> -y --json
+loaf clean <run-id> --force -y --json
 ```
 
-清理必须提供明确 ID，不隐式选择最新或全部任务。预览显示原绑定机器及将删除的数据，不部署新封装或删除文件。实际清理时会重新检查归属、终态和锁，预览不等于已经保留了删除许可。使用 `-i` 完成一次人类确认；明确授权的非交互删除使用 `--yes`。
+`loaf clean` 要求显式提供 Run ID 并明确授权（`-y` 或 `-i` 确认），统一处理所有任务清理场景：
+- **已终态任务**（`succeeded`、`failed`、`stopped`、`lost`）：核验无存活 Supervisor（`owner.lock`、`boot_id`、`uid`），记录清理收据，仅删除 `runs/<run-id>/`。
+- **未启动准备任务与已取消排队任务：** 原子写入持久 `no_start_at` 围栏防止迟到请求启动，再删除 `runs/<run-id>/` 准备数据。
+- **机器已销毁或失联（`--force`）：** 强制清理僵死或失联记录（远端主机已永久消失时在本地标记强制清理）。
 
-清理会删除所选任务的远端工作文件、日志和输出；需要保留的内容请先取回。本地已下载结果不受影响，但删除的远端数据无法撤销。只有已确认提交、且本次复查确认终态的任务可以清理。运行中、提交未确认、归属不明或结果未确认的任务会被拒绝，不隐式先停止。`clean` 目前不支持回收未提交的准备数据（`submission: "preparing"`）。其他任务、源码缓存、共享数据和环境不在清理范围。
-
-保留少量删除回执与 ID 声明，防止延迟到达的请求再次执行相同任务。`status` 保留原执行结果并标记清理信息；`logs`、`pull` 和 `stop` 返回 `RUN_CLEANED`。清理最新任务不会让默认命令悄悄退回旧任务。部分失败或确认丢失时，查看报告的 ID，仅对这些明确的原 ID 重试。
-
-
-## 回收失败的准备副本
-
-源码传输或工作副本准备失败后，使用错误结果保留的任务 ID：
-
-```bash
-loaf abandon <run-id> --dry-run --json
-loaf abandon <run-id> --yes --json
-```
-
-`abandon` 先永久禁止该 ID 启动，再删除它的任务数据。必须明确填写 ID，不默认选择最新或
-全部任务。预览不更改文件或部署辅助程序；不带 `--yes` 的人类确认须使用
-`loaf -i abandon <run-id>`。共享源码缓存、其他任务和本地下载保留；放弃准备不会修复
-未完成的源码同步。
-
-远端必须证明尚未进入启动准入，仅有本地 `preparing` 或 `uncertain` 不够。已经派发的
-启动即使尚无 Supervisor PID 也会被拒绝。已接受的任务使用 `status`、`stop`、普通
-`clean`；队列准备使用原队列请求 ID 执行 `queue cancel` 和 `queue clean`。
-
-出现 `ABANDON_UNCONFIRMED`（退出码 3）时，用同一个已授权的 ID 重试本命令。
-`no_start_at` 确认永久禁止启动，`cleaned_at` 单独确认数据已回收；取消或部分删除不会
-推翻已确认的禁止启动证据。使用 `loaf inspect <run-id> --json` 离线查看。
-放弃准备不伪造训练退出结果，也不改变原提交状态。
+清理绝不触碰 `cache/`、`shared/`、其他任务或本地 `loaf-results/` 下载目录。
 
 ## 同步工作代码
 
-在项目目录中，先预览选中的文件，再上传：
-
 ```bash
 loaf sync --dry-run
-loaf sync
+loaf sync --allow-large
 ```
 
-预览完全在本地进行，不需要配置目标、连接 SSH 或部署封装，也不会创建项目状态。实际同步会检查目标、部署匹配的内置封装，然后调用系统 rsync 通过 OpenSSH 传输；不会安装实验依赖或启动训练。
+`sync` 通过原生 rsync 将工作区同步到 `<remote_dir>/cache/`，默认使用快速大小／时间戳比对（`-rlpt`，传 `--checksum` 显式开启内容校验）。首次同步要求目录新建或为空，后续核验项目 ID。在 Unix／macOS／WSL2 上，静态与云目标均共享命令级私有 OpenSSH ControlMaster。
 
-源码写入 `<remote_dir>/cache/`。首次同步要求项目目录不存在或为空，后续同步检查项目标记。不要选择已经放有数据或环境的科研目录；这些内容应放在 `cache/` 旁边，而非里面。
+### 大文件护栏与排除规则
 
-默认的 **镜像模式（mirror）** 只在 `cache/` 内清理已删除或新被排除的源码，不影响项目其他目录或已有运行副本。项目锁防止源码更新与运行副本准备互相干扰。传输失败或取消后，缓存不能用于新运行，直到显式重新同步成功；已有运行不会因此停止。缓存采用增量更新，不是整个目录的原子替换。
-
-预览中所选源码达到 1 GiB 时，人类模式会提示检查体积。传输前请检查排除规则，
-源码字节数不等于增量网络传输量。
-
-### 选择上传内容
-
-- Git 项目通过原生 Git 选择已跟踪的工作文件及未被忽略的新文件，包括未提交修改，保留 Git 跟踪以及嵌套忽略、否定规则的语义。非 Git 项目读取嵌套 `.gitignore`。
-- Loaf 还会排除虚拟环境、常见缓存、`.git`、`.env`/`.env.*`、常见私钥名称、`*.pem`、`*.key`、`*.pt`、`*.pth`、`*.ckpt`、`*.safetensors` 和 `loaf-results/`，即使它们已被 Git 跟踪。配置的输出路径及当前本地结果根目录也被排除，默认输出是 `outputs/`。
-- 保留指向已选项目文件或目录的安全相对符号链接，不遍历目录链接。绝对、越界、失效及目标未选中的链接会跳过并报告。嵌套仓库与子模块不展开，请单独同步。
-- `sync.exclude` 追加 Gitignore 风格的正向排除规则，不接受用 `!` 恢复默认排除项。预览显示排除结果和原因。默认规则按名称匹配，不是凭据扫描器。
-
-`selected_bytes` 是选中普通文件的大小之和，不是网络传输量；`changed_files` 统计实际传输文件内容及变更的链接目标，不计删除和仅时间戳、权限变化。预览选择当前工作路径，不会在继续编辑时冻结本地文件。
+- **大文件护栏（`SYNC_TOO_LARGE`）：** 默认拦截超过 **50 MiB** 的单文件或总计超过 **200 MiB** 的选中源码，并在错误详情中列出前 5 个最大文件。可在 `[sync]` 调整 `max_file_size`／`max_total_size`、添加排除规则、将大资产移入 `shared_dirs`，或单次传 `--allow-large`。
+- **Git 与子模块：** Git 项目沿用原生 Git 跟踪与 `.gitignore` 规则；Git submodule 自动跳过并记录在 `excluded` 中。
+- **始终排除的敏感与控制文件：** `.git`、`loaf.toml`、`.env`、`.env.*`、`.ssh/`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`、`*.pem`、`*.key` 始终排除，不可反选。
+- **可反选的默认规则（`!pattern`）：** `.venv/`、`venv/`、`__pycache__/`、缓存目录、`node_modules/`、`*.pt`、`*.pth`、`*.ckpt`、`*.safetensors`、`loaf-results/`、输出目录与 `shared_dirs` 默认排除。可在 `sync.exclude` 中用 `!pattern` 重新包含非敏感文件（如 `exclude = ["!weights/small.pt"]`）。
 
 ## 准确构造参数
 
@@ -421,31 +198,14 @@ loaf sync --dry-run --respect-gitignore=false
 loaf run --wait 0s -- python3 train.py
 ```
 
-`run --` 后的 `--json` 属于实验程序；引号包裹的空字符串仍是一个空 argv 元素。
-`--path`、`--tag`、`--status`、`--exclude` 接受字面值，重复选项表示多个值；
-`--path` 不展开 glob。`check --targets`、云资源 `--gpu-model` 和 `--region`
-支持 CSV 与重复选项。操作允许时，单独 `--region=` 可用空列表替换配置中的地区。
+`run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path`、`--tag`、`--status`、`--exclude` 接收字面值并可重复传入（`--path` 不做通配符展开）。`check --targets`、`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。
 
-布尔覆盖使用 `--checksum=false` 或 `--respect-gitignore=false`。
-省略值会继承低优先级配置；false、零、空值不等同于省略。
-`--wait 0s` 显式不等待，`status --limit 0` 则是错误。
-时长需带单位（`10s`、`2m`），内存下限带 `GiB`，计算价格上限使用十进制字符串。
+布尔显式覆盖使用 `--checksum=false` 或 `--respect-gitignore=false`。省略会继承低优先级配置，而显式 `false`、`0`、`0s` 和允许的空字符串会覆盖它们。时长必须带单位（`10s`、`30m`），内存下限使用 `GiB`，算力价格上限使用人民币十进制字符串。
 
-需要 Shell 语法时，显式调用 Shell：
+需要在 `exec` 中使用 Shell 语法时，显式调用 Shell：
 
 ```bash
 loaf exec -- /bin/sh -c 'printf "%s\n" "$HOME"'
 ```
 
-交互命令编辑器提供项目命令、字面 argv 和显式 Shell 三种模式。字面模式只用引号和反斜杠
-组合参数，不执行变量／命令替换、glob、管道或重定向。新输入上限为 4096 字节，超长时拒绝，
-不会截断后执行；已有 argv 可原样保留。多行脚本应放入文件或项目命令。
-前台 exec 需要自己的明确命令，不继承项目的实验命令。
-
-结果提供 `next_actions[].command` 时，直接把数组作为 argv 传递，不按空格拆分显示文本。
-Loaf 的 `--json` 应放在 `--` 之前。CSV 项内含逗号时，还需使用 CSV 引号，
-例如 `--region='"region,one",region-two'`：外层引号交给 Shell，内层引号属于 CSV。
-重复的字面 `--path` 不需要 CSV 编码。
-
-再次运行时，明确提供所需命令，或明确使用当前项目命令。公共任务详情不是可直接执行的
-历史配方：它不导出私有环境变量值或 setup 内容，当前配置也可能与旧任务的冻结输入不同。
+执行 `next_actions[].command` 时请直接将其作为 argv 数组调用，不要按空格切分，并把 `--json` 等 Loaf 选项放在 `--` 之前。

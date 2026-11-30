@@ -8,12 +8,14 @@ import (
     "fmt"
     "io"
     "maps"
+    "math"
     "os"
     "os/exec"
     "os/signal"
     "path/filepath"
     "regexp"
     "slices"
+    "strconv"
     "strings"
     "syscall"
     "time"
@@ -50,26 +52,21 @@ func Serve(in io.Reader, out io.Writer) int {
         result, queueErr := QueueControl(ctx, req)
         response.Queue = &result
         err = queueErr
-    } else if err == nil && req.Action == "events" {
+    } else if err == nil && req.Action == "status-batch" {
+        records, tails, batchErr := StatusBatch(req)
+        response.Records = records
+        response.LogTails = tails
+        err = batchErr
+    } else if err == nil && req.Action == "machine-health" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
-        if req.Events != nil && req.Events.Source == "queue" {
-            page, eventErr := QueueEvents(ctx, req)
-            response.Events = &page
-            err = eventErr
-        } else {
-            page, eventErr := Events(ctx, req)
-            response.Events = &page
-            err = eventErr
-        }
-    } else if err == nil && (req.Action == "abandon" || req.Action == "abandon-preview") {
+        health, healthErr := MachineHealth(ctx, req)
+        response.Health = &health
+        err = healthErr
+    } else if err == nil && req.Action == "clean" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
-        response.Abandonment, err = Abandon(ctx, req, req.Action == "abandon-preview")
-    } else if err == nil && (req.Action == "clean" || req.Action == "clean-preview") {
-        ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-        defer cancel()
-        response.Cleanup, err = Clean(ctx, req, req.Action == "clean-preview")
+        response.Cleanup, err = Clean(ctx, req, false)
     } else if err == nil && req.Action == "inventory" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
@@ -97,7 +94,13 @@ func Serve(in io.Reader, out io.Writer) int {
         response.Log = &observed.Log
         err = observeErr
     } else if err == nil {
-        response.Record, err = Handle(req)
+        rec, handleErr := Handle(req)
+        if rec != nil {
+            copyRec := *rec
+            stripPrivateRecord(&copyRec)
+            response.Record = &copyRec
+        }
+        err = handleErr
     }
     response.OK = err == nil
     if err != nil {
@@ -130,18 +133,21 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     if req.Action == "version" {
         return nil, nil
     }
+    root, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return nil, err
+    }
+    req.Root = root
     dir, err := runPath(req)
     if err != nil {
         return nil, err
     }
-    if req.Action == "status" || req.Action == "stop" || req.Action == "start" || req.Action == "launch" {
+    if req.Action == "status" || req.Action == "stop" || req.Action == "launch" {
         if err := cleanedAvailability(req, dir); err != nil {
             return nil, err
         }
     }
     switch req.Action {
-    case "start":
-        return start(req, dir)
     case "launch":
         return launch(req, dir)
     case "status":
@@ -153,17 +159,152 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     }
 }
 
+// StatusBatch returns status records and failure tails for multiple runs in one SSH call.
+func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, map[string]string, error) {
+    if req.FormatVersion != wire.FormatVersion {
+        return nil, nil, errors.New("BAD_FORMAT")
+    }
+    if !wire.CompatibleVersion(wire.Version, req.Version) {
+        return nil, nil, errors.New("VERSION_MISMATCH")
+    }
+    if !identifier.MatchString(req.ProjectID) || len(req.RunIDs) == 0 || len(req.RunIDs) > 1000 {
+        return nil, nil, errors.New("BAD_REQUEST")
+    }
+    root, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return nil, nil, err
+    }
+    state, err := remotestate.Open(root, false)
+    if err != nil {
+        return nil, nil, err
+    }
+    if err := state.VerifyProject(req.ProjectID); err != nil {
+        state.Close()
+        return nil, nil, err
+    }
+    rawRecords, err := state.Runs(req.RunIDs)
+    state.Close()
+    if err != nil {
+        return nil, nil, err
+    }
+    records := make(map[string]*wire.RunRecord, len(rawRecords))
+    tails := map[string]string{}
+    runsDir := filepath.Join(root, "runs")
+    for _, id := range req.RunIDs {
+        r, ok := rawRecords[id]
+        if !ok || r == nil {
+            continue
+        }
+        dir := filepath.Join(runsDir, id)
+        evaluated := evaluateLiveStatus(dir, r)
+        stripPrivateRecord(evaluated)
+        records[id] = evaluated
+        if evaluated.Status == "failed" || evaluated.Status == "lost" {
+            if tail := readFailureTail(dir); tail != "" {
+                tails[id] = tail
+            }
+        }
+    }
+    return records, tails, nil
+}
+
+// MachineHealth probes free disk space, /root/autodl-tmp availability, and GPU occupancy.
+func MachineHealth(ctx context.Context, req wire.Request) (wire.MachineHealth, error) {
+    var health wire.MachineHealth
+    if req.FormatVersion != wire.FormatVersion {
+        return health, errors.New("BAD_FORMAT")
+    }
+    if !wire.CompatibleVersion(wire.Version, req.Version) {
+        return health, errors.New("VERSION_MISMATCH")
+    }
+    target := req.Root
+    home, _ := os.UserHomeDir()
+    if target == "" {
+        target = home
+    } else if strings.HasPrefix(target, "~/") && home != "" {
+        target = filepath.Join(home, target[2:])
+    }
+    health.RemoteDir = target
+    if target != "" {
+        probe := filepath.Clean(target)
+        for {
+            var st unix.Statfs_t
+            if unix.Statfs(probe, &st) == nil {
+                const gib = float64(1 << 30)
+                freeBytes := float64(uint64(st.Bavail) * uint64(st.Bsize))
+                totalBytes := float64(uint64(st.Blocks) * uint64(st.Bsize))
+                health.FreeDiskGB = math.Round(freeBytes/gib*100) / 100
+                health.TotalDiskGB = math.Round(totalBytes/gib*100) / 100
+                break
+            }
+            parent := filepath.Dir(probe)
+            if parent == probe {
+                break
+            }
+            probe = parent
+        }
+    }
+    if info, err := os.Stat("/root/autodl-tmp"); err == nil && info.IsDir() && unix.Access("/root/autodl-tmp", unix.W_OK) == nil {
+        health.HasAutoDLTmp = true
+    }
+    health.GPUs = probeGPUs(ctx)
+    return health, nil
+}
+
+func probeGPUs(ctx context.Context) []wire.GPUInfo {
+    probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+    defer cancel()
+    out, err := exec.CommandContext(probeCtx, "nvidia-smi", "--query-gpu=index,uuid,name,memory.total,memory.used,memory.free,utilization.gpu", "--format=csv,noheader,nounits").Output()
+    if err != nil {
+        return nil
+    }
+    procCounts := map[string]int{}
+    if procOut, procErr := exec.CommandContext(probeCtx, "nvidia-smi", "--query-compute-apps=gpu_uuid", "--format=csv,noheader").Output(); procErr == nil {
+        for _, line := range strings.Split(strings.TrimSpace(string(procOut)), "\n") {
+            if uuid := strings.TrimSpace(line); uuid != "" {
+                procCounts[uuid]++
+            }
+        }
+    }
+    gpus := []wire.GPUInfo{}
+    for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+        line = strings.TrimSpace(line)
+        if line == "" {
+            continue
+        }
+        parts := strings.Split(line, ",")
+        if len(parts) < 7 {
+            continue
+        }
+        idx, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
+        uuid := strings.TrimSpace(parts[1])
+        memTotal, _ := strconv.Atoi(strings.TrimSpace(parts[3]))
+        memUsed, _ := strconv.Atoi(strings.TrimSpace(parts[4]))
+        memFree, freeErr := strconv.Atoi(strings.TrimSpace(parts[5]))
+        if freeErr != nil && memTotal >= memUsed {
+            memFree = memTotal - memUsed
+        }
+        util, _ := strconv.Atoi(strings.TrimSpace(parts[6]))
+        gpus = append(gpus, wire.GPUInfo{
+            Index:         idx,
+            Name:          strings.TrimSpace(parts[2]),
+            MemoryTotalMB: memTotal,
+            MemoryUsedMB:  memUsed,
+            MemoryFreeMB:  memFree,
+            Utilization:   util,
+            Processes:     procCounts[uuid],
+        })
+    }
+    return gpus
+}
+
 func runPath(req wire.Request) (string, error) {
-    if !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RunID) || !filepath.IsAbs(req.Root) {
+    if !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RunID) {
         return "", errors.New("UNSAFE_PATH")
     }
-    root, err := filepath.EvalSymlinks(req.Root)
-    if err != nil || root != filepath.Clean(req.Root) || root == "/" {
-        return "", errors.New("UNSAFE_PATH")
-    }
-    home, err := os.UserHomeDir()
-    if err != nil || root == home {
-        return "", errors.New("UNSAFE_PATH")
+    root, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return "", err
     }
     state, err := remotestate.Open(root, false)
     if err != nil {
@@ -182,8 +323,8 @@ func runPath(req wire.Request) (string, error) {
     } else if _, err := os.Lstat(runs); errors.Is(err, os.ErrNotExist) {
         return "", errors.New("RUN_NOT_FOUND")
     }
-    real, err := filepath.EvalSymlinks(runs)
-    if err != nil || real != runs {
+    info, err := os.Lstat(runs)
+    if err != nil || !info.IsDir() {
         return "", errors.New("UNSAFE_PATH")
     }
     dir := filepath.Join(runs, req.RunID)
@@ -193,61 +334,9 @@ func runPath(req wire.Request) (string, error) {
     return dir, nil
 }
 
-func start(req wire.Request, dir string) (*wire.RunRecord, error) {
-    if err := validateExecution(req); err != nil {
-        return nil, err
-    }
-    if _, err := read(dir); err == nil {
-        return existingStart(req, dir)
-    } else if err.Error() != "RUN_NOT_FOUND" {
-        return nil, err
-    }
-    if _, err := os.Lstat(dir); err == nil {
-        return existingStart(req, dir)
-    }
-    // Cache-start callers can race before either has published the run row.
-    // Claim the ID before the project lock so that race is reported as the same
-    // uncertain submission, not as an unrelated project's busy cache.
-    claim, err := os.OpenFile(filepath.Join(filepath.Dir(dir), "."+req.RunID+".claim"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
-    if err != nil {
-        return nil, errors.New("WRITE_FAILED")
-    }
-    defer claim.Close()
-    if err := unix.Flock(int(claim.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-        return existingStart(req, dir)
-    }
-    defer unix.Flock(int(claim.Fd()), unix.LOCK_UN)
-    projectLock, err := lockProject(req.Root)
-    if err != nil {
-        if _, statErr := os.Lstat(dir); statErr == nil {
-            return existingStart(req, dir)
-        }
-        return nil, err
-    }
-    defer projectLock.Close()
-    if _, err := os.Lstat(dir); err == nil {
-        return existingStart(req, dir)
-    }
-    state, err := loadCacheState(req.Root)
-    if err != nil {
-        return nil, err
-    }
-    if state != nil && !state.Complete {
-        return nil, errors.New("SYNC_INCOMPLETE")
-    }
-    r, err := copyWork(req, dir)
-    if err != nil {
-        return r, err
-    }
-    if err := projectLock.Close(); err != nil {
-        return r, errors.New("WRITE_FAILED")
-    }
-    return launch(req, dir)
-}
-
 // copyWork runs with the project lock held by its caller. A copied directory is
 // not executable until its ready record is atomically committed.
-func copyWork(req wire.Request, dir string) (*wire.RunRecord, error) {
+func copyWork(ctx context.Context, req wire.Request, dir string) (*wire.RunRecord, error) {
     if err := cleanedAvailability(req, dir); err != nil {
         return nil, err
     }
@@ -268,12 +357,12 @@ func copyWork(req wire.Request, dir string) (*wire.RunRecord, error) {
         return r, failCopy(dir, r, "COPY_FAILED")
     }
     source := filepath.Join(req.Root, "cache")
-    real, err := filepath.EvalSymlinks(source)
-    if err != nil || real != source {
+    info, err := os.Lstat(source)
+    if err != nil || !info.IsDir() {
         return r, failCopy(dir, r, "UNSAFE_SOURCE")
     }
     begin := time.Now()
-    if err := os.CopyFS(filepath.Join(dir, "work"), os.DirFS(source)); err != nil {
+    if err := copyTreeCoW(ctx, source, filepath.Join(dir, "work")); err != nil {
         return r, failCopy(dir, r, "COPY_FAILED")
     }
     r.CopyMillis = time.Since(begin).Milliseconds()
@@ -328,6 +417,9 @@ func launch(req wire.Request, dir string) (*wire.RunRecord, error) {
     if err := QueueRunGuard(req, true); err != nil {
         return r, err
     }
+    if err := ensureSharedDirs(req.Root, filepath.Join(dir, "work"), req.SharedDirs); err != nil {
+        return r, err
+    }
     r.Request = req
     r.Phase = "starting"
     if err := save(dir, r); err != nil {
@@ -355,7 +447,9 @@ func launch(req wire.Request, dir string) (*wire.RunRecord, error) {
         _ = save(dir, r)
         return r, errors.New("START_FAILED")
     }
-    _ = cmd.Process.Release()
+    go func() {
+        _ = cmd.Wait()
+    }()
     deadline := time.Now().Add(3 * time.Second)
     for time.Now().Before(deadline) {
         r, err = read(dir)
@@ -372,15 +466,29 @@ func existingStart(req wire.Request, dir string) (*wire.RunRecord, error) {
     if err != nil && err.Error() == "RUN_NOT_FOUND" {
         return nil, errors.New("SUBMISSION_UNKNOWN")
     }
-    if err == nil && r != nil && len(r.Request.Args) > 0 && !sameExecution(r.Request, req) {
-        return r, errors.New("RUN_EXISTS")
+    if err == nil && r != nil {
+        if r.Phase == "copying" {
+            if r.Reason == "UNSAFE_SOURCE" {
+                return r, errors.New("UNSAFE_PATH")
+            }
+            return r, errors.New("COPY_FAILED")
+        }
+        if r.Phase == "prepared" {
+            return r, errors.New("SUBMISSION_UNKNOWN")
+        }
+        if len(r.Request.Args) > 0 && !sameExecution(r.Request, req) {
+            return r, errors.New("RUN_EXISTS")
+        }
     }
     return r, err
 }
 
 func sameExecution(a, b wire.Request) bool {
     return a.Version == b.Version && a.Root == b.Root && a.ProjectID == b.ProjectID && a.RunID == b.RunID &&
-        a.Setup == b.Setup && slices.Equal(a.Args, b.Args) && slices.Equal(a.Outputs, b.Outputs) && maps.Equal(a.Env, b.Env)
+        a.Setup == b.Setup && a.AutoStop == b.AutoStop && a.WebhookURL == b.WebhookURL &&
+        a.WebhookAllowInsecureHTTP == b.WebhookAllowInsecureHTTP &&
+        slices.Equal(a.Args, b.Args) && slices.Equal(a.Outputs, b.Outputs) &&
+        slices.Equal(a.SharedDirs, b.SharedDirs) && maps.Equal(a.Env, b.Env)
 }
 
 func terminal(s string) bool { return wire.Terminal(s) }
@@ -415,30 +523,79 @@ func status(dir string) (*wire.RunRecord, error) {
     if err != nil {
         return nil, err
     }
+    return evaluateLiveStatus(dir, r), nil
+}
+
+func evaluateLiveStatus(dir string, r *wire.RunRecord) *wire.RunRecord {
+    return evaluateLiveStatusOpts(dir, r, true, false)
+}
+
+func evaluateLiveStatusOpts(dir string, r *wire.RunRecord, persist, ownerKnownFree bool) *wire.RunRecord {
     if terminal(r.Status) || r.Status == "unknown" {
-        return r, nil
+        return r
     }
     if r.SupervisorPID == 0 {
         r.Reason = "SUBMISSION_UNCONFIRMED"
-        return r, nil
+        return r
     }
-    identity, err := process(r.SupervisorPID)
-    boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-    f, lockErr := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+    currentBoot, _ := readBootID()
+    if r.BootID != "" && currentBoot != "" && currentBoot != r.BootID {
+        markRunLost(dir, r, "HOST_REBOOTED", persist)
+        return r
+    }
+    identity, procErr := process(r.SupervisorPID)
     owned := false
-    if lockErr == nil {
-        defer f.Close()
-        lockErr = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-        owned = errors.Is(lockErr, unix.EWOULDBLOCK)
-        if lockErr == nil {
-            _ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+    if !ownerKnownFree {
+        if f, lockErr := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0); lockErr == nil {
+            lockErr = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+            owned = errors.Is(lockErr, unix.EWOULDBLOCK)
+            if lockErr == nil {
+                _ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+            }
+            f.Close()
         }
     }
-    if err != nil || identity.uid != uint32(os.Geteuid()) || identity.start != r.SupervisorStart || strings.TrimSpace(string(boot)) != r.BootID || !owned {
-        r.Status = "unknown"
-        r.Reason = "SUPERVISOR_LOST"
+    if procErr != nil || identity.uid != uint32(os.Geteuid()) || identity.start != r.SupervisorStart || !owned {
+        // Re-read once in case the supervisor finished and committed right before unlocking.
+        if fresh, err := read(dir); err == nil && terminal(fresh.Status) {
+            return fresh
+        }
+        markRunLost(dir, r, "SUPERVISOR_LOST", persist)
     }
-    return r, nil
+    return r
+}
+
+func markRunLost(dir string, r *wire.RunRecord, reason string, persist bool) {
+    now := time.Now().UTC()
+    if !r.CreatedAt.IsZero() && now.Before(r.CreatedAt) {
+        now = r.CreatedAt
+    }
+    r.Status = "lost"
+    r.Reason = reason
+    r.CompletedAt = &now
+    if !persist {
+        return
+    }
+    root := filepath.Dir(filepath.Dir(dir))
+    if state, err := remotestate.Open(root, true); err == nil {
+        _ = state.MarkLost(filepath.Base(dir), reason, now)
+        state.Close()
+    }
+    if r.Request.QueueRequestID != "" {
+        releaseQueueSlotBestEffort(r.Request.RunID, reason)
+    }
+}
+
+var readBootID = func() (string, error) {
+    data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+    if err != nil {
+        return "", err
+    }
+    id := strings.TrimSpace(string(data))
+    if id == "" {
+        return "", errors.New("EMPTY_BOOT_ID")
+    }
+    return id, nil
 }
 
 type processInfo struct {

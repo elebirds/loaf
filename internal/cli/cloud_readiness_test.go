@@ -21,7 +21,8 @@ type readinessOperations struct {
 
 func (o *readinessOperations) Exec(_ context.Context, target config.Target, in ssh.ExecInput, _ io.Reader, _, _ io.Writer) (ssh.ExecResult, error) {
     o.calls++
-    if len(in.Args) != 1 || in.Args[0] != "/bin/true" || !in.Batch {
+    validProbe := (len(in.Args) == 1 && in.Args[0] == "/bin/true") || (len(in.Args) == 3 && in.Args[0] == "/bin/sh" && in.Args[1] == "-c")
+    if !validProbe || !in.Batch {
         panic("readiness is not a fixed probe")
     }
     if o.calls <= o.failures {

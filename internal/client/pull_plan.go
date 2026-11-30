@@ -102,7 +102,7 @@ func (c *Projects) PreviewPull(ctx context.Context, in PullInput) (PullPreview, 
     }
     var refs []task.RunRef
     if multi {
-        refs, err = c.Runs.Freeze(project.ID, in.IDs, nil)
+        refs, err = c.Runs.SelectAttempts(project.ID, in.IDs)
     } else {
         id := ""
         if len(in.IDs) > 0 {

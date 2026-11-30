@@ -117,7 +117,7 @@ func TestStandardCloneContractMainAndSub(t *testing.T) {
                     x.private = "private-original"
                 }
                 plan := x.plan(t)
-                page, err := x.client.Search(context.Background(), plan, 100)
+                page, err := x.client.Search(context.Background(), plan, 100, 0)
                 selected := cloud.Select(page, plan)
                 if err != nil || len(selected.Matches) != 1 || selected.Matches[0].ID != "machine" {
                     t.Fatal(selected, err)

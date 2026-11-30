@@ -26,7 +26,7 @@ func printResourceObservation(out io.Writer, r *ssh.ResourceObservation, l *i18n
     if len(r.Unavailable) > 0 {
         labels := make([]string, 0, len(r.Unavailable))
         for _, component := range r.Unavailable {
-            labels = append(labels, l.Text("probe_component_"+component))
+            labels = append(labels, l.TextOrFallback("probe_component_"+component, component))
         }
         fmt.Fprintln(out, l.Text("probe_unavailable", map[string]any{"Value": strings.Join(labels, ", ")}))
     }

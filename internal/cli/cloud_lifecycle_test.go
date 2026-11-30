@@ -91,40 +91,29 @@ func TestCloudEquivalentArgvRoundTrips(t *testing.T) {
     }
 }
 
-func TestCloudEditNeverRestartsCreatedOrUncertainRequest(t *testing.T) {
-    for _, status := range []string{"intent", "uncertain", "created", "not_created", "no_stock", "rejected"} {
-        result := client.AcquisitionResult{Acquisition: &client.CloudAcquisition{Receipt: cloud.Receipt{Status: status}}}
-        want := status == "not_created" || status == "no_stock" || status == "rejected"
-        if canEditCloudAcquisition(result) != want {
-            t.Fatal(status)
-        }
-        result.Acquisition.Receipt.Instance = &cloud.Ref{ID: "original"}
-        if canEditCloudAcquisition(result) {
-            t.Fatal("created instance was replaceable")
-        }
-    }
-}
-
-func TestCloudCandidateSortUnknownAndStableTies(t *testing.T) {
-    rows := []cloud.Offer{{ID: "unknown"}, {ID: "b", CPUs: cloudPointer(8), ComputeHourlyPrice: &cloud.Money{Amount: "1", Currency: "CNY"}}, {ID: "a", CPUs: cloudPointer(16), ComputeHourlyPrice: &cloud.Money{Amount: "1.00", Currency: "CNY"}}}
-    for _, order := range []string{"price", "cpu"} {
-        sortCandidates(rows, order)
-        if rows[0].ID != "a" || rows[2].ID != "unknown" {
-            t.Fatal(order, rows)
-        }
-    }
-}
-
 func TestCloudReadinessDefaultsAndZero(t *testing.T) {
     model := &grammar{}
     p, _ := newParser(model)
-    if _, err := p.Parse([]string{"cloud", "acquire"}); err != nil || model.Cloud.Acquire.ReadyTimeout != 5*time.Minute {
+    if _, err := p.Parse([]string{"cloud", "acquire"}); err != nil || model.Cloud.Acquire.ReadyTimeout != nil {
         t.Fatal(err, model.Cloud.Acquire.ReadyTimeout)
+    }
+    in, err := (&invocation{grammar: model}).acquireInput()
+    if err != nil || in.ReadyTimeout != 5*time.Minute || in.ReadyTimeoutExplicit {
+        t.Fatal(err, in.ReadyTimeout, in.ReadyTimeoutExplicit)
+    }
+    model = &grammar{}
+    p, _ = newParser(model)
+    if _, err := p.Parse([]string{"cloud", "acquire", "gpu", "--clone-from", "gpu"}); err != nil || model.Cloud.Acquire.ReadyTimeout != nil {
+        t.Fatal(err, model.Cloud.Acquire.ReadyTimeout)
+    }
+    in, err = (&invocation{grammar: model}).acquireInput()
+    if err != nil || in.ReadyTimeout != client.DefaultCloneReadyTimeout || in.ReadyTimeoutExplicit {
+        t.Fatal(err, in.ReadyTimeout, in.ReadyTimeoutExplicit)
     }
     model = &grammar{}
     p, _ = newParser(model)
     _, _ = p.Parse([]string{"cloud", "bind", "--ready-timeout=0s"})
-    if model.Cloud.Bind.ReadyTimeout != 0 {
+    if model.Cloud.Bind.ReadyTimeout == nil || *model.Cloud.Bind.ReadyTimeout != 0 {
         t.Fatal(model.Cloud.Bind.ReadyTimeout)
     }
 }
@@ -174,7 +163,7 @@ func TestCloudLocalSemanticIssuesAreCollectedTogether(t *testing.T) {
             t.Fatal(field, out)
         }
     }
-    code, out, stderr = run(t, o, "cloud", "acquire", "gpu", "--poll-interval=1s", "--image=present", "--json")
+    code, out, stderr = run(t, o, "cloud", "acquire", "gpu", "--poll-interval=500ms", "--image=present", "--json")
     if code != 2 || strings.Contains(out, `"argument":"--image"`) {
         t.Fatal("unrelated issue invented", code, out, stderr)
     }
@@ -199,18 +188,5 @@ func TestCloudEquivalentCommandClearsConflictingInheritedEnvironment(t *testing.
     var second struct{ Data client.CloudPreview }
     if code != 0 || err != "" || json.Unmarshal([]byte(out), &second) != nil || !reflect.DeepEqual(first.Data.Plan, second.Data.Plan) {
         t.Fatal(code, out, err, first.NextActions)
-    }
-}
-
-func TestCloudDraftResetsOnlyIncompatibleInheritedProductFields(t *testing.T) {
-    d := cloudDraft{plan: cloud.Plan{Product: "standard", AutoDL: cloud.ImageOptions{CUDAFrom: 128, GPUSpecID: 9, GPUSpecUUID: "pro-spec", ExpandSystemDiskGB: 50}}}
-    d.normalizeProductEnvironment("session")
-    if !d.environmentReset || d.plan.AutoDL.CUDAFrom != 0 || d.plan.AutoDL.GPUSpecID != 0 || d.plan.AutoDL.GPUSpecUUID != "" || d.plan.AutoDL.ExpandSystemDiskGB != 0 || d.in.Plan.Explicit.AutoDL.CUDAFrom == nil {
-        t.Fatal(d)
-    }
-    d = cloudDraft{plan: cloud.Plan{Product: "standard", AutoDL: cloud.ImageOptions{CUDAFrom: 128}}, in: client.CloudAcquireInput{Plan: client.CloudPlanInput{Explicit: cloud.Profile{AutoDL: cloud.AutoDLProfile{CUDAFrom: cloudPointer(128)}}}}}
-    d.normalizeProductEnvironment("session")
-    if d.plan.AutoDL.CUDAFrom != 128 || d.environmentReset {
-        t.Fatal("explicit conflicting input was silently changed")
     }
 }

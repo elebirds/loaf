@@ -140,12 +140,12 @@ func (c *Client) ControlResponse(ctx context.Context, target config.Target, runn
 
 func readOnlyControl(request wire.Request) bool {
     switch request.Action {
-    case "version", "status", "logs", "events":
+    case "version", "status", "status-batch", "machine-health":
         return true
     case "queue":
         if request.Queue != nil {
             switch request.Queue.Action {
-            case "list", "show", "status", "events", "clean-preview":
+            case "list", "show", "status":
                 return true
             }
         }

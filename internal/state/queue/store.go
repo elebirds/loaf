@@ -1,4 +1,4 @@
-// Package queuestate owns the private machine/user admission ledger.
+// Package queuestate owns the private machine/user admission ledger and GPU slot allocation.
 // Transactions never span input copies, process starts or observations.
 package queuestate
 
@@ -13,32 +13,54 @@ import (
     "path/filepath"
     "regexp"
     "slices"
+    "strings"
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/localpath"
     "github.com/elebirds/loaf/internal/privatefs"
     "github.com/elebirds/loaf/internal/queue"
-    "github.com/elebirds/loaf/internal/state/eventlog"
     "github.com/elebirds/loaf/internal/wire"
-    _ "modernc.org/sqlite"
+    "modernc.org/sqlite"
 )
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 const applicationID = 0x4c514555
+
 const schema = `
-CREATE TABLE queue_owner(singleton INTEGER PRIMARY KEY CHECK(singleton=1),host_identity TEXT NOT NULL,host_binding TEXT NOT NULL,software_version TEXT NOT NULL,compatibility_series TEXT NOT NULL,target_id TEXT NOT NULL UNIQUE,slots INTEGER NOT NULL CHECK(slots BETWEEN 1 AND 64),paused INTEGER NOT NULL CHECK(paused IN (0,1)));
-CREATE TABLE queue_requests(id TEXT PRIMARY KEY,run_id TEXT NOT NULL UNIQUE,state TEXT NOT NULL,sequence INTEGER NOT NULL,public BLOB NOT NULL,execution BLOB NOT NULL,attempted INTEGER NOT NULL CHECK(attempted IN(0,1)));
+CREATE TABLE queue_owner(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    host_identity TEXT NOT NULL,
+    host_binding TEXT NOT NULL,
+    software_version TEXT NOT NULL,
+    compatibility_series TEXT NOT NULL,
+    target_id TEXT NOT NULL UNIQUE,
+    slots INTEGER NOT NULL CHECK(slots BETWEEN 1 AND 64),
+    gpus TEXT NOT NULL DEFAULT '[]',
+    gpus_per_slot INTEGER NOT NULL DEFAULT 1 CHECK(gpus_per_slot BETWEEN 1 AND 64),
+    idle_shutdown_millis INTEGER NOT NULL DEFAULT 0 CHECK(idle_shutdown_millis >= 0),
+    paused INTEGER NOT NULL CHECK(paused IN (0,1))
+);
+CREATE TABLE queue_requests(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    slot_index INTEGER,
+    gpu_ids TEXT NOT NULL DEFAULT '[]',
+    public BLOB NOT NULL,
+    execution BLOB NOT NULL,
+    attempted INTEGER NOT NULL CHECK(attempted IN(0,1))
+);
 CREATE UNIQUE INDEX queue_sequence ON queue_requests(sequence) WHERE sequence>0;
 CREATE INDEX queue_state ON queue_requests(state,sequence);
 PRAGMA application_id=1280394581;
-PRAGMA user_version=2;
+PRAGMA user_version=3;
 `
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$`)
 
 // Identity is the independently observed host/user identity and optional frozen
-// cloud instance binding. Neither value is a credential or mutable alias.
+// cloud instance binding.
 type Identity struct{ Host, Binding, Version string }
 
 // Store is one bounded SQLite connection; OS ownership locks remain external.
@@ -55,8 +77,32 @@ type Entry struct {
     Attempted bool
 }
 
-// Open creates only a fresh known ledger or verifies an existing one.
+type rebindMode int
+
+const (
+    rebindNever rebindMode = iota
+    rebindIfIdle
+    rebindReset
+)
+
+// Open opens or initializes a queue ledger with strict host identity verification.
 func Open(ctx context.Context, path string, identity Identity, write bool) (*Store, error) {
+    return open(ctx, path, identity, write, rebindNever)
+}
+
+// OpenAutoRebind allows automatically rebinding host identity when a cloned container
+// starts fresh with no active jobs. Active jobs require an explicit queue reset.
+func OpenAutoRebind(ctx context.Context, path string, identity Identity, write bool) (*Store, error) {
+    return open(ctx, path, identity, write, rebindIfIdle)
+}
+
+// OpenForReset opens a writable queue ledger for an explicit host rebind/reset,
+// allowing caller target verification before clearing stale reservations.
+func OpenForReset(ctx context.Context, path string, identity Identity) (*Store, error) {
+    return open(ctx, path, identity, true, rebindReset)
+}
+
+func open(ctx context.Context, path string, identity Identity, write bool, rebind rebindMode) (*Store, error) {
     if !filepath.IsAbs(path) || write && identity.Host == "" {
         return nil, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
@@ -107,10 +153,7 @@ func Open(ctx context.Context, path string, identity Identity, write bool) (*Sto
     s := &Store{database: database, Path: path}
     fail := func(err error) (*Store, error) { database.Close(); return nil, err }
     var version, app int
-    if err = database.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-        return fail(err)
-    }
-    if err = database.QueryRowContext(ctx, "PRAGMA application_id").Scan(&app); err != nil {
+    if err = database.QueryRowContext(ctx, "SELECT user_version, application_id FROM pragma_user_version, pragma_application_id").Scan(&version, &app); err != nil {
         return fail(err)
     }
     if version == 0 && app == 0 && write {
@@ -126,10 +169,10 @@ func Open(ctx context.Context, path string, identity Identity, write bool) (*Sto
                 err = errors.New("QUEUE_BAD_SCHEMA")
             }
             if err == nil {
-                _, err = tx.ExecContext(ctx, schema+eventlog.Schema)
+                _, err = tx.ExecContext(ctx, schema)
             }
             if err == nil {
-                _, err = tx.ExecContext(ctx, "INSERT INTO queue_owner VALUES(1,?,?,?,?,'target_'||lower(hex(randomblob(12))),1,0)", identity.Host, identity.Binding, identity.Version, wire.StateSeries(wire.Version))
+                _, err = tx.ExecContext(ctx, "INSERT INTO queue_owner VALUES(1,?,?,?,?,'target_'||lower(hex(randomblob(12))),1,'[]',1,0,0)", identity.Host, identity.Binding, identity.Version, wire.StateSeries(wire.Version))
             }
         }
         if err == nil {
@@ -140,10 +183,7 @@ func Open(ctx context.Context, path string, identity Identity, write bool) (*Sto
         if err != nil {
             return fail(err)
         }
-        if err = database.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-            return fail(err)
-        }
-        if err = database.QueryRowContext(ctx, "PRAGMA application_id").Scan(&app); err != nil {
+        if err = database.QueryRowContext(ctx, "SELECT user_version, application_id FROM pragma_user_version, pragma_application_id").Scan(&version, &app); err != nil {
             return fail(err)
         }
     }
@@ -157,47 +197,155 @@ func Open(ctx context.Context, path string, identity Identity, write bool) (*Sto
     if series != wire.StateSeries(wire.Version) {
         return fail(errors.New("QUEUE_BAD_SCHEMA"))
     }
-    if identity.Host != "" && savedHost != identity.Host || identity.Binding != "" && savedBinding != "" && identity.Binding != savedBinding {
-        return fail(errors.New("QUEUE_IDENTITY_MISMATCH"))
+    hostChanged := (identity.Host != "" && savedHost != identity.Host) || (identity.Binding != "" && savedBinding != "" && identity.Binding != savedBinding)
+    if hostChanged {
+        if !write || rebind == rebindNever {
+            return fail(errors.New("QUEUE_IDENTITY_MISMATCH"))
+        }
+        if rebind == rebindIfIdle {
+            if err = s.rebindIfIdle(ctx, identity); err != nil {
+                return fail(err)
+            }
+        }
     }
     if identity.Version != "" && !wire.CompatibleVersion(identity.Version, savedVersion) {
         return fail(errors.New("VERSION_MISMATCH"))
     }
-    if write && savedBinding == "" && identity.Binding != "" {
-        if _, err = database.ExecContext(ctx, "UPDATE queue_owner SET host_binding=? WHERE singleton=1 AND host_binding=''", identity.Binding); err != nil {
-            return fail(err)
-        }
-    }
     if write {
         var journal string
-        if err = database.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil || journal != "wal" {
+        if err = database.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
             return fail(errors.New("QUEUE_WRITE_FAILED"))
+        }
+        if !strings.EqualFold(journal, "wal") {
+            if err = database.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil || !strings.EqualFold(journal, "wal") {
+                return fail(errors.New("QUEUE_WRITE_FAILED"))
+            }
         }
         if _, err = database.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
             return fail(err)
         }
-    }
-    if write {
-        if err := privatefs.SyncAncestors(path, filepath.Dir(filepath.Dir(path))); err != nil {
-            return fail(err)
+        conn, err := database.Conn(ctx)
+        if err != nil {
+            return fail(errors.New("QUEUE_WRITE_FAILED"))
+        }
+        err = conn.Raw(func(raw any) error { _, err := raw.(sqlite.FileControl).FileControlPersistWAL("main", 1); return err })
+        _ = conn.Close()
+        if err != nil {
+            return fail(errors.New("QUEUE_WRITE_FAILED"))
         }
     }
     return s, nil
 }
 
+func (s *Store) rebindIfIdle(ctx context.Context, identity Identity) error {
+    tx, err := s.database.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    var reserved int
+    if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')").Scan(&reserved); err != nil {
+        return err
+    }
+    if reserved > 0 {
+        return errors.New("QUEUE_IDENTITY_MISMATCH")
+    }
+    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=? WHERE singleton=1",
+        identity.Host, identity.Binding, identity.Version); err != nil {
+        return err
+    }
+    return tx.Commit()
+}
+
+func (s *Store) rebindIdentity(ctx context.Context, identity Identity) error {
+    tx, err := s.database.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=? WHERE singleton=1",
+        identity.Host, identity.Binding, identity.Version); err != nil {
+        return err
+    }
+    // Any rows previously in dispatching/submitted on the old host cannot be alive after clone/migration.
+    rows, err := tx.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')")
+    if err != nil {
+        return err
+    }
+    var stale []Entry
+    for rows.Next() {
+        e, err := entry(rows)
+        if err != nil {
+            rows.Close()
+            return err
+        }
+        stale = append(stale, e)
+    }
+    if err = rows.Err(); err != nil {
+        rows.Close()
+        return err
+    }
+    rows.Close()
+    now := time.Now().UTC()
+    for _, e := range stale {
+        e.Request.State = "completed"
+        e.Request.ReasonCode = "HOST_REBOUND"
+        e.Request.SlotIndex = nil
+        e.Request.GPUIDs = nil
+        e.Request.UpdatedAt = now
+        if err = saveEntry(ctx, tx, e); err != nil {
+            return err
+        }
+    }
+    return tx.Commit()
+}
+
+// Reset explicitly rebinds host identity and clears stuck active reservations.
+func (s *Store) Reset(ctx context.Context, identity Identity) (queue.Status, error) {
+    if err := s.rebindIdentity(ctx, identity); err != nil {
+        return queue.Status{}, err
+    }
+    return s.Status(ctx)
+}
+
 func (s *Store) Close() error { return s.database.Close() }
 
-// Status observes configured and reserved capacity without checking GPU usage.
+// Status observes configured and reserved capacity including GPU settings.
 func (s *Store) Status(ctx context.Context) (queue.Status, error) {
     result := queue.Status{TargetID: s.TargetID}
-    err := s.database.QueryRowContext(ctx, `SELECT slots,paused,(SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')),(SELECT count(*) FROM queue_requests WHERE state='queued') FROM queue_owner WHERE singleton=1`).Scan(&result.Slots, &result.Paused, &result.Reserved, &result.Queued)
-    return result, err
+    var gpusRaw string
+    err := s.database.QueryRowContext(ctx, `SELECT slots,gpus,gpus_per_slot,idle_shutdown_millis,paused,
+        (SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')),
+        (SELECT count(*) FROM queue_requests WHERE state='queued')
+        FROM queue_owner WHERE singleton=1`).Scan(
+        &result.Slots, &gpusRaw, &result.GPUsPerSlot, &result.IdleShutdownMillis, &result.Paused, &result.Reserved, &result.Queued,
+    )
+    if err != nil {
+        return result, err
+    }
+    if gpusRaw != "" {
+        if err = json.Unmarshal([]byte(gpusRaw), &result.GPUs); err != nil {
+            return result, errors.New("QUEUE_BAD_SCHEMA")
+        }
+    }
+    return result, nil
 }
 
 // Configure changes only future capacity admission; it cannot evict running work.
 func (s *Store) Configure(ctx context.Context, slots int) (queue.Status, error) {
+    return s.ConfigureOptions(ctx, slots, nil, 0, nil)
+}
+
+// ConfigureOptions updates slot count, optional GPU pool, gpus-per-slot, and idle-shutdown.
+func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, gpusPerSlot int, idleShutdownMillis *int64) (queue.Status, error) {
     if slots < 1 || slots > 64 {
         return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
+    }
+    if gpusPerSlot < 0 || gpusPerSlot > 64 {
+        return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
+    }
+    if idleShutdownMillis != nil && *idleShutdownMillis < 0 {
+        return queue.Status{}, errors.New("QUEUE_BAD_REQUEST")
     }
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
@@ -205,13 +353,42 @@ func (s *Store) Configure(ctx context.Context, slots int) (queue.Status, error) 
     }
     defer tx.Rollback()
     var reserved int
-    if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')").Scan(&reserved); err != nil {
+    var curGPUsRaw string
+    var curGPUsPerSlot int
+    var curIdle int64
+    if err = tx.QueryRowContext(ctx, "SELECT gpus,gpus_per_slot,idle_shutdown_millis,(SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')) FROM queue_owner WHERE singleton=1").Scan(&curGPUsRaw, &curGPUsPerSlot, &curIdle, &reserved); err != nil {
         return queue.Status{}, err
+    }
+    var curGPUs []string
+    if curGPUsRaw != "" {
+        if err = json.Unmarshal([]byte(curGPUsRaw), &curGPUs); err != nil {
+            return queue.Status{}, errors.New("QUEUE_BAD_SCHEMA")
+        }
     }
     if slots < reserved {
         return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
     }
-    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET slots=? WHERE singleton=1", slots); err != nil {
+    if gpus != nil {
+        if reserved > 0 && !slices.Equal(curGPUs, gpus) {
+            return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
+        }
+        encoded, err := json.Marshal(gpus)
+        if err != nil {
+            return queue.Status{}, errors.New("QUEUE_BAD_REQUEST")
+        }
+        curGPUsRaw = string(encoded)
+    }
+    if gpusPerSlot > 0 {
+        if reserved > 0 && gpusPerSlot != curGPUsPerSlot {
+            return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
+        }
+        curGPUsPerSlot = gpusPerSlot
+    }
+    if idleShutdownMillis != nil {
+        curIdle = *idleShutdownMillis
+    }
+    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET slots=?,gpus=?,gpus_per_slot=?,idle_shutdown_millis=? WHERE singleton=1",
+        slots, curGPUsRaw, curGPUsPerSlot, curIdle); err != nil {
         return queue.Status{}, err
     }
     if err = tx.Commit(); err != nil {
@@ -237,6 +414,8 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     r.Sequence = 0
     r.UpdatedAt = r.CreatedAt
     r.AttemptedAt = nil
+    r.SlotIndex = nil
+    r.GPUIDs = nil
     public, _ := json.Marshal(r)
     execution, err := json.Marshal(e)
     if err != nil || len(execution) > 900<<10 {
@@ -258,7 +437,8 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     if !errors.Is(err, sql.ErrNoRows) {
         return Entry{}, err
     }
-    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests VALUES(?,?,?,?,?,?,0)", r.ID, r.RunID, r.State, r.Sequence, public, execution)
+    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,gpu_ids,public,execution,attempted) VALUES(?,?,?,?,NULL,'[]',?,?,0)",
+        r.ID, r.RunID, r.State, r.Sequence, public, execution)
     if err != nil {
         return Entry{}, err
     }
@@ -289,9 +469,7 @@ func (s *Store) Run(ctx context.Context, id string) (Entry, error) {
     return entry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE run_id=?", id))
 }
 
-// List returns live work before history, across project aliases. Active and
-// queued requests retain FIFO order; preparations and history show recent work
-// first. The boolean reports omitted rows without implying complete coverage.
+// List returns live work before history, across project aliases.
 func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     if limit < 1 || limit > 1000 {
         return nil, false, errors.New("QUEUE_BAD_REQUEST")
@@ -323,17 +501,20 @@ func saveEntry(ctx context.Context, tx *sql.Tx, e Entry) error {
     if err != nil {
         return err
     }
-    _, err = tx.ExecContext(ctx, "UPDATE queue_requests SET state=?,sequence=?,public=?,attempted=? WHERE id=?", e.Request.State, e.Request.Sequence, b, e.Attempted, e.Request.ID)
-    return err
-}
-
-func appendEvent(ctx context.Context, tx *sql.Tx, e Entry, kind string) error {
-    _, err := eventlog.Append(ctx, tx, e.Request.ID+":"+kind, event.Envelope{Type: kind, Subject: event.Subject{Kind: "queue_request", ID: e.Request.ID}, OccurredAt: e.Request.UpdatedAt, Correlation: event.Correlation{ProjectID: e.Request.ProjectID, TargetID: e.Request.TargetID, RunID: e.Request.RunID, QueueRequestID: e.Request.ID}, Data: event.Data{Status: e.Request.State, Code: e.Request.ReasonCode}})
+    gpuBytes, _ := json.Marshal(e.Request.GPUIDs)
+    if e.Request.GPUIDs == nil {
+        gpuBytes = []byte("[]")
+    }
+    var slot any
+    if e.Request.SlotIndex != nil {
+        slot = *e.Request.SlotIndex
+    }
+    _, err = tx.ExecContext(ctx, "UPDATE queue_requests SET state=?,sequence=?,slot_index=?,gpu_ids=?,public=?,attempted=? WHERE id=?",
+        e.Request.State, e.Request.Sequence, slot, string(gpuBytes), b, e.Attempted, e.Request.ID)
     return err
 }
 
 // Admit confirms immutable prepared input and assigns a remote FIFO sequence.
-// The caller verifies its prepared Run while holding the source/payload locks.
 func (s *Store) Admit(ctx context.Context, id string) (Entry, error) {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
@@ -355,30 +536,65 @@ func (s *Store) Admit(ctx context.Context, id string) (Entry, error) {
     }
     e.Request.State = "queued"
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err == nil {
-        err = appendEvent(ctx, tx, e, "queue.enqueued")
-    }
-    if err != nil {
+    if err = saveEntry(ctx, tx, e); err != nil {
         return e, err
     }
     err = tx.Commit()
     return e, err
 }
 
-// Reserve validates the policy decision and records fixed Run reservations.
+// Reserve validates the policy decision and assigns free slot indices (and GPU slices if configured).
 func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, error) {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
         return nil, err
     }
     defer tx.Rollback()
-    var slots, reserved int
+    var slots, gpusPerSlot int
+    var gpusRaw string
     var paused bool
-    if err = tx.QueryRowContext(ctx, `SELECT slots,paused,(SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')) FROM queue_owner WHERE singleton=1`).Scan(&slots, &paused, &reserved); err != nil {
+    if err = tx.QueryRowContext(ctx, `SELECT slots,gpus,gpus_per_slot,paused FROM queue_owner WHERE singleton=1`).Scan(&slots, &gpusRaw, &gpusPerSlot, &paused); err != nil {
         return nil, err
     }
-    if paused || reserved >= slots {
+    if paused {
         return []Entry{}, nil
+    }
+    usedSlots := map[int]bool{}
+    reserved := 0
+    activeRows, err := tx.QueryContext(ctx, "SELECT slot_index FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')")
+    if err != nil {
+        return nil, err
+    }
+    for activeRows.Next() {
+        var slot sql.NullInt64
+        if err = activeRows.Scan(&slot); err != nil {
+            activeRows.Close()
+            return nil, err
+        }
+        reserved++
+        if slot.Valid {
+            usedSlots[int(slot.Int64)] = true
+        }
+    }
+    if err = activeRows.Err(); err != nil {
+        activeRows.Close()
+        return nil, err
+    }
+    activeRows.Close()
+    if reserved >= slots {
+        return []Entry{}, nil
+    }
+    var gpus []string
+    if gpusRaw != "" {
+        if err = json.Unmarshal([]byte(gpusRaw), &gpus); err != nil {
+            return nil, errors.New("QUEUE_BAD_SCHEMA")
+        }
+    }
+    freeSlots := make([]int, 0, slots-reserved)
+    for i := 0; i < slots && len(freeSlots) < slots-reserved; i++ {
+        if !usedSlots[i] {
+            freeSlots = append(freeSlots, i)
+        }
     }
     rows, err := tx.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state='queued' ORDER BY sequence,id LIMIT 1000")
     if err != nil {
@@ -408,10 +624,19 @@ func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, erro
         return nil, err
     }
     selected := make([]Entry, 0, len(ids))
-    for _, id := range ids {
+    for i, id := range ids {
         e := entries[id]
         e.Request.State = "dispatching"
         e.Request.UpdatedAt = time.Now().UTC()
+        if i < len(freeSlots) {
+            slot := freeSlots[i]
+            e.Request.SlotIndex = &slot
+            start := slot * gpusPerSlot
+            end := start + gpusPerSlot
+            if len(gpus) >= end {
+                e.Request.GPUIDs = slices.Clone(gpus[start:end])
+            }
+        }
         if err = saveEntry(ctx, tx, e); err != nil {
             return nil, err
         }
@@ -423,7 +648,7 @@ func (s *Store) Reserve(ctx context.Context, policy queue.Policy) ([]Entry, erro
     return selected, nil
 }
 
-// Active includes uncertain reservations so absence of a response never frees capacity.
+// Active includes uncertain reservations so absence of a response never frees capacity silently.
 func (s *Store) Active(ctx context.Context) ([]Entry, error) {
     rows, err := s.database.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted') ORDER BY sequence,id")
     if err != nil {
@@ -471,9 +696,45 @@ func (s *Store) Confirm(ctx context.Context, id string, terminal bool) (Entry, e
     return s.outcome(ctx, id, terminal, "")
 }
 
-// Unconfirmed retains the reservation and one actionable attention event.
+// Unconfirmed retains the reservation until resolved or lost.
 func (s *Store) Unconfirmed(ctx context.Context, id, code string) (Entry, error) {
     return s.outcome(ctx, id, false, code)
+}
+
+// Fail records a permanent non-retryable rejection or loss and releases the slot.
+func (s *Store) Fail(ctx context.Context, id, code string) (Entry, error) {
+    return s.outcome(ctx, id, true, code)
+}
+
+// CompleteByRunID releases any held slot for a run that reached a terminal or forced-clean state.
+func (s *Store) CompleteByRunID(ctx context.Context, runID, reason string) error {
+    tx, err := s.database.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE run_id=?", runID))
+    if errors.Is(err, sql.ErrNoRows) {
+        return nil
+    }
+    if err != nil {
+        return err
+    }
+    if e.Request.State == "completed" || e.Request.State == "canceled" {
+        return nil
+    }
+    e.Request.State = "completed"
+    if !e.Attempted {
+        e.Request.State = "canceled"
+    }
+    e.Request.ReasonCode = reason
+    e.Request.SlotIndex = nil
+    e.Request.GPUIDs = nil
+    e.Request.UpdatedAt = time.Now().UTC()
+    if err = saveEntry(ctx, tx, e); err != nil {
+        return err
+    }
+    return tx.Commit()
 }
 
 func (s *Store) outcome(ctx context.Context, id string, terminal bool, code string) (Entry, error) {
@@ -492,14 +753,14 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
         return e, errors.New("QUEUE_NOT_ACTIVE")
     }
     previousState, previousCode := e.Request.State, e.Request.ReasonCode
-    kind := "queue.dispatched"
     e.Request.State = "submitted"
     e.Request.ReasonCode = ""
     if terminal {
         e.Request.State = "completed"
-    }
-    if code != "" {
-        kind = "queue.attention_required"
+        e.Request.SlotIndex = nil
+        e.Request.GPUIDs = nil
+        e.Request.ReasonCode = code
+    } else if code != "" {
         if previousState == "submitted" {
             e.Request.State = "submitted"
         } else {
@@ -511,10 +772,7 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
         return e, nil
     }
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err == nil {
-        err = appendEvent(ctx, tx, e, kind)
-    }
-    if err != nil {
+    if err = saveEntry(ctx, tx, e); err != nil {
         return e, err
     }
     err = tx.Commit()
@@ -531,6 +789,7 @@ func (s *Store) CancelUnprepared(ctx context.Context, r queue.Request, e queue.E
     }
     return s.cancel(ctx, r.ID, &Entry{Request: r, Execution: e})
 }
+
 func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, error) {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
@@ -546,7 +805,8 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
         e.Attempted = false
         public, _ := json.Marshal(e.Request)
         execution, _ := json.Marshal(e.Execution)
-        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests VALUES(?,?,?,?,?,?,0)", e.Request.ID, e.Request.RunID, "preparing", 0, public, execution)
+        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,gpu_ids,public,execution,attempted) VALUES(?,?,?,?,NULL,'[]',?,?,0)",
+            e.Request.ID, e.Request.RunID, "preparing", 0, public, execution)
     }
     if err != nil {
         return e, err
@@ -561,20 +821,14 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
         return e, errors.New("QUEUE_NOT_CANCELABLE")
     }
     e.Request.State = "canceled"
+    e.Request.SlotIndex = nil
+    e.Request.GPUIDs = nil
     e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, e); err == nil {
-        err = appendEvent(ctx, tx, e, "queue.canceled")
-    }
-    if err != nil {
+    if err = saveEntry(ctx, tx, e); err != nil {
         return e, err
     }
     err = tx.Commit()
     return e, err
-}
-
-// Events reads the exact owning source stream without mutation.
-func (s *Store) Events(ctx context.Context, in event.ReadInput) (event.Page, error) {
-    return eventlog.Read(ctx, s.database, in)
 }
 
 // ErrorCode bounds persistence errors before they cross the remote boundary.
@@ -591,12 +845,6 @@ func ErrorCode(err error) error {
     switch err.Error() {
     case "BAD_FORMAT", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_BUSY", "SYNC_INCOMPLETE", "RUN_NOT_FOUND", "RUN_EXISTS", "WRITE_FAILED", "CLEAN_BUSY", "CLEAN_UNSAFE", "VERSION_MISMATCH", "QUEUE_IDENTITY_MISMATCH", "QUEUE_UNSAFE_STATE", "QUEUE_BAD_SCHEMA", "QUEUE_WRITE_FAILED", "QUEUE_INVALID_SLOTS", "QUEUE_CAPACITY_BUSY", "QUEUE_BAD_REQUEST", "QUEUE_REQUEST_EXISTS", "QUEUE_NOT_PREPARING", "QUEUE_NOT_ACTIVE", "QUEUE_NOT_CANCELABLE", "QUEUE_DISPATCH_ALREADY_ATTEMPTED", "QUEUE_INPUT_NOT_PREPARED", "QUEUE_COORDINATOR_UNCONFIRMED", "QUEUE_CLEAN_UNCONFIRMED", "QUEUE_NO_START":
         return err
-    }
-    if errors.Is(err, event.ErrCursor) {
-        return errors.New("EVENT_CURSOR_INVALID")
-    }
-    if errors.Is(err, event.ErrInvalid) {
-        return errors.New("EVENT_INVALID")
     }
     if errors.Is(err, queue.ErrSelection) {
         return errors.New("QUEUE_INVALID_SELECTION")

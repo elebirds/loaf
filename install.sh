@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the newest published Loaf release, including prereleases.
+# Install the latest stable published Loaf release.
 set -eu
 
 fail() { printf 'loaf install: %s\n' "$*" >&2; exit 1; }
@@ -12,7 +12,7 @@ Install Loaf for the current user. Re-running replaces the installed package.
 
 Optional environment variables:
   LOAF_INSTALL_DIR       Package directory (default: ~/.local/share/loaf/cli)
-  LOAF_VERSION           Install an exact release instead of the newest one
+  LOAF_VERSION           Install an exact release (including prereleases) instead of the latest stable one
   LOAF_NO_MODIFY_PATH=1  Leave shell startup files unchanged
 HELP
     exit 0
@@ -59,12 +59,19 @@ download() {
 }
 version=${LOAF_VERSION:-}
 if [ -z "$version" ]; then
-    download "${LOAF_RELEASES_URL:-https://github.com/elebirds/loaf/releases.atom}" "$temporary/releases.atom"
-    # The public feed includes RCs and needs no REST API quota or credentials.
-    # Splitting XML tags handles both compact and pretty-printed responses.
-    version=$(tr '<' '\n' <"$temporary/releases.atom" | sed -n 's|^id>tag:github.com,2008:Repository/[0-9][0-9]*/\([^[:space:]]*\)[[:space:]]*$|\1|p' | sed -n '1p')
+    # GitHub's /releases/latest redirects to the newest stable release tag
+    # (never prereleases/RCs) without REST API quota or credentials.
+    latest_url=$(curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 \
+        --output /dev/null --write-out '%{url_effective}' \
+        "${LOAF_RELEASES_URL:-https://github.com/elebirds/loaf/releases/latest}") \
+        || fail 'Could not discover the latest stable release. Check the network or set LOAF_VERSION.'
+    version=$(printf '%s\n' "$latest_url" | sed -n 's|.*/releases/tag/\([^/?#]*\).*|\1|p')
+    printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+        || fail 'No valid published stable release found. Set LOAF_VERSION to an existing release tag (including prereleases) to select one.'
+else
+    printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+        || fail 'Invalid LOAF_VERSION. Set LOAF_VERSION to an existing release tag such as v1.0.0 or v1.1.0-rc.1.'
 fi
-printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail 'No valid published release found. Set LOAF_VERSION to an existing release tag to select one.'
 archive="loaf_${version}_${os}_${arch}.tar.gz"
 base="${LOAF_DOWNLOAD_URL:-https://github.com/elebirds/loaf/releases/download}/$version"
 printf 'Installing Loaf %s (%s/%s)\n' "$version" "$os" "$arch"

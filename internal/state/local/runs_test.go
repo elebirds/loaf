@@ -220,4 +220,31 @@ func TestRunLocatorRejectsDamagedRow(t *testing.T) {
     if _, err := store.Runs(ref.ProjectID); !errors.As(err, &stateFault) || stateFault.Code != "BAD_CONFIG" {
         t.Fatal("accepted mismatched indexed attempt", err)
     }
+
+    // Corrupt runs.metadata JSON must fail closed instead of being silently ignored.
+    refMeta := reference(9)
+    refMeta.Submission, refMeta.AttemptedAt = "submitted", &stamp
+    if err := store.SaveRun(ctx, refMeta); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := database.Exec("UPDATE runs SET metadata='{corrupt' WHERE id=?", refMeta.ID); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Run(refMeta.ProjectID, refMeta.ID); !errors.As(err, &stateFault) || stateFault.Code != "BAD_CONFIG" {
+        t.Fatalf("scanRun silently ignored corrupt metadata: %v", err)
+    }
+}
+
+func TestClaimJobReturnsClaimedRunWithJobKey(t *testing.T) {
+    store := testStore(t)
+    ctx := context.Background()
+    ref := reference(10)
+    claimed, err := store.ClaimJob(ctx, "exp-key-1", ref, nil)
+    if err != nil || claimed.ID != ref.ID || claimed.JobKey != "exp-key-1" {
+        t.Fatalf("ClaimJob returned %+v err=%v", claimed, err)
+    }
+    dup, err := store.ClaimJob(ctx, "exp-key-1", reference(11), nil)
+    if err == nil || dup.ID != ref.ID || dup.JobKey != "exp-key-1" {
+        t.Fatalf("duplicate ClaimJob returned %+v err=%v", dup, err)
+    }
 }

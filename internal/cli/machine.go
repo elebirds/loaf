@@ -4,7 +4,6 @@ import (
     "context"
     "errors"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
@@ -13,7 +12,7 @@ import (
 func (c *invocation) machine(ctx context.Context, path string) (any, error) {
     g := c.grammar.Machine
     switch path {
-    case "machine", "machine list":
+    case "machine list":
         return c.app.Machines.Targets(ctx, "")
     case "machine add":
         if g.Add.Name == "" || g.Add.SSH == "" {
@@ -47,6 +46,10 @@ func (c *invocation) machine(ctx context.Context, path string) (any, error) {
             }
         }
         return complete(c.app.Machines.AddTarget(ctx, g.Add.Name, g.Add.SSH, g.Add.RemoteDir, g.Add.Replace))
+    case "machine set":
+        return complete(c.app.Machines.SetRunMode(ctx, g.Set.Name, config.RunMode(g.Set.RunMode)))
+    case "machine ssh-config":
+        return complete(c.app.Machines.SSHConfig(ctx, g.SSHConfig.Write))
     case "machine use", "machine show", "machine remove":
         name := g.Use.Name
         if path == "machine show" {
@@ -77,28 +80,29 @@ func (c *invocation) machine(ctx context.Context, path string) (any, error) {
 // Existing aliases still require the caller's explicit --replace flag.
 func (c *invocation) machineAddInputs(ctx context.Context, in *addCommand) error {
     l := c.output.locale
-    fields := []*interaction.Field{}
-    name := &interaction.Field{Title: l.Text("ux_a_name"), Value: in.Name, Validate: func(value string) error {
-        if !config.ValidName(value) {
-            return errors.New(l.Text("ux_a_name_invalid"))
-        }
-        return nil
-    }}
-    connection := &interaction.Field{Title: l.Text("ux_a_connection"), Value: in.SSH, Validate: func(value string) error {
-        if _, err := ssh.ParseConnection(value); err != nil {
-            return errors.New(l.Text("ssh_input"))
-        }
-        return nil
-    }}
     if in.Name == "" {
-        fields = append(fields, name)
+        name, err := c.input.Input(ctx, l.Text("ux_a_name"), "", "lab", "", func(value string) error {
+            if !config.ValidName(value) {
+                return errors.New(l.Text("ux_a_name_invalid"))
+            }
+            return nil
+        })
+        if err != nil {
+            return err
+        }
+        in.Name = name
     }
     if in.SSH == "" {
-        fields = append(fields, connection)
+        conn, err := c.input.Input(ctx, l.Text("ux_a_connection"), "", "user@host", "", func(value string) error {
+            if _, err := ssh.ParseConnection(value); err != nil {
+                return errors.New(l.Text("ssh_input"))
+            }
+            return nil
+        })
+        if err != nil {
+            return err
+        }
+        in.SSH = conn
     }
-    if err := c.input.Page(ctx, l.Text("ux_a_add"), fields...); err != nil {
-        return err
-    }
-    in.Name, in.SSH = name.Value, connection.Value
     return nil
 }

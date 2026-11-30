@@ -11,6 +11,9 @@ import (
 
 func printOutputs(out io.Writer, r execution.OutputListing, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text("outputs_heading", map[string]any{"ID": r.RunID}))
+    if r.WorkDir != "" {
+        fmt.Fprintln(out, l.Text("outputs_work_dir", map[string]any{"Path": r.WorkDir}))
+    }
     var observedBytes int64
     observedFiles := 0
     for _, entry := range r.Entries {

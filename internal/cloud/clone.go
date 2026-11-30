@@ -34,7 +34,8 @@ func (s CloneSource) validate() error {
     if s.Instance.Provider != "autodl" || s.Instance.Product != "standard" ||
         !localName.MatchString(s.Instance.Account) || !platformID.MatchString(s.Instance.ID) ||
         s.Region == "" || s.Image == "" || s.Vendor == "" || s.Architecture == "" ||
-        s.ExpandDataDiskGB < 0 || strings.ContainsAny(s.Region+s.Image+s.Vendor+s.Architecture+s.CUDA, "\x00\r\n") {
+        s.GPUCount < 0 || s.GPUCount > 64 ||
+        s.ExpandDataDiskGB < 0 || strings.ContainsAny(s.Region+s.Image+s.Vendor+s.Architecture+s.CUDA+s.GPUModel, "\x00\r\n") {
         return invalid()
     }
     return nil

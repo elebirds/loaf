@@ -64,6 +64,65 @@ func (c *Client) Observe(ctx context.Context, target config.Target, runner strin
     return result, nil
 }
 
+// StatusBatch fetches multiple run records and failure log tails in one SSH RPC.
+func (c *Client) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    req.Action = "status-batch"
+    resp, err := c.ControlResponse(ctx, target, runner, req, batch)
+    if err != nil {
+        return nil, nil, err
+    }
+    return resp.Records, resp.LogTails, nil
+}
+
+// Health fetches remote disk free space and GPU memory occupancy in one SSH RPC.
+// When runner is empty, it invokes the already-installed versioned runner if present
+// without uploading or modifying remote state.
+func (c *Client) Health(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (health *wire.MachineHealth, err error) {
+    req.Action = "machine-health"
+    if runner != "" {
+        resp, err := c.ControlResponse(ctx, target, runner, req, batch)
+        if err != nil {
+            return nil, err
+        }
+        return resp.Health, nil
+    }
+    finish := c.Trace.stage("machine-health")
+    defer func() { finish(err) }()
+    defer func() { err = fault.At(err, "machine-health") }()
+    if !versionPattern.MatchString(req.Version) || !wire.CompatibleVersion(wire.Version, req.Version) {
+        return nil, &RemoteError{Code: "VERSION_MISMATCH"}
+    }
+    data, err := json.Marshal(req)
+    if err != nil {
+        return nil, err
+    }
+    cmd := `r="$HOME/.local/share/loaf/bin/` + req.Version + `/loaf-runner"; if [ -x "$r" ]; then exec "$r"; fi; exit 127`
+    out, sshErr := c.executeRead(ctx, target, cmd, data, batch)
+    var response wire.Response
+    if err := json.Unmarshal(out, &response); err != nil {
+        if sshErr != nil {
+            return nil, sshErr
+        }
+        return nil, errors.New("BAD_RESPONSE")
+    }
+    if response.FormatVersion != wire.FormatVersion {
+        return nil, &RemoteError{Code: "BAD_FORMAT"}
+    }
+    if !wire.CompatibleVersion(wire.Version, response.Version) {
+        return nil, &RemoteError{Code: "VERSION_MISMATCH"}
+    }
+    if !response.OK {
+        if response.Error == nil {
+            return nil, errors.New("BAD_RESPONSE")
+        }
+        return nil, &RemoteError{response.Error.Code}
+    }
+    if sshErr != nil {
+        return nil, sshErr
+    }
+    return response.Health, nil
+}
+
 // Follow decodes one cancellable SSH stream. It never signals a remote run.
 func (c *Client) Follow(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool, emit func(wire.LogEvent) error) (err error) {
     finish := c.Trace.stage("log_follow")

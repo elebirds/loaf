@@ -10,103 +10,115 @@ Finite commands with `--json` write one JSON object to stdout:
 {"schema_version":1,"ok":true,"data":{}}
 ```
 
-`data` is command-specific, not a universal empty object. On failure `error`
-contains a stable `code` and localized `message`, plus an optional localized
-`hint`. A failure can retain useful `data`; process exit alone is not a parser.
-Fields not applicable to that result are omitted. `data`/`error` are omitted when
-absent, not filled with dummy values. Consumers must tolerate additional fields.
+`data` is command-specific. On failure, `error` carries a stable `code`,
+localized `message`, and optional localized `hint` and `detail`. A failure can
+still carry useful `data`; never rely on process exit alone. Absent fields are
+omitted. Consumers must tolerate additional fields.
 
-GPU forms and local confirmation use explicit `-i` / `--interactive`; login also
-accepts its own `--prompt` / `--verify` options. `--json` never prompts and cannot
-combine with `-i`. A terminal alone never enables forms. Prefer
-explicit `machine list`, `queue list`, `notify deliveries` and `events list`
-queries; bare `loaf --json` returns offline help. Complete direct commands do
-not require a menu or a separate preview first.
+`--json` never prompts and cannot combine with `-i` / `--interactive`. Prefer
+explicit queries such as `loaf machine list --json`, `loaf status --json`, and
+`loaf queue list --json`; bare `loaf --json` returns offline help.
 
 | Operation exit | Meaning |
 | --- | --- |
 | 0 | CLI operation succeeded, even if the observed experiment failed |
-| 1 | Other operation failure, including partial queries/downloads |
-| 2 | Invalid parameters or configuration |
-| 3 | Submission, stop, foreground execution, cleanup, cloud mutation, queue mutation or Agent delivery unconfirmed |
+| 1 | Other operation failure, including partial queries/downloads or `SYNC_TOO_LARGE` |
+| 2 | Invalid parameters or configuration (`BAD_CONFIG`) |
+| 3 | Unconfirmed mutation (`SUBMISSION_UNKNOWN`, `STOP_UNCONFIRMED`, `EXEC_UNCONFIRMED`, `CLEAN_UNCONFIRMED`, `CLOUD_UNCONFIRMED`, `QUEUE_*_UNCONFIRMED`) |
 
-A task result has `run_id`, `version`, `target`, `remote_dir`, `status`,
-`created_at`, and nullable `exit_code`. Optional fields include `submission`,
-`phase`, `completed_at`, `signal`, `reason`, labels, log, query/save errors,
-observation time, and cleanup metadata. Software `version` is separate from the
-JSON `schema_version` and remote record format.
+### Task result fields (`View`)
 
-For saved work, `version` retains its origin software identity, not the current
-CLI identity. From formal `v1.0.0`, new formal `1.x` clients accept supported
-earlier formal `1.x` formats without requiring equal software version strings.
-Development, `0.x` and RC history is not imported. Format validation and frozen
-identity checks still apply; see [upgrading](upgrading.md).
+A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
+`created_at`, and nullable `exit_code`. Optional fields include `job_key`,
+`name`, `tags`, `submission`, `queue_request_id`, `queue`, `phase`,
+`completed_at`, `signal`, `reason`, `query_error`, `state_error`, `log`,
+`log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
+`cleanup_pending`, `last_observation`, `last_query_failure`, `observed_at`, and
+`query_interrupted`.
 
-- `status`: `starting`, `running`, `succeeded`, `failed`, `stopped`, or `unknown`.
-- `submission`: `preparing`, `uncertain`, or `submitted` when available. Confirmed
-  acceptance survives a later observation failure.
-- `exit_code: null`: no confirmed process exit result. Zero is a real exit code.
-- `query_error`: this run could not be observed. It is not a training failure.
-- `state_error`: local persistence/checkpoint failed. Verified status and exit
-  results still count; do not replace them with `unknown`.
-- `last_observation`: a dated saved public fact, not live status.
-  `last_query_failure` separately records a past failed query.
+- `status`: `queued`, `starting`, `running`, `succeeded`, `failed`, `stopped`,
+  `lost`, or `unknown`.
+  - `lost` (with `reason: "HOST_REBOOTED"`) is a confirmed terminal state set
+    automatically when the remote host's `boot_id` changed.
+- `submission`: `preparing`, `queued`, `uncertain`, or `submitted`. Confirmed
+  acceptance survives later observation failures.
+- `exit_code`: `null` when no confirmed process exit exists; `0` is a real exit
+  code.
+- `log_tail`: automatically populated with up to the last 60 lines (<= 32 KiB)
+  when `status` is `failed` or `lost` in `status <id>`, `wait`, and `run --wait`.
+- `pull`: inline `PullResult` populated when `run --wait ... --pull` or
+  `wait ... --pull` automatically downloads outputs for a `succeeded` run.
+- `auto_stop`: populated when `run --auto-stop` triggers post-run shutdown
+  (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, optional
+  `instance`, `request_id`, and `error`).
+- `queue`: queue request metadata (`request_id`, `target_id`, `state`,
+  `sequence`, `slot_index`, `gpu_ids`, `reason_code`) for queued runs.
+- `query_error`: remote observation failed; not a training failure.
+- `state_error`: local persistence failed; verified remote status/exit still
+  counts.
+- `last_observation`: dated locally saved fact (not live status in offline
+  `--local` mode). `last_query_failure` records the most recent query failure.
 
-Timestamps are RFC3339 with an explicit timezone; compare instants, not displayed
-clock text. `wait_millis`, `stop_grace_millis` and `elapsed_millis` are milliseconds;
-log offsets and file sizes are bytes. Resource prices are decimal strings in
-CNY, compute per whole instance/hour, storage separately per day. GPU memory is
-per card. CLI memory floors use GiB; platform disk-expansion flags use GB.
+For saved work, `version` retains its origin software identity. From formal
+`v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see
+[upgrading](upgrading.md).
+
+Timestamps are RFC3339 with an explicit timezone. `wait_millis`,
+`stop_grace_millis`, `idle_shutdown_millis`, and `elapsed_millis` are
+milliseconds; log offsets and file sizes are bytes. Resource prices are decimal
+CNY strings (compute per whole instance/hour; storage per day). GPU memory is
+per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 
 ## Locate data for each command
 
 | Command | Finite `data` shape |
 | --- | --- |
-| `run`, `status ID`, `stop`, `logs` | Task result; finite logs use `data.log` |
-| `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters`; offline results add `source: "local"` |
-| `inspect ID`, `status ID --local` | Task fields plus `source`, versions, compatibility, project/instance identity and frozen outputs |
-| `run --dry-run` | Normalized argv, source plan, output/pull policy, provenance and environment names only |
-| `machine`, `machine list/show` | `targets` array and `project` choice; JSON shape is unchanged by the new command names |
-| `machine add/use/remove` | Saved alias, selection or removal result; no implied remote execution |
-| `sync` | Effective policy and source/transfer result; dry-run selects local files only |
-| `outputs` | Frozen roots, entries, missing roots and bounded inventory coverage |
-| `pull` | `run_id`, `target`, `destination`, selected/downloaded/missing paths, policy and optional `changed_files` |
-| Batch `pull` | `runs[].result` plus optional `runs[].error`; selected/completed/failed/unexamined counts |
-| `check` | One target report; batch uses `checks[]` and selected/completed/failed/unexamined counts |
-| `wait` | Every selected run and completed/pending/query_errors/state_errors/examined/unexamined/interrupted/timed_out coverage |
-| `clean` | `runs[]` with per-run cleanup results and codes; execution outcome remains separate |
-| `abandon` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, optional `no_start_at`, `cleaned_at`, `error_code` and `state_error` |
-| `events list` | Source-bound `events`, `source_id`, `next_cursor` and `has_more`; events retain original source identity |
-| `notify destination list`, `notify subscriptions`, `notify deliveries` | Safe destination, subscription or delivery rows; delivery dispatch and SDK evidence remain separate |
-| `notify bind NAME --current` | Safe `destination` metadata and a `verified_at` timestamp after read-only current-thread verification and persistence |
-| `notify serve --once` | Received/attempted/accepted/unconfirmed/pending/rejected counts |
-| `queue submit` | Queue `request`, optional Run observation or offline `preview`; admission does not imply execution acceptance |
-| Other queue queries/control | Request(s), shared capacity `status`, or confirmed `cleaned` IDs |
-| `queue clean` | Explicit `dry_run`, `request_ids` and queue `result` |
-| `cloud search` | Frozen plan, matches, rejections, observation time and pagination coverage |
-| `cloud catalog gpu/region/image` | Account/product, canonical items, examined/complete coverage and observation time; regions may include `data_center` grouping and a `public` visibility/usage flag, absent when unknown |
-| `cloud profile list/show` | Profile names/scopes and optionally the merged plan and field sources |
-| `cloud acquire --dry-run` | Local account/target/plan, field sources, pending live checks and optional pending clone inheritance |
-| `cloud acquire/bind` | Stage-dependent plan/receipt/binding, retaining known request and instance IDs on failure |
-| `cloud list/info/requests` | Bounded instance page, one instance, receipt list or explicit receipt respectively |
-| `cloud start/stop/reconcile` | Saved resource identity/receipt; acceptance is not power completion |
-| `cloud account/login/logout/credentials` | Account/login result or connection info; credentials redact passwords unless explicitly revealed |
-| `version`, `--version` | Software/build/record-format identity, platform, Go version, revision and nullable modified state |
+| `run`, `status ID`, `stop`, `logs` | Task `View` (finite `logs` uses `data.log`; failures inline `data.log_tail`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` includes `data.auto_stop`) |
+| `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
+| `inspect ID`, `inspect --job-key KEY`, `status ID --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination` |
+| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `auto_stop`, `webhook`, and per-field `provenance` |
+| `machine`, `machine list/show` | `targets` array and `project` selection |
+| `machine add/use/remove` | Saved alias, project selection, or removal result |
+| `machine set` | `target` and `run_mode` (`direct` or `queue`) |
+| `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
+| `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
+| `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
+| `pull` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
+| Batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts |
+| `check` | Single target report including optional `health` (`remote_dir`, `free_disk_gb`, `total_disk_gb`, `has_autodl_tmp`, `gpus[]`); batch uses `checks[]` + counts |
+| `wait` | `runs[]` (each with inline `log_tail` on failure and `pull` when `--pull` succeeded), optional `auto_stops[]` (`target`, `method`, `instance`, `request_id`, `error`), plus `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out` |
+| `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
+| `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`slot_index`, `gpu_ids`) |
+| `cloud search` | Frozen `plan` (with `requirements.pool` tiers), `matches`, `rejected`, `observed_at`, and pagination coverage |
+| `cloud catalog gpu/region/image` | Account/product, canonical `items`, `examined`/`complete` coverage, and `observed_at` |
+| `cloud profile list/show/save/remove` | Profile names/scopes and merged `plan` with field sources |
+| `cloud acquire --dry-run` | Local account/target/`plan`, field sources, pending live checks, and optional pending clone inheritance |
+| `cloud acquire/bind` | Stage-dependent plan/receipt/binding (including `remote_base`, `clone_data_status`, and `source_release` when `--release-source` was used), retaining known request/instance IDs on failure |
+| `cloud list/info/requests` | Bounded instance page, single instance, receipt list, or single receipt |
+| `cloud start/stop/release/reconcile` | Saved resource identity and durable `receipt` |
+| `cloud account/login/logout/credentials` | Account/login result or connection info (`credentials` redacts passwords unless `--show-password`) |
+| `version`, `--version` | Build, format, platform, Go version, revision, and nullable `modified` state |
 
-Lists preserve partial success. In history, `limit` bounds eligible entries
-examined, not the number of matches; unresolved rows remain visible. Do not
-interpret a bounded empty list as proof that no matching tasks/resources exist.
-For `OUTPUT_MISSING`, inspect downloaded and missing paths before deciding what
-remains to retrieve. `changed_files` is absent when transfer completion is unverified.
+Lists preserve partial success. In `status`, `limit` bounds eligible entries
+examined, not matches; unresolved rows stay visible. For `OUTPUT_MISSING`,
+inspect `downloaded_paths` and `missing_paths`. `changed_files` is omitted when
+transfer completion is unverified.
 
-An abandonment row's `no_start_at` proves preparation can no longer start;
-`cleaned_at` separately proves its payload was removed. `ABANDON_UNCONFIRMED`
-uses operation exit 3 and retains any confirmed fields. Retry the same explicit
-ID. A local `state_error` never erases these remote facts. Saved task results
-expose the same metadata under optional `abandonment` (`requested_at`,
-`no_start_at`, `cleaned_at`), independently of `submission`, `status` and
-`exit_code`. `run.preparation_abandoned` is a public lifecycle event, not a
-training failure or a stop result.
+## Common error codes
+
+- **Input / config (exit 2):** `BAD_CONFIG` (with `reason`, `argument`,
+  `help_command`, optional `location` and `issues[]`).
+- **Sync / job keys (exit 1):** `SYNC_TOO_LARGE` (error `detail` lists the
+  top-5 largest files against the 50 MiB/file and 200 MiB total limits),
+  `JOB_KEY_EXISTS` (includes existing `data` run view), `JOB_KEY_NOT_FOUND`,
+  `OUTPUT_MISSING`, `RUN_CLEANED`, `RUN_NOT_FOUND`, `QUERY_PARTIAL`,
+  `WAIT_TIMEOUT`, `CHECK_PARTIAL`, `EXEC_FAILED`.
+- **Cloud (exit 1):** `NO_STOCK`, `NO_MATCH`, `PRICE_UNVERIFIABLE`,
+  `CLOUD_AUTH_REQUIRED`, `AUTH_CHALLENGE_REQUIRED`, `CLONE_FAILED`,
+  `CLONE_SOURCE_NOT_STOPPED`, `UNSUPPORTED_CAPABILITY`.
+- **Unconfirmed mutations (exit 3):** `SUBMISSION_UNKNOWN`, `STOP_UNCONFIRMED`,
+  `EXEC_UNCONFIRMED`, `CLEAN_UNCONFIRMED`, `CLOUD_UNCONFIRMED`,
+  `QUEUE_*_UNCONFIRMED`. Never auto-replay; observe or reconcile the original ID.
 
 ## Structured help and input errors
 
@@ -114,138 +126,74 @@ training failure or a stop result.
 loaf help run --json
 ```
 
-`data.help` remains human-readable text. Additional fields are:
+`data.help` is human-readable text; structured fields include `command`,
+`arguments`, `flags` (`name`, `type`, `description`, `required`, `repeatable`,
+`variadic`, `list_format`, `default`, `configurable`, `config_key`, `group`,
+`enum`, `requires`, `conflicts_with`, `exactly_one_of`, `applicable_when`),
+`commands`, and `examples` (argv arrays starting with `loaf`).
 
-- `command`: full canonical command path.
-- `arguments`, `flags`: `name`, `type`, localized `description`, `required`,
-  `repeatable`, optional `variadic`/`list_format`, optional static `default`,
-  `configurable`, and optional `config_key`.
-- `commands`: child names and localized descriptions.
-- `examples`: argv arrays, including the `loaf` executable name.
+Input errors include optional `error.reason`, `error.argument`,
+`error.help_command` (argv), `error.location` (`file`, `field`, 1-based
+`line`/`column`), and `error.issues[]` (`argument`/`reason` pairs for multiple
+local omissions). `VERSION_MISMATCH` includes `expected_version` and
+`actual_version`.
 
-Parameters also expose optional `group`, `enum`, `requires`, `conflicts_with`,
-`exactly_one_of` and `applicable_when` annotations from the compiled grammar.
-Human help puts examples first and groups choices separately from inherited
-global options. Annotations describe input relationships; effective project or
-profile values still need local validation.
+## Use suggested `next_actions` argv safely
 
-`required` describes parser arity, not all workflow requirements. For example,
-machine add/use/show/remove allow an omitted name for human guidance, while JSON
-or noninteractive calls still return `BAD_CONFIG` for that missing input.
+Optional `next_actions[]` entries carry `kind`, `command` (argv array starting
+with `loaf`), and `requires_confirmation`. Pass `command` directly as argv—do
+not split display text on spaces. Add Loaf flags such as `--json` before `--`.
+Suggestions never include credentials, private environment values, or `--yes`,
+and `requires_confirmation: false` does not grant authorization for paid or
+destructive actions.
 
-List format is `repeat` or `csv` when applicable. A static default is not the
-current effective project/user value. Actual submission provenance is available
-from `run --dry-run`. The historical `[ps].limit` configuration key is retained
-although the command is now `status`.
+Examples:
+- `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
+  (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `inspect`
+  (preparing). Reclaimed runs omit data actions.
+- `cloud start` returning `NO_STOCK`: suggests `start_no_gpu`
+  (`["loaf","cloud","start","<id>","--no-gpu"]`) and, for bound cloud aliases,
+  `clone_replace` (`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`).
+- `cloud acquire` readiness failure: suggests `resume_binding`
+  (`["loaf","cloud","bind","--request","<request-id>"]`) instead of buying
+  another instance.
 
-Input diagnostics add optional `error.reason`, `error.argument`, and
-`error.help_command` (argv). Configuration errors may add `error.location` with
-`file`, `field`, and known one-based `line`/`column`; unavailable coordinates are
-omitted. Reasons identify unknown command/option, missing argument, invalid type
-or value, out-of-range, conflicts, invalid configuration, and replaced commands.
-No raw argv dump, source excerpt or secret value is included.
-`expected_version`/`actual_version` accompany task version mismatches. They name
-the compared software identities; unequal strings alone are not an error for
-compatible formal `1.x` work.
+## Follow cloud operations and stderr progress
 
-When present, `error.issues[]` collects independently known local semantic
-problems as `argument`/`reason` pairs. Correct all listed issues before retrying;
-the list does not mean remote checks have run. Syntax errors retain the parser's
-single diagnosis. For example, `machine add --json` without inputs reports both
-`name` and `--ssh` in `issues`, while keeping `name` as the primary argument.
-Help and version remain usable despite unrelated broken
-configuration; an explicitly invalid `--lang` still needs correction.
+Cloud envelopes optionally add `context` (`operation`, `account`, `product`,
+`target`, `mode`, `stage`, `request_id`, `instance_id`).
 
-## Use suggested argv without changing its meaning
+Default `--json` suppresses progress output. Pass `--progress=json --json` on
+`cloud acquire|start|stop|bind` for versioned NDJSON progress events on
+**stderr** (`schema_version: 1`, `type: "progress"`, `operation`, `stage`, plus
+`request_id`, `instance`, `observation`, `plan`, `poll_count`,
+`allocation_attempts`, `probe_attempts`, `elapsed_ms`, `next_check_at`,
+`failure_kind`, `failure_reason`, `code`). Always read the single **stdout**
+envelope for completion or error.
 
-An optional `next_actions` item contains `kind`, `command` (an argv array starting
-with `loaf`) and `requires_confirmation`. Pass the array to a process API, not
-through whitespace splitting or implicit Shell evaluation. Add a Loaf output
-option before `--`, never after a program's literal argv separator.
+## Consume NDJSON streams one line at a time
 
-Suggestions retain explicit object IDs and public inputs. They do not contain
-credentials, private environment values or `--yes`. Missing private inputs must
-be supplied explicitly; neither a suggested action nor
-`requires_confirmation: false` grants new authority. Do not manufacture a
-historical rerun from public task details or invent `--dry-run` for a command
-that has no preview contract. Available suggestions depend on the operation and
-observed result; an absent action is not an instruction to guess one.
-
-`run` and single-run live `status` return these suggestions too: inspect saved
-preparation, query the same unconfirmed Run ID, follow a running task's log, or
-retrieve a successful task's outputs. Human output uses the same commands.
-Reclaimed or deletion-pending payloads do not suggest log/download operations.
-For example, a successful task can return
-`{"kind":"pull","command":["loaf","pull","r_ID"],"requires_confirmation":false}`.
-
-Successful notification binding, destination registration and subscription can
-suggest `start_bridge` and `deliveries`. `start_bridge` requires confirmation;
-neither suggestion starts a Bridge or proves that one is online.
-
-Queue submission can suggest `show_request` with the original saved request ID.
-Inspect it before ordinary Run waiting: queue admission does not confirm Run
-acceptance. Local previews and failed local identity saves do not suggest this
-saved-request query.
-
-## Follow cloud operations without parsing prose
-
-Cloud envelopes optionally add `context` with operation, account/product, target,
-mode (`select` or `auto`), stage, request ID and instance ID. Applicable values
-are retained on failures. Existing stage-dependent `data` shapes and keys remain
-intact; recovery and successful preview results can supply the suggested argv
-described above.
-
-Use `cloud bind --request ID --json` to resume a known acquisition. An uncertain request instead needs inspection/reconciliation; do not repeat acquire. A later profile/account default change does not reinterpret the receipt.
-
-Default `--json` has no progress output. `cloud acquire/start/stop/bind --progress=json --json` opts into **stderr** NDJSON with `schema_version: 1`, `type: "progress"`, `operation`, `stage`, and applicable event fields (`request_id`, `instance`, `observation`, `plan`, `poll_count`, `allocation_attempts`, `elapsed_ms`, `next_check_at`, `code`). Counters describe polling cycles and entry into allocation attempts, including their final read-only recheck, not HTTP call counts or charges. An immediate stock recheck can make multiple read requests in one cycle. Each stderr line is a progress object, not a finite result envelope. Read the single stdout envelope for completion/error; stderr EOF or a `created` event does not prove SSH readiness. `NO_STOCK` is distinct from a temporary read retry.
-
-Continuous acquisition has `plan.continuous: true`; its saved `deadline` is the zero RFC3339 time, not a finite expiry. `wait_timeout` retains its configured value but does not limit this explicitly selected mode. Ordinary finite waiting and `--wait 0s` keep their existing semantics.
-
-## Consume streams one line at a time
-
-| Command | NDJSON data |
+| Command | NDJSON `data` |
 | --- | --- |
-| `logs ID -f --json` | `type: "chunk"` / `"end"`, task result in `run`; log text/cursor under `run.log` |
-| `exec --json -- PROGRAM` | Chunks carry `type`, `stream` (`stdout`/`stderr`), `offset`, `encoding`, `data`; final `end`/`error` carries target and execution result |
-| `cloud watch --wait 10m --json` | Change/heartbeat observations and a final `end` or error |
-| `notify serve --json` without `--once` | `type: "delivery"` with a `delivery` row; final end/error includes `result` |
+| `logs ID -f --json` | `type: "chunk"` / `"end"` / `"error"`, task `View` in `run`, bounded log chunk in `run.log` (`text`, `offset`, `truncated`) |
+| `exec --json -- PROGRAM` | Chunks carry `type`, `stream` (`stdout`/`stderr`), `offset`, `encoding` (`utf-8`/`base64`), `data`; final `end`/`error` carries `target` and exit result (or just `type: "error"` on pre-execution failure) |
+| `cloud watch --wait 10m --json` | Change/heartbeat observations and a final `end` or `error` |
 
-Each line has the same versioned envelope. An early stream error can be the only
-line; never assume a chunk arrives first. Errors carry `error` and a
-`data.type: "error"` marker. EOF without a final event does not prove success.
-`ssh` and `forward` reject JSON and keep native terminal/tunnel behavior.
-`notify channel` exclusively serves native MCP stdio, not Loaf envelopes or
-NDJSON. It rejects `--json`/`--trace` with exit 2 and diagnostics on stderr,
-leaving stdout empty. Structured `help notify channel --json` remains available.
+Each line uses the same versioned envelope. An early error can be the only line.
+EOF without a final `end` event does not prove completion—query `loaf status ID`
+to confirm. `ssh` and `forward` reject `--json`.
 
-Log text is bounded to 256 KiB per chunk; `truncated` means preceding bytes were
-omitted. `offset` counts bytes in the source log, not Unicode characters. A
-finite cursor is at `data.log.cursor`; stream cursors are at
-`data.run.log.cursor`. A terminal checkpoints only after successful writes.
-JSON/pipe consumers explicitly acknowledge processed cursors using offline
-`logs ID --resume-file FILE --ack-cursor CURSOR --json`.
-
-`exec` chunks are bounded to 32 KiB and maintain independent stdout/stderr byte
-offsets. Decode `base64` when indicated; arbitrary output bytes are not guaranteed
-to be UTF-8. A confirmed nonzero command exit is `EXEC_FAILED`; SSH 255 or
-cancellation can be `EXEC_UNCONFIRMED` and must not trigger automatic replay.
+Log chunks are bounded to 256 KiB; `offset` counts source bytes. `exec` chunks
+are bounded to 32 KiB with independent stdout/stderr byte offsets; decode
+`base64` when indicated.
 
 ## Complete example results
 
-These fictional IDs, paths and build versions illustrate complete public task
-results. The files are decoded by contract tests:
+These fictional IDs, paths, and build versions illustrate complete public task
+results verified by contract tests:
 
 - [Successful experiment](../examples/succeeded.json): operation exit 0.
 - [Failed experiment, successful query](../examples/training-failed.json): operation exit 0, training exit 7.
 - [Accepted task, observation failure](../examples/accepted-unreachable.json): operation exit 1; keep the ID.
 - [Partial history](../examples/partial-history.json): operation exit 1; keep both rows.
 - [Verified result, local save failure](../examples/state-error.json): operation exit 2; keep the verified outcome.
-
-Notification subscriptions expose `status` and per-binding `sources`. Delivery show adds frozen safe content, attempts, recipient metadata and parent/resolution lineage; no private endpoint or credential value is returned. Manual resolution never rewrites the SDK receipt.
-
-`notify subscriptions` returns a page object: `subscriptions`, `has_more`, and
-optional `next_after`. Use `--after` and `--limit` for continuation. Combined
-subscriptions expose per-source diagnostics instead of a cross-source aggregate.
-
-
-Cloud connection diagnostics add optional `error.failure_reason`, and progress may include `probe_attempts`, `failure_kind` and `failure_reason`. These are safe classifications, not raw SSH diagnostics. Inventory windows may include `scan_offset`, `next_offset` and `has_more`; a later window does not establish complete inventory coverage. Offline successful acquisition previews expose the canonical effective argv as `next_actions[].command`, without `--yes` or credentials. `cloud profile save/remove` return the existing profile result shape.

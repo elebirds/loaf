@@ -46,11 +46,27 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
     }
     // Reuse the existing read-only ownership check. Do not let a new action
     // accidentally create runs/ while inspecting a missing or damaged project.
-    req.Action = "status"
-    dir, err := runPath(req)
+    resolvedRoot, err := resolveSafeRoot(req.Root)
     if err != nil {
         return selection, err
     }
+    req.Root = resolvedRoot
+    req.Action = "status"
+    dir, err := runPath(req)
+    if err != nil {
+        if availability := cleanedAvailability(req, filepath.Join(req.Root, "runs", req.RunID)); availability != nil {
+            return selection, availability
+        }
+        return selection, err
+    }
+    dataLock, err := lockData(dir, false)
+    if err != nil {
+        if availability := cleanedAvailability(req, dir); availability != nil {
+            return selection, availability
+        }
+        return selection, err
+    }
+    defer dataLock.Close()
     if err := cleanedAvailability(req, dir); err != nil {
         return selection, err
     }
@@ -62,11 +78,15 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
         return selection, errors.New("BAD_FORMAT")
     }
     work := filepath.Join(dir, "work")
-    real, err := filepath.EvalSymlinks(work)
-    if err != nil || real != work {
+    workInfo, err := os.Lstat(work)
+    if err != nil || !workInfo.IsDir() {
         return selection, &outputError{"UNSAFE_PATH", "work"}
     }
-    root, err := os.OpenRoot(work)
+    realWork, err := filepath.EvalSymlinks(work)
+    if err != nil {
+        return selection, &outputError{"UNSAFE_PATH", "work"}
+    }
+    root, err := os.OpenRoot(realWork)
     if err != nil {
         return selection, &outputError{"OUTPUT_READ_FAILED", "work"}
     }
@@ -116,7 +136,9 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
             }
         }
     }
-    visit := func(name string, entry fs.DirEntry, err error) error {
+    visitedAbsDirs := map[string]bool{}
+    var visit fs.WalkDirFunc
+    visit = func(name string, entry fs.DirEntry, err error) error {
         if ctx.Err() != nil {
             return errors.New("PULL_CANCELED")
         }
@@ -140,17 +162,31 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
                 return &outputError{"UNSAFE_PATH", name}
             }
             target, err := root.Readlink(name)
-            resolved, resolveErr := filepath.EvalSymlinks(filepath.Join(work, filepath.FromSlash(name)))
-            rel, relErr := filepath.Rel(work, resolved)
-            if err != nil || filepath.IsAbs(target) || resolveErr != nil || relErr != nil || !withinOutputs(filepath.ToSlash(rel), selection.Available) {
+            resolved, resolveErr := filepath.EvalSymlinks(filepath.Join(realWork, filepath.FromSlash(name)))
+            rel, relErr := filepath.Rel(realWork, resolved)
+            relSlash := filepath.ToSlash(rel)
+            if err != nil || resolveErr != nil || relErr != nil || !wire.ValidOutputPath(relSlash) {
                 return &outputError{"UNSAFE_PATH", name}
             }
-            if req.DestinationFS != nil && (strings.Contains(target, `\`) || !wire.WindowsOutputPath(filepath.ToSlash(rel))) {
+            if req.DestinationFS != nil && (filepath.IsAbs(target) || strings.Contains(target, `\`) || !wire.WindowsOutputPath(relSlash)) {
                 return &outputError{"UNSAFE_PATH", name}
             }
-            // Root.Stat also confines every link in a chain to work.
-            if _, err := root.Stat(name); err != nil {
+            targetInfo, err := os.Stat(resolved)
+            if err != nil || (!targetInfo.Mode().IsRegular() && !targetInfo.IsDir()) {
                 return &outputError{"UNSAFE_PATH", name}
+            }
+            // Internal absolute symlinks are dereferenced by rsync --copy-unsafe-links;
+            // validate dereferenced target subtrees and reject ancestor cycles.
+            if filepath.IsAbs(target) && targetInfo.IsDir() {
+                if relSlash == name || strings.HasPrefix(name, relSlash+"/") {
+                    return &outputError{"UNSAFE_PATH", name}
+                }
+                if !visitedAbsDirs[relSlash] {
+                    visitedAbsDirs[relSlash] = true
+                    if err := fs.WalkDir(root.FS(), relSlash, visit); err != nil {
+                        return err
+                    }
+                }
             }
             return nil
         }
@@ -187,13 +223,6 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
         }
     }
     return selection, nil
-}
-
-func withinOutputs(name string, selected []string) bool {
-    if !wire.ValidOutputPath(name) {
-        return false
-    }
-    return slices.ContainsFunc(selected, func(root string) bool { return name == root || strings.HasPrefix(name, root+"/") })
 }
 
 // SendOutputs is a native rsync-path sender. Context belongs in argv; no Loaf
@@ -235,6 +264,11 @@ func sendOutputs(in io.Reader, out, diagnostic io.Writer, args []string) error {
     }
     ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
     defer cancel()
+    resolvedRoot, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return err
+    }
+    req.Root = resolvedRoot
     req.Action = "status"
     dir, err := runPath(req)
     if err != nil {
@@ -256,7 +290,7 @@ func sendOutputs(in io.Reader, out, diagnostic io.Writer, args []string) error {
         return errors.New("OUTPUT_MISSING")
     }
     cmd := exec.CommandContext(ctx, "rsync", native...)
-    cmd.Dir = filepath.Join(req.Root, "runs", req.RunID, "work")
+    cmd.Dir = filepath.Join(dir, "work")
     cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diagnostic
     // If the wrapper dies first, native rsync retains the shared data lock.
     cmd.ExtraFiles = []*os.File{dataLock}

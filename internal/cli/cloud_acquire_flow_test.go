@@ -3,6 +3,7 @@ package cli
 import (
     "context"
     "errors"
+    "slices"
     "strings"
     "testing"
 
@@ -16,7 +17,10 @@ type acquisitionPlanCloud struct {
 }
 
 func (p *acquisitionPlanCloud) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Offer) (cloud.Ref, error) {
-    p.acquired = cloneCloudPlan(plan)
+    plan.Requirements.GPUModels = slices.Clone(plan.Requirements.GPUModels)
+    plan.Requirements.Pool = slices.Clone(plan.Requirements.Pool)
+    plan.Requirements.Regions = slices.Clone(plan.Requirements.Regions)
+    p.acquired = plan
     return p.uxCloud.Create(ctx, plan, offer)
 }
 
@@ -31,7 +35,7 @@ func TestCloudAcquireCompleteInputsReviewWithoutRefillingOrChangingDefaults(t *t
         t.Fatal(code, out, diagnostic)
     }
     o.Interactive = true
-    o.In = strings.NewReader("\n\nyes\n")
+    o.In = strings.NewReader("yes\n")
     code, out, diagnostic := run(t, o, "cloud", "acquire", "new-gpu", "-i", "--gpu-model=", "--region=", "--min-cpus=0", "--expand-data-disk=0", "--wait=0s", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
     if code != 0 || provider.creates != 1 || strings.Contains(diagnostic, "How would you like") || strings.Contains(diagnostic, "Optional actions") {
         t.Fatal(code, out, diagnostic, provider.creates)
@@ -73,7 +77,7 @@ func TestCloudAcquireNoAccountLogsInWithinTheSameNativeSession(t *testing.T) {
     }
     o.Interactive = true
     o.ReadPassword = func(context.Context) ([]byte, error) { return []byte(" raw password "), nil }
-    o.In = strings.NewReader("main\nstudent@master\n\n\nyes\n")
+    o.In = strings.NewReader("main\nstudent@master\nyes\n")
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
     if code != 0 || *logins != 1 || provider.creates != 1 || strings.Contains(diagnostic, "Accounts and profiles") {
         t.Fatal(code, out, diagnostic, *logins, provider.creates)
@@ -88,7 +92,7 @@ func TestCloudAcquireNoAccountLogsInWithinTheSameNativeSession(t *testing.T) {
 func TestCloudAcquireBindingFailureEndsWithOriginalRequest(t *testing.T) {
     o, provider := uxFixture(t)
     o.Interactive = true
-    o.In = strings.NewReader("\n\nyes\n")
+    o.In = strings.NewReader("yes\n")
     o.Operations = &fakeOperations{err: errors.New("fixture connection refused")}
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--image=base-1", "--max-compute-hourly-price=3", "--ready-timeout=0s", "--progress=none")
     if code != 1 || provider.creates != 1 || !strings.Contains(out, "loaf cloud bind --request ") || strings.Contains(diagnostic, "Try connecting again") {
@@ -108,7 +112,7 @@ func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
     provider := &uncertainAcquisitionCloud{uxCloud: base}
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
     o.Interactive = true
-    o.In = strings.NewReader("\n\nyes\n")
+    o.In = strings.NewReader("yes\n")
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
     if code != 3 || provider.creates != 1 || !strings.Contains(out, "loaf cloud requests c_") || strings.Contains(diagnostic, "Try connecting again") {
         t.Fatal(code, out, diagnostic, provider.creates)

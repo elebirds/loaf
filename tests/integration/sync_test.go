@@ -64,11 +64,11 @@ func TestRsyncWorkingSources(t *testing.T) {
         info, err := bootstrap.Verify(ctx, target, arch, batch)
         return info.Path, err
     }, Send: ssh.Rsync{Client: f.client, Binary: binary}}
-    syncProject := func() sources.Result {
+    syncProject := func(opts sources.SelectOptions) sources.Result {
         t.Helper()
         ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
         defer cancel()
-        plan, err := sources.Select(ctx, project, sources.SelectOptions{})
+        plan, err := sources.Select(ctx, project, opts)
         if err != nil {
             t.Fatal(err)
         }
@@ -82,17 +82,17 @@ func TestRsyncWorkingSources(t *testing.T) {
         }
         return result
     }
-    first := syncProject()
+    first := syncProject(sources.SelectOptions{})
     f.shell(`test -f "$1/cache/train.py"; test -f "$1/cache/#hash.py"; test -f "$1/cache/;semi.py"; test -f "$1/cache/$2"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/.venv"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, root, literal)
     if links {
         f.shell(`test "$(readlink "$1/cache/linked.py")" = 'src/中文.py'`, root)
     }
-    unchanged := syncProject()
+    unchanged := syncProject(sources.SelectOptions{})
     if first.ChangedFiles < 1 || unchanged.ChangedFiles != 0 {
         t.Fatal(first, unchanged)
     }
     f.shell(`printf survive >"$1/sentinel"; mkdir -p "$1/runs/old/work"; printf old >"$1/runs/old/work/train.py"`, root)
-    // Same size and mtime catches rsync quick-check omissions, not just slow edits.
+    // Same size and mtime is skipped by fast default sync, and caught when --checksum is enabled.
     info, err := os.Stat(filepath.Join(project, "train.py"))
     if err != nil {
         t.Fatal(err)
@@ -104,7 +104,11 @@ func TestRsyncWorkingSources(t *testing.T) {
     if err := os.Remove(filepath.Join(project, "旧 源码.py")); err != nil {
         t.Fatal(err)
     }
-    changed := syncProject()
+    quick := syncProject(sources.SelectOptions{})
+    if quick.ChangedFiles != 0 {
+        t.Fatal("default fast sync unexpectedly checksummed same-size/same-mtime file", quick)
+    }
+    changed := syncProject(sources.SelectOptions{Checksum: true})
     if changed.ChangedFiles != 1 {
         t.Fatal(changed)
     }
@@ -112,7 +116,7 @@ func TestRsyncWorkingSources(t *testing.T) {
     // Native rsync must replace a receiver directory link, not follow it.
     outside := "/home/researcher/outside-cache"
     f.shell(`mkdir -p "$2"; printf outside >"$2/sentinel"; rm -rf "$1/cache/src"; ln -s "$2" "$1/cache/src"`, root, outside)
-    syncProject()
+    syncProject(sources.SelectOptions{})
     f.shell(`test -d "$1/cache/src"; test ! -L "$1/cache/src"; test -f "$1/cache/src/中文.py"; test "$(cat "$2/sentinel")" = outside; test ! -e "$2/中文.py"`, root, outside)
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer cancel()
@@ -255,7 +259,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     if code != 1 || !strings.Contains(string(out), `"code":"PROJECT_UNOWNED"`) {
         t.Fatal(code, string(out))
     }
-    f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$1/.loaf-control-v2"`, foreign)
+    f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$1/.loaf-control-v3"`, foreign)
 }
 
 func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
@@ -284,10 +288,10 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     }
     root := "/home/researcher/interrupted"
     regular := ssh.Rsync{Client: f.client, Binary: binary}
-    if _, err := regular.Sync(ctx, f.target, runner.Path, project, ssh.SyncInput{Root: root, ProjectID: "interrupted", Mode: "mirror", Paths: []string{"train.py"}}, true); err != nil {
+    if _, err := regular.Sync(ctx, f.target, runner.Path, project, ssh.SyncInput{Root: root, ProjectID: "interrupted", RunID: "existing", Mode: "mirror", Paths: []string{"train.py"}}, true); err != nil {
         t.Fatal(err)
     }
-    existing := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "interrupted", RunID: "existing", Args: []string{"/bin/sh", "-c", "echo ready; while [ ! -f release ]; do sleep .05; done; exit 7"}}
+    existing := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "interrupted", RunID: "existing", Args: []string{"/bin/sh", "-c", "echo ready; while [ ! -f release ]; do sleep .05; done; exit 7"}}
     if record, err := f.client.Control(ctx, f.target, runner.Path, existing, true); err != nil || record.Status != "running" {
         t.Fatal(record, err)
     }
@@ -308,10 +312,11 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     if !errors.As(err, &failure) || failure.Code != "PROJECT_BUSY" {
         t.Fatal("concurrent sync entered", err)
     }
-    request := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "interrupted", RunID: "blocked", Args: []string{"/bin/true"}}
-    _, err = f.client.Control(ctx, f.target, runner.Path, request, true)
-    if err == nil || err.Error() != "PROJECT_BUSY" {
-        t.Fatal("start entered during sync", err)
+    blockedInput := input
+    blockedInput.RunID = "blocked"
+    _, err = (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, blockedInput, true)
+    if !errors.As(err, &failure) || failure.Code != "PROJECT_BUSY" {
+        t.Fatal("run preparation entered during sync", err)
     }
     abort()
     select {
@@ -322,11 +327,17 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     case <-time.After(5 * time.Second):
         t.Fatal("cancel did not close sender and SSH")
     }
+    if f.remoteSQL(root, "SELECT complete FROM sync_state WHERE singleton=1") != "0" {
+        t.Fatal("aborted sync falsely committed completion")
+    }
+    request := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "interrupted", RunID: "blocked", Args: []string{"/bin/true"}}
+    if _, err := f.client.Control(ctx, f.target, runner.Path, request, true); err == nil || err.Error() != "RUN_NOT_FOUND" {
+        t.Fatal("unprepared run launched after aborted sync", err)
+    }
+    f.shell(`test ! -e "$1/runs/blocked"`, root)
     wait(t, 5*time.Second, func() bool {
-        _, err = f.client.Control(ctx, f.target, runner.Path, request, true)
-        return err != nil && err.Error() == "SYNC_INCOMPLETE"
+        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", "! pgrep -u researcher -x rsync").Run() == nil
     })
-    f.shell(`test ! -e "$1/runs/blocked"; ! pgrep -u researcher -x rsync`, root)
     existing.Action = "status"
     if record, err := f.client.Control(ctx, f.target, runner.Path, existing, true); err != nil || record.Status != "running" {
         t.Fatal("cancel affected an accepted run", record, err)

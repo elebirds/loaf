@@ -60,19 +60,18 @@ func transientReadFailure(err error) bool {
     detail = strings.ToLower(detail)
     // Authentication, trust, remote path and configuration errors are not
     // transient. In particular, do not retry every SSH exit 255 indiscriminately.
-    for _, text := range []string{"permission denied", "host key verification failed", "remote host identification has changed", "bad configuration", "no such file or directory"} {
-        if strings.Contains(detail, text) {
-            return false
-        }
+    if strings.Contains(detail, "no such file or directory") {
+        return false
+    }
+    switch kind, _ := diagnosticKind(detail); kind {
+    case "host_trust", "authentication", "configuration", "name_resolution":
+        return false
+    case "connection_refused", "connection_timeout", "connection_reset", "connection_closed":
+        return true
     }
     var scoped *scopedTransportError
     if errors.As(err, &scoped) && scoped.disconnected() {
         return true
-    }
-    for _, text := range []string{"connection closed", "connection reset", "connection timed out", "operation timed out", "connection refused", "broken pipe", "unexpected end of file"} {
-        if strings.Contains(detail, text) {
-            return true
-        }
     }
     return false
 }

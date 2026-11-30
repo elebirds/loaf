@@ -22,7 +22,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     }
     f := newFixture(t)
     project := t.TempDir()
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[ps]\nlimit = 2\n")
+    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[status]\nlimit = 2\n")
     for _, name := range []string{"lab", "other"} {
         if code, out := cli(t, project, "machine", "add", name, "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
             t.Fatal(code, string(out))

@@ -79,8 +79,14 @@ func TestStopKeepsFirstGraceAndRunRecord(t *testing.T) {
 }
 
 func TestAcceptedStopPreventsPhaseAdmission(t *testing.T) {
-    for _, phase := range []string{"setup", "command"} {
-        t.Run(phase, func(t *testing.T) {
+    for _, tc := range []struct {
+        name  string
+        setup string
+    }{
+        {name: "direct"},
+        {name: "with_setup", setup: "touch admitted_setup"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
             req, dir := ownedRun(t)
             if _, err := Handle(req); err != nil {
                 t.Fatal(err)
@@ -89,19 +95,24 @@ func TestAcceptedStopPreventsPhaseAdmission(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            log, err := os.Create(filepath.Join(dir, "output.log"))
+            r.Request.Setup = tc.setup
+            r.Request.Args = []string{"/bin/sh", "-c", "touch admitted"}
+            logWriter, err := openCappedLog(filepath.Join(dir, "output.log"))
             if err != nil {
                 t.Fatal(err)
             }
-            defer log.Close()
-            if err := executePhase(dir, r, phase, []string{"/bin/sh", "-c", "touch admitted"}, log); err != nil {
+            defer logWriter.SyncAndClose()
+            sigCh := make(chan os.Signal, 1)
+            if err := executeRun(dir, r, logWriter, sigCh); err != nil {
                 t.Fatal(err)
             }
             if r.Status != "stopped" || r.Reason != "STOP_BEFORE_START" || r.ChildPID != 0 || r.ExitCode != nil {
                 t.Fatalf("admitted after stop: %+v", r)
             }
-            if _, err := os.Stat(filepath.Join(dir, "work", "admitted")); !os.IsNotExist(err) {
-                t.Fatal("phase command executed")
+            for _, marker := range []string{"admitted", "admitted_setup"} {
+                if _, err := os.Stat(filepath.Join(dir, "work", marker)); !os.IsNotExist(err) {
+                    t.Fatalf("command executed marker %s", marker)
+                }
             }
         })
     }
@@ -153,22 +164,31 @@ func TestStopPolicyValidation(t *testing.T) {
         }
     }
     req, dir := ownedRun(t)
-    testSQL(t, req.Root, "PRAGMA ignore_check_constraints=ON; INSERT INTO stop_requests VALUES('owned', -1)")
+    testSQL(t, req.Root, "UPDATE runs SET stop_requested_grace=-1 WHERE run_id='owned'")
     if _, err := readStop(dir); err == nil {
         t.Fatal("accepted invalid stored stop policy")
     }
-
 }
 
 func TestStopRefusesInvalidSupervisorIdentities(t *testing.T) {
-    for _, kind := range []string{"start", "boot", "owner", "not_yet_owned"} {
-        t.Run(kind, func(t *testing.T) {
+    for _, tc := range []struct {
+        kind       string
+        wantErr    string
+        wantStatus string
+        wantReason string
+    }{
+        {kind: "not_yet_owned", wantErr: "STOP_UNCONFIRMED", wantStatus: "running"},
+        {kind: "boot", wantStatus: "lost", wantReason: "HOST_REBOOTED"},
+        {kind: "start", wantStatus: "lost", wantReason: "SUPERVISOR_LOST"},
+        {kind: "owner", wantStatus: "lost", wantReason: "SUPERVISOR_LOST"},
+    } {
+        t.Run(tc.kind, func(t *testing.T) {
             req, dir := ownedRun(t)
             r, err := read(dir)
             if err != nil {
                 t.Fatal(err)
             }
-            switch kind {
+            switch tc.kind {
             case "start":
                 r.SupervisorStart = "different"
             case "boot":
@@ -185,12 +205,18 @@ func TestStopRefusesInvalidSupervisorIdentities(t *testing.T) {
             }
             before, _ := recordBytes(dir)
             r, err = Handle(req)
-            if err == nil || err.Error() != "STOP_UNCONFIRMED" || r.ExitCode != nil {
-                t.Fatal(r, err)
-            }
-            after, _ := recordBytes(dir)
-            if !bytes.Equal(before, after) {
-                t.Fatal("stop rewrote an unowned run")
+            if tc.wantErr != "" {
+                if err == nil || err.Error() != tc.wantErr || r.ExitCode != nil {
+                    t.Fatal(r, err)
+                }
+                after, _ := recordBytes(dir)
+                if !bytes.Equal(before, after) {
+                    t.Fatal("stop rewrote an unowned run")
+                }
+            } else {
+                if err != nil || r.Status != tc.wantStatus || r.Reason != tc.wantReason || r.ExitCode != nil {
+                    t.Fatalf("got status=%s reason=%s err=%v", r.Status, r.Reason, err)
+                }
             }
             if request, err := readStop(dir); err != nil || request != nil {
                 t.Fatal("stop accepted without a valid owner")

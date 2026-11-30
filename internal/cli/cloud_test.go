@@ -44,7 +44,7 @@ func (*cloudProvider) Stop(context.Context, cloud.Ref) error  { return nil }
 
 type cloudStock struct{ *cloudProvider }
 
-func (*cloudStock) Search(context.Context, cloud.Plan, int) (cloud.InventoryPage, error) {
+func (*cloudStock) Search(context.Context, cloud.Plan, int, int) (cloud.InventoryPage, error) {
     return cloud.InventoryPage{Offers: []cloud.Offer{}, Complete: true, ObservedAt: time.Now().UTC()}, nil
 }
 
@@ -211,7 +211,7 @@ func TestCloudHelpBothLanguagesAndFlagErrors(t *testing.T) {
             }
         }
         o, p := cloudFixture(t)
-        for _, args := range [][]string{{"cloud", "acquire", "gpu", "--gpu-count", "0", "--yes"}, {"cloud", "search", "--min-gpu-memory", "24GB"}, {"cloud", "search", "--poll-interval", "1s"}, {"cloud", "list", "--target", "demo"}} {
+        for _, args := range [][]string{{"cloud", "acquire", "gpu", "--gpu-count", "0", "--yes"}, {"cloud", "search", "--min-gpu-memory", "24GB"}, {"cloud", "search", "--poll-interval", "500ms"}, {"cloud", "list", "--target", "demo"}} {
             code, out, _ := run(t, o, append([]string{"--lang", lang, "--json"}, args...)...)
             if code != 2 || p.creates != 0 {
                 t.Fatal(code, out, args)

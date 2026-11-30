@@ -31,18 +31,19 @@ func TestWindowsInstaller(t *testing.T) {
         t.Fatal(err)
     }
     for _, tc := range []struct {
-        name, version, architecture, feed                        string
+        name, version, architecture, latestRedirect              string
         badChecksum, missingChecksum, locked, repeat, defaultDir bool
         errorText                                                string
     }{
-        {name: "latest-rc-overwrites-without-backups", repeat: true, defaultDir: true},
-        {name: "explicit-version", version: "v1.0.0"},
+        {name: "latest-stable-overwrites-without-backups", repeat: true, defaultDir: true},
+        {name: "explicit-prerelease-version", version: "v1.2.1-rc.1"},
         {name: "bad-checksum-preserves-executable", badChecksum: true, errorText: "Checksum verification failed"},
         {name: "missing-checksum-preserves-executable", missingChecksum: true, errorText: "Missing or duplicate checksum"},
-        {name: "locked-executable-is-not-deleted", locked: true, errorText: "close Loaf or Bridge processes"},
+        {name: "locked-executable-is-not-deleted", locked: true, errorText: "close Loaf processes"},
         {name: "native-arm64-is-rejected", architecture: "ARM64", errorText: "Windows x64 only"},
-        {name: "empty-release-feed", feed: `<feed xmlns="http://www.w3.org/2005/Atom"><id>tag:github.com,2008:https://github.com/elebirds/loaf/releases</id></feed>`, errorText: "No published Loaf release was found"},
-        {name: "invalid-feed-tag", feed: `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/1426692274/latest</id></entry></feed>`, errorText: "Invalid Loaf release version"},
+        {name: "no-stable-release", latestRedirect: "/releases", errorText: "No published stable Loaf release was found"},
+        {name: "prerelease-rejected-on-default", latestRedirect: "/releases/tag/v1.2.1-rc.1", errorText: "Invalid stable Loaf release version"},
+        {name: "invalid-latest-tag", latestRedirect: "/releases/tag/latest", errorText: "Invalid stable Loaf release version"},
     } {
         t.Run(tc.name, func(t *testing.T) {
             root := filepath.Join(t.TempDir(), "Windows 中文 installer")
@@ -67,7 +68,7 @@ func TestWindowsInstaller(t *testing.T) {
             write(filepath.Join(installDir, "unrelated.txt"), "keep me")
             version := tc.version
             if version == "" {
-                version = "v1.0.0-rc.9"
+                version = "v1.2.0"
             }
             var archive bytes.Buffer
             zw := zip.NewWriter(&archive)
@@ -101,26 +102,23 @@ func TestWindowsInstaller(t *testing.T) {
             }
             var releaseCalls atomic.Int32
             server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-                switch r.URL.Path {
-                case "/releases":
+                switch {
+                case r.URL.Path == "/releases/latest":
                     releaseCalls.Add(1)
                     if r.URL.RawQuery != "" {
-                        t.Error("release discovery must use the Atom feed without API query parameters")
+                        t.Error("release discovery must use /releases/latest without API query parameters")
                     }
-                    w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
-                    feed := tc.feed
-                    if feed == "" {
-                        feed = `<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <id>tag:github.com,2008:https://github.com/elebirds/loaf/releases</id>
-  <entry><id>tag:github.com,2008:Repository/1426692274/v1.0.0-rc.9</id><title>Release candidate</title></entry>
-  <entry><id>tag:github.com,2008:Repository/1426692274/v0.9.0</id><title>Older stable release</title></entry>
-</feed>`
+                    redirect := tc.latestRedirect
+                    if redirect == "" {
+                        redirect = "/releases/tag/" + version
                     }
-                    fmt.Fprint(w, feed)
-                case "/downloads/" + version + "/" + archiveName:
+                    http.Redirect(w, r, redirect, http.StatusFound)
+                case strings.HasPrefix(r.URL.Path, "/releases/tag/") || r.URL.Path == "/releases":
+                    w.WriteHeader(http.StatusOK)
+                    fmt.Fprint(w, "release page")
+                case r.URL.Path == "/downloads/"+version+"/"+archiveName:
                     _, _ = w.Write(archive.Bytes())
-                case "/downloads/" + version + "/loaf_" + version + "_checksums.txt":
+                case r.URL.Path == "/downloads/"+version+"/loaf_"+version+"_checksums.txt":
                     fmt.Fprintf(w, "%s  %s\n", checksum, checksumName)
                 default:
                     t.Errorf("unexpected installer request: %s", r.URL.String())
@@ -158,7 +156,7 @@ func TestWindowsInstaller(t *testing.T) {
                 architecture = tc.architecture
             }
             env = append(env, "LOCALAPPDATA="+local, "PROCESSOR_ARCHITECTURE="+architecture,
-                "LOAF_RELEASES_URL="+server.URL+"/releases", "LOAF_DOWNLOAD_URL="+server.URL+"/downloads", "LOAF_NO_MODIFY_PATH=1")
+                "LOAF_RELEASES_URL="+server.URL+"/releases/latest", "LOAF_DOWNLOAD_URL="+server.URL+"/downloads", "LOAF_NO_MODIFY_PATH=1")
             if !tc.defaultDir {
                 env = append(env, "LOAF_INSTALL_DIR="+installDir)
             }
@@ -204,7 +202,7 @@ func TestWindowsInstaller(t *testing.T) {
                 if err != nil {
                     return err
                 }
-                if strings.Contains(entry.Name(), ".bak") || strings.Contains(entry.Name(), "rc.9") || strings.Contains(entry.Name(), "v1.0.0") {
+                if strings.Contains(entry.Name(), ".bak") || strings.Contains(entry.Name(), "rc.1") || strings.Contains(entry.Name(), "v1.2.0") {
                     t.Errorf("unexpected retained version or backup: %s", path)
                 }
                 return nil

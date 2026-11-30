@@ -10,7 +10,7 @@ import (
     "runtime/debug"
     "strings"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/fault"
@@ -18,21 +18,22 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     sources "github.com/elebirds/loaf/internal/sync"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 // Options are assembled by the executable, not looked up inside command handlers.
 // Interactive reports native terminal capability; --interactive independently
 // opts into Loaf forms and never changes SSH's batch/authentication policy.
 type Options struct {
-    App                                        *client.App
-    Language                                   string
-    InitError                                  error
-    ReadPassword                               func(context.Context) ([]byte, error)
-    Env                                        map[string]string
-    In                                         io.Reader
-    Out, Err                                   io.Writer
-    TerminalOutput, TerminalError, Interactive bool
-    Trace                                      *ssh.Trace
+    App                        *client.App
+    Language                   string
+    InitError                  error
+    ReadPassword               func(context.Context) ([]byte, error)
+    Env                        map[string]string
+    In                         io.Reader
+    Out, Err                   io.Writer
+    TerminalError, Interactive bool
+    Trace                      *ssh.Trace
 }
 
 type errorView struct {
@@ -54,6 +55,7 @@ type errorView struct {
     ExpectedVersion string          `json:"expected_version,omitempty"`
     ActualVersion   string          `json:"actual_version,omitempty"`
 }
+
 type envelope struct {
     Context       *cloudContext    `json:"context,omitempty"`
     NextActions   []nextAction     `json:"next_actions,omitempty"`
@@ -94,11 +96,7 @@ func Execute(ctx context.Context, args []string, o Options) int {
     if langErr != nil && !early.languageSet && o.Env["LOAF_LANG"] == "" && offlineHelp {
         l, langErr = i18n.New("auto", o.Env)
     }
-    p := &presenter{json: early.json, out: o.Out, err: o.Err, locale: l, trace: o.Trace, dark: true}
-    // Even input errors must not corrupt a native MCP protocol stream.
-    if early.nativeChannel && !early.help && !early.version {
-        p.json = false
-    }
+    p := &presenter{json: early.json, out: o.Out, err: o.Err, locale: l, trace: o.Trace}
     if early.languageSet && preferred == "" {
         langErr = fault.New("BAD_CONFIG", "language_invalid", map[string]any{"Languages": strings.Join(i18n.Supported(), ", ")})
     }
@@ -133,15 +131,9 @@ func Execute(ctx context.Context, args []string, o Options) int {
         return 0
     }
     p.command = parsed.path
-    p.styled = o.TerminalOutput && o.Env["TERM"] != "dumb" && o.Env["NO_COLOR"] == ""
-    p.width = interaction.Width(o.Out)
     if parsed.path == "version" {
         info, _ := debug.ReadBuildInfo()
         return p.finish(versionData(info), nil)
-    }
-    if parsed.path == "notify channel" && (model.JSON || model.Trace) {
-        p.json = false
-        return p.finish(nil, fault.New("BAD_CONFIG", "notify_channel_native", nil))
     }
     if o.InitError != nil {
         return p.finish(nil, o.InitError)
@@ -150,25 +142,22 @@ func Execute(ctx context.Context, args []string, o Options) int {
         return p.finish(nil, inputFailure("conflicting_arguments", "--target", "input_target_forbidden", nil, parsed.node))
     }
     if model.Trace {
-        if parsed.path == "" || parsed.path == "cloud" || parsed.path == "machine" || parsed.path == "queue" || parsed.path == "notify" || parsed.path == "events" || model.Logs.Follow || parsed.path == "exec" || parsed.path == "ssh" || parsed.path == "forward" || parsed.path == "cloud watch" || parsed.path == "notify serve" && !model.Notify.Serve.Once {
+        if model.Logs.Follow || parsed.path == "exec" || parsed.path == "ssh" || parsed.path == "forward" || parsed.path == "cloud watch" {
             return p.finish(nil, fault.New("BAD_CONFIG", "trace_finite_only", nil))
         }
         o.Trace.Enable()
     }
-    helpPrefix := "ux_core_"
-    if parsed.path == "cloud" || strings.HasPrefix(parsed.path, "cloud ") {
-        helpPrefix = "cloud_"
-    }
-    pageHelp := "ux_core_form_help"
-    if helpPrefix == "cloud_" {
-        pageHelp = "cloud_ui_form_help"
-    }
-    input := interaction.New(interaction.Options{In: o.In, Err: o.Err, Interactive: o.Interactive && !p.json, Rich: ui && o.TerminalError && o.Env["TERM"] != "dumb" && o.Env["NO_COLOR"] == "", Compact: true, PageHelp: l.Text(pageHelp), ReadPassword: o.ReadPassword, ChoiceError: l.Text(helpPrefix + "choice_invalid"), SelectHelp: l.Text(helpPrefix + "select_help"), MultiHelp: l.Text(helpPrefix + "multi_help"), PlainMultiHelp: l.Text(helpPrefix + "multi_plain")})
+    input := prompt.New(prompt.Options{
+        In:           o.In,
+        Err:          o.Err,
+        Interactive:  o.Interactive && !p.json,
+        Rich:         ui && o.TerminalError && o.Env["TERM"] != "dumb" && o.Env["NO_COLOR"] == "",
+        ReadPassword: o.ReadPassword,
+    })
     call := invocation{ui: ui, app: o.App, options: o, grammar: model, output: p, input: input, policy: client.CallPolicy{Batch: p.json || !o.Interactive}}
     var result any
     result, err = call.dispatch(ctx, parsed.path)
-    p.dark = input.Dark()
-    if p.json && (parsed.path == "exec" || parsed.path == "cloud watch" || parsed.path == "logs" && model.Logs.Follow || parsed.path == "notify serve" && !model.Notify.Serve.Once) {
+    if p.json && (parsed.path == "exec" || parsed.path == "cloud watch" || parsed.path == "logs" && model.Logs.Follow) {
         return p.finishStream(result, err)
     }
     return p.finish(result, err)
@@ -177,11 +166,7 @@ func Execute(ctx context.Context, args []string, o Options) int {
 type presenter struct {
     issues        []inputIssue
     regionCatalog []cloud.CatalogItem
-    cloudWizard   bool
     cloudDeclined bool
-    styled        bool
-    dark          bool
-    width         int
     cloudContext  *cloudContext
     nextActions   []nextAction
     waited        bool
@@ -199,13 +184,14 @@ func (p *presenter) stream(data any) error {
     }
     return p.writeErr
 }
+
 func (p *presenter) error(err error) *errorView {
     if err == nil {
         return nil
     }
     var f *fault.Error
     if !errors.As(err, &f) {
-        if errors.Is(err, interaction.ErrCanceled) || errors.Is(err, context.Canceled) {
+        if errors.Is(err, prompt.ErrCanceled) || errors.Is(err, context.Canceled) {
             f = fault.Wrap("OPERATION_CANCELED", "operation_canceled", err)
         } else {
             f = fault.Wrap("OPERATION_FAILED", "internal_error", err)
@@ -218,7 +204,7 @@ func (p *presenter) error(err error) *errorView {
             parameters[k] = v
         }
         if kind, ok := parameters["Value"].(string); ok {
-            parameters["Value"] = p.locale.Text("type_" + kind)
+            parameters["Value"] = p.locale.TextOrFallback("type_"+kind, kind)
         }
     }
     view := &errorView{FailureKind: ssh.FailureKind(err), FailureReason: ssh.FailureReason(err), Code: f.Code, Message: p.locale.Text(f.Message, parameters), Stage: fault.Stage(err)}
@@ -249,7 +235,7 @@ func (p *presenter) error(err error) *errorView {
             for key, value := range f.Params {
                 parameters[key] = value
             }
-            parameters["Stage"] = p.locale.Text("cloud_auth_stage_" + view.AuthStage)
+            parameters["Stage"] = p.locale.TextOrFallback("cloud_auth_stage_"+view.AuthStage, view.AuthStage)
             if view.HTTPStatus == 0 {
                 parameters["HTTPStatus"] = p.locale.Text("cloud_http_status_unavailable")
             }
@@ -259,6 +245,7 @@ func (p *presenter) error(err error) *errorView {
     view.Detail, _ = f.Params["Detail"].(string)
     return view
 }
+
 func exitCode(view *errorView) int {
     code := 0
     if view != nil {
@@ -266,14 +253,11 @@ func exitCode(view *errorView) int {
         if view.Code == "BAD_CONFIG" {
             code = 2
         }
-        if view.Code == "EVENT_CURSOR_INVALID" || view.Code == "DESTINATION_INVALID" {
-            code = 2
-        }
         if strings.HasPrefix(view.Code, "QUEUE_") && strings.HasSuffix(view.Code, "_UNCONFIRMED") {
             code = 3
         }
         switch view.Code {
-        case "SUBMISSION_UNKNOWN", "STOP_UNCONFIRMED", "EXEC_UNCONFIRMED", "CLEAN_UNCONFIRMED", "ABANDON_UNCONFIRMED", "CLOUD_UNCONFIRMED", "QUEUE_UNCONFIRMED", "DELIVERY_UNCONFIRMED":
+        case "SUBMISSION_UNKNOWN", "STOP_UNCONFIRMED", "EXEC_UNCONFIRMED", "CLEAN_UNCONFIRMED", "CLOUD_UNCONFIRMED", "QUEUE_UNCONFIRMED":
             code = 3
         }
     }
@@ -337,7 +321,7 @@ func (p *presenter) finish(data any, err error) int {
             fmt.Fprintln(p.out, p.locale.Text("run_wait_finished"))
         }
     }
-    if renderErr := p.printNextActions(data); renderErr != nil {
+    if renderErr := p.printNextActions(); renderErr != nil {
         if view == nil {
             view = p.error(renderErr)
         } else {
@@ -357,7 +341,7 @@ func (p *presenter) finish(data any, err error) int {
             fmt.Fprintln(p.err, p.locale.Text("input_location", map[string]any{"Path": location}))
         }
         if view.Stage != "" {
-            fmt.Fprintln(p.err, p.locale.Text("operation_stage", map[string]any{"Stage": p.locale.Text("operation_stage_" + view.Stage)}))
+            fmt.Fprintln(p.err, p.locale.Text("operation_stage", map[string]any{"Stage": p.locale.TextOrFallback("operation_stage_"+view.Stage, view.Stage)}))
         }
         if view.Detail != "" {
             fmt.Fprintln(p.err, view.Detail)
@@ -373,7 +357,6 @@ func (p *presenter) finish(data any, err error) int {
 
 type addResult = client.AddResult
 type useResult = client.UseResult
-type targetEntry = client.TargetEntry
 type choice = client.TargetChoice
 type targetsResult = client.TargetsResult
 type removeResult = client.RemoveResult
@@ -393,10 +376,12 @@ type checkResult struct {
     ProjectID     string                `json:"project_id"`
     Report        ssh.Report            `json:"report"`
     Runner        *execution.RunnerInfo `json:"runner,omitempty"`
+    Health        *wire.MachineHealth   `json:"health,omitempty"`
     Steps         map[string]string     `json:"steps,omitempty"`
     ElapsedMillis int64                 `json:"elapsed_millis"`
     Error         *errorView            `json:"error,omitempty"`
 }
+
 type checkBatch struct {
     Checks     []checkResult `json:"checks"`
     Selected   int           `json:"selected"`
@@ -404,10 +389,12 @@ type checkBatch struct {
     Failed     int           `json:"failed"`
     Unexamined int           `json:"unexamined"`
 }
+
 type pullRow struct {
     Result sources.PullResult `json:"result"`
     Error  *errorView         `json:"error,omitempty"`
 }
+
 type pullBatch struct {
     Runs       []pullRow `json:"runs"`
     Selected   int       `json:"selected"`
@@ -417,8 +404,9 @@ type pullBatch struct {
 }
 
 func (p *presenter) check(r client.CheckResult) checkResult {
-    return checkResult{r.Target, r.ProjectID, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
+    return checkResult{r.Target, r.ProjectID, r.Report, r.Runner, r.Health, r.Steps, r.ElapsedMillis, p.error(r.Error)}
 }
+
 func (p *presenter) checks(r client.CheckBatch) checkBatch {
     out := checkBatch{Checks: []checkResult{}, Selected: r.Selected, Completed: r.Completed, Failed: r.Failed, Unexamined: r.Unexamined}
     for _, row := range r.Checks {
@@ -426,6 +414,7 @@ func (p *presenter) checks(r client.CheckBatch) checkBatch {
     }
     return out
 }
+
 func (p *presenter) pulls(r client.PullBatch) pullBatch {
     out := pullBatch{Runs: []pullRow{}, Selected: r.Selected, Completed: r.Completed, Failed: r.Failed, Unexamined: r.Unexamined}
     for _, row := range r.Runs {

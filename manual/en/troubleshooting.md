@@ -9,18 +9,31 @@ loaf help machine add --json
 loaf help run --json
 ```
 
-Use `error.argument` and `error.reason` to locate the problem. If `error.issues`
-is present, correct the listed local issues together. `error.help_command` is an
-argv array for the relevant help page; it does not repeat the failed mutation.
-Help and version work with unrelated configuration errors, so no account login,
-credential lookup or connection check is needed just to learn the syntax.
+Use `error.argument` and `error.reason` to locate input problems. When
+`error.issues` is present, fix all listed local issues together.
+`error.help_command` is an argv array for the matching help page; it never
+replays a failed mutation. Help and version remain available even when unrelated
+configuration has errors, so no login, credential access, or SSH connection is
+needed to inspect syntax.
 
-Without `-i`, calls cannot fill missing values through a form, even with a PTY.
-Supply them in the command or supported configuration, or explicitly use `-i`
-for a human guide. A valid empty/zero/false
-override is different from omission: `--wait 0s` means no wait, whereas
-`status --limit 0` is out of range. Input errors omit argument values and config
-excerpts; do not paste private input into a diagnostic report to compensate.
+Without `-i`, commands never open prompts, even on a TTY. Supply missing values
+via flags or configuration, or pass `-i` for inline human prompts. Explicit
+`0s`, `0`, `false`, and allowed empty strings differ from omission: `--wait 0s`
+disables waiting, whereas `status --limit 0` is out of range. Input errors omit
+argument values and config excerpts.
+
+## Common v1.0 errors and recoveries
+
+| Code / Condition | Meaning & next step |
+| --- | --- |
+| `SYNC_TOO_LARGE` | Selected files exceed the sync guardrail (default 50 MiB/file or 200 MiB total). Inspect the top-5 largest files printed in the error, exclude large assets in `loaf.toml` (`[sync] exclude`), move persistent datasets/venvs to `shared_dirs`, or pass `--allow-large` once. |
+| `status: "lost"`, `reason: "HOST_REBOOTED"` | The remote host rebooted (`boot_id` changed) while the task was running. Loaf auto-converged it to terminal `lost`, freed any queue slot, and attached up to 60 lines in `log_tail`. Inspect `logs` or clean with `loaf clean <id> -y`. |
+| `JOB_KEY_EXISTS` | That `--job-key` was already claimed in this project. Run `loaf inspect --job-key <key> --json` to retrieve the original `run_id` and continue with `status`/`wait`/`pull`. |
+| `SUBMISSION_UNKNOWN` / `STOP_UNCONFIRMED` / `CLEAN_UNCONFIRMED` (exit 3) | Confirmation was lost over SSH. Never start a replacement run; query the same `run_id` (`loaf status <id> --json`) or retry the same explicit `clean` ID. |
+| Dead/destroyed cloud machine in history | `loaf status` serves cached terminal runs locally without SSH (use `--refresh` to force a live query). To clean a non-terminal or stuck record whose machine is permanently gone, run `loaf clean <id> --force -y`. |
+| `QUEUE_IDENTITY_MISMATCH` after cloning a container | Run `loaf queue reset --target <alias>` (or re-run `loaf queue enable`) to rebind the new container identity and clear stale slot reservations. |
+| `NO_STOCK` on `loaf cloud start <alias>` | Follow the returned `next_actions`: boot in low-cost maintenance mode with `loaf cloud start <alias> --no-gpu -y` to rescue data, or clone onto an available machine in place with `loaf cloud acquire <alias> --clone-from <alias> --replace --release-source -y`. |
+| `CLOUD_UNCONFIRMED` (exit 3) | Paid or power request confirmation was lost. Check the provider console, inspect `loaf cloud requests <request-id>`, and reconcile with `loaf cloud reconcile` before acquiring again. |
 
 ## Diagnose transport without replaying an operation
 
@@ -29,36 +42,62 @@ loaf check --trace --json
 loaf pull <run-id> --trace --json
 ```
 
-`--trace` adds a bounded `trace` object to a finite JSON result, including stage timings, connection resolutions, successful private masters, reconnects and read retries. Retry events carry stable reasons such as `private_master_exit`; a recovered operation can succeed while its trace retains the initial failure. Human traces go to stderr. Collection is opt-in and omits commands, endpoints, request bodies, passwords, tokens and environment values.
+`--trace` adds a bounded `trace` object to a finite JSON result, including stage
+timings, connection resolutions, private ControlMasters established, reconnects,
+and read retries. Human traces go to stderr. Collection is opt-in and omits
+commands, endpoints, request bodies, passwords, tokens, and environment values.
 
-Timings may be nested, so do not sum them. Private-master counters apply to cloud runner connections, not the user's static SSH sharing. The trace profiles the SSH workflow, including its cloud connection lookup, not unrelated cloud catalog/allocation HTTP operations. Details stop at 512 events with `truncated: true`, while counters remain complete. `check --trace` stays read-only remotely unless `--runner` is also explicit. Trace is not supported for following streams, foreground `exec`, interactive terminals, tunnels or cloud watch.
+Timings may be nested, so do not sum them. On Unix, macOS, and WSL2, Loaf uses
+command-scoped private ControlMasters for **both static and cloud targets** and
+caches remote runner verification per target within a CLI invocation; details
+stop at 512 events with `truncated: true` while counters stay complete.
+`check --trace` stays read-only remotely unless `--runner` is explicit. Trace is
+not supported on following streams (`logs -f`), foreground `exec`, `ssh`,
+`forward`, or `cloud watch`.
 
 ### Native Windows and WSL
 
-On Windows, `masters_established` stays zero: independent SSH connections are intentional. Each cloud lookup still uses the frozen instance. Mutations are never replayed. A missing or mixed tool error requires MSYS2 `openssh` and `rsync` in one installation; set `LOAF_MSYS2_ROOT` to its root, such as `C:\msys64`, rather than `usr\bin`. Test SSH configuration and authentication with that same MSYS2 installation. Use forward slashes in SSH config paths and quote spaces; keep host-key verification enabled.
+On native Windows, `masters_established` stays zero because independent SSH
+connections are intentional. A missing or mixed tool error requires MSYS2
+`openssh` and `rsync` in one installation; set `LOAF_MSYS2_ROOT` to its root
+(e.g. `C:\msys64`), not `usr\bin`. Use forward slashes in SSH config paths,
+quote spaces, and keep host-key verification enabled.
 
-Downloads reporting `UNSAFE_PATH` may contain Windows reserved names, trailing spaces/dots, case collisions, reparse points or unsupported links. Use compatible output names or a Linux filesystem in WSL; Loaf never renames outputs or overwrites a differently cased local name. Keep state and credentials on local NTFS with private ACLs. Preserve rejected stores when correcting permissions; do not delete uncertainty evidence. WSL uses separate Linux state and credentials. Native Unix-socket Agent adapters return `DESTINATION_UNSUPPORTED`; use Webhooks or a verified adapter inside WSL, without substituting sessions or bypassing permissions.
+Downloads reporting `UNSAFE_PATH` may contain Windows reserved names, trailing
+spaces/dots, case collisions, reparse points, or unsupported links. Use
+compatible output names or a Linux filesystem in WSL. Keep state and credentials
+on local NTFS with private ACLs; preserve rejected stores when fixing
+permissions. WSL uses separate Linux state and credentials.
 
-Connection failures include a stable `error.stage`, such as `cloud_connection`, `ssh_connect`, `runner_verify`, `sync`, `launch`, `observe`, or `pull`, while retaining the original error code and available SSH/provider diagnostics. A runner verification failure is not itself evidence of a damaged executable.
+## Interpret connection evidence
 
-Choose the next step from the available connection evidence:
+Connection failures include a stable `error.stage` (`cloud_connection`,
+`ssh_connect`, `runner_verify`, `sync`, `launch`, `observe`, `pull`) alongside
+the error code and safe failure classification:
 
-- Unknown host key: provider-backed connections accept new keys in the original
-  call. If rejected, check explicit host-key settings and `known_hosts` access.
-  Static targets retain their configured policy; use native `loaf ssh --target lab`
-  when a first-use decision is needed.
-- Changed host key: investigate the change first; do not delete `known_hosts`
-  entries or accept the replacement automatically.
-- Authentication or configuration problem: inspect `loaf machine show lab` and
-  the relevant SSH user, key/agent or config. Do not publish raw SSH diagnostics.
-- Timeout or disconnect: a fresh `check` can gather new evidence. An
-  `EXEC_UNCONFIRMED` result still requires checking what ran remotely before
-  repeating the foreground command.
+- **Unknown host key:** Provider-backed connections accept new keys via
+  `accept-new` during the original call. Static targets keep their OpenSSH
+  policy; run `loaf ssh --target lab` when a first-use confirmation is needed.
+- **Changed host key:** Investigate before changing `known_hosts`; Loaf never
+  deletes existing host keys automatically.
+- **Authentication or config error:** Inspect `loaf machine show lab` and your
+  SSH user, key/agent, or config. Do not publish raw SSH diagnostics.
+- **Timeout or disconnect:** Run `loaf check` for fresh evidence. An
+  `EXEC_UNCONFIRMED` (exit 3) result requires checking remote effects before
+  repeating a foreground command.
 
-Use the actual saved alias in place of `lab`. To share diagnostics, export the
-allowlisted `check --report` artifact; ordinary `check --json` is not a redacted
-report and can include tool paths.
+To share diagnostics safely, export the allowlisted `loaf check --report <path>`
+file; ordinary `check --json` includes tool paths and live health details.
 
-Finite read-only probes, status/log queries, output checks, and downloads make at most one extra attempt after a recognized transient transport failure, with a short cancellable backoff. Authentication, host-key, configuration, and path failures are not retried. Default log streams are not restarted after partial output; explicitly opt in to cursor recovery with `logs -f --reconnect` or `--resume`. Source sync, runner upload, submission, stop, cleanup, and foreground commands are never automatically replayed. Downloads retain completed files and reuse the original run and destination.
+Finite read-only probes, status/log queries, output checks, and downloads make
+at most one extra attempt after a recognized transient transport failure.
+Authentication, host-key, configuration, and path failures are not retried.
+Live `logs -f` streams are not restarted after partial output; query
+`loaf status <id>` or read a fresh tail with `loaf logs <id>` after a
+disconnect. Source sync, runner upload, submission, stop, cleanup, and
+foreground commands are never automatically replayed.
 
-For missing source files, use `loaf sync --dry-run` to inspect Git and Loaf exclusions. A project inside a parent repository's ignored directory remains subject to that ignore rule. For a failed command, inspect `loaf logs`; an accepted run can still fail because an interpreter, dependency, or input is missing. For a lost submission or stop confirmation, query the saved ID instead of starting a replacement task.
+For missing source files, run `loaf sync --dry-run` to inspect Git, default, and
+`sync.exclude` rules (remember `!pattern` can re-include non-secret defaults,
+while `loaf.toml` and secrets are always excluded). For a failed command, check
+`data.log_tail` or `loaf logs <id>`.

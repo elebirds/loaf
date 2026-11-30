@@ -15,7 +15,7 @@
   },
   "error": {
     "code": "BAD_CONFIG",
-    "message": "Cannot save local task state.",
+    "message": "Cannot read or save the local run locator. Check state file permissions and format.",
     "stage": "local_state"
   }
 }

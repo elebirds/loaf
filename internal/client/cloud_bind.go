@@ -1,9 +1,12 @@
 package client
 
 import (
+    "bytes"
     "context"
     "errors"
     "io"
+    "slices"
+    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
@@ -11,6 +14,47 @@ import (
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
 )
+
+const (
+    // DefaultRemoteBase is the fallback managed project directory on remote machines.
+    DefaultRemoteBase = "~/.local/share/loaf/projects"
+    // AutoDLRemoteBase is preferred automatically on AutoDL instances when /root/autodl-tmp is writable.
+    AutoDLRemoteBase = "/root/autodl-tmp/loaf/projects"
+
+    maxReadyTimeout = 10 * time.Minute
+    // DefaultCloneReadyTimeout is the recommended readiness timeout for clone data-disk copies.
+    DefaultCloneReadyTimeout = 30 * time.Minute
+    // MaxCloneReadyTimeout is the upper readiness bound for large clone data-disk copies.
+    MaxCloneReadyTimeout = 2 * time.Hour
+
+    autoDLTmpMarker   = "LOAF_AUTODL_TMP_WRITABLE"
+    autoDLProbeScript = `if [ -d /root/autodl-tmp ] && [ -w /root/autodl-tmp ]; then printf "LOAF_AUTODL_TMP_WRITABLE\n"; fi`
+
+    cloneStoppedStallPolls = 3
+    cloneErrorStallPolls   = 6
+)
+
+type limitedBuffer struct {
+    buf   bytes.Buffer
+    limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+    if remain := b.limit - b.buf.Len(); remain > 0 {
+        if len(p) > remain {
+            _, _ = b.buf.Write(p[:remain])
+        } else {
+            _, _ = b.buf.Write(p)
+        }
+    }
+    return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
+
+func hasMarkerLine(output, marker string) bool {
+    return slices.Contains(strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n"), marker)
+}
 
 func (c *Resources) binding(in CloudSelect, id string) (cloud.Binding, error) {
     b, err := c.localBinding(in, id)
@@ -50,10 +94,10 @@ func (c *Resources) localBinding(in CloudSelect, id string) (cloud.Binding, erro
 
 // CloudBind recovers an acquisition or attaches an explicitly selected instance.
 func (c *Resources) CloudBind(ctx context.Context, in CloudBindInput) (CloudBinding, error) {
-    if (in.Instance == "") == (in.Request == "") || (in.Name != "" && !config.ValidName(in.Name)) || (in.Name == "" && in.Request == "") || in.ReadyTimeout < 0 || in.ReadyTimeout > 10*time.Minute {
+    if (in.Instance == "") == (in.Request == "") || (in.Name != "" && !config.ValidName(in.Name)) || (in.Name == "" && in.Request == "") || in.ReadyTimeout < 0 {
         return CloudBinding{}, cloudConfigError()
     }
-    remote := "~/.local/share/loaf/projects"
+    remote := DefaultRemoteBase
     if in.RemoteBase != nil {
         remote = *in.RemoteBase
     }
@@ -72,7 +116,7 @@ func (c *Resources) CloudBind(ctx context.Context, in CloudBindInput) (CloudBind
             return CloudBinding{}, cloudConfigError()
         }
         b = cloud.Binding{Ref: *saved.Instance, Settings: saved.Settings}
-        if in.RemoteBase == nil {
+        if in.RemoteBase == nil && saved.RemoteBase != "" {
             remote = saved.RemoteBase
         }
         if target, ok := c.Settings.Targets[in.Name]; ok && target.Cloud != nil && *target.Cloud == b {
@@ -84,15 +128,34 @@ func (c *Resources) CloudBind(ctx context.Context, in CloudBindInput) (CloudBind
             return CloudBinding{}, err
         }
     }
+    maxReady := maxReadyTimeout
+    readyTimeout := in.ReadyTimeout
+    if saved.Plan.Clone != nil || in.Request == "" {
+        maxReady = MaxCloneReadyTimeout
+    }
+    if in.DefaultReadyTimeout {
+        if saved.Plan.Clone != nil {
+            readyTimeout = DefaultCloneReadyTimeout
+        } else {
+            readyTimeout = 5 * time.Minute
+        }
+    }
+    if readyTimeout > maxReady {
+        return CloudBinding{}, cloudConfigError()
+    }
     if in.RemoteBase == nil && in.Request == "" {
-        if saved, ok := c.Settings.Targets[in.Name]; ok && saved.Cloud != nil && *saved.Cloud == b {
+        if saved, ok := c.Settings.Targets[in.Name]; ok && saved.Cloud != nil && *saved.Cloud == b && saved.RemoteBase != "" {
             remote = saved.RemoteBase
         }
+    }
+    autoDetect := in.RemoteBase == nil && !saved.RemoteBaseExplicit && (remote == "" || remote == DefaultRemoteBase)
+    if remote == "" {
+        remote = DefaultRemoteBase
     }
     if !config.ValidRemotePath(remote) {
         return CloudBinding{}, cloudConfigError()
     }
-    result, err := c.bindCloud(ctx, in.Name, b, remote, in.Replace, in.ReadyTimeout, saved.Plan.Clone, in.Progress)
+    result, err := c.bindCloud(ctx, in.Name, b, remote, in.Replace, autoDetect, readyTimeout, saved.Plan.Clone, in.Progress)
     if in.Request != "" {
         result.Request = &saved
     }
@@ -105,8 +168,8 @@ func (c *Resources) CloudBind(ctx context.Context, in CloudBindInput) (CloudBind
     return result, err
 }
 
-func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding, remote string, replace bool, ready time.Duration, clone *cloud.CloneSource, progress ...func(cloud.Event) error) (CloudBinding, error) {
-    result := CloudBinding{Target: name, Instance: b.Ref, Status: "not_bound"}
+func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding, remote string, replace, autoDetect bool, ready time.Duration, clone *cloud.CloneSource, progress ...func(cloud.Event) error) (CloudBinding, error) {
+    result := CloudBinding{Target: name, Instance: b.Ref, Status: "not_bound", RemoteBase: remote}
     if !config.ValidCloudBinding(b) {
         return result, fault.New("BAD_CONFIG", "cloud_config", nil)
     }
@@ -135,6 +198,9 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
     var provider cloud.Provider
     probes := 0
     started := time.Now()
+    var waited time.Duration
+    stoppedWhileCopying := 0
+    consecutiveGetFailures := 0
     emit := func(stage string, failure error, next *time.Time) error {
         if len(progress) == 0 || progress[0] == nil {
             return nil
@@ -161,7 +227,13 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
         if failure != nil && !retryableReadiness(failure) {
             return result, failure
         }
-        if failure == nil {
+        if failure != nil {
+            consecutiveGetFailures++
+            if clone != nil && ready > 0 && consecutiveGetFailures >= cloneErrorStallPolls {
+                return result, cloneReadinessFailure(failure)
+            }
+        } else {
+            consecutiveGetFailures = 0
             if clone != nil {
                 result.CloneDataStatus = observed.CloneDataStatus
                 if b.Ref == clone.Instance || observed.Region != clone.Region {
@@ -170,21 +242,35 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                 if observed.CloneDataStatus == "failed" {
                     return result, fault.New("CLONE_FAILED", "cloud_clone_failed", map[string]any{"ID": b.Ref.ID})
                 }
+                if observed.Status == "stopped" && observed.CloneDataStatus != "succeeded" {
+                    stoppedWhileCopying++
+                    if ready > 0 && stoppedWhileCopying >= cloneStoppedStallPolls {
+                        return result, cloneReadinessFailure(fault.New("CLOUD_NOT_READY", "cloud_clone_stalled", nil))
+                    }
+                } else {
+                    stoppedWhileCopying = 0
+                }
             }
             if result.Status == "not_bound" {
                 if err := c.Config.Add(ctx, name, target, replace); err != nil {
                     return result, err
                 }
                 result.Status = "bound"
+                result.RemoteBase = target.RemoteBase
                 if c.Settings.Targets == nil {
                     c.Settings.Targets = map[string]config.Target{}
+                }
+                if prev, ok := c.Settings.Targets[name]; ok && (prev.Cloud == nil || prev.Cloud.Ref != b.Ref) {
+                    delete(c.Settings.RunModes, name)
                 }
                 c.Settings.Targets[name] = target
             }
         }
         stage := "starting"
-        if clone != nil && observed.CloneDataStatus != "succeeded" {
-            stage = "copying"
+        if clone != nil {
+            if observed.CloneDataStatus == "copying" || (observed.Status == "running" && observed.CloneDataStatus != "succeeded") {
+                stage = "copying"
+            }
         }
         if e := emit(stage, failure, nil); e != nil {
             return result, e
@@ -195,14 +281,30 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
             if e := emit(stage, nil, nil); e != nil {
                 return result, e
             }
+            probeArgs := []string{"/bin/true"}
+            var probeOut limitedBuffer
+            var stdout io.Writer = io.Discard
+            if autoDetect && b.Ref.Provider == "autodl" {
+                probeArgs = []string{"/bin/sh", "-c", autoDLProbeScript}
+                probeOut.limit = 4096
+                stdout = &probeOut
+            }
             probe, stop := context.WithTimeout(deadline, 10*time.Second)
-            _, failure = c.Operations.Exec(probe, target, ssh.ExecInput{Args: []string{"/bin/true"}, Batch: true}, nil, io.Discard, io.Discard)
+            _, failure = c.Operations.Exec(probe, target, ssh.ExecInput{Args: probeArgs, Batch: true}, nil, stdout, io.Discard)
             retry := retryableReadiness(failure) || errors.Is(probe.Err(), context.DeadlineExceeded) && deadline.Err() == nil
             stop()
             if ctx.Err() != nil {
                 return result, ctx.Err()
             }
             if failure == nil {
+                if autoDetect && b.Ref.Provider == "autodl" && hasMarkerLine(probeOut.String(), autoDLTmpMarker) {
+                    target.RemoteBase = AutoDLRemoteBase
+                    if err := c.Config.Add(ctx, name, target, true); err != nil {
+                        return result, err
+                    }
+                    c.Settings.Targets[name] = target
+                    result.RemoteBase = target.RemoteBase
+                }
                 result.Status = "ready"
                 return result, nil
             }
@@ -210,17 +312,18 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                 return result, readinessFailure(failure)
             }
         }
-        if ready == 0 || deadline.Err() != nil {
+        if ready == 0 || deadline.Err() != nil || (clone != nil && waited >= ready) {
             if clone != nil {
                 return result, cloneReadinessFailure(failure)
             }
             return result, readinessFailure(failure)
         }
-        next := time.Now().Add(5 * time.Second).UTC()
+        step := 5 * time.Second
+        next := time.Now().Add(step).UTC()
         if e := emit(stage, failure, &next); e != nil {
             return result, e
         }
-        if e := c.waitReady(deadline, 5*time.Second); e != nil {
+        if e := c.waitReady(deadline, step); e != nil {
             if ctx.Err() != nil {
                 return result, ctx.Err()
             }
@@ -229,6 +332,7 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
             }
             return result, readinessFailure(failure)
         }
+        waited += step
     }
 }
 

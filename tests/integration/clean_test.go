@@ -42,7 +42,8 @@ func TestCleanRemoteRetryAndTransferLock(t *testing.T) {
     root := `/home/researcher/clean 中文 'quoted' $literal`
     f.managedRemote(root)
     f.shell(`printf shared >"$1/shared"`, root)
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "project", RunID: "run", Args: []string{"/bin/sh", "-c", "mkdir outputs; printf weights >outputs/model.bin; exit 7"}}
+    f.prepareRun(ctx, helper.Path, root, "project", "run")
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "run", Args: []string{"/bin/sh", "-c", "mkdir outputs; printf weights >outputs/model.bin; exit 7"}}
     if _, err := f.client.Control(ctx, f.target, helper.Path, req, true); err != nil {
         t.Fatal(err)
     }

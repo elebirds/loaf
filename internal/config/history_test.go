@@ -7,35 +7,35 @@ import (
     "testing"
 )
 
-func TestPSLimitPrecedenceAndExplicitZero(t *testing.T) {
+func TestStatusLimitPrecedenceAndExplicitZero(t *testing.T) {
     one, three, zero, high := 1, 3, 0, 1001
     for _, tc := range []struct {
-        layers []PSSettings
+        layers []StatusSettings
         want   int
     }{
         {nil, 20},
-        {[]PSSettings{{Limit: &three}, {}}, 3},
-        {[]PSSettings{{Limit: &three}, {Limit: &one}, {}}, 1},
-        {[]PSSettings{{Limit: &one}, {Limit: &three}}, 3},
+        {[]StatusSettings{{Limit: &three}, {}}, 3},
+        {[]StatusSettings{{Limit: &three}, {Limit: &one}, {}}, 1},
+        {[]StatusSettings{{Limit: &one}, {Limit: &three}}, 3},
     } {
-        got, err := ResolvePSLimit(tc.layers...)
+        got, err := ResolveStatusLimit(tc.layers...)
         if err != nil || got != tc.want {
             t.Fatal(got, err, tc.want)
         }
     }
     for _, bad := range []int{zero, -1, high} {
-        if _, err := ResolvePSLimit(PSSettings{Limit: &bad}); err == nil {
+        if _, err := ResolveStatusLimit(StatusSettings{Limit: &bad}); err == nil {
             t.Fatal("accepted invalid limit", bad)
         }
     }
 }
 
-func TestPSSettingsPersistAndValidate(t *testing.T) {
+func TestStatusSettingsPersistAndValidate(t *testing.T) {
     store := testStore(t)
     if err := os.MkdirAll(filepath.Dir(store.ConfigFile), 0700); err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(store.ConfigFile, []byte("format_version = 1\n[ps]\nlimit = 37\n"), 0600); err != nil {
+    if err := os.WriteFile(store.ConfigFile, []byte("format_version = 1\n[status]\nlimit = 37\n"), 0600); err != nil {
         t.Fatal(err)
     }
     if err := store.Add(context.Background(), "lab", Target{Destination: "lab", RemoteBase: "~/projects"}, false); err != nil {
@@ -45,21 +45,21 @@ func TestPSSettingsPersistAndValidate(t *testing.T) {
         t.Fatal(err)
     }
     cfg, err := store.Load()
-    if err != nil || cfg.PS.Limit == nil || *cfg.PS.Limit != 37 {
+    if err != nil || cfg.Status.Limit == nil || *cfg.Status.Limit != 37 {
         t.Fatal(cfg, err)
     }
     root := t.TempDir()
     file := filepath.Join(root, "loaf.toml")
-    if err := os.WriteFile(file, []byte("[ps]\nlimit = 5\n"), 0600); err != nil {
+    if err := os.WriteFile(file, []byte("[status]\nlimit = 5\n"), 0600); err != nil {
         t.Fatal(err)
     }
     _, project, err := Discover(context.Background(), root)
-    if err != nil || project.PS.Limit == nil || *project.PS.Limit != 5 {
+    if err != nil || project.Status.Limit == nil || *project.Status.Limit != 5 {
         t.Fatal(project, err)
     }
     for _, value := range []string{"0", "-1", "1001", "'20'"} {
         for _, destination := range []string{file, store.ConfigFile} {
-            data := "[ps]\nlimit = " + value + "\n"
+            data := "[status]\nlimit = " + value + "\n"
             if destination == store.ConfigFile {
                 data = "format_version = 1\n" + data
             }

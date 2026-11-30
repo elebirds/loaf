@@ -34,7 +34,7 @@ type uxGCleaner struct {
     clean    func(execution.CleanResult) (execution.CleanResult, error)
 }
 
-func (c *uxGCleaner) Preview(_ context.Context, ref task.RunRef, _, prepare bool) (execution.CleanResult, error) {
+func (c *uxGCleaner) Preview(_ context.Context, ref task.RunRef, _, prepare, _ bool) (execution.CleanResult, error) {
     c.previews = append(c.previews, ref)
     c.repairs = append(c.repairs, prepare)
     result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", Submission: ref.Submission, CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: ref.RemoteDir + "/runs/" + ref.ID, Eligible: true, Ref: ref}
@@ -199,7 +199,7 @@ func (r *uxGPreviewRemote) Control(_ context.Context, _ config.Target, _ string,
     return &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", CreatedAt: time.Now().UTC(), SupervisorPID: 123}, nil
 }
 
-func TestUXGCachedTerminalDoesNotAuthorizePreparingUncertainOrRunning(t *testing.T) {
+func TestUXGCachedTerminalDoesNotAuthorizeUncertainOrRunning(t *testing.T) {
     c, _, refs := uxGCleanupFixture(t, 1)
     remote := &uxGPreviewRemote{}
     c.Runs.Remote = remote
@@ -221,14 +221,14 @@ func TestUXGCachedTerminalDoesNotAuthorizePreparingUncertainOrRunning(t *testing
     if err == nil || len(batch.Runs) != 3 || remote.queries != 1 {
         t.Fatal(batch, err, remote.queries)
     }
-    for i, item := range batch.Runs {
-        want := "CLEAN_NOT_CONFIRMED"
-        if i == 2 {
-            want = "CLEAN_NOT_TERMINAL"
-        }
-        if item.Eligible || item.ErrorCode != want {
-            t.Fatal("cached status widened cleanup eligibility", item)
-        }
+    if !batch.Runs[0].Eligible || batch.Runs[0].ErrorCode != "" {
+        t.Fatal("preparing run should be eligible via unified no-start fence", batch.Runs[0])
+    }
+    if batch.Runs[1].Eligible || batch.Runs[1].ErrorCode != "CLEAN_NOT_CONFIRMED" {
+        t.Fatal("cached status widened cleanup eligibility for uncertain", batch.Runs[1])
+    }
+    if batch.Runs[2].Eligible || batch.Runs[2].ErrorCode != "CLEAN_NOT_TERMINAL" {
+        t.Fatal("cached status widened cleanup eligibility for running", batch.Runs[2])
     }
     if _, err := c.ExecuteClean(context.Background(), batch, CallPolicy{}); err == nil {
         t.Fatal("ineligible batch reached deletion")

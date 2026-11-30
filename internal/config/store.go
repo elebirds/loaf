@@ -33,14 +33,16 @@ type Global struct {
     Language      string                   `toml:"language,omitempty"`
     Sync          SyncSettings             `toml:"sync,omitempty"`
     Run           RunPreferences           `toml:"run,omitempty"`
-    PS            PSSettings               `toml:"ps,omitempty"`
+    Status        StatusSettings           `toml:"status,omitempty"`
     Logs          LogSettings              `toml:"logs,omitempty"`
     Stop          StopSettings             `toml:"stop,omitempty"`
     Pull          PullSettings             `toml:"pull,omitempty"`
     Exec          ExecSettings             `toml:"exec,omitempty"`
+    Notify        NotifySettings           `toml:"notify,omitempty"`
     Cloud         cloud.Settings           `toml:"cloud,omitzero"`
     Resources     map[string]cloud.Profile `toml:"resources,omitempty"`
     Targets       map[string]Target        `toml:"targets"`
+    RunModes      map[string]RunMode       `toml:"run_modes,omitempty"`
 }
 
 // Project is one local working directory and its personal default target.
@@ -108,7 +110,7 @@ func (s *Store) Load() (c Global, err error) {
     if _, err := ResolveWait(c.Run.Wait); err != nil {
         return c, err
     }
-    if _, err := ResolvePSLimit(c.PS); err != nil {
+    if _, err := ResolveStatusLimit(c.Status); err != nil {
         return c, err
     }
     if _, err := ResolveTail(c.Logs); err != nil {
@@ -123,12 +125,20 @@ func (s *Store) Load() (c Global, err error) {
     if _, err := ResolveExecCWD(c.Exec); err != nil {
         return c, err
     }
+    if err := ValidateNotify(c.Notify); err != nil {
+        return c, err
+    }
     if err := validateCloud(c.Cloud, c.Resources); err != nil {
         return c, err
     }
-    for _, target := range c.Targets {
-        if target.Cloud != nil && !ValidCloudBinding(*target.Cloud) {
-            return c, fault.New("BAD_CONFIG", "cloud_config", nil)
+    for name, target := range c.Targets {
+        if err := validateTarget(name, target); err != nil {
+            return c, err
+        }
+    }
+    for alias, mode := range c.RunModes {
+        if _, ok := c.Targets[alias]; !ok || !mode.Valid() {
+            return c, fault.Invalid("run_modes", "invalid_value", "run_mode_invalid")
         }
     }
     return c, nil
@@ -157,21 +167,45 @@ func cleanRemote(value string) bool {
     return cleaned != "/" && cleaned != "~"
 }
 
-// Add saves a new alias. Existing aliases require an explicit replacement.
-func (s *Store) Add(ctx context.Context, name string, target Target, replace bool) error {
+func validateTarget(name string, target Target) error {
     if !ValidName(name) || !ValidRemotePath(target.RemoteBase) {
         return fault.New("BAD_CONFIG", "invalid_target", nil)
     }
-    if target.Cloud != nil && (!ValidCloudBinding(*target.Cloud) || target.Destination != "") {
-        return fault.New("BAD_CONFIG", "cloud_config", nil)
+    if target.Cloud != nil {
+        if !ValidCloudBinding(*target.Cloud) || target.Destination != "" {
+            return fault.New("BAD_CONFIG", "cloud_config", nil)
+        }
+        return nil
+    }
+    if target.Destination == "" {
+        return fault.New("BAD_CONFIG", "invalid_target", nil)
+    }
+    return nil
+}
+
+func sameTargetIdentity(a, b Target) bool {
+    if a.Cloud != nil && b.Cloud != nil {
+        return a.Cloud.Ref == b.Cloud.Ref
+    }
+    return a.Cloud == nil && b.Cloud == nil && a.Destination != "" && a.Destination == b.Destination
+}
+
+// Add saves a new alias. Existing aliases require an explicit replacement.
+func (s *Store) Add(ctx context.Context, name string, target Target, replace bool) error {
+    if err := validateTarget(name, target); err != nil {
+        return err
     }
     return locked(ctx, s.ConfigFile, func() error {
         c, err := s.Load()
         if err != nil {
             return err
         }
-        if _, ok := c.Targets[name]; ok && !replace {
+        existing, ok := c.Targets[name]
+        if ok && !replace {
             return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": name})
+        }
+        if replace && ok && !sameTargetIdentity(existing, target) {
+            delete(c.RunModes, name)
         }
         c.Targets[name] = target
         data, err := toml.Marshal(c)

@@ -27,20 +27,20 @@ func (s Service) localView(ref task.RunRef) (View, error) {
     return v, nil
 }
 
-// remember receives only a query failure. Consumption and local persistence
-// errors do not invalidate an independently verified remote observation.
+// remember persists confirmed remote observations and query failures independently.
 func (s Service) remember(ctx context.Context, ref task.RunRef, v View, queryErr error) error {
-    if s.Observations == nil || v.ID == "" || ref.Cleanup != nil || ref.Abandonment != nil && ref.Abandonment.NoStartAt != nil {
+    if s.Observations == nil || v.ID == "" || ref.Cleanup != nil {
         return nil
     }
     next := task.RunObservation{}
     now := time.Now().UTC()
-    // A final failure can coexist with previously confirmed stream events.
     if !v.ObservedAt.IsZero() {
-        next.Last = &task.ObservedRun{ObservedAt: v.ObservedAt, Status: v.Status, Phase: v.Phase, ExitCode: v.ExitCode, Signal: v.Signal, CompletedAt: v.CompletedAt}
+        logTail := ""
+        if v.Status == "failed" || v.Status == "lost" {
+            logTail = trimTailBytes(v.LogTail, 32*1024)
+        }
+        next.Last = &task.ObservedRun{ObservedAt: v.ObservedAt, Status: v.Status, Phase: v.Phase, ExitCode: v.ExitCode, Signal: v.Signal, Reason: v.Reason, StopGraceMillis: v.StopGraceMillis, LogTail: logTail, CompletedAt: v.CompletedAt}
     }
-    // Local cancellation/observation-budget expiry does not establish a new
-    // connection failure. Keep the last actual failure independently.
     if queryErr != nil && ctx.Err() == nil {
         stage := fault.Stage(queryErr)
         if stage == "" {

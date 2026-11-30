@@ -5,10 +5,10 @@ import (
     "database/sql"
     "os"
     "path/filepath"
+    "strings"
     "testing"
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/queue"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
@@ -21,6 +21,9 @@ func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store)
     directory, err := QueueDirectory()
     if err != nil {
         t.Fatal(err)
+    }
+    if !strings.HasSuffix(directory, filepath.Join("loaf", "queue-v2")) {
+        t.Fatalf("unexpected queue directory %q", directory)
     }
     identity, err := queueIdentity("")
     if err != nil {
@@ -40,7 +43,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     root := managedRoot(t)
     if err := updateCache(root, "project", func(cache string, _ *os.File) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("frozen"), 0600)
-    }); err != nil {
+    }, nil); err != nil {
         t.Fatal(err)
     }
     now := time.Now().UTC()
@@ -68,7 +71,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    _, err = copyWork(run, dir)
+    _, err = copyWork(ctx, run, dir)
     lock.Close()
     if err != nil {
         t.Fatal(err)
@@ -78,7 +81,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     }
     if err = updateCache(root, "project", func(cache string, _ *os.File) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("newer"), 0600)
-    }); err != nil {
+    }, nil); err != nil {
         t.Fatal(err)
     }
     frozen, err := os.ReadFile(filepath.Join(dir, "work", "input.txt"))
@@ -95,28 +98,27 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err = call(queue.Command{Action: "clean-preview", ID: request.ID}); err != nil {
-        t.Fatal(err)
+    cleanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID}
+    preview, err := Clean(ctx, cleanReq, true)
+    if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
+        t.Fatalf("preview=%+v err=%v", preview, err)
     }
     after, err := os.ReadDir(dir)
     if err != nil || len(before) != len(after) {
         t.Fatalf("preview changed metadata: %v %v", after, err)
     }
-    if _, err = call(queue.Command{Action: "clean", ID: request.ID}); err != nil {
-        t.Fatal(err)
+    receipt, err := Clean(ctx, cleanReq, false)
+    if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+        t.Fatalf("receipt=%+v err=%v", receipt, err)
     }
     if _, err = os.Stat(dir); !os.IsNotExist(err) {
         t.Fatalf("payload remains: %v", err)
     }
-    if _, err = call(queue.Command{Action: "clean", ID: request.ID}); err != nil {
+    if _, err = Clean(ctx, cleanReq, false); err != nil {
         t.Fatal(err)
     }
     if QueueRunGuard(run, true) == nil {
         t.Fatal("cleanup removed no-start protection")
-    }
-    page, err := store.Events(ctx, event.ReadInput{Limit: 20})
-    if err != nil || len(page.Events) != 2 {
-        t.Fatalf("facts=%+v error=%v", page, err)
     }
 }
 
@@ -195,6 +197,19 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
         t.Fatal(err)
     }
     now := time.Now().UTC()
+    missingEntry, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, ID: "q_missing", TargetID: store.TargetID, ProjectID: "project", RunID: "missing_run", CreatedAt: now}, queue.Execution{Version: wire.Version, Root: root, Args: []string{"command"}})
+    if err != nil {
+        t.Fatal(err)
+    }
+    if _, err = store.Cancel(ctx, missingEntry.Request.ID); err != nil {
+        t.Fatal(err)
+    }
+    missingReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: missingEntry.Request.RunID}
+    if receipt, err := Clean(ctx, missingReq, false); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+        t.Fatalf("missing not-started payload cannot be cleaned: receipt=%+v err=%v", receipt, err)
+    }
+
+    // failCopy leaves phase=copying with no Supervisor/child. Unified Clean reclaims it safely.
     e, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, ID: "q_partial", TargetID: store.TargetID, ProjectID: "project", RunID: "partial", CreatedAt: now}, queue.Execution{Version: wire.Version, Root: root, Args: []string{"command"}})
     if err != nil {
         t.Fatal(err)
@@ -206,11 +221,6 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if err = cleanQueuedInput(ctx, e, false); err != nil {
-        t.Fatalf("missing not-started payload cannot be cleaned: %v", err)
-    }
-    // failCopy leaves phase=copying with no Supervisor/child. This is safe to
-    // reclaim only through the retained canceled request's no-start proof.
     dir := filepath.Join(root, "runs", e.Request.RunID)
     if err = os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {
         t.Fatal(err)
@@ -227,8 +237,9 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
         t.Fatal(err)
     }
     state.Close()
-    if err = cleanQueuedInput(ctx, e, false); err != nil {
-        t.Fatalf("partial not-started payload cannot be cleaned: %v", err)
+    partialCleanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: e.Request.RunID}
+    if receipt, err := Clean(ctx, partialCleanReq, false); err != nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+        t.Fatalf("partial not-started payload cannot be cleaned: receipt=%+v err=%v", receipt, err)
     }
     if _, err = os.Stat(dir); !os.IsNotExist(err) {
         t.Fatalf("partial payload remains: %v", err)
@@ -258,4 +269,177 @@ func TestQueueCancelBeforePrepareDurablyBlocksDelayedCopyAndLaunch(t *testing.T)
     if _, err = queueControlAt(ctx, req, directory, identity, func(string) error { return nil }); err == nil {
         t.Fatal("late preparation replaced no-start tombstone")
     }
+}
+
+func TestQueuedExecutionInjectsCUDAVisibleDevicesFromGPUIDs(t *testing.T) {
+    at := time.Now().UTC()
+    baseEnv := map[string]string{"FOO": "bar"}
+    e := queuestate.Entry{
+        Request: queue.Request{
+            ID:          "q_gpu",
+            ProjectID:   "project",
+            RunID:       "run_gpu",
+            AttemptedAt: &at,
+            GPUIDs:      []string{"2", "3"},
+        },
+        Execution: queue.Execution{
+            Version: wire.Version,
+            Root:    "/tmp/project",
+            Args:    []string{"python", "train.py"},
+            Env:     baseEnv,
+        },
+    }
+
+    launchReq := queuedExecution(e, "launch")
+    if launchReq.Env["CUDA_VISIBLE_DEVICES"] != "2,3" || launchReq.Env["FOO"] != "bar" {
+        t.Fatalf("launch env=%+v want CUDA_VISIBLE_DEVICES=2,3", launchReq.Env)
+    }
+    // Original Execution.Env map must not be mutated.
+    if _, mutated := baseEnv["CUDA_VISIBLE_DEVICES"]; mutated {
+        t.Fatal("queuedExecution mutated caller Execution.Env")
+    }
+
+    // Non-launch actions (e.g. status) do not inject CUDA_VISIBLE_DEVICES.
+    statusReq := queuedExecution(e, "status")
+    if _, injected := statusReq.Env["CUDA_VISIBLE_DEVICES"]; injected {
+        t.Fatalf("status request should not inject CUDA_VISIBLE_DEVICES: %+v", statusReq.Env)
+    }
+
+    // Explicit user CUDA_VISIBLE_DEVICES is preserved untouched.
+    e.Execution.Env = map[string]string{"CUDA_VISIBLE_DEVICES": "0"}
+    explicitReq := queuedExecution(e, "launch")
+    if explicitReq.Env["CUDA_VISIBLE_DEVICES"] != "0" {
+        t.Fatalf("overwrote explicit CUDA_VISIBLE_DEVICES: %+v", explicitReq.Env)
+    }
+
+    // Nil Execution.Env still allocates map and injects CUDA_VISIBLE_DEVICES.
+    e.Execution.Env = nil
+    nilEnvReq := queuedExecution(e, "launch")
+    if nilEnvReq.Env["CUDA_VISIBLE_DEVICES"] != "2,3" {
+        t.Fatalf("failed to inject into nil env: %+v", nilEnvReq.Env)
+    }
+}
+
+func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
+    ctx := context.Background()
+    directory, identity, store := queueFixture(t)
+    root := managedRoot(t)
+    call := func(command queue.Command) (queue.Result, error) {
+        return queueControlAt(ctx, wire.Request{FormatVersion: 1, Version: wire.Version, Queue: &command}, directory, identity, func(string) error { return nil })
+    }
+    slots, gpusPerSlot := 2, 2
+    idleMs := int64(60000)
+    res, err := call(queue.Command{
+        Action:             "enable",
+        Slots:              &slots,
+        GPUs:               []string{"0", "1", "2", "3"},
+        GPUsPerSlot:        &gpusPerSlot,
+        IdleShutdownMillis: &idleMs,
+        WebhookURL:         "https://example.invalid/hook",
+        WebhookBearer:      "tok",
+    })
+    if err != nil || res.Status == nil || res.Status.Slots != 2 || res.Status.GPUsPerSlot != 2 || len(res.Status.GPUs) != 4 || res.Status.IdleShutdownMillis != idleMs {
+        t.Fatalf("enable failed: res=%+v err=%v", res, err)
+    }
+    if cfg := loadQueueWebhook(directory); cfg.URL != "https://example.invalid/hook" || cfg.Bearer != "tok" {
+        t.Fatalf("webhook config not saved: %+v", cfg)
+    }
+
+    // Prepare & admit 2 jobs, reserve them, verify disjoint CUDA_VISIBLE_DEVICES and QueueRunGuard acceptance.
+    now := time.Now().UTC()
+    for _, id := range []string{"q1", "q2"} {
+        qReq := queue.Request{FormatVersion: 1, ID: id, TargetID: store.TargetID, ProjectID: "project", RunID: "run_" + id, CreatedAt: now}
+        execSpec := queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
+        if _, err := call(queue.Command{Action: "prepare", Request: &qReq, Execution: &execSpec}); err != nil {
+            t.Fatal(err)
+        }
+        if _, err := store.Admit(ctx, id); err != nil {
+            t.Fatal(err)
+        }
+    }
+    reserved, err := store.Reserve(ctx, queue.FIFO{})
+    if err != nil || len(reserved) != 2 {
+        t.Fatalf("reserved=%+v err=%v", reserved, err)
+    }
+    e0, err := store.MarkAttempted(ctx, reserved[0].Request.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+    e1, err := store.MarkAttempted(ctx, reserved[1].Request.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+    req0 := queuedExecution(e0, "launch")
+    req1 := queuedExecution(e1, "launch")
+    if req0.Env["CUDA_VISIBLE_DEVICES"] != "0,1" || req1.Env["CUDA_VISIBLE_DEVICES"] != "2,3" {
+        t.Fatalf("unexpected GPU slices: req0=%v req1=%v", req0.Env, req1.Env)
+    }
+    if err := QueueRunGuard(req0, true); err != nil {
+        t.Fatalf("QueueRunGuard rejected valid GPU-injected launch: %v", err)
+    }
+
+    // Reset clears stale reservations and removes saved webhook.json.
+    resetRes, err := call(queue.Command{Action: "reset"})
+    if err != nil || resetRes.Status == nil || resetRes.Status.Reserved != 0 {
+        t.Fatalf("reset failed: %+v err=%v", resetRes, err)
+    }
+    if cfg := loadQueueWebhook(directory); cfg.URL != "" {
+        t.Fatalf("reset did not remove webhook.json: %+v", cfg)
+    }
+
+    // Re-enabling on a CPU host (no nvidia-smi) clears stale GPUs and persists AllowInsecureHTTP.
+    t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
+    slots1 := 1
+    cpuRes, err := call(queue.Command{
+        Action:                   "enable",
+        Slots:                    &slots1,
+        WebhookURL:               "http://10.0.0.5/hook",
+        WebhookAllowInsecureHTTP: true,
+    })
+    if err != nil || cpuRes.Status == nil || len(cpuRes.Status.GPUs) != 0 {
+        t.Fatalf("CPU enable did not clear stale GPUs: res=%+v err=%v", cpuRes, err)
+    }
+    if cfg := loadQueueWebhook(directory); cfg.URL != "http://10.0.0.5/hook" || !cfg.AllowInsecureHTTP {
+        t.Fatalf("webhook AllowInsecureHTTP not persisted: %+v", cfg)
+    }
+}
+
+func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *testing.T) {
+    ctx := context.Background()
+    directory, _, store := queueFixture(t)
+    root := managedRoot(t)
+    now := time.Now().UTC()
+    qReq := queue.Request{FormatVersion: 1, ID: "q_perm", TargetID: store.TargetID, ProjectID: "project", RunID: "r_perm", CreatedAt: now}
+    execSpec := queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
+    if _, err := store.Prepare(ctx, qReq, execSpec); err != nil {
+        t.Fatal(err)
+    }
+    if err := claimQueuedRun(directory, qReq.RunID); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Admit(ctx, qReq.ID); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Reserve(ctx, queue.FIFO{}); err != nil {
+        t.Fatal(err)
+    }
+    e, err := store.MarkAttempted(ctx, qReq.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+    // Run directory was never created -> Handle returns RUN_NOT_FOUND -> terminal failure releases slot.
+    outcome, launchErr := (queueRuns{}).Launch(ctx, e)
+    if launchErr == nil || !outcome.Terminal || outcome.Code != "RUN_NOT_FOUND" {
+        t.Fatalf("expected terminal RUN_NOT_FOUND outcome, got %+v err=%v", outcome, launchErr)
+    }
+    obsOutcome, obsErr := (queueRuns{}).Observe(ctx, e)
+    if obsErr == nil || !obsOutcome.Terminal || obsOutcome.Code != "RUN_NOT_FOUND" {
+        t.Fatalf("expected terminal observe RUN_NOT_FOUND outcome, got %+v err=%v", obsOutcome, obsErr)
+    }
+
+    // Stale coordinator.pid with mismatched start time must NOT send SIGUSR1 to current process.
+    if err := writeQueueFileAtomic(directory, "coordinator.pid", []byte("1 wrong-start wrong-boot\n")); err != nil {
+        t.Fatal(err)
+    }
+    signalCoordinator(directory)
 }

@@ -69,7 +69,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil || !preview.Eligible || preview.Cleaned || remote.queries != 1 || remote.arches != 0 || remote.deploys != 0 || remote.cleans != 0 {
         t.Fatal(preview, err, remote)
     }
@@ -82,7 +82,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
         t.Fatal("preview changed local state")
     }
     ref.Submission = "uncertain"
-    _, err = service.Preview(context.Background(), ref, true, false)
+    _, err = service.Preview(context.Background(), ref, true, false, false)
     var f *fault.Error
     if !errors.As(err, &f) || f.Code != "CLEAN_NOT_CONFIRMED" || remote.queries != 1 {
         t.Fatal(err, remote.queries)
@@ -91,7 +91,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
 
 func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -110,7 +110,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
         t.Fatal(err)
     }
     remote.lost = false
-    recovery, err := service.Preview(context.Background(), latest, true, false)
+    recovery, err := service.Preview(context.Background(), latest, true, false, false)
     if err != nil || remote.queries != 1 {
         t.Fatal(recovery, err, remote.queries)
     }
@@ -140,7 +140,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
 
 func TestRejectedCleanupDoesNotHideAvailableRunData(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -201,7 +201,7 @@ func TestSuccessfulObservationConfirmsOnlyAcceptedUncertainLocator(t *testing.T)
 
 func TestRejectedRetryDoesNotEraseEarlierUnconfirmedCleanup(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -210,7 +210,7 @@ func TestRejectedRetryDoesNotEraseEarlierUnconfirmedCleanup(t *testing.T) {
         t.Fatal("lost confirmation was reported as success")
     }
     latest, _ := service.Runs.Select(ref.ProjectID, "")
-    preview, err = service.Preview(context.Background(), latest, true, false)
+    preview, err = service.Preview(context.Background(), latest, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -242,7 +242,7 @@ func (s *failedCleanupSave) RecordCleanup(ctx context.Context, ref task.RunRef, 
 func TestCleanupFinalSaveFailureKeepsPersistentUnconfirmedResult(t *testing.T) {
     service, ref, _, store := cleanupFixture(t)
     service.Index = &failedCleanupSave{CleanupIndex: store}
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -267,16 +267,109 @@ func TestCleanupPreviewRepairsOnlyWhenExplicitlyRequested(t *testing.T) {
         repairs++
         return "/verified/current/helper", nil
     }
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil || !preview.Eligible || repairs != 0 {
         t.Fatal(preview, err, repairs)
     }
-    ready, err := service.Preview(context.Background(), ref, true, true)
+    ready, err := service.Preview(context.Background(), ref, true, true, false)
     if err != nil || !ready.Eligible || repairs != 1 || ready.Ref.Runner != ref.Runner {
         t.Fatal(ready, err, repairs)
     }
     saved, err := store.Runs(ref.ProjectID)
     if err != nil || saved[0].Runner != ref.Runner || saved[0].Cleanup != nil {
         t.Fatal(saved, err)
+    }
+}
+
+type forceCleanRemote struct {
+    Remote
+    archErr       error
+    cleanErr      error
+    cancelOnClean context.CancelFunc
+}
+
+func (r *forceCleanRemote) RunnerArch(context.Context, config.Target, bool) (string, error) {
+    if r.archErr != nil {
+        return "", r.archErr
+    }
+    return "aarch64", nil
+}
+
+func (r *forceCleanRemote) Clean(context.Context, config.Target, string, wire.Request, bool) (*wire.CleanupReceipt, error) {
+    if r.cancelOnClean != nil {
+        r.cancelOnClean()
+    }
+    return nil, r.cleanErr
+}
+
+func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel(t *testing.T) {
+    // Refusals and cancellation must NEVER fall back to recordForcedLocalClean.
+    for _, tc := range []struct {
+        name          string
+        archErr       error
+        cleanErr      error
+        cancelBefore  bool
+        cancelOnClean bool
+        wantCode      string
+    }{
+        {name: "remote_clean_busy", cleanErr: &ssh.RemoteError{Code: "CLEAN_BUSY"}, wantCode: "CLEAN_BUSY"},
+        {name: "remote_clean_unsafe", cleanErr: &ssh.RemoteError{Code: "CLEAN_UNSAFE"}, wantCode: "CLEAN_UNSAFE"},
+        {name: "remote_version_mismatch", cleanErr: &ssh.RemoteError{Code: "VERSION_MISMATCH"}, wantCode: "VERSION_MISMATCH"},
+        {name: "remote_project_mismatch", cleanErr: &ssh.RemoteError{Code: "PROJECT_MISMATCH"}, wantCode: "PROJECT_MISMATCH"},
+        {name: "remote_bad_format", cleanErr: &ssh.RemoteError{Code: "BAD_FORMAT"}, wantCode: "BAD_FORMAT"},
+        {name: "clean_canceled_fault", archErr: fault.New("CLEAN_CANCELED", "clean_canceled", nil), wantCode: "CLEAN_CANCELED"},
+        {name: "context_canceled_before_clean", archErr: fault.New("SSH_FAILED", "ssh_failed", nil), cancelBefore: true, wantCode: "CLEAN_CANCELED"},
+        {name: "context_canceled_during_clean", cleanErr: fault.New("SSH_FAILED", "ssh_failed", nil), cancelOnClean: true, wantCode: "CLEAN_UNCONFIRMED"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            service, ref, _, store := cleanupFixture(t)
+            ctx, cancel := context.WithCancel(context.Background())
+            defer cancel()
+            remote := &forceCleanRemote{archErr: tc.archErr, cleanErr: tc.cleanErr}
+            if tc.cancelOnClean {
+                remote.cancelOnClean = cancel
+            }
+            service.Remote = remote
+            preview, err := service.Preview(context.Background(), ref, true, false, true)
+            if err != nil || !preview.Eligible || !preview.Forced {
+                t.Fatalf("preview=%+v err=%v", preview, err)
+            }
+            if tc.cancelBefore {
+                cancel()
+            }
+            res, err := service.Clean(ctx, preview, true)
+            var f *fault.Error
+            if !errors.As(err, &f) || f.Code != tc.wantCode || res.Cleaned {
+                t.Fatalf("got res=%+v err=%v want code %s", res, err, tc.wantCode)
+            }
+            saved, err := store.Run(ref.ProjectID, ref.ID)
+            if err != nil {
+                t.Fatal(err)
+            }
+            if saved.Cleanup != nil && saved.Cleanup.CleanedAt != nil {
+                t.Fatalf("force clean wrongly marked run cleaned locally: %+v", saved.Cleanup)
+            }
+        })
+    }
+
+    // Genuine transport/unreachable error with live context falls back to local forced clean.
+    for _, errVal := range []error{
+        fault.New("SSH_FAILED", "ssh_failed", nil),
+        fault.New("CLOUD_FAILED", "cloud_failed", nil),
+    } {
+        service, ref, _, store := cleanupFixture(t)
+        service.Remote = &forceCleanRemote{archErr: errVal}
+        preview, err := service.Preview(context.Background(), ref, true, false, true)
+        if err != nil {
+            t.Fatal(err)
+        }
+        res, err := service.Clean(context.Background(), preview, true)
+        if err != nil || !res.Cleaned || !res.Forced || res.Run.Reason != "FORCE_CLEANED" {
+            t.Fatalf("expected forced local clean on %v, got res=%+v err=%v", errVal, res, err)
+        }
+        saved, err := store.Run(ref.ProjectID, ref.ID)
+        if err != nil || saved.Cleanup == nil || saved.Cleanup.CleanedAt == nil || !saved.Cleanup.Forced {
+            t.Fatalf("forced local clean not persisted: %+v err=%v", saved, err)
+        }
     }
 }

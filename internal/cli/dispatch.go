@@ -5,36 +5,30 @@ import (
     "encoding/json"
     "fmt"
     "io"
-    "runtime/debug"
     "strings"
     "sync"
-    "sync/atomic"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
 )
 
 type invocation struct {
-    ui              bool
-    editAcquisition *atomic.Bool
-    app             *client.App
-    options         Options
-    grammar         *grammar
-    output          *presenter
-    input           *interaction.InputSession
-    policy          client.CallPolicy
+    ui      bool
+    app     *client.App
+    options Options
+    grammar *grammar
+    output  *presenter
+    input   *prompt.Session
+    policy  client.CallPolicy
 }
 
 // dispatch only adapts parsed input and presentation callbacks to application calls.
 func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     g, p := c.grammar, c.output
     switch path {
-    case "version":
-        info, _ := debug.ReadBuildInfo()
-        return versionData(info), nil
-    case "machine", "machine add", "machine use", "machine list", "machine show", "machine remove":
+    case "machine add", "machine use", "machine list", "machine show", "machine set", "machine remove", "machine ssh-config":
         return c.machine(ctx, path)
     case "check":
         return c.check(ctx)
@@ -44,7 +38,11 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.run(ctx)
     case "status":
         v := g.PS
-        result, err := c.app.Projects.PS(ctx, client.PSInput{ID: v.ID, Local: v.Local, Wait: v.Wait, Limit: v.Limit, Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until, Statuses: v.Status, Tags: v.Tag, Policy: c.policy})
+        result, err := c.app.Projects.PS(ctx, client.PSInput{
+            ID: v.ID, Local: v.Local, Refresh: v.Refresh, Wait: v.Wait, Limit: v.Limit,
+            Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until,
+            Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
+        })
         if result.View != nil {
             return *result.View, err
         }
@@ -56,7 +54,17 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         }
         return nil, err
     case "inspect":
-        result, err := c.app.Projects.Inspect(ctx, g.Inspect.ID)
+        id, key := g.Inspect.ID, g.Inspect.JobKey
+        if (id == "") == (key == nil) {
+            return nil, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
+        }
+        var result execution.LocalDetails
+        var err error
+        if key != nil {
+            result, err = c.app.Projects.InspectJob(ctx, *key)
+        } else {
+            result, err = c.app.Projects.Inspect(ctx, id)
+        }
         if result.ID == "" {
             return nil, err
         }
@@ -64,11 +72,15 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     case "stop":
         return c.app.Projects.Stop(ctx, client.StopInput{ID: g.Stop.ID, Grace: g.Stop.Grace, Policy: c.policy}, c.progress)
     case "wait":
+        v := g.Wait
         var changed func(execution.View)
         if !p.json {
-            changed = func(v execution.View) { printRun(p.err, v, p.locale) }
+            changed = func(view execution.View) { printRun(p.err, view, p.locale) }
         }
-        return c.app.Projects.Wait(ctx, g.Wait.IDs, g.Wait.Tag, g.Wait.Timeout, c.policy, changed)
+        return c.app.Projects.Wait(ctx, client.WaitInput{
+            IDs: v.IDs, Tags: v.Tag, Timeout: v.Timeout,
+            Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Webhook: v.Webhook, Policy: c.policy,
+        }, changed)
     case "logs":
         return c.logs(ctx)
     case "outputs":
@@ -76,7 +88,10 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.app.Projects.OutputsList(ctx, v.ID, v.Depth, v.Limit, v.PrepareRunner, c.policy)
     case "pull":
         v := g.Pull
-        result, err := c.app.Projects.Pull(ctx, client.PullInput{IDs: v.IDs, Paths: v.Path, To: v.To, Into: v.Into, Checksum: v.Checksum, Concurrency: v.Concurrency, Policy: c.policy}, c.progress)
+        result, err := c.app.Projects.Pull(ctx, client.PullInput{
+            IDs: v.IDs, Paths: v.Path, To: v.To, Into: v.Into,
+            Checksum: v.Checksum, Concurrency: v.Concurrency, Policy: c.policy,
+        }, c.progress)
         if result.Single != nil {
             return *result.Single, err
         }
@@ -86,16 +101,21 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return nil, err
     case "clean":
         if !g.Clean.DryRun && !g.Clean.Yes && !c.interactiveInput() {
+            if c.ui && !c.options.Interactive {
+                return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+            }
             return nil, fault.Invalid("--yes", "missing_argument", "clean_confirmation_required")
         }
-        preview, err := c.app.Projects.PrepareClean(ctx, client.CleanInput{IDs: g.Clean.IDs, PrepareRunner: !g.Clean.DryRun, Policy: c.policy})
+        preview, err := c.app.Projects.PrepareClean(ctx, client.CleanInput{
+            IDs: g.Clean.IDs, PrepareRunner: !g.Clean.DryRun, Force: g.Clean.Force, Policy: c.policy,
+        })
         if err != nil || g.Clean.DryRun {
             return preview, err
         }
         if !g.Clean.Yes {
             fmt.Fprintln(p.err, p.locale.Text("clean_scope", map[string]any{"Count": len(preview.Runs)}))
             printClean(p.err, preview, p.locale)
-            yes, err := c.input.Confirm(ctx, interaction.Confirmation{Title: p.locale.Text("clean_confirm"), Kind: interaction.ConfirmDefaultNo, AcceptLabel: p.locale.Text("yes"), RejectLabel: p.locale.Text("no")})
+            yes, err := c.input.Confirm(ctx, p.locale.Text("clean_confirm"), "", false, p.locale.Text("yes"), p.locale.Text("no"))
             if err != nil {
                 return preview, err
             }
@@ -104,8 +124,6 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
             }
         }
         return c.app.Projects.ExecuteClean(ctx, preview, c.policy)
-    case "abandon":
-        return c.abandon(ctx)
     case "exec":
         return c.exec(ctx)
     case "ssh":
@@ -115,25 +133,22 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         if !c.options.Interactive {
             return nil, fault.New("BAD_CONFIG", "interactive_terminal", nil)
         }
-        return nil, c.input.WithNative(ctx, nil, func() error {
+        return nil, c.input.WithNative(ctx, func() error {
             return c.app.Machines.SSH(ctx, deref(g.Target), client.Streams{In: c.options.In, Out: p.out, Err: p.err})
         })
     case "forward":
         if p.json {
             return nil, fault.New("BAD_CONFIG", "forward_json", nil)
         }
-        return nil, c.input.WithNative(ctx, nil, func() error {
+        return nil, c.input.WithNative(ctx, func() error {
             return c.app.Machines.Forward(ctx, deref(g.Target), g.Forward.Port, g.Forward.LocalPort, c.policy, p.err, c.progress)
         })
     }
     if strings.HasPrefix(path, "cloud ") {
         return c.cloud(ctx, path)
     }
-    if path == "queue" || strings.HasPrefix(path, "queue ") {
+    if strings.HasPrefix(path, "queue ") {
         return c.queue(ctx, path)
-    }
-    if path == "events" || strings.HasPrefix(path, "events ") || path == "notify" || strings.HasPrefix(path, "notify ") {
-        return c.async(ctx, path)
     }
     return nil, fault.New("BAD_CONFIG", "invalid_command", nil)
 }
@@ -159,7 +174,7 @@ func (c *invocation) progress(event client.Progress) {
             key = "run_progress_" + strings.TrimPrefix(event.Stage, "run_")
         }
     }
-    fmt.Fprintln(p.err, p.locale.Text(key, map[string]any{"Target": event.Target, "Count": event.Count, "ID": event.RunID}))
+    fmt.Fprintln(p.err, p.locale.TextOrFallback(key, event.Stage, map[string]any{"Target": event.Target, "Count": event.Count, "ID": event.RunID}))
 }
 
 func (c *invocation) run(ctx context.Context) (any, error) {
@@ -168,17 +183,6 @@ func (c *invocation) run(ctx context.Context) (any, error) {
         return nil, err
     }
     return c.submitRun(ctx, in)
-}
-
-type logAcknowledgement struct {
-    RunID        string `json:"run_id"`
-    Acknowledged bool   `json:"acknowledged"`
-    Offset       int64  `json:"offset"`
-    StateError   string `json:"state_error,omitempty"`
-}
-
-func (c *invocation) logs(ctx context.Context) (any, error) {
-    return c.directLogs(ctx)
 }
 
 func (c *invocation) exec(ctx context.Context) (any, error) {
@@ -195,12 +199,15 @@ func (c *invocation) exec(ctx context.Context) (any, error) {
         streams.Err = &execOutput{encoder: encoder, lock: lock, stream: "stderr", writeErr: &p.writeErr}
     }
     var result client.ExecResult
-    err = c.input.WithNative(ctx, nil, func() error {
+    err = c.input.WithNative(ctx, func() error {
         var callErr error
         result, callErr = c.app.Machines.Exec(ctx, client.ExecInput{Target: deref(c.grammar.Target), CWD: c.grammar.Exec.CWD, Args: args, Policy: c.policy}, streams)
         return callErr
     })
     if !p.json {
+        return nil, err
+    }
+    if err != nil && result.Target == "" && result.Status == "" {
         return nil, err
     }
     end := execResult{Type: "end", Target: result.Target, ExecResult: result.ExecResult}
@@ -222,6 +229,7 @@ func commandArgs(args []string, required bool) ([]string, error) {
     }
     return args, nil
 }
+
 func writeLog(out io.Writer, v execution.View) error {
     if v.Log == nil {
         return nil
@@ -232,6 +240,7 @@ func writeLog(out io.Writer, v execution.View) error {
     }
     return err
 }
+
 func deref[T any](p *T) (v T) {
     if p != nil {
         return *p

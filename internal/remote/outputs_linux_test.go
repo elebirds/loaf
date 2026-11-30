@@ -78,7 +78,9 @@ func TestOutputsRejectUnsafeSelectionsAndLinksBeforeTransfer(t *testing.T) {
             expectCode(t, err, "UNSAFE_PATH")
         })
     }
-    for _, target := range []string{"/etc/passwd", "../../outside", "missing", "../checkpoints/model.bin"} {
+    outside := t.TempDir()
+    writeSource(t, outside, "secret.txt", "outside")
+    for _, target := range []string{"/etc/passwd", "../../outside", "missing", filepath.Join(outside, "secret.txt")} {
         t.Run(target, func(t *testing.T) {
             req, work := outputFixture(t)
             if err := os.Symlink(target, filepath.Join(work, "outputs/link")); err != nil {
@@ -98,13 +100,52 @@ func TestOutputsRejectUnsafeSelectionsAndLinksBeforeTransfer(t *testing.T) {
     if err := os.Remove(filepath.Join(work, "outputs/pipe")); err != nil {
         t.Fatal(err)
     }
+    // Symlink pointing to a FIFO inside work must also be rejected.
+    if err := unix.Mkfifo(filepath.Join(work, "checkpoints/pipe"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Symlink("../checkpoints/pipe", filepath.Join(work, "outputs/fifo-link")); err != nil {
+        t.Fatal(err)
+    }
+    req.Outputs = []string{"outputs"}
+    _, err = Outputs(context.Background(), req)
+    expectCode(t, err, "UNSAFE_PATH")
+    _ = os.Remove(filepath.Join(work, "outputs/fifo-link"))
+    _ = os.Remove(filepath.Join(work, "checkpoints/pipe"))
+
+    // Outputs acquires shared lockData and rejects with CLEAN_BUSY while exclusive clean holds it.
+    excl, err := lockData(filepath.Dir(work), true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    _, err = Outputs(context.Background(), req)
+    expectCode(t, err, "CLEAN_BUSY")
+    excl.Close()
+
     if err := os.Symlink("outputs", filepath.Join(work, "linked")); err != nil {
         t.Fatal(err)
     }
     req.Outputs = []string{"linked/中文 space.json"}
     _, err = Outputs(context.Background(), req)
     expectCode(t, err, "UNSAFE_PATH")
-    req.Outputs = []string{"linked"}
+}
+
+func TestOutputsAllowInternalAbsoluteSymlinksInsideWork(t *testing.T) {
+    req, work := outputFixture(t)
+    absTarget := filepath.Join(work, "checkpoints/model.bin")
+    if err := os.Symlink(absTarget, filepath.Join(work, "outputs/latest-abs")); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Symlink("../checkpoints/model.bin", filepath.Join(work, "outputs/latest-rel")); err != nil {
+        t.Fatal(err)
+    }
+    req.Outputs = []string{"outputs"}
+    selection, err := Outputs(context.Background(), req)
+    if err != nil || !reflect.DeepEqual(selection.Available, []string{"outputs"}) {
+        t.Fatalf("internal symlinks inside work should be allowed: selection=%+v err=%v", selection, err)
+    }
+    // Windows destinations still reject absolute symlinks.
+    req.DestinationFS = &wire.OutputFilesystem{Name: "windows-ntfs", Symlinks: true}
     _, err = Outputs(context.Background(), req)
     expectCode(t, err, "UNSAFE_PATH")
 }

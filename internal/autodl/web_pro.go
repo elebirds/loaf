@@ -55,11 +55,15 @@ func (p *WebPro) quote(ctx context.Context, plan cloud.Plan, spec int, model str
 
 // Search bounds examined spec/region/model combinations, with one quote per
 // eligible combination. A numeric web spec ID is not a developer spec UUID.
-func (p *WebPro) Search(ctx context.Context, plan cloud.Plan, limit int) (cloud.InventoryPage, error) {
+func (p *WebPro) Search(ctx context.Context, plan cloud.Plan, limit, offset int) (cloud.InventoryPage, error) {
     result := cloud.InventoryPage{Offers: []cloud.Offer{}, ObservedAt: time.Now().UTC()}
-    if limit < 1 || limit > 1000 || plan.AutoDL.GPUSpecUUID != "" || plan.Requirements.GPUCount < 1 || plan.Requirements.GPUCount > 8 {
+    if offset > 0 {
+        return result, &cloud.APIError{Code: "UNSUPPORTED_CAPABILITY"}
+    }
+    if limit < 1 || limit > 1000 || offset < 0 || plan.AutoDL.GPUSpecUUID != "" || plan.Requirements.GPUCount < 1 || plan.Requirements.GPUCount > 8 {
         return result, &cloud.APIError{Code: "BAD_REQUEST"}
     }
+    queryModels := plan.QueryGPUModels()
     regions := plan.Requirements.Regions
     if len(regions) == 0 {
         // The console exposes Pro in these two data centers and requires a
@@ -84,7 +88,7 @@ func (p *WebPro) Search(ctx context.Context, plan cloud.Plan, limit int) (cloud.
             if name == "" || strings.ContainsAny(name, "\x00\r\n") {
                 return result, &cloud.APIError{Code: "INVALID_RESPONSE"}
             }
-            if len(plan.Requirements.GPUModels) > 0 && !slices.Contains(plan.Requirements.GPUModels, name) {
+            if len(queryModels) > 0 && !slices.Contains(queryModels, name) {
                 continue
             }
             raw, err = p.request(ctx, "POST", "/api/v1/machine_pro/gpu_spec_config", map[string]string{"gpu_name": name, "charge_type": "payg"}, false)
@@ -118,9 +122,7 @@ func (p *WebPro) Search(ctx context.Context, plan cloud.Plan, limit int) (cloud.
                 offer.MemoryGiB = allocated(spec, "memory_size_from", 1, 1<<30)
                 disk := 30 + plan.AutoDL.ExpandSystemDiskGB
                 offer.DiskGiB = &disk
-                eligible := plan.Requirements
-                eligible.MaxComputeHourlyPrice = nil
-                eligible.MaxStorageDailyPrice = nil
+                eligible := stripPriceRequirements(plan.Requirements)
                 if len(cloud.Match(offer, eligible)) == 0 {
                     offer.ComputeHourlyPrice, offer.StorageDailyPrice, err = p.quote(ctx, plan, *id, name)
                     if err != nil {
@@ -148,13 +150,13 @@ func (p *WebPro) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Offer
         return cloud.Ref{}, creationReadFailure(err)
     }
     if compute == nil {
-        return cloud.Ref{}, &cloud.APIError{Code: "PRICE_UNVERIFIABLE"}
+        return cloud.Ref{}, &cloud.APIError{Code: "PRICE_UNVERIFIABLE", BeforeMutation: true}
     }
     checked := *offer
     checked.ComputeHourlyPrice = compute
     checked.StorageDailyPrice = storage
     if len(cloud.Match(checked, plan.Requirements)) > 0 {
-        return cloud.Ref{}, &cloud.APIError{Code: "OFFER_CHANGED"}
+        return cloud.Ref{}, &cloud.APIError{Code: "OFFER_CHANGED", BeforeMutation: true}
     }
     regions := []string{}
     if offer.Region != "" {

@@ -4,7 +4,6 @@ package wire
 import (
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/queue"
 )
 
@@ -22,27 +21,32 @@ var Version = "dev"
 
 // Request is one SSH stdin control document. Args are never interpreted as Shell code.
 type Request struct {
-    Events         *event.ReadInput  `json:"events,omitempty"`
-    Queue          *queue.Command    `json:"queue,omitempty"`
-    FormatVersion  int               `json:"format_version"`
-    Version        string            `json:"version"`
-    Action         string            `json:"action"`
-    Root           string            `json:"root,omitempty"`
-    ProjectID      string            `json:"project_id,omitempty"`
-    RunID          string            `json:"run_id,omitempty"`
-    QueueRequestID string            `json:"queue_request_id,omitempty"`
-    AttemptedAt    *time.Time        `json:"attempted_at,omitempty"`
-    Args           []string          `json:"args,omitempty"`
-    Setup          string            `json:"setup,omitempty"`
-    Env            map[string]string `json:"env,omitempty"`
-    WaitMillis     int64             `json:"wait_millis,omitempty"`
-    Tail           int               `json:"tail,omitempty"`
-    GraceMillis    *int64            `json:"grace_millis,omitempty"`
-    Outputs        []string          `json:"outputs,omitempty"`
-    DestinationFS  *OutputFilesystem `json:"destination_filesystem,omitempty"`
-    Depth          int               `json:"depth,omitempty"`
-    Limit          int               `json:"limit,omitempty"`
-    Resume         string            `json:"resume,omitempty"`
+    Queue                    *queue.Command    `json:"queue,omitempty"`
+    FormatVersion            int               `json:"format_version"`
+    Version                  string            `json:"version"`
+    Action                   string            `json:"action"`
+    Root                     string            `json:"root,omitempty"`
+    ProjectID                string            `json:"project_id,omitempty"`
+    RunID                    string            `json:"run_id,omitempty"`
+    RunIDs                   []string          `json:"run_ids,omitempty"`
+    QueueRequestID           string            `json:"queue_request_id,omitempty"`
+    AttemptedAt              *time.Time        `json:"attempted_at,omitempty"`
+    Args                     []string          `json:"args,omitempty"`
+    Setup                    string            `json:"setup,omitempty"`
+    Env                      map[string]string `json:"env,omitempty"`
+    SharedDirs               []string          `json:"shared_dirs,omitempty"`
+    WaitMillis               int64             `json:"wait_millis,omitempty"`
+    Tail                     int               `json:"tail,omitempty"`
+    GraceMillis              *int64            `json:"grace_millis,omitempty"`
+    Outputs                  []string          `json:"outputs,omitempty"`
+    DestinationFS            *OutputFilesystem `json:"destination_filesystem,omitempty"`
+    Depth                    int               `json:"depth,omitempty"`
+    Limit                    int               `json:"limit,omitempty"`
+    Force                    bool              `json:"force,omitempty"`
+    AutoStop                 bool              `json:"auto_stop,omitempty"`
+    WebhookURL               string            `json:"webhook_url,omitempty"`
+    WebhookBearer            string            `json:"webhook_bearer,omitempty"`
+    WebhookAllowInsecureHTTP bool              `json:"webhook_allow_insecure_http,omitempty"`
 }
 
 // RunRecord is persisted by the remote execution owner.
@@ -64,6 +68,26 @@ type RunRecord struct {
     StopGraceMillis *int64     `json:"stop_grace_millis,omitempty"`
 }
 
+// GPUInfo describes one GPU observed on the remote machine.
+type GPUInfo struct {
+    Index         int    `json:"index"`
+    Name          string `json:"name"`
+    MemoryTotalMB int    `json:"memory_total_mb"`
+    MemoryUsedMB  int    `json:"memory_used_mb"`
+    MemoryFreeMB  int    `json:"memory_free_mb"`
+    Utilization   int    `json:"utilization_pct"`
+    Processes     int    `json:"processes"`
+}
+
+// MachineHealth summarizes live remote disk and GPU capacity for preflight checks.
+type MachineHealth struct {
+    RemoteDir    string    `json:"remote_dir,omitempty"`
+    FreeDiskGB   float64   `json:"free_disk_gb"`
+    TotalDiskGB  float64   `json:"total_disk_gb"`
+    HasAutoDLTmp bool      `json:"has_autodl_tmp,omitempty"`
+    GPUs         []GPUInfo `json:"gpus,omitempty"`
+}
+
 // Error is machine-readable; only the local CLI chooses explanatory language.
 type Error struct {
     Code string `json:"code"`
@@ -72,18 +96,19 @@ type Error struct {
 
 // Response is the single control response on SSH stdout.
 type Response struct {
-    Events        *event.Page      `json:"events,omitempty"`
-    Queue         *queue.Result    `json:"queue,omitempty"`
-    FormatVersion int              `json:"format_version"`
-    Version       string           `json:"version"`
-    OK            bool             `json:"ok"`
-    Record        *RunRecord       `json:"record,omitempty"`
-    Error         *Error           `json:"error,omitempty"`
-    Log           *LogChunk        `json:"log,omitempty"`
-    Outputs       *OutputSelection `json:"outputs,omitempty"`
-    Inventory     *OutputInventory `json:"inventory,omitempty"`
-    Cleanup       *CleanupReceipt  `json:"cleanup,omitempty"`
-    Abandonment   *AbandonReceipt  `json:"abandonment,omitempty"`
+    Queue         *queue.Result         `json:"queue,omitempty"`
+    FormatVersion int                   `json:"format_version"`
+    Version       string                `json:"version"`
+    OK            bool                  `json:"ok"`
+    Record        *RunRecord            `json:"record,omitempty"`
+    Records       map[string]*RunRecord `json:"records,omitempty"`
+    LogTails      map[string]string     `json:"log_tails,omitempty"`
+    Health        *MachineHealth        `json:"health,omitempty"`
+    Error         *Error                `json:"error,omitempty"`
+    Log           *LogChunk             `json:"log,omitempty"`
+    Outputs       *OutputSelection      `json:"outputs,omitempty"`
+    Inventory     *OutputInventory      `json:"inventory,omitempty"`
+    Cleanup       *CleanupReceipt       `json:"cleanup,omitempty"`
 }
 
 // OutputSelection is a transient read-only selection, not an artifact inventory.
@@ -100,7 +125,6 @@ type LogChunk struct {
     Text      string `json:"text"`
     Offset    int64  `json:"offset"`
     Truncated bool   `json:"truncated"`
-    Cursor    string `json:"cursor,omitempty"`
 }
 
 // Observation combines a status snapshot with a bounded log tail.
@@ -116,7 +140,7 @@ type LogEvent struct {
     Log    LogChunk   `json:"log"`
 }
 
-// Terminal reports a known, retained execution outcome.
+// Terminal reports a known, retained execution outcome (including confirmed host reboot loss).
 func Terminal(status string) bool {
-    return status == "succeeded" || status == "failed" || status == "stopped"
+    return status == "succeeded" || status == "failed" || status == "stopped" || status == "lost"
 }

@@ -13,9 +13,9 @@ func printTrace(out io.Writer, trace ssh.TraceReport, l *i18n.Localizer) {
     for _, stage := range trace.Stages {
         reason := ""
         if stage.Reason != "" {
-            reason = l.Text("trace_reason_" + stage.Reason)
+            reason = l.TextOrFallback("trace_reason_"+stage.Reason, stage.Reason)
         }
-        fmt.Fprintln(out, l.Text("trace_stage", map[string]any{"Stage": l.Text("operation_stage_" + stage.Stage), "Millis": stage.ElapsedMillis, "Outcome": l.Text("trace_outcome_" + stage.Outcome), "Code": stage.ErrorCode, "Reason": reason}))
+        fmt.Fprintln(out, l.Text("trace_stage", map[string]any{"Stage": l.TextOrFallback("operation_stage_"+stage.Stage, stage.Stage), "Millis": stage.ElapsedMillis, "Outcome": l.TextOrFallback("trace_outcome_"+stage.Outcome, stage.Outcome), "Code": stage.ErrorCode, "Reason": reason}))
     }
     if trace.Truncated {
         fmt.Fprintln(out, l.Text("trace_truncated"))

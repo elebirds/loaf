@@ -49,6 +49,12 @@ func (c Coordinator) Tick(ctx context.Context) error {
         outcome, observeErr := c.Runs.Observe(ctx, e)
         if outcome.Accepted {
             _, err = c.Store.Confirm(ctx, e.Request.ID, outcome.Terminal)
+        } else if outcome.Terminal {
+            code := outcome.Code
+            if code == "" {
+                code = "QUEUE_RUN_FAILED"
+            }
+            _, err = c.Store.Fail(ctx, e.Request.ID, code)
         } else {
             code := outcome.Code
             if code == "" {
@@ -96,6 +102,12 @@ func (c Coordinator) launch(ctx context.Context, e queuestate.Entry) error {
     outcome, launchErr := c.Runs.Launch(ctx, attempted)
     if outcome.Accepted {
         _, err = c.Store.Confirm(ctx, e.Request.ID, outcome.Terminal)
+    } else if outcome.Terminal {
+        code := outcome.Code
+        if code == "" {
+            code = "QUEUE_RUN_FAILED"
+        }
+        _, err = c.Store.Fail(ctx, e.Request.ID, code)
     } else {
         code := outcome.Code
         if code == "" {

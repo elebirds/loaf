@@ -8,15 +8,18 @@ import (
 
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
-    "github.com/elebirds/loaf/internal/ssh"
 )
 
-func shellCommand(argv []string) string {
-    words := make([]string, len(argv))
-    for i, arg := range argv {
-        words[i] = ssh.Quote(arg)
+func cloudPoolStrings(tiers []cloud.PoolTier) []string {
+    out := make([]string, 0, len(tiers))
+    for _, tier := range tiers {
+        if tier.MaxComputeHourlyPrice != nil {
+            out = append(out, tier.GPUModel+"<="+tier.MaxComputeHourlyPrice.Amount)
+        } else {
+            out = append(out, tier.GPUModel)
+        }
     }
-    return strings.Join(words, " ")
+    return out
 }
 
 func cloudCSV(values []string) string {
@@ -37,9 +40,24 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     add := func(flag, value string) { args = append(args, flag+"="+value) }
     add("--account", p.Account)
     add("--product", plan.Product)
-    add("--gpu-model", cloudCSV(r.GPUModels))
-    add("--gpu-vendor", r.GPUVendor)
-    add("--gpu-count", strconv.Itoa(r.GPUCount))
+    if len(r.Pool) > 0 {
+        add("--pool", cloudCSV(cloudPoolStrings(r.Pool)))
+    }
+    if in.CloneFrom == nil {
+        add("--gpu-model", cloudCSV(r.GPUModels))
+        add("--gpu-vendor", r.GPUVendor)
+        add("--gpu-count", strconv.Itoa(r.GPUCount))
+    } else {
+        if in.Plan.Explicit.GPUModels != nil {
+            add("--gpu-model", cloudCSV(in.Plan.Explicit.GPUModels))
+        }
+        if in.Plan.Explicit.GPUVendor != nil {
+            add("--gpu-vendor", *in.Plan.Explicit.GPUVendor)
+        }
+        if in.Plan.Explicit.GPUCount != nil {
+            add("--gpu-count", strconv.Itoa(*in.Plan.Explicit.GPUCount))
+        }
+    }
     for _, v := range []struct {
         flag string
         n    int
@@ -90,6 +108,12 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     if in.AllowUnquoted {
         add("--allow-unquoted", "true")
     }
+    if in.Replace {
+        add("--replace", "true")
+    }
+    if in.ReleaseSource {
+        add("--release-source", "true")
+    }
     return args
 }
 
@@ -134,7 +158,7 @@ func cloudInputIssues(plan cloud.Plan, mode string, clone bool) []inputIssue {
     if plan.OfferID != "" && (plan.Continuous || plan.WaitTimeout != "0s") {
         add("--offer", "conflicting_arguments")
     }
-    if (plan.Continuous || plan.OfferID != "") && plan.Requirements.MaxComputeHourlyPrice == nil {
+    if (plan.Continuous || plan.OfferID != "") && !plan.HasComputeBudget() {
         add("--max-compute-hourly-price", "missing_argument")
     }
     if (plan.Continuous || plan.OfferID != "") && (plan.AutoDL.ExpandDataDiskGB > 0 || plan.AutoDL.ExpandSystemDiskGB > 0) && plan.Requirements.MaxStorageDailyPrice == nil {

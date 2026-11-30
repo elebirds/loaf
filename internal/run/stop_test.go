@@ -10,7 +10,9 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -206,5 +208,85 @@ func TestFormalUpgradeStopConfirmsUncertainRunWithoutRebinding(t *testing.T) {
     saved, err := service.Index.Run(ref.ProjectID, ref.ID)
     if err != nil || saved.Runner != ref.Runner || saved.Version != ref.Version || saved.Submission != "submitted" || remote.runner != "/current/compatible/helper" {
         t.Fatal("stop rebound the original Run", saved, err, remote.runner)
+    }
+}
+
+func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
+    service, input, _, _ := executionFixture(t)
+    service.Observations = service.Index.(ObservationStore)
+    started, err := service.Submit(context.Background(), input, nil)
+    if err != nil {
+        t.Fatal(err)
+    }
+    ref := started.Ref
+    req := request(ref, 0, 0)
+    exitCode := 1
+    calls := 0
+    service.Remote = observeFuncRemote(func(_ context.Context, _ config.Target, _ string, r wire.Request, _ bool) (wire.Observation, error) {
+        calls++
+        if r.WaitMillis > 300000 {
+            t.Fatalf("Observe sent WaitMillis=%d exceeding 5m slice cap", r.WaitMillis)
+        }
+        if calls == 1 {
+            return wire.Observation{
+                Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", Phase: "command", SupervisorPID: 123},
+            }, nil
+        }
+        return wire.Observation{
+            Record: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "failed", Phase: "command", ExitCode: &exitCode, Reason: "OOM"},
+            Log:    wire.LogChunk{Text: "Traceback: CUDA out of memory\n"},
+        }, nil
+    })
+    got, err := service.Observe(context.Background(), ref, 30*time.Minute, 0, true)
+    if err != nil || calls != 2 || got.Status != "failed" || !strings.Contains(got.LogTail, "CUDA out of memory") {
+        t.Fatalf("long wait observe failed: calls=%d got=%+v err=%v", calls, got, err)
+    }
+    cached, err := service.ObserveCached(context.Background(), ref, 0, 0, true, false)
+    if err != nil || calls != 2 || cached.Status != "failed" || cached.Reason != "OOM" || !strings.Contains(cached.LogTail, "CUDA out of memory") {
+        t.Fatalf("cached failed observation dropped log_tail or queried remote: calls=%d got=%+v err=%v", calls, cached, err)
+    }
+}
+
+type observeFuncRemote func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
+
+func (f observeFuncRemote) Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error) {
+    return nil, errors.New("unexpected control")
+}
+func (f observeFuncRemote) Observe(ctx context.Context, t config.Target, r string, req wire.Request, b bool) (wire.Observation, error) {
+    return f(ctx, t, r, req, b)
+}
+func (f observeFuncRemote) Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
+    return errors.New("unexpected follow")
+}
+
+type cancelQueueStub struct{}
+
+func (cancelQueueStub) ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error) {
+    return nil, errors.New("unexpected observe")
+}
+
+func (cancelQueueStub) CancelQueuedRun(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
+    return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: "canceled"}, nil
+}
+
+func TestStopQueuedCancelPropagatesObservationStateError(t *testing.T) {
+    service, input, _, _ := executionFixture(t)
+    service.Queue = cancelQueueStub{}
+    service.Observations = failingObservations{}
+    ref := task.RunRef{
+        ID:             "r_000000000000000000000088",
+        ProjectID:      input.Project.ID,
+        Target:         input.Target,
+        Connection:     input.Connection,
+        RemoteDir:      "/remote/project",
+        Runner:         "/remote/runner",
+        Version:        wire.Version,
+        QueueRequestID: "q_000000000000000000000088",
+        CreatedAt:      time.Now().UTC(),
+        Submission:     "queued",
+    }
+    got, err := service.Stop(context.Background(), ref, nil, true)
+    if err == nil || got.Status != "stopped" || got.Reason != "QUEUE_CANCELED" || got.StateError != "BAD_CONFIG" {
+        t.Fatalf("queued stop swallowed remember error: got=%+v err=%v", got, err)
     }
 }

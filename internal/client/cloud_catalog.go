@@ -30,29 +30,6 @@ func (c *Resources) CloudCloneCatalog(ctx context.Context, selection CloudSelect
     return c.readCloudCatalog(ctx, b.Ref.Account, b.Settings, b.Ref.Product, in)
 }
 
-// CloudCloneSearch compares candidates against already resolved clone constraints
-// with the source's frozen credential reference, never the current account alias.
-func (c *Resources) CloudCloneSearch(ctx context.Context, in CloudSearchInput, source string) (cloud.SearchResult, error) {
-    if in.Limit < 1 || in.Limit > 1000 {
-        return cloud.SearchResult{}, cloudConfigError()
-    }
-    b, err := c.binding(in.Select, source)
-    if err != nil {
-        return cloud.SearchResult{}, err
-    }
-    plan, err := c.resourcePlan(ctx, in.Plan)
-    if err != nil {
-        return cloud.SearchResult{}, err
-    }
-    plan.Product, plan.AutoDL.Compatibility = b.Ref.Product, in.Plan.Compatibility
-    p, err := c.Cloud.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
-    if err != nil {
-        return cloud.SearchResult{}, cloud.Failure(err)
-    }
-    result, err := c.Cloud.SearchWindow(ctx, p, plan, in.Limit, in.Offset)
-    return result, cloud.Failure(err)
-}
-
 func (c *Resources) readCloudCatalog(ctx context.Context, name string, a cloud.Account, product string, in cloud.CatalogInput) (cloud.CatalogPage, error) {
     if in.Limit < 1 || in.Limit > 1000 {
         return cloud.CatalogPage{}, cloudConfigError()

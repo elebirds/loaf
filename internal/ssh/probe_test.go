@@ -59,7 +59,7 @@ case "$1" in
 esac
 `)
     t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-    c := &Client{Binary: ssh}
+    c := &Client{Binary: ssh, RsyncBinary: filepath.Join(bin, "rsync")}
     target := config.Target{Destination: "fixture"}
     root := t.TempDir()
     report, err := c.Check(context.Background(), target, root, true)

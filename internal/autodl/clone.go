@@ -3,6 +3,7 @@ package autodl
 import (
     "context"
     "encoding/json"
+    "math"
     "strconv"
     "strings"
 
@@ -26,20 +27,44 @@ func (s *Standard) cloneSource(ctx context.Context, ref cloud.Ref) (cloud.CloneS
     if json.Unmarshal(raw, &snapshot) != nil || json.Unmarshal(snapshot["image"], &image) != nil {
         return source, nil, nil, &cloud.APIError{Code: "INVALID_RESPONSE"}
     }
-    expand := integer(row, "expand_data_disk_size")
-    imageID := text(image, "image_name")
-    if text(image, "image_type") != "public" {
-        if private := text(row, "private_image_uuid"); private != "" {
-            imageID = private
-        } else if reproduction := text(row, "reproduction_uuid"); reproduction != "" {
-            imageID = reproduction
+    expand := integer64(row, "expand_data_disk_size")
+    imageID := ""
+    if text(image, "image_type") == "public" {
+        imageID = text(image, "image_name")
+    } else if private := text(row, "private_image_uuid"); private != "" {
+        imageID = private
+    } else if reproduction := text(row, "reproduction_uuid"); reproduction != "" {
+        imageID = reproduction
+    }
+    gpuModel := text(row, "snapshot_gpu_alias_name")
+    if gpuModel == "" {
+        gpuModel = text(row, "gpu_name")
+    }
+    if gpuModel == "" {
+        gpuModel = text(snapshot, "snapshot_gpu_alias_name")
+    }
+    if gpuModel == "" {
+        gpuModel = text(snapshot, "gpu_name")
+    }
+    gpuCount := 0
+    for _, n := range []*int{
+        integer(row, "req_gpu_amount"),
+        integer(row, "gpu_order_num"),
+        integer(row, "gpu_num"),
+        integer(snapshot, "req_gpu_amount"),
+        integer(snapshot, "gpu_order_num"),
+    } {
+        if n != nil && *n > 0 {
+            gpuCount = *n
+            break
         }
     }
-    if expand == nil || int64(*expand)%(1<<30) != 0 || text(row, "region_sign") == "" || !validID.MatchString(imageID) || text(image, "chip_corp") == "" || text(image, "cpu_arch") == "" {
+    if expand == nil || *expand%(1<<30) != 0 || *expand>>30 > math.MaxInt || text(row, "region_sign") == "" || !validID.MatchString(imageID) || text(image, "chip_corp") == "" || text(image, "cpu_arch") == "" || strings.ContainsAny(gpuModel, "\x00\r\n") || gpuCount > 64 {
         return source, nil, nil, &cloud.APIError{Code: "CLONE_SOURCE_INVALID"}
     }
     source = cloud.CloneSource{Instance: ref, Region: text(row, "region_sign"), Image: imageID,
-        Vendor: strings.ToLower(text(image, "chip_corp")), Architecture: text(image, "cpu_arch"), CUDA: text(image, "cuda_version"), ExpandDataDiskGB: *expand >> 30}
+        Vendor: strings.ToLower(text(image, "chip_corp")), Architecture: text(image, "cpu_arch"), CUDA: text(image, "cuda_version"),
+        GPUModel: gpuModel, GPUCount: gpuCount, ExpandDataDiskGB: int(*expand >> 30)}
     return source, row, snapshot, nil
 }
 
@@ -82,7 +107,7 @@ func (s *Standard) Clone(ctx context.Context, plan cloud.Plan, offer *cloud.Offe
     if err != nil {
         return cloud.Ref{}, creationReadFailure(err)
     }
-    if err := checkPrice(compute, plan.Requirements); err != nil {
+    if err := cloud.CheckOfferPrice(offer.Model, compute, plan); err != nil {
         return cloud.Ref{}, err
     }
     if err := checkStorage(storage, plan.Requirements); err != nil {

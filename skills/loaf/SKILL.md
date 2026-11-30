@@ -1,134 +1,85 @@
 ---
 name: loaf
-description: Use Loaf's CLI to run projects or foreground commands on authorized SSH machines, inspect status and logs, and retrieve outputs. Also handle explicitly authorized AutoDL, FIFO queue, notification and cleanup operations. Prefer existing targets; no implicit rentals or service enablement.
+description: Use Loaf CLI for remote SSH/AutoDL experiments, multi-GPU FIFO queues, preflight checks, log/status inspection, output pulling, and explicitly authorized AutoDL lifecycle operations. Always pass --json and never -i.
 ---
 
-# Run an experiment and keep its identity
+# Loaf CLI — Agent Playbook
 
-If Loaf is missing, follow the [installation guide](../../manual/en/installation.md)
-when installation is authorized. The installers select the newest public release
-(including RCs), overwrite their installed package and configure user PATH;
-they do not retain older executables or migrate task state.
+## Hard Rules
+1. Always pass `--json`; never pass `-i`. Discover exact flags with `loaf help <cmd> --json`.
+2. Put all Loaf flags **before** `--`; tokens after `--` are literal remote argv (no shell expansion).
+3. `ok: true` means the CLI call succeeded, **not** that the job succeeded—always inspect `data.status` and `data.exit_code`.
+4. Never replay exit code `3` or `submission: "uncertain"`—query the saved `data.run_id` or `loaf inspect --job-key <key> --json` first.
+5. Never execute paid or destructive commands (`cloud acquire/start/stop/release`, `clean -y`) without explicit user authorization.
 
-Work in the intended project directory. With a known authorized machine, submit
-directly without changing the project's default selection:
+## Standard Workflows
 
+### 1. Single Experiment (1-Turn Loop)
 ```bash
-loaf run --target lab --wait 10s --json -- python3 train.py
+loaf check --target <alias> --json                                 # disk/GPU preflight (data.report + data.health)
+loaf exec --target <alias> --json -- python3 -c "import torch; print(torch.cuda.is_available())"
+loaf run --target <alias> --tag <tag> --job-key <key> \
+  --wait 30m --pull --json -- python3 train.py --lr 1e-4           # submits, waits, pulls outputs, or inlines log_tail
+```
+- On `data.status == "succeeded"` with `--pull`: read local files at `data.pull.destination`.
+- On `data.status == "failed"` or `"lost"`: read `data.log_tail` (last 60 lines already inlined—do **not** run `loaf logs` unless you need more lines).
+
+### 2. Multi-GPU Sweep (Queue + Batch Wait)
+```bash
+loaf queue enable --target <alias> --slots 4 --gpus-per-slot 1 --idle-shutdown 15m --json
+loaf run --target <alias> --queue --tag sweep --job-key lr-1e-4 --json -- python3 train.py --lr 1e-4
+loaf run --target <alias> --queue --tag sweep --job-key lr-3e-4 --json -- python3 train.py --lr 3e-4
+loaf wait --tag sweep --pull --into ./sweep-out --auto-stop --json # pulls all succeeded runs, then stops cloud GPU via API
+```
+- Omit `--gpus` on `queue enable` to auto-detect GPUs; each slot injects `CUDA_VISIBLE_DEVICES` (`slot_index`, `gpu_ids` in `loaf queue list --json`).
+- Set machine default mode with `loaf machine set <alias> --run-mode queue` (override once with `--direct`).
+- Control queue: `loaf queue list|pause|resume|reset --target <alias> --json`.
+
+### 3. Status, Logs, Stop & Clean
+```bash
+loaf status <run-id> --json                 # terminal runs read local cache; add --refresh to query remote
+loaf logs <run-id> -n 200 --json            # full tail when 60-line data.log_tail is insufficient
+loaf inspect --job-key <key> --json         # offline lookup by idempotent key
+loaf stop <run-id> --json                   # cancels queued run OR terminates live process group
+loaf clean <run-id> -y --json               # reclaims terminal/canceled/unstarted run (--force for dead/lost records)
+```
+- Canceling `wait`/`logs` never stops remote work. Host reboots auto-converge active runs to `status: "lost"` (`reason: "HOST_REBOOTED"`).
+
+### 4. AutoDL Lifecycle (Requires Explicit User Authorization for Paid/Destructive Ops)
+```bash
+loaf cloud catalog region --json && loaf cloud catalog gpu --json && loaf cloud catalog image --json
+loaf cloud list --json
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --region west-B,beijing-D --json
+loaf cloud acquire <alias> --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --region west-B,beijing-D --image <id> --continuous -y --json
+loaf cloud acquire <alias> --clone-from <alias> --replace --release-source -y --json
+loaf cloud start <alias> --no-gpu -y --json # cheap data rescue when GPU host is NO_STOCK
+loaf cloud stop <alias> -y --json           # power off instance
+loaf cloud release <alias> -y --json        # permanent destruction
+loaf machine ssh-config --write --json      # export ~/.ssh/config.d/loaf for native ssh / IDE Remote
 ```
 
-Use `machine list --json` only when the target is unknown; use `machine use NAME`
-when the user wants to change the project default, not for every submission.
-Register an existing connection with
-`loaf machine add lab --ssh lab-gpu --json`; this saves local settings and does
-not connect. `run` already checks prerequisites, deploys the matching helper,
-synchronizes working source, and prepares an independent working copy.
-Do not routinely wrap it in `check`, `sync`, PID checks, or a remote launcher.
+## Exit Codes & Auto-Stop Semantics
+| Exit | Meaning | Agent Action |
+|---|---|---|
+| `0` | Command succeeded | Check `data.status` / `data.exit_code` (a failed run still exits `0` from `run`/`status`) |
+| `1` | Operation failed / partial | Read `error.code`, `error.hint`, `error.detail` (e.g. `SYNC_TOO_LARGE` lists top-5 files) |
+| `2` | Invalid flags or config | Fix args/`loaf.toml`; run `loaf help <cmd> --json` |
+| `3` | Unconfirmed mutation (`*_UNCONFIRMED`, `SUBMISSION_UNKNOWN`) | **Do not retry blindly**—query `status`/`inspect`/`cloud reconcile` |
 
-Save every returned `data.run_id`, including on error. Task IDs are
-project-scoped and remain bound to the original machine and location.
-Use that explicit ID in later calls:
+- **Auto-stop**: Foreground `run --wait ... --auto-stop` and `wait ... --auto-stop` on cloud targets stop the instance via the provider `power_off` API **only** after runs finish and `--pull` succeeds. Detached `run --auto-stop` (no `--wait`) and `queue enable --idle-shutdown` trigger remote host `shutdown` (zero cloud credentials on remote).
 
-```bash
-loaf status r_0123456789abcdef01234567 --json
-loaf logs r_0123456789abcdef01234567 --tail 100 --json
-loaf pull r_0123456789abcdef01234567 --json
+## `loaf.toml` Schema & Remote Defaults
+```toml
+target = "gpu"
+shared_dirs = [".venv", "data"]             # top-level ONLY; symlinked from <project>/shared/<dir> into CoW work/
+[run]
+setup = "conda activate ml"                 # runs in bash (auto-sources conda.sh), chains via exec "$@"
+[outputs]
+paths = ["outputs"]
+[sync]
+exclude = ["scratch/", "!weights/small.pt"] # default guard: 50 MiB/file, 200 MiB total (--allow-large to override)
+[status]
+limit = 20
 ```
-
-Example IDs are placeholders. `pull` defaults to the output selection frozen at
-submission and `loaf-results/<run-id>/` under the project. Missing outputs can
-still leave useful downloaded selections; inspect the partial result.
-
-## Decide from fields, not wording or the process exit alone
-
-| Evidence | Action |
-| --- | --- |
-| `ok: true` | The CLI operation succeeded. Read task `status` and `exit_code` separately. A query can succeed while training failed. |
-| `submission: "submitted"`, later observation fails | Acceptance is confirmed. Keep the ID and query it; do not submit a replacement. |
-| `submission: "uncertain"` / `SUBMISSION_UNKNOWN` | Query the same ID. Nonzero CLI exit is not permission to run again. |
-| `submission: "preparing"` | Inspect that explicit ID offline. It is not accepted training and is excluded from history/latest selection. |
-| `ABANDON_UNCONFIRMED` | Retain `no_start_at` and `cleaned_at` independently; retry only the same authorized `abandon` ID. |
-| `state_error` | Local saving failed. Retain any verified remote status/exit result; do not treat it as `query_error`. |
-| `QUERY_PARTIAL`, `OUTPUT_MISSING`, or a batch error | Read successful rows and coverage as well as the error. Do not discard all `data`. |
-| `status: "unknown"` or a dated `last_observation` | Current execution is unverified. Do not report failure or a cached state as live. |
-| Wait ends or observation is canceled | Accepted work continues. Neither event is a stop request. |
-
-`--wait 10s` is a bounded observation budget, not a remote runtime limit.
-Use finite observations instead of a busy polling loop. Operation exits are
-0 success, 2 input/configuration, 3 unconfirmed mutation, and 1 other failure.
-Public `message`/`hint` are localized; branch on codes and fields.
-
-Use complete commands with `--json`, not simulated menu input. Humans use
-`cloud acquire -i` for GPU comparison and local prompts for login, registration
-or confirmation. Do not add `-i` / `--interactive` to Agent calls. Ordinary
-queries stay finite even with `-i`; bare root/cloud show offline help.
-`--json` controls output format and cannot combine with `--interactive`.
-Prefer explicit `machine list`, `queue list`, `notify deliveries` and
-`events list` queries. Use `status --json` for live bounded queries or
-`status --local --json` for saved facts. Names and task IDs remain explicit;
-only guided machine registration fills missing inputs.
-When an input error includes `issues`, correct the listed local omissions
-together; keep the primary code and argument for control flow. The list is not
-evidence that SSH or platform validation ran.
-
-## First SSH trust
-
-Trust the configured provider to resolve the authorized instance's endpoint.
-Provider-backed SSH uses `accept-new`: the original command, including JSON,
-accepts and records a new host key without another SSH call or fingerprint prompt.
-Do not add a separate trust handshake or approval step.
-
-Existing keys must still match, and explicit per-target SSH trust settings take
-precedence. A changed key requires investigation, not automatic removal or disabled
-checking. Static SSH targets keep their existing configuration; when an authorized
-native session presents a first-use prompt, answer `yes` for the intended server.
-
-## Preserve argument boundaries
-
-Put CLI options before `--`. Arguments after `run --` and `exec --` are literal
-argv, including spaces, commas, empty strings, and program options named
-`--json` or `--lang`. Shell syntax requires an explicit Shell invocation.
-Configured `run.command` and `run.setup` are Shell commands; setup activation,
-exports and `cd` do not persist into the separate training process.
-
-```bash
-loaf run --dry-run --json -- python3 train.py --label 'seed 1'
-loaf help run --json
-```
-
-The run preview is entirely local: no SSH, credential access, IDs, or state
-writes. It exposes environment names, not values. `help --json` returns argument
-and flag metadata in addition to human help; retain explicit false/zero/empty
-values when valid instead of dropping them during argument construction.
-
-If `next_actions` is present, use its `command` argv array without splitting display
-text on spaces or changing identities. The suggestion and
-`requires_confirmation: false` do not grant authority. Add `--yes` only when the
-user has already authorized that operation and scope and the command supports it;
-otherwise obtain the missing decision. Put Loaf output options before `--`.
-A historical Run/queue detail does not export its private command,
-setup or environment; a new submission needs explicitly supplied inputs or the
-intended current project configuration, not a reconstructed “run again” action.
-
-Use `exec` only for authorized foreground machine work, not as a shortcut for
-submitting local project code. It has no sync, setup, run ID, or durability.
-
-## Read the reference for the operation you actually need
-
-- [Cloud](references/cloud.md): login, bind, acquire, clone, power and request
-  reconciliation. Read before cloud operations; compute acquisition and whole-
-  instance shutdown need their own authority.
-- [Streams](references/streams.md): foreground `exec`, NDJSON, log cursors,
-  acknowledged resume files, reconnection and output-consumer failures.
-- [Outputs and cleanup](references/outputs-and-cleanup.md): frozen-group waiting,
-  partial/batch downloads, failed-preparation abandonment and authorized terminal-data deletion.
-- [Recovery](references/recovery.md): offline inspection, labels, saved bindings,
-  diagnostics, old state namespaces, matching CLI versions and stopping a task.
-- [Queues and notifications](references/async.md): explicit FIFO admission,
-  durable resource/Run facts, exact destinations and delivery evidence.
-
-Do not read credentials or internal state files to replace public commands.
-Do not automatically repeat a possibly accepted mutation or rent a replacement.
-Observe/reconcile the original identity first. Explicit retries of the same
-authorized `clean`/`abandon` IDs follow their recovery contracts, not a new task.
-Experiment completion does not grant deletion authority.
+- **Security**: `loaf.toml`, `.git`, `.env*`, and key files are always excluded from sync. `[notify].bearer_env` is **user `config.toml` only** (rejected in `loaf.toml`).
+- **Auto-PATH & Cache**: Remote `run`/`exec` prepend `shared/.venv/bin`, `~/.local/bin`, Conda, and CUDA to `PATH`, set `PYTHONUNBUFFERED=1`, default `UV_CACHE_DIR`/`PIP_CACHE_DIR`/`HF_HOME`/`TORCH_HOME` under `<remote_base>/.cache/`, and auto-detect `/root/autodl-tmp` on AutoDL.

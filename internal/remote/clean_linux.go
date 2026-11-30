@@ -5,7 +5,6 @@ import (
     "errors"
     "os"
     "path/filepath"
-    "strings"
     "time"
 
     remotestate "github.com/elebirds/loaf/internal/state/remote"
@@ -29,8 +28,8 @@ func cleanupReceipt(req wire.Request, dir string) (*wire.CleanupReceipt, error) 
     return receipt, nil
 }
 
-func saveCleanup(dir string, receipt *wire.CleanupReceipt) error {
-    state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
+func saveCleanup(root string, receipt *wire.CleanupReceipt) error {
+    state, err := remotestate.Open(root, true)
     if err != nil {
         return err
     }
@@ -40,7 +39,6 @@ func saveCleanup(dir string, receipt *wire.CleanupReceipt) error {
 
 // lockData protects the availability of a run directory, independently of its
 // execution/control locks. Output senders share it; cleanup takes it exclusively.
-// Opening the existing directory creates no metadata and never follows a link.
 func lockData(dir string, exclusive bool) (*os.File, error) {
     file, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
     if err != nil {
@@ -96,9 +94,8 @@ func closeLock(lock *os.File) {
     }
 }
 
-// Clean removes only one explicitly identified, owned and confirmed terminal
-// run payload. Its small external receipt survives so lost
-// confirmation can be retried without widening the deletion scope.
+// Clean removes one explicitly identified run payload, handling terminal runs,
+// unstarted preparations (via durable no-start fence), and explicit --force.
 func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupReceipt, error) {
     if req.FormatVersion != wire.FormatVersion {
         return nil, errors.New("BAD_FORMAT")
@@ -106,12 +103,83 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
     if !wire.CompatibleVersion(wire.Version, req.Version) {
         return nil, errors.New("VERSION_MISMATCH")
     }
-    req.Action = "status" // ownership checks must not create runs/.
-    dir, err := runPath(req)
+    root, err := resolveSafeRoot(req.Root)
     if err != nil {
         return nil, err
     }
-    for _, name := range []string{req.Root, filepath.Dir(dir), remotestate.Path(req.Root)} {
+    req.Root = root
+    var projectLock *os.File
+    acquireProjectLock := func() error {
+        if dryRun || projectLock != nil {
+            return nil
+        }
+        lock, err := lockProject(root)
+        if err != nil {
+            if err.Error() == "PROJECT_BUSY" {
+                return errors.New("CLEAN_BUSY")
+            }
+            return errors.New("CLEAN_UNSAFE")
+        }
+        projectLock = lock
+        return nil
+    }
+    defer func() { closeLock(projectLock) }()
+
+    // If project hasn't even been initialized remotely yet, an unstarted preparation
+    // cannot have launched; dryRun succeeds and execute initializes under the project lock.
+    if _, err := os.Lstat(remotestate.Path(root)); errors.Is(err, os.ErrNotExist) {
+        if !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RunID) {
+            return nil, errors.New("UNSAFE_PATH")
+        }
+        if entries, readErr := os.ReadDir(root); readErr == nil && len(entries) > 0 {
+            return nil, errors.New("PROJECT_UNOWNED")
+        }
+        if dryRun {
+            now := time.Now().UTC()
+            return &wire.CleanupReceipt{
+                FormatVersion: 1,
+                Version:       req.Version,
+                Root:          root,
+                ProjectID:     req.ProjectID,
+                RunID:         req.RunID,
+                NoStartAt:     &now,
+                Forced:        req.Force,
+            }, nil
+        }
+        if _, err := initProject(root, req.ProjectID); err != nil {
+            if err.Error() == "PROJECT_BUSY" {
+                return nil, errors.New("CLEAN_BUSY")
+            }
+            return nil, err
+        }
+        if err := acquireProjectLock(); err != nil {
+            return nil, err
+        }
+    }
+
+    req.Action = "status"
+    dir, err := runPath(req)
+    if err != nil {
+        if err.Error() == "RUN_NOT_FOUND" {
+            if dryRun {
+                return cleanNoStartFence(req, root, true)
+            }
+            if err := acquireProjectLock(); err != nil {
+                return nil, err
+            }
+            dir, err = runPath(req)
+            if err != nil {
+                if err.Error() == "RUN_NOT_FOUND" {
+                    // Project exists, runs/ doesn't exist yet -> durable no-start fence.
+                    return cleanNoStartFence(req, root, false)
+                }
+                return nil, err
+            }
+        } else {
+            return nil, err
+        }
+    }
+    for _, name := range []string{filepath.Dir(dir), remotestate.Path(root)} {
         var stat unix.Stat_t
         if unix.Lstat(name, &stat) != nil || stat.Uid != uint32(os.Geteuid()) {
             return nil, errors.New("CLEAN_UNSAFE")
@@ -121,36 +189,48 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
     if err != nil {
         return nil, err
     }
-    // Reuse the ID claim outside the deletable directory. It serializes
-    // cleanup/retry even after the run directory itself has been removed.
-    // Inspect existing records before creating any file for a fresh cleanup.
+    // Validate any existing record format/version before creating claim or lock metadata.
     if receipt == nil {
-        if _, err := cleanupRecord(req, dir); err != nil {
-            return nil, err
+        if record, readErr := read(dir); readErr != nil {
+            if readErr.Error() != "RUN_NOT_FOUND" {
+                return nil, readErr
+            }
+        } else if record.Request.FormatVersion != wire.FormatVersion || record.Request.Root != root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
+            return nil, errors.New("BAD_FORMAT")
         }
+    }
+    if err := acquireProjectLock(); err != nil {
+        return nil, err
     }
     claim, err := cleanupLock(filepath.Join(filepath.Dir(dir), "."+req.RunID+".claim"), !dryRun)
     if err != nil {
         return receipt, err
     }
     defer closeLock(claim)
+
     receipt, err = cleanupReceipt(req, dir)
     if err != nil {
         return nil, err
     }
     dataLock, err := lockData(dir, true)
     if err != nil {
-        if err.Error() != "RUN_NOT_FOUND" || receipt == nil {
+        if err.Error() != "RUN_NOT_FOUND" {
             return receipt, err
         }
-        if receipt.CleanedAt != nil || dryRun {
-            return receipt, nil
+        if receipt != nil {
+            if receipt.CleanedAt != nil || dryRun {
+                return receipt, nil
+            }
+            releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
+            now := time.Now().UTC()
+            receipt.CleanedAt = &now
+            return receipt, saveCleanup(root, receipt)
         }
-        now := time.Now().UTC()
-        receipt.CleanedAt = &now
-        return receipt, saveCleanup(dir, receipt)
+        // Directory never created (e.g. failed before copyWork) -> durable no-start fence.
+        return cleanNoStartFence(req, root, dryRun)
     }
     defer dataLock.Close()
+
     if receipt != nil && receipt.CleanedAt != nil {
         return receipt, errors.New("CLEAN_UNSAFE")
     }
@@ -162,51 +242,82 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
         return receipt, errors.New("CLEAN_UNSAFE")
     }
     if receipt == nil {
-        // Validate unknown/damaged records before creating even a control lock.
-        // The authoritative record is read again after acquiring lifecycle locks.
-        if _, err := cleanupRecord(req, dir); err != nil {
-            return receipt, err
-        }
-        control, err := cleanupLock(filepath.Join(dir, "control.lock"), !dryRun)
-        if err != nil {
-            return receipt, err
-        }
-        defer closeLock(control)
-        launch, err := cleanupLock(filepath.Join(dir, "launch.lock"), false)
-        if err != nil {
-            return receipt, err
-        }
-        defer closeLock(launch)
         owner, err := cleanupLock(filepath.Join(dir, "owner.lock"), false)
         if err != nil {
-            return receipt, err
+            return nil, err
         }
         defer closeLock(owner)
-        record, err := cleanupRecord(req, dir)
+        launchLock, err := cleanupLock(filepath.Join(dir, "launch.lock"), !dryRun)
         if err != nil {
-            return receipt, err
+            return nil, err
         }
-        summary := wire.Summary(record)
-        // Terminal publication happens just before the supervisor releases its
-        // lifetime lock. Wait for that real boundary rather than trusting PID
-        // existence or the terminal string alone.
-        if record.SupervisorPID > 0 {
-            if owner == nil || record.SupervisorStart == "" || record.BootID == "" {
+        defer closeLock(launchLock)
+
+        record, err := read(dir)
+        if err != nil {
+            if !req.Force {
+                return nil, err
+            }
+            now := time.Now().UTC()
+            receipt = &wire.CleanupReceipt{
+                FormatVersion: 1,
+                Version:       req.Version,
+                Root:          root,
+                ProjectID:     req.ProjectID,
+                RunID:         req.RunID,
+                Forced:        true,
+                Device:        uint64(stat.Dev),
+                Inode:         stat.Ino,
+                NoStartAt:     &now,
+            }
+        } else {
+            if record.Request.FormatVersion != wire.FormatVersion || record.Request.Root != root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
+                return nil, errors.New("BAD_FORMAT")
+            }
+            var dbStat unix.Stat_t
+            if unix.Lstat(remotestate.Path(root), &dbStat) != nil || dbStat.Uid != uint32(os.Geteuid()) {
                 return nil, errors.New("CLEAN_UNSAFE")
             }
-            boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-            if err != nil {
+            currentBoot, bootErr := readBootID()
+            if bootErr != nil {
                 return nil, errors.New("CLEAN_UNSAFE")
             }
-            identity, err := process(record.SupervisorPID)
-            if err == nil && identity.uid == uint32(os.Geteuid()) && identity.start == record.SupervisorStart && strings.TrimSpace(string(boot)) == record.BootID && identity.state != "Z" {
-                return nil, errors.New("CLEAN_BUSY")
+            sameBoot := record.BootID == "" || currentBoot == record.BootID
+
+            if record.SupervisorPID > 0 && sameBoot {
+                identity, pErr := process(record.SupervisorPID)
+                if pErr == nil && identity.uid == uint32(os.Geteuid()) && identity.start == record.SupervisorStart && identity.state != "Z" {
+                    return nil, errors.New("CLEAN_BUSY")
+                }
+            }
+            // Re-evaluate live boot_id/supervisor liveness before refusing cleanup.
+            // Preview stays strictly read-only, and owner.lock is already held by Clean.
+            record = evaluateLiveStatusOpts(dir, record, !dryRun, true)
+            // Only check ChildPID process group if we are still on the SAME kernel boot!
+            if record.ChildPID > 0 && sameBoot && groupAlive(record.ChildPID) && !req.Force {
+                return nil, errors.New("CLEAN_NOT_TERMINAL")
+            }
+            summary := wire.Summary(record)
+            unstarted := (record.Phase == "copying" || record.Phase == "prepared") && record.SupervisorPID == 0 && record.ChildPID == 0
+            if !summary.Valid() && !unstarted && !req.Force {
+                return nil, errors.New("CLEAN_NOT_TERMINAL")
+            }
+            now := time.Now().UTC()
+            receipt = &wire.CleanupReceipt{
+                FormatVersion: 1,
+                Version:       req.Version,
+                Root:          root,
+                ProjectID:     req.ProjectID,
+                RunID:         req.RunID,
+                Summary:       summary,
+                Forced:        req.Force,
+                Device:        uint64(stat.Dev),
+                Inode:         stat.Ino,
+            }
+            if unstarted && !summary.Valid() {
+                receipt.NoStartAt = &now
             }
         }
-        if record.ChildPID > 0 && groupAlive(record.ChildPID) {
-            return nil, errors.New("CLEAN_NOT_TERMINAL")
-        }
-        receipt = &wire.CleanupReceipt{FormatVersion: 1, Version: req.Version, Root: req.Root, ProjectID: req.ProjectID, RunID: req.RunID, Summary: summary, Device: uint64(stat.Dev), Inode: stat.Ino}
     }
     if dryRun || receipt.CleanedAt != nil {
         return receipt, nil
@@ -214,35 +325,70 @@ func Clean(ctx context.Context, req wire.Request, dryRun bool) (*wire.CleanupRec
     if ctx.Err() != nil {
         return receipt, errors.New("CLEAN_UNCONFIRMED")
     }
-    if err := saveCleanup(dir, receipt); err != nil {
+    if err := saveCleanup(root, receipt); err != nil {
         return receipt, err
     }
-    root, err := os.OpenRoot(dir)
+    dirRoot, err := os.OpenRoot(dir)
     if err != nil {
         return receipt, errors.New("CLEAN_UNCONFIRMED")
     }
-    defer root.Close()
-    // os.Root confines every operation; links are unlinked, never followed.
-    // The receipt retains the terminal result if cancellation occurs after
-    // payload files are removed; retry still stays bound to this exact inode.
-    if err := removeRunTree(ctx, root, "."); err != nil {
+    defer dirRoot.Close()
+    if err := removeRunTree(ctx, dirRoot, "."); err != nil {
         return receipt, errors.New("CLEAN_UNCONFIRMED")
     }
     if err := os.Remove(dir); err != nil {
         return receipt, errors.New("CLEAN_UNCONFIRMED")
     }
-    parent, err := os.Open(filepath.Dir(dir))
-    if err != nil {
-        return receipt, errors.New("CLEAN_UNCONFIRMED")
+    if parent, err := os.Open(filepath.Dir(dir)); err == nil {
+        _ = parent.Sync()
+        parent.Close()
     }
-    err = parent.Sync()
-    parent.Close()
-    if err != nil {
-        return receipt, errors.New("CLEAN_UNCONFIRMED")
-    }
+    releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
     now := time.Now().UTC()
     receipt.CleanedAt = &now
-    return receipt, saveCleanup(dir, receipt)
+    return receipt, saveCleanup(root, receipt)
+}
+
+func cleanNoStartFence(req wire.Request, root string, dryRun bool) (*wire.CleanupReceipt, error) {
+    state, err := remotestate.Open(root, false)
+    if err != nil {
+        return nil, err
+    }
+    existing, err := state.Cleanup(req.RunID)
+    state.Close()
+    if err != nil {
+        return nil, err
+    }
+    if existing != nil {
+        if !dryRun && existing.CleanedAt == nil {
+            now := time.Now().UTC()
+            existing.CleanedAt = &now
+            if err := saveCleanup(root, existing); err != nil {
+                return existing, err
+            }
+            releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
+        }
+        return existing, nil
+    }
+    now := time.Now().UTC()
+    receipt := &wire.CleanupReceipt{
+        FormatVersion: 1,
+        Version:       req.Version,
+        Root:          root,
+        ProjectID:     req.ProjectID,
+        RunID:         req.RunID,
+        NoStartAt:     &now,
+        Forced:        req.Force,
+    }
+    if dryRun {
+        return receipt, nil
+    }
+    receipt.CleanedAt = &now
+    if err := saveCleanup(root, receipt); err != nil {
+        return receipt, err
+    }
+    releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
+    return receipt, nil
 }
 
 func removeRunTree(ctx context.Context, root *os.Root, name string) error {
@@ -281,11 +427,16 @@ func removeRunTree(ctx context.Context, root *os.Root, name string) error {
     return root.Remove(name)
 }
 
-func cleanedAvailability(req wire.Request, dir string) error {
-    if err := preparationAvailability(req); err != nil {
+func preparationAvailability(req wire.Request) error {
+    state, err := remotestate.Open(req.Root, false)
+    if err != nil {
+        if errors.Is(err, os.ErrNotExist) {
+            return nil
+        }
         return err
     }
-    receipt, err := cleanupReceipt(req, dir)
+    receipt, err := state.Cleanup(req.RunID)
+    state.Close()
     if err != nil {
         return err
     }
@@ -298,20 +449,6 @@ func cleanedAvailability(req wire.Request, dir string) error {
     return nil
 }
 
-func cleanupRecord(req wire.Request, dir string) (*wire.RunRecord, error) {
-    record, err := read(dir)
-    if err != nil {
-        return nil, err
-    }
-    if record.Request.FormatVersion != wire.FormatVersion || record.Request.Version != req.Version || record.Request.Root != req.Root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
-        return nil, errors.New("BAD_FORMAT")
-    }
-    var stat unix.Stat_t
-    if unix.Lstat(remotestate.Path(req.Root), &stat) != nil || stat.Uid != uint32(os.Geteuid()) {
-        return nil, errors.New("CLEAN_UNSAFE")
-    }
-    if !wire.Summary(record).Valid() {
-        return nil, errors.New("CLEAN_NOT_TERMINAL")
-    }
-    return record, nil
+func cleanedAvailability(req wire.Request, dir string) error {
+    return preparationAvailability(req)
 }

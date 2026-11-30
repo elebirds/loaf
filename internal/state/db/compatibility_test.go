@@ -35,7 +35,7 @@ func TestFormalLocalStateSurvivesSoftwareUpdate(t *testing.T) {
     if err = database.QueryRow("SELECT data FROM cloud_requests WHERE id='request'").Scan(&receipt); err != nil || receipt != `{"instance":"original"}` {
         t.Fatal(receipt, err)
     }
-    if err = database.QueryRow("SELECT series FROM compatibility").Scan(&series); err != nil || series != "stable-v1" {
+    if err = database.QueryRow("SELECT series FROM meta").Scan(&series); err != nil || series != "stable-v1" {
         t.Fatal(series, err)
     }
 }
@@ -66,7 +66,7 @@ func TestMovedDevelopmentAndUnknownLocalStateAreNotAdopted(t *testing.T) {
     }
     defer database.Close()
     var series, id string
-    if err = database.QueryRow("SELECT series FROM compatibility").Scan(&series); err != nil || series != "development" {
+    if err = database.QueryRow("SELECT series FROM meta").Scan(&series); err != nil || series != "development" {
         t.Fatal("refusal rewrote development metadata", series, err)
     }
     if err = database.QueryRow("SELECT id FROM projects").Scan(&id); err != nil || id != "p_dev" {

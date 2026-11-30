@@ -54,7 +54,7 @@ func (e *scopedTransportError) disconnected() bool {
 }
 
 func (c *Client) prepare(ctx context.Context, target config.Target, batch bool) (connectionSession, error) {
-    if c.Connections != nil && target.Cloud != nil {
+    if c.Connections != nil {
         if err := Validate(target); err != nil {
             return connectionSession{}, err
         }

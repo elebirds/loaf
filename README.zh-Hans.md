@@ -8,107 +8,105 @@
 
 [English](README.md) · [简体中文](README.zh-Hans.md)
 
-Loaf 是面向开发者、科研人员与 Coding Agent 的轻量化、本地优先远程计算工具。
-在熟悉的编辑器里写代码，让实验室服务器或云 GPU 承担计算。
+Loaf 是面向开发者、科研人员与 Coding Agent 的轻量化、本地优先远程计算命令行工具。
+在本地熟悉的编辑器里写代码，把算力交给实验室服务器或云 GPU。
 
-Loaf 把机器接入、代码同步、后台执行和结果回收串成一个命令行工作流。
-运行当前工作区的代码，断开连接去做别的事，再凭同一个任务 ID 找回状态、日志与产物。
+Loaf 将云 GPU 租用、SSH 接入、快速代码同步、持久环境、多卡 FIFO 队列、后台执行与产物回收整合在一个 CLI 中。
+提交当前工作区代码，随时断开本地连接，再凭同一个任务 ID 找回状态、日志与产物。
 
 ## 为什么是 Loaf
 
-- **简单的事就该简单。** 选一台机器，运行命令，取回结果。
-- **复杂度按需引入。** 从一个 SSH 连接开始，按需使用项目配置、批量操作与云资源。
-- **默认可靠。** 每个任务都有独立工作副本和保存的身份，贯穿提交、观察与结果回收。
-- **对 Agent 友好，也为人而做。** 人读清晰的终端输出，Agent 读结构化结果和参数信息。
-- **管理计算生命周期，让你专注程序本身。** 资源、执行和结果交付交给 Loaf，业务逻辑由你掌握。
-- **复用成熟工具。** 继续使用 OpenSSH、rsync 和已经熟悉的远端环境。
-- **一个产品，渐进使用。** 从单次实验到机器与 AutoDL 资源管理，沿用同一套工作流。
+- **开箱即用，低配置摩擦。** 远端自动识别 `.venv`／Conda／CUDA 路径并复用 Python/HF/Torch 缓存；AutoDL 实例自动探测 `/root/autodl-tmp`。
+- **快速且安全的同步。** 默认排除凭据文件与 `loaf.toml`，内置大文件护栏（单文件 50 MiB、总计 200 MiB），远端采用 CoW（`FICLONE`）独立快照并通过 `shared_dirs` 共享 `.venv`／`data`。
+- **Agent 单轮闭环。** 稳定的 `--json` 结构化输出、单命令 `--wait --pull`、失败自动内联 60 行报错栈 `log_tail`、幂等 `--job-key`，以及面向 Agent 优化的单文件 [Agent Skill](skills/loaf/SKILL.md)。
+- **多卡 FIFO 队列与自动关机。** 按需启用单机队列并自动分配 `CUDA_VISIBLE_DEVICES`，支持 `--idle-shutdown`、前台云 API 自动关机（`run --wait --auto-stop`／`wait --auto-stop`）、离手远端 `--auto-stop` 以及可选无状态 Webhook。
+- **AutoDL 全流程闭环。** 多级 `--pool` 抢卡、原位 `--clone-from --replace --release-source` 克隆换卡、`--no-gpu` 救数据、显式 `cloud release`、免密 `loaf ssh`，以及 `loaf machine ssh-config --write` 打通原生 `ssh`／VS Code／Cursor。
+- **零常驻基础设施。** 直接复用 OpenSSH、rsync 与内置 Linux helper，无需额外部署守护服务。
 
 ## 开始使用
 
-在 macOS、Linux 或 WSL2 上[安装 Loaf](manual/zh-Hans/installation.md)；
-原生 Windows x64 目前为预览目标。准备一台可通过 SSH 访问的 Linux 机器，
-Loaf 沿用你已有的 SSH 配置。
+在 macOS、Linux 或 WSL2 上[安装 Loaf](manual/zh-Hans/installation.md)；原生 Windows x64 目前为预览目标。
+准备一台可通过 SSH 访问的 Linux 机器，或一个 AutoDL 账号。
 
-一条命令安装或更新到最新发布，包括 RC：
+安装当前 `v1.0.0-rc.2` 预发布候选版（正式 `v1.0.0` 发布后，省略 `LOAF_VERSION` 默认安装最新稳定版）：
 
 ```sh
 # macOS / Linux / WSL
-curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
+LOAF_VERSION=v1.0.0-rc.2 curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 ```
 
 ```powershell
 # 原生 Windows（预览）
-irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
+$env:LOAF_VERSION = "v1.0.0-rc.2"; irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
-安装器验证下载后直接覆盖安装包，并加入用户 PATH，不保留旧二进制。
-Unix 下重开终端或执行打印的激活命令即可使用。SSH 和 rsync 仍需准备。
+安装器校验下载后直接覆盖安装包并加入用户 PATH，不保留旧二进制。本地仍需准备 OpenSSH 和 rsync。
 
-发行包和源码都包含一个小型 CPU 示例。在其中任一目录下，
-将 `lab-gpu` 换成你的 SSH Host 别名，然后执行：
+### 快速 CPU 示例
+
+发行包和源码中都包含一个小型 CPU 示例。将 `lab-gpu` 换成你的 SSH Host 别名后运行：
 
 ```bash
 cd examples/cpu
 loaf machine add lab --ssh lab-gpu
 loaf machine use lab
-loaf run --wait 10s
-loaf logs
-loaf pull
+loaf run --wait 10s --pull
 ```
 
-任务完成后状态为 `succeeded`。`pull` 会打印下载目录；
-`loaf-results/<run-id>/outputs/result.txt` 中包含 `result=42`。
+任务以 `succeeded` 结束，并自动下载 `loaf-results/<run-id>/outputs/result.txt`（内容为 `result=42`）。
 
-你和 Agent 使用相同的命令。需要比较 GPU、预算和镜像时，
-`loaf cloud acquire -i` 提供专用交互流程。普通操作保持直接调用；
-裸 `loaf` 和 `loaf -i` 显示帮助。
+### 人类 AutoDL 科研闭环
 
-### 运行自己的项目
-
-在项目目录中选择机器，提交你原本准备在远端运行的命令：
+按价格优先级池抢卡、打通本地 SSH 与 IDE、无卡时一键救数据或原位克隆换卡、睡前挂机自动关机停计费：
 
 ```bash
-loaf machine use lab
-loaf run -- python3 train.py
+loaf cloud login --prompt main --default
+# 极简行内交互流程：
+loaf cloud acquire -i
+# 或直接按优先级池抢卡（可用 `loaf cloud catalog region` 查询区域 ID）：
+loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
+  --region west-B,beijing-D --image IMAGE_ID --continuous -y
+
+# 导出 ~/.ssh/config.d/loaf，供 VS Code Remote、Cursor 与原生 `ssh gpu` 直连
+loaf machine ssh-config --write
+loaf ssh --target gpu
+
+# 次日开机无卡？无卡开机救数据，或原位克隆换卡并自动释放旧实例：
+loaf cloud start gpu --no-gpu -y
+loaf cloud acquire gpu --clone-from gpu --replace --release-source -y
+
+# 前台拉完产物后直接调用 AutoDL API 关机，或启用睡前多卡排队与空闲关机：
+loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
+loaf run --target gpu --queue -- python3 train.py
 ```
 
-Loaf 检查机器、同步工作文件，并启动独立的后台任务。
-接下来可以持续查看日志，或把产物取回本地：
+### Coding Agent 单轮闭环
+
+将单文件 [Loaf Skill](skills/loaf/SKILL.md) 交给 Coding Agent。
+Agent 可一次性探测磁盘与 GPU 显存、用幂等 `--job-key` 提交任务、等待并在同一 JSON 响应中拉回产物或拿到失败报错栈：
 
 ```bash
-loaf logs -f
-loaf pull
+loaf check --target gpu --json
+loaf run --target gpu --tag sweep --job-key lr-1e-4 --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf wait --tag sweep --pull --auto-stop --json
 ```
 
-[完整命令列表](manual/zh-Hans/commands.md)汇总了最简用法，
-也可以通过 `loaf help run` 了解一个命令。
-
-## 与 Agent 一起工作
-
-把 [Loaf Skill](skills/loaf/SKILL.md) 及其 `references/` 目录交给 Coding Agent。
-它说明如何运行实验、判读结果，以及凭保存的任务 ID 继续工作。
-
-```bash
-loaf run --wait 10s --json -- python3 train.py
-```
-
-保存 `data.run_id`，用于后续查询。Agent 可以通过 `loaf help run --json`
-读取参数信息；[JSON 参考](manual/zh-Hans/json.md)介绍结果字段、流式事件与恢复方式。
+失败或宿主机重启导致 `lost` 的任务会自动在 `data.log_tail` 内联最后 60 行日志。
+可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 
 ## 兼容性
 
-兼容承诺从 `v1.0.0` 正式版开始：新正式 `1.x` 客户端继续管理受支持的旧正式 `1.x` 工作。
-开发版、`0.x` 与 RC 状态不导入、不迁移。替换仍用于管理活跃工作的开发版前，
-请先阅读[升级说明](manual/zh-Hans/upgrading.md)。
+兼容承诺从 `v1.0.0` 正式版开始：更新的正式 `1.x` 客户端继续管理受支持的旧正式 `1.x` 工作。
+开发版、`0.x` 与 RC 状态不导入、不迁移。替换仍用于管理活跃工作的开发版前，请先阅读[升级说明](manual/zh-Hans/upgrading.md)。
 
 ## 文档
 
 - [命令参考](manual/zh-Hans/commands.md) · [使用指南](manual/zh-Hans/guide.md)
-- [通知与共享机器队列](manual/zh-Hans/async.md)
-- [配置参考](manual/zh-Hans/configuration.md) · [AutoDL 资源](manual/zh-Hans/cloud.md)
-- [故障恢复](manual/zh-Hans/troubleshooting.md) · [升级说明](manual/zh-Hans/upgrading.md)
-- [开发说明](manual/zh-Hans/development.md)
+- [队列与 Webhook](manual/zh-Hans/async.md) · [AutoDL 资源](manual/zh-Hans/cloud.md)
+- [配置参考](manual/zh-Hans/configuration.md) · [JSON 参考](manual/zh-Hans/json.md)
+- [安装说明](manual/zh-Hans/installation.md) · [故障恢复](manual/zh-Hans/troubleshooting.md)
+- [升级说明](manual/zh-Hans/upgrading.md) · [开发说明](manual/zh-Hans/development.md)
 
 ## 许可证
 

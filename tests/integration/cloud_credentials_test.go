@@ -29,8 +29,7 @@ func TestLinuxCloudCredentialStores(t *testing.T) {
     script := `set -eu
 printf '%s' fixture-vault-password | gnome-keyring-daemon --unlock --components=secrets
 LOAF_TEST_KEYRING=1 /work/credentials.test -test.run '^TestNativeKeyringRoundTrip$' -test.v -test.timeout=30s
-LOAF_TEST_NATIVE_VAULT=1 /work/cli.test -test.run '^TestCloudCredentialLifecycleAcrossProcesses$' -test.v -test.timeout=60s
-/work/cli.test -test.run '^TestCloud(AcquisitionRecovery|PowerRecovery)AcrossProcesses$' -test.v -test.timeout=60s
+/work/cli.test -test.run '^TestCloud(LoginStoreSelectionRememberedReloginAndLogout|AcquireBindsOneResourceAndUsesFrozenIdentity|UnknownAcquisitionReturnsReceiptAndExitThree|M4StartNoGPUReleaseAndPoolFlags)$' -test.v -test.timeout=60s
 DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/no-loaf-session-bus LOAF_TEST_KEYRING_UNAVAILABLE=1 /work/credentials.test -test.run '^TestNativeKeyringWithoutSessionBus$' -test.v -test.timeout=15s
 /work/loaf --lang zh-Hans cloud login --help >/tmp/login-help
 grep -q -- --credential-store /tmp/login-help

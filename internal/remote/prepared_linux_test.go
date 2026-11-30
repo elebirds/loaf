@@ -1,6 +1,7 @@
 package remote
 
 import (
+    "context"
     "os"
     "path/filepath"
     "testing"
@@ -13,11 +14,13 @@ func TestPreparedCopyUsesTheReceivingLockAndNeverReadsLaterCache(t *testing.T) {
     req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "prepared"}
     err := updateCache(root, "project", func(cache string, _ *os.File) error {
         writeSource(t, cache, "source", "first")
+        return nil
+    }, func(root string) error {
         dir, err := runPath(req)
         if err != nil {
             return err
         }
-        _, err = copyWork(req, dir)
+        _, err = copyWork(context.Background(), req, dir)
         if err != nil {
             return err
         }
@@ -37,7 +40,7 @@ func TestPreparedCopyUsesTheReceivingLockAndNeverReadsLaterCache(t *testing.T) {
     if err != nil || r.Phase != "prepared" {
         t.Fatal(r, err)
     }
-    _, err = copyWork(req, filepath.Join(root, "runs/prepared"))
+    _, err = copyWork(context.Background(), req, filepath.Join(root, "runs/prepared"))
     expectCode(t, err, "RUN_EXISTS")
     req.Args = []string{"/bin/true"}
     req.Env = map[string]string{"BAD=KEY": "x"}

@@ -32,7 +32,7 @@ func (p *cliCloner) Clone(_ context.Context, plan cloud.Plan, _ *cloud.Offer) (c
     p.plan = plan
     return cloud.Ref{Provider: "autodl", Product: "standard", Account: plan.Clone.Instance.Account, ID: "new-clone"}, p.cloneError
 }
-func (p *cliCloner) Search(_ context.Context, plan cloud.Plan, _ int) (cloud.InventoryPage, error) {
+func (p *cliCloner) Search(_ context.Context, plan cloud.Plan, _, _ int) (cloud.InventoryPage, error) {
     p.searches++
     yes := true
     return cloud.InventoryPage{Complete: true, Offers: []cloud.Offer{{ID: "machine", GPUCount: 1, Vendor: "nvidia", Region: "west-D", Available: &yes, ComputeHourlyPrice: &cloud.Money{Amount: "2.78", Currency: "CNY"}}}}, nil
@@ -66,7 +66,7 @@ func TestCloudCloneAcquiresInheritsAndReturnsOneJSONResult(t *testing.T) {
     if code != 0 || diagnostic != "" || strings.Count(strings.TrimSpace(out), "\n") != 0 || json.Unmarshal([]byte(out), &e) != nil || !e.OK || e.Data.Status != "ready" || e.Data.CloneDataStatus != "succeeded" {
         t.Fatal(code, out, diagnostic)
     }
-    if p.clones != 1 || p.creates != 0 || p.sources != 1 || p.searches != 2 || p.plan.Clone == nil || p.plan.Clone.Instance.ID != "old-source" || p.plan.AutoDL.Image != "" || p.plan.AutoDL.ExpandDataDiskGB != 150 || p.plan.WaitTimeout != "30m" || e.Data.Request == nil {
+    if p.clones != 1 || p.creates != 0 || p.sources != 1 || p.searches != 1 || p.plan.Clone == nil || p.plan.Clone.Instance.ID != "old-source" || p.plan.AutoDL.Image != "" || p.plan.AutoDL.ExpandDataDiskGB != 150 || p.plan.WaitTimeout != "30m" || e.Data.Request == nil {
         t.Fatal(p, e)
     }
     saved, err := o.Cloud.Receipts.Load(e.Data.Request.ID)

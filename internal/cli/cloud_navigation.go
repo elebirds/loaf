@@ -142,6 +142,22 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         action("observe_instance", false, args...)
     }
     var f *fault.Error
+    if path == "cloud start" && errors.As(err, &f) && f.Code == "NO_STOCK" && !c.grammar.Cloud.Start.NoGPU {
+        id := c.grammar.Cloud.Start.ID
+        if id != "" {
+            noGPUArgs := []string{"cloud", "start", id, "--no-gpu"}
+            if context.Account != "" {
+                noGPUArgs = append(noGPUArgs, "--account", context.Account)
+            }
+            if context.Product != "" {
+                noGPUArgs = append(noGPUArgs, "--product", context.Product)
+            }
+            action("start_no_gpu", true, noGPUArgs...)
+            if t, ok := c.app.Resources.Settings.Targets[id]; ok && t.Cloud != nil {
+                action("clone_replace", true, "cloud", "acquire", id, "--clone-from", id, "--replace")
+            }
+        }
+    }
     if errors.As(err, &f) && f.Input != nil && f.Input.Argument == "--image" {
         args := []string{"cloud", "catalog", "image"}
         if context.Account != "" {

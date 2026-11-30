@@ -116,7 +116,7 @@ func TestPackagedMetadataAndDependencyNotices(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    for _, name := range []string{"manual/en/commands.md", "manual/zh-Hans/json.md", "skills/loaf/references/cloud.md", "skills/loaf/references/streams.md"} {
+    for _, name := range []string{"manual/en/commands.md", "manual/zh-Hans/json.md", "skills/loaf/SKILL.md"} {
         if _, err := os.Stat(filepath.Join(directory, filepath.FromSlash(name))); err != nil {
             t.Fatal("missing public documentation", name, err)
         }

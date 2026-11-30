@@ -73,8 +73,11 @@ func TestRunMetadataIsSeparatePrivateImmutableAndConcurrent(t *testing.T) {
     }
     testutil.Private(t, store.Path, false)
     after, _ := store.Runs(ref.ProjectID)
-    if !reflect.DeepEqual(after, original) {
-        t.Fatal("annotations changed locator")
+    if len(after) != len(original) || after[0].ID != original[0].ID || after[0].Submission != original[0].Submission || !reflect.DeepEqual(after[0].Connection, original[0].Connection) {
+        t.Fatal("annotations changed locator identity")
+    }
+    if after[0].Name != m.Name || !slices.Equal(after[0].Tags, []string{"ablation", "seed1"}) {
+        t.Fatal("annotations not loaded on locator", after[0])
     }
     if err := store.SaveRunMetadata(context.Background(), ref.ProjectID, ref.ID, task.RunMetadata{Name: "replacement"}); err == nil {
         t.Fatal("replaced immutable labels")

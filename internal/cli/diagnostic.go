@@ -103,12 +103,6 @@ func typeDiagnostic(value *kong.Value, raw string, cause error) (string, string)
 }
 
 func commandDiagnostic(node *kong.Node, command string) error {
-    if node.Parent == nil {
-        replacements := map[string]string{"add": "machine add", "use": "machine use", "targets": "machine list / machine show NAME", "remove": "machine remove", "ps": "status"}
-        if next, ok := replacements[command]; ok {
-            return inputFailure("command_replaced", command, "input_command_replaced", map[string]any{"Value": "loaf " + next}, node)
-        }
-    }
     return inputFailure("unknown_command", safeToken(command), "input_unknown_command", nil, node)
 }
 

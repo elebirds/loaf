@@ -101,7 +101,23 @@ type Provider interface {
 
 // Inventory is an optional read-only offer capability.
 type Inventory interface {
-    Search(context.Context, Plan, int) (InventoryPage, error)
+    Search(context.Context, Plan, int, int) (InventoryPage, error)
+}
+
+// StartOptions configures optional power-on modes when supported by a provider.
+type StartOptions struct {
+    NoGPU bool
+}
+
+// OptionStarter is optional: starting an instance with explicit boot options
+// such as no-GPU maintenance mode.
+type OptionStarter interface {
+    StartWithOptions(context.Context, Ref, StartOptions) error
+}
+
+// Releaser is optional: permanently deleting a cloud instance.
+type Releaser interface {
+    Release(context.Context, Ref) error
 }
 
 // Cloner is optional: copying an existing instance is not ordinary creation.
@@ -119,6 +135,8 @@ type CloneSource struct {
     Vendor           string `json:"gpu_vendor"`
     Architecture     string `json:"architecture"`
     CUDA             string `json:"cuda,omitempty"`
+    GPUModel         string `json:"gpu_model,omitempty"`
+    GPUCount         int    `json:"gpu_count,omitempty"`
     ExpandDataDiskGB int    `json:"expand_data_disk_gb"`
 }
 
@@ -200,6 +218,10 @@ func Failure(err error) error {
             code, message = "CREDENTIAL_STORE_UNAVAILABLE", "cloud_credential_store_unavailable"
         }
         switch api.Code {
+        case "NO_STOCK":
+            if !api.Unconfirmed {
+                code, message = "NO_STOCK", "cloud_no_stock"
+            }
         case "PRICE_UNVERIFIABLE":
             code, message = "PRICE_UNVERIFIABLE", "cloud_price_unverifiable"
         case "OFFER_CHANGED":

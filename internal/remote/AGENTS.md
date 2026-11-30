@@ -3,56 +3,91 @@
 Use these rules when changing remote execution, its run/client callers, transport
 or owning state. Command details live in the public guide and nearby tests.
 
-## Identity and ownership
+## Identity, execution and ownership
 
-- Save the Run ID and frozen location as `preparing` before sync; save `uncertain`
-  before the single launch, then `submitted` after acceptance. Preparation failures
-  keep their identity. Never resume or launch work from an observation.
-- Receive holds the project lock through source copying into an independent work
-  directory. Do not replace native rsync with a relay or writable hard links.
-- The Supervisor owns execution and its process group. Verify boot ID, process
-  start identity, ownership and lifetime locks before signaling; `kill -0` is not
-  sufficient. Cancellation of a client or log stream does not stop accepted work.
+- Save the Run ID and frozen location as `preparing` (or `queued` for queued runs)
+  before sync; save `uncertain` before the single direct launch, then `submitted`
+  after acceptance. Preparation failures keep their identity. Never resume or launch
+  work from an observation.
+- Receive holds the project lock through source syncing into `cache/` and CoW
+  (`FICLONE` with `copy_file_range` fallback) copying into an independent run work
+  directory (`runs/<id>/work`). Commit `sync_state` completion before `copyWork` so
+  a copy failure never falsely marks a valid synced cache incomplete. Mount project
+  `shared_dirs` as relative symlinks to `<project>/shared/<dir>`. Do not replace
+  native rsync with a relay or writable hard links.
+- The event-driven Supervisor owns execution and its process group: block on
+  `cmd.Wait()`, wake immediately on `SIGUSR1` for stop requests (zero polling loops
+  against SQLite), forward external `SIGTERM`/`SIGINT` to the child process group,
+  check group liveness in O(1) via `kill(-pgid, 0)`, and cap `output.log` at 256 MiB
+  (single rotation to `output.log.prev`). Verify boot ID, process start identity,
+  ownership and lifetime locks before signaling; `kill -0` alone is not sufficient.
+  Cancellation of a client or log stream does not stop accepted work.
+- Host reboot (`current_boot_id != record.BootID`) is authoritative proof the old
+  process is dead: `status`/`status-batch` converge non-terminal records to terminal
+  `status="lost", reason="HOST_REBOOTED"`, unlocking queue slots and enabling clean.
+- When `setup` is set, run in `bash` (falling back to `/bin/sh`), auto-source
+  `conda.sh` if present, evaluate `setup`, and chain into literal `req.Args` via
+  `exec "$@"` so activations/exports/cd persist without shell-interpolating argv.
+  Prepend existing `shared/.venv/bin`, `~/.local/bin`, Conda and CUDA dirs to
+  `PATH` (unless explicitly overridden), default `PYTHONUNBUFFERED=1`, and default
+  shared cache env vars (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME`)
+  under `<remote_base>/.cache/`.
+- Optional `--auto-stop` shuts down the remote host only after terminal
+  `succeeded`/`failed` state is persisted and any configured stateless webhook POST
+  completes.
+- Outputs and inventory allow symlinks (including absolute symlinks) whose
+  canonical target (`filepath.EvalSymlinks`) stays strictly inside `runs/<id>/work`;
+  reject any escape or special file.
 - Preserve accepted submission, observed status, query failure and local-save
   failure independently. Confirmed remote facts survive local persistence errors.
-  A failed output consumer must not acknowledge its chunk.
+  Local terminal cache skips live SSH in `status` unless `--refresh` is set; live
+  multi-run queries use `status-batch` (inlining up to 60 lines of `log_tail` on
+  `failed`/`lost`).
 - Queue admission/dispatch and Supervisor ownership are separate. Queue callers'
-  prerequisites must not change the existing direct `Submit` contract.
+  prerequisites must not change direct `Submit`. The on-demand Coordinator uses
+  `SIGUSR1` wakeup (verified via `coordinator.lock` and PID/start-time/boot-ID in
+  `coordinator.pid`), assigns free `slot_index` and `CUDA_VISIBLE_DEVICES` from
+  configured/detected GPUs, exits after 5 minutes idle, or runs `--idle-shutdown`
+  (sending any configured webhook first).
 
-## Deletion and state
+## Unified stop, clean and state schemas
 
-- `clean` requires confirmed submission and a fresh terminal outcome. `abandon`
-  handles unsubmitted preparation only: copying/prepared may qualify; actual
-  `phase=starting`, process identities, submitted and Queue-owned runs do not.
-  A copying record's `status=starting` is not launch admission.
-- Abandon locks Run claim → project → payload → control → launch → owner; busy
-  means refusal, not cancellation of another owner. Atomically retain the ID claim,
-  no-start receipt and single event before deleting the selected payload outside
-  SQL. Receive/copy/start/launch reject late requests with `RUN_ABANDONED`.
-- Missing/empty roots need a durable fence, not a success inferred from absence.
-  Reject nonempty unowned roots. Revalidate directory identity before deletion;
-  never reclaim shared cache, downloads or adjacent directories.
-- Keep no-start, deletion completion and training status separate. Lost confirmation
-  or partial deletion returns exit 3; explicit same-ID retries recover the operation.
+- Unified `Stop` cancels an unstarted queued request before dispatch, or signals
+  a verified live Supervisor via `SIGUSR1` + recorded stop grace for running work.
+- Unified `Clean` replaces separate cleanup/abandon paths: requires explicit IDs
+  and authorization (`--yes` or interactive confirm). It removes `runs/<id>` for
+  confirmed terminal runs, writes a durable `no_start_at` fence for unstarted
+  preparations or canceled queued runs, and supports explicit `--force` for
+  dead/lost/unreachable records. Lock `project` and verify no live Supervisor
+  (`owner.lock`, `boot_id`, `uid`), record the tombstone while erasing private
+  `request` payloads, and delete only `runs/<id>` via `os.OpenRoot`. Never reclaim
+  `cache/`, `shared/`, local downloads or adjacent directories.
+- Missing/empty roots need a durable fence, not success inferred from absence;
+  reject nonempty unowned roots. Lost confirmation or partial deletion returns
+  exit 3; explicit same-ID retries recover the operation.
 - Formal `1.x` local state is `stable-v1/state.db`; development and prereleases
-  use `state-v4/state.db`. Local/project schemas are 4 and the machine queue schema
-  is 2, with a separate formal/development series marker. Reject unsupported series
-  and unknown formats before writes; do not import `v0.x`, development or RC work.
+  use `state-v4/state.db`. Keep one pooled `*sql.DB` per store lifecycle.
+  - Local SQLite: schema 5, 5 tables (`meta`, `projects`, `runs`, `job_keys`,
+    `cloud_requests`).
+  - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
+    schema 5, 3 tables (`ownership`, `sync_state`, `runs`).
+  - Machine queue SQLite: `~/.local/share/loaf/queue-v2/state.sqlite3`,
+    schema 3, 2 tables (`queue_owner`, `queue_requests`), with
+    `FileControlPersistWAL`. On host clone/migration with no active jobs,
+    `enable`/`reset` cleanly rebind host identity and clear stale reservations.
 - Compatibility begins at formal `v1.0.0`: newer formal `1.x` clients manage older
-  formal `1.x` work through supported formats. Keep origin software versions,
-  Run/Queue identity, saved bindings, cursors and receipts unchanged. Exact packaged
-  helper verification is separate from compatible control peers.
-- Project remote state remains `.loaf-control-v2/state.sqlite3`. Keep that namespace
-  fixed so another handler cannot bypass no-start through another database. The
-  machine/user queue likewise retains its single `queue-v1` ledger; refuse a
-  development ledger instead of creating parallel capacity accounting. Do not
-  hot-replace active Supervisors or restart an old compatible Coordinator merely
-  because its controlling CLI was updated.
+  formal `1.x` work through supported formats. Reject unsupported series and
+  unknown formats before writes; do not import `v0.x`, development or RC work.
+  Keep origin software versions, Run/Queue identity, saved bindings and receipts
+  unchanged. Do not hot-replace active Supervisors or restart a compatible active
+  Coordinator merely because the controlling CLI was updated.
 - Use private SQLite files, WAL/FULL and short explicit transactions. Transactions
   never span network calls, file copying or runtime; OS locks own those lifetimes.
 
-Transport uses existing SSH trust/authentication and preserves literal argv. Unix
-clients use command-owned private masters; native Windows uses paired MSYS2 tools
-and independent connections. See the installation/development manuals for platform
-details. Test changed process/file/transport behavior in the existing isolated SSH
-fixture; never use research jobs or user-owned connections as test resources.
+Transport uses existing SSH trust/authentication and preserves literal argv. Unix,
+macOS and WSL2 clients use command-owned private ControlMasters for both static
+and cloud targets plus per-process runner verification caching; cloud `loaf ssh`
+reuses memory askpass for passwordless login; `machine ssh-config` exports native
+OpenSSH blocks. Native Windows uses paired MSYS2 tools and independent connections.
+Test changed process/file/transport behavior in the existing isolated SSH fixture;
+never use research jobs or user-owned connections as test resources.

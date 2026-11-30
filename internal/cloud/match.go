@@ -59,6 +59,76 @@ func MilliCNY(raw int64, multiplier int) (*Money, error) {
     return &m, err
 }
 
+func effectivePriceCap(a, b *Money) *Money {
+    if a == nil {
+        return b
+    }
+    if b == nil {
+        return a
+    }
+    if a.Currency != b.Currency {
+        return a
+    }
+    if Less(*a, *b) {
+        return a
+    }
+    return b
+}
+
+// PoolModelTier returns the lowest priority tier index matching model, or -1.
+func PoolModelTier(model string, r Requirements) int {
+    for i, tier := range r.Pool {
+        if tier.GPUModel == model {
+            return i
+        }
+    }
+    return -1
+}
+
+// PoolTierIndex returns the lowest priority tier index satisfied by offer, or -1.
+func PoolTierIndex(o Offer, r Requirements) int {
+    for i, tier := range r.Pool {
+        if tier.GPUModel != o.Model {
+            continue
+        }
+        cap := effectivePriceCap(tier.MaxComputeHourlyPrice, r.MaxComputeHourlyPrice)
+        if cap == nil {
+            return i
+        }
+        if o.ComputeHourlyPrice != nil && o.ComputeHourlyPrice.Currency == cap.Currency && !Less(*cap, *o.ComputeHourlyPrice) {
+            return i
+        }
+    }
+    return -1
+}
+
+// CheckOfferPrice verifies a live pre-create compute quote against plan caps
+// (including per-tier pool caps when configured).
+func CheckOfferPrice(model string, compute *Money, plan Plan) error {
+    if compute == nil {
+        return &APIError{Code: "PRICE_UNVERIFIABLE", BeforeMutation: true}
+    }
+    tiers := plan.Requirements.Pool
+    if len(tiers) > 0 {
+        for _, tier := range tiers {
+            if tier.GPUModel != model {
+                continue
+            }
+            cap := effectivePriceCap(tier.MaxComputeHourlyPrice, plan.Requirements.MaxComputeHourlyPrice)
+            if cap == nil || (compute.Currency == cap.Currency && !Less(*cap, *compute)) {
+                return nil
+            }
+        }
+        return &APIError{Code: "OFFER_CHANGED", BeforeMutation: true}
+    }
+    if max := plan.Requirements.MaxComputeHourlyPrice; max != nil {
+        if compute.Currency != max.Currency || Less(*max, *compute) {
+            return &APIError{Code: "OFFER_CHANGED", BeforeMutation: true}
+        }
+    }
+    return nil
+}
+
 // Match returns stable reasons, including unknown fields required by a filter.
 func Match(o Offer, r Requirements) []string {
     reasons := []string{}
@@ -97,7 +167,39 @@ func Match(o Offer, r Requirements) []string {
     if o.ImageAvailable != nil && !*o.ImageAvailable {
         reasons = append(reasons, "image_unavailable")
     }
-    if r.MaxComputeHourlyPrice != nil {
+    if len(r.Pool) > 0 {
+        modelMatched := false
+        priceMatched := false
+        priceUnknown := false
+        for _, tier := range r.Pool {
+            if tier.GPUModel != o.Model {
+                continue
+            }
+            modelMatched = true
+            cap := effectivePriceCap(tier.MaxComputeHourlyPrice, r.MaxComputeHourlyPrice)
+            if cap == nil {
+                priceMatched = true
+                break
+            }
+            if o.ComputeHourlyPrice == nil {
+                priceUnknown = true
+            } else if o.ComputeHourlyPrice.Currency == cap.Currency && !Less(*cap, *o.ComputeHourlyPrice) {
+                priceMatched = true
+                break
+            }
+        }
+        if !modelMatched {
+            if !slices.Contains(reasons, "gpu_model") {
+                reasons = append(reasons, "gpu_model")
+            }
+        } else if !priceMatched {
+            if priceUnknown {
+                reasons = append(reasons, "price_unknown")
+            } else {
+                reasons = append(reasons, "price")
+            }
+        }
+    } else if r.MaxComputeHourlyPrice != nil {
         if o.ComputeHourlyPrice == nil {
             reasons = append(reasons, "price_unknown")
         } else if o.ComputeHourlyPrice.Currency != r.MaxComputeHourlyPrice.Currency || Less(*r.MaxComputeHourlyPrice, *o.ComputeHourlyPrice) {
@@ -133,8 +235,21 @@ func Select(page InventoryPage, plan Plan) SearchResult {
             r.Matches = append(r.Matches, o)
         }
     }
+    hasPool := len(plan.Requirements.Pool) > 0
     sort.SliceStable(r.Matches, func(i, j int) bool {
         a, b := r.Matches[i], r.Matches[j]
+        if hasPool {
+            ta, tb := PoolTierIndex(a, plan.Requirements), PoolTierIndex(b, plan.Requirements)
+            if ta != tb {
+                if ta < 0 {
+                    return false
+                }
+                if tb < 0 {
+                    return true
+                }
+                return ta < tb
+            }
+        }
         if a.ComputeHourlyPrice != nil && b.ComputeHourlyPrice == nil {
             return true
         }

@@ -13,6 +13,9 @@ import (
 func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text("run_preview_heading"))
     fmt.Fprintln(out, l.Text("run_preview_target", map[string]any{"Target": r.Target, "Value": provenanceText(r.Provenance["target"], l)}))
+    if r.RunMode != "" {
+        fmt.Fprintln(out, l.Text("machine_run_mode", map[string]any{"Mode": r.RunMode}))
+    }
     fmt.Fprintln(out, l.Text("run_preview_command", map[string]any{"Value": fmt.Sprintf("%q", r.Args)}))
     fmt.Fprintln(out, l.Text("run_preview_source", map[string]any{"Count": len(r.Source.Files), "Bytes": r.Source.Bytes, "Root": r.Root}))
     if r.Source.Bytes >= 1<<30 {
@@ -42,7 +45,7 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
 func provenanceText(sources []string, l *i18n.Localizer) string {
     labels := make([]string, len(sources))
     for i, source := range sources {
-        labels[i] = l.Text("preview_source_" + source)
+        labels[i] = l.TextOrFallback("preview_source_"+source, source)
     }
     return strings.Join(labels, " + ")
 }

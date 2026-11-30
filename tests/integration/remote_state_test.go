@@ -1,10 +1,12 @@
 package integration
 
 import (
+    "context"
     "database/sql"
     "path"
     "strings"
 
+    "github.com/elebirds/loaf/internal/ssh"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
 )
 
@@ -24,18 +26,26 @@ func (f *fixture) managedRemote(root string) {
         f.t.Fatal(err)
     }
     database.Close()
-    f.shell(`mkdir -m 700 -p "$1/.loaf-control-v2" "$1/cache"`, root)
-    remotePath := path.Join(root, ".loaf-control-v2", "state.sqlite3")
+    f.shell(`mkdir -m 700 -p "$1/.loaf-control-v3" "$1/cache"`, root)
+    remotePath := path.Join(root, ".loaf-control-v3", "state.sqlite3")
     command(f.t, "docker", "cp", remotestate.Path(local), f.id+":"+remotePath)
     command(f.t, "docker", "exec", f.id, "chown", "researcher:researcher", remotePath)
     command(f.t, "docker", "exec", f.id, "chmod", "0600", remotePath)
+}
+
+func (f *fixture) prepareRun(ctx context.Context, runner, root, projectID, runID string) {
+    f.t.Helper()
+    sender := ssh.Rsync{Client: f.client, Binary: f.client.RsyncBinary}
+    if _, err := sender.Sync(ctx, f.target, runner, f.t.TempDir(), ssh.SyncInput{Root: root, ProjectID: projectID, RunID: runID, Mode: "update"}, true); err != nil {
+        f.t.Fatalf("prepareRun(%s): %v", runID, err)
+    }
 }
 
 func (f *fixture) remoteSQL(root, query string) string {
     f.t.Helper()
     // Observers may open while a writer briefly holds the WAL recovery lock.
     // Bound that wait instead of treating a transient lock as a test failure.
-    return f.shell(`sqlite3 -readonly -cmd '.timeout 1000' "$1/.loaf-control-v2/state.sqlite3" "$2"`, root, query)
+    return f.shell(`sqlite3 -readonly -cmd '.timeout 1000' "$1/.loaf-control-v3/state.sqlite3" "$2"`, root, query)
 }
 
 func (f *fixture) remoteRecord(root, id string) string {

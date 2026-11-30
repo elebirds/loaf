@@ -4,7 +4,6 @@ import (
     "bytes"
     "context"
     "io"
-    "os/exec"
     "strconv"
     "strings"
 
@@ -121,11 +120,7 @@ func (c *Client) check(ctx context.Context, target config.Target, remoteDir stri
         return r, fault.Wrap("SSH_FAILED", "ssh_failed", err)
     }
     r.Local["ssh"] = Tool{c.Binary, strings.TrimSpace(localVersion.String())}
-    rsync := c.RsyncBinary
-    if rsync == "" && c.Cygpath == "" {
-        rsync, _ = exec.LookPath("rsync")
-    }
-    if path := rsync; path != "" {
+    if path := c.RsyncBinary; path != "" {
         out, err := commandContext(ctx, path, "--version").Output()
         if err == nil {
             r.Local["rsync"] = Tool{path, strings.SplitN(string(out), "\n", 2)[0]}
@@ -193,6 +188,9 @@ emit loaf-probe-2
 emit "$(uname -s)"; emit "$(uname -m)"; emit "$remote"; emit "$writable"; emit "$available"
 rsync=$(command -v rsync || true); emit "$rsync"; emit "$(if [ -n "$rsync" ]; then "$rsync" --version | head -n 1; fi)"
 if [ "${minimal:-no}" = yes ]; then i=0; while [ "$i" -lt 13 ]; do emit ""; i=$((i+1)); done; exit 0; fi
+for d in "$HOME/.local/bin" "$HOME/miniconda3/bin" "$HOME/anaconda3/bin" /opt/conda/bin /usr/local/cuda/bin; do
+  if [ -d "$d" ]; then case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac; fi
+done
 python=$(command -v python3 || command -v python || true); emit "$python"; emit "$(if [ -n "$python" ]; then "$python" --version 2>&1 || true; fi)"
 uv=$(command -v uv || true); emit "$uv"; emit "$(if [ -n "$uv" ]; then "$uv" --version 2>&1 || true; fi)"
 gpu=$(command -v nvidia-smi || true); emit "$gpu"; emit "$(if [ -n "$gpu" ]; then "$gpu" --version 2>&1 | head -n 1 || true; fi)"

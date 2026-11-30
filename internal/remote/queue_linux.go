@@ -2,27 +2,39 @@ package remote
 
 import (
     "context"
+    "crypto/rand"
     "database/sql"
+    "encoding/hex"
+    "encoding/json"
     "errors"
     "fmt"
+    "io"
     "maps"
     "os"
     "os/exec"
     "os/signal"
     "path/filepath"
     "slices"
+    "strconv"
     "strings"
     "syscall"
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/queue/coordinator"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
-    remotestate "github.com/elebirds/loaf/internal/state/remote"
+    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
 )
+
+const coordinatorIdleExit = 5 * time.Minute
+
+type queueWebhookConfig struct {
+    URL               string `json:"url,omitempty"`
+    Bearer            string `json:"bearer,omitempty"`
+    AllowInsecureHTTP bool   `json:"allow_insecure_http,omitempty"`
+}
 
 // QueueDirectory is shared across projects and aliases for one remote user.
 func QueueDirectory() (string, error) {
@@ -30,7 +42,7 @@ func QueueDirectory() (string, error) {
     if err != nil || !filepath.IsAbs(home) {
         return "", errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    return filepath.Join(home, ".local", "share", "loaf", "queue-v1"), nil
+    return filepath.Join(home, ".local", "share", "loaf", "queue-v2"), nil
 }
 
 func queueIdentity(binding string) (queuestate.Identity, error) {
@@ -58,7 +70,7 @@ func QueueControl(ctx context.Context, req wire.Request) (queue.Result, error) {
     if err != nil {
         return queue.Result{}, err
     }
-    return queueControlAt(ctx, req, root, identity, startCoordinator)
+    return queueControlAt(ctx, req, root, identity, wakeOrStartCoordinator)
 }
 
 func queueControlAt(ctx context.Context, req wire.Request, root string, identity queuestate.Identity, start func(string) error) (result queue.Result, err error) {
@@ -73,14 +85,21 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_BAD_REQUEST")
     }
     command := req.Queue
-    write := command.Action != "list" && command.Action != "show" && command.Action != "status" && command.Action != "clean-preview"
+    write := command.Action != "list" && command.Action != "show" && command.Action != "status"
     path := filepath.Join(root, "state.sqlite3")
-    if command.Action != "enable" {
+    if command.Action != "enable" && command.Action != "reset" {
         if _, err = os.Lstat(path); err != nil {
             return result, err
         }
     }
-    store, err := queuestate.Open(ctx, path, identity, write)
+    var store *queuestate.Store
+    if command.Action == "enable" {
+        store, err = queuestate.OpenAutoRebind(ctx, path, identity, true)
+    } else if command.Action == "reset" {
+        store, err = queuestate.OpenForReset(ctx, path, identity)
+    } else {
+        store, err = queuestate.Open(ctx, path, identity, write)
+    }
     if err != nil {
         return result, err
     }
@@ -100,10 +119,47 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if command.Slots != nil {
             slots = *command.Slots
         }
-        status, configureErr := store.Configure(ctx, slots)
+        gpus := command.GPUs
+        if len(gpus) == 0 {
+            gpus = detectGPUIDs(ctx)
+        }
+        if gpus == nil {
+            gpus = []string{}
+        }
+        gpusPerSlot := 1
+        if command.GPUsPerSlot != nil {
+            gpusPerSlot = *command.GPUsPerSlot
+        }
+        status, configureErr := store.ConfigureOptions(ctx, slots, gpus, gpusPerSlot, command.IdleShutdownMillis)
         result.Status = &status
         if configureErr != nil {
             return result, configureErr
+        }
+        if command.WebhookURL != "" {
+            allowInsecure := command.WebhookAllowInsecureHTTP || req.WebhookAllowInsecureHTTP
+            if err = saveQueueWebhook(root, queueWebhookConfig{
+                URL:               command.WebhookURL,
+                Bearer:            command.WebhookBearer,
+                AllowInsecureHTTP: allowInsecure,
+            }); err != nil {
+                return result, err
+            }
+        } else if command.IdleShutdownMillis != nil && *command.IdleShutdownMillis == 0 {
+            if rmErr := os.Remove(filepath.Join(root, "webhook.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+                return result, errors.New("QUEUE_WRITE_FAILED")
+            }
+        }
+        if err = start(root); err != nil {
+            return result, err
+        }
+    case "reset":
+        status, resetErr := store.Reset(ctx, identity)
+        result.Status = &status
+        if resetErr != nil {
+            return result, resetErr
+        }
+        if rmErr := os.Remove(filepath.Join(root, "webhook.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+            return result, errors.New("QUEUE_WRITE_FAILED")
         }
         if err = start(root); err != nil {
             return result, err
@@ -113,6 +169,9 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, errors.New("QUEUE_BAD_REQUEST")
         }
         e := *command.Execution
+        if req.WebhookAllowInsecureHTTP && !e.WebhookAllowInsecureHTTP {
+            e.WebhookAllowInsecureHTTP = true
+        }
         if err = validateQueueExecution(*command.Request, e); err != nil {
             return result, err
         }
@@ -157,7 +216,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if admitErr != nil {
             return result, admitErr
         }
-        // Wake only an already-enabled queue; input preparation never launches work.
         if err = start(root); err != nil {
             return result, err
         }
@@ -210,18 +268,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
                 return result, err
             }
         }
-    case "clean-preview", "clean":
-        e, entryErr := store.Entry(ctx, command.ID)
-        if entryErr != nil {
-            return result, entryErr
-        }
-        request(e)
-        if err = cleanQueuedInput(ctx, e, command.Action == "clean-preview"); err != nil {
-            return result, err
-        }
-        if command.Action == "clean" {
-            result.Cleaned = []string{e.Request.ID}
-        }
     case "status":
     default:
         return result, errors.New("QUEUE_BAD_REQUEST")
@@ -230,6 +276,84 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     status.CoordinatorRunning = coordinatorRunning(root)
     result.Status = &status
     return result, statusErr
+}
+
+func detectGPUIDs(ctx context.Context) []string {
+    probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+    defer cancel()
+    out, err := exec.CommandContext(probeCtx, "nvidia-smi", "--query-gpu=index", "--format=csv,noheader").Output()
+    if err != nil {
+        return nil
+    }
+    gpus := []string{}
+    for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+        id := strings.TrimSpace(line)
+        if id != "" {
+            gpus = append(gpus, id)
+        }
+    }
+    return gpus
+}
+
+func writeQueueFileAtomic(root, name string, data []byte) error {
+    var suffix [8]byte
+    if _, err := rand.Read(suffix[:]); err != nil {
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    tmp := filepath.Join(root, "."+name+"."+hex.EncodeToString(suffix[:])+".tmp")
+    file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
+    if err != nil {
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    cleanup := true
+    defer func() {
+        if cleanup {
+            _ = os.Remove(tmp)
+        }
+    }()
+    if _, err = file.Write(data); err != nil {
+        file.Close()
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    if err = file.Sync(); err != nil {
+        file.Close()
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    if err = file.Close(); err != nil {
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    if err = os.Rename(tmp, filepath.Join(root, name)); err != nil {
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    cleanup = false
+    if dir, err := os.Open(root); err == nil {
+        _ = dir.Sync()
+        dir.Close()
+    }
+    return nil
+}
+
+func saveQueueWebhook(root string, cfg queueWebhookConfig) error {
+    data, err := json.Marshal(cfg)
+    if err != nil {
+        return errors.New("QUEUE_WRITE_FAILED")
+    }
+    return writeQueueFileAtomic(root, "webhook.json", data)
+}
+
+func loadQueueWebhook(root string) queueWebhookConfig {
+    f, err := os.OpenFile(filepath.Join(root, "webhook.json"), os.O_RDONLY|unix.O_NOFOLLOW, 0)
+    if err != nil {
+        return queueWebhookConfig{}
+    }
+    defer f.Close()
+    data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+    if err != nil {
+        return queueWebhookConfig{}
+    }
+    var cfg queueWebhookConfig
+    _ = json.Unmarshal(data, &cfg)
+    return cfg
 }
 
 func validateQueueExecution(q queue.Request, e queue.Execution) error {
@@ -243,11 +367,36 @@ func validateQueueExecution(q queue.Request, e queue.Execution) error {
     if e.Root == home {
         return errors.New("UNSAFE_PATH")
     }
-    return validateExecution(wire.Request{Args: e.Args, Setup: e.Setup, Env: e.Env})
+    return validateExecution(wire.Request{Args: e.Args, Setup: e.Setup, Env: e.Env, SharedDirs: e.SharedDirs})
 }
 
 func queuedExecution(e queuestate.Entry, action string) wire.Request {
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: e.Execution.Version, Action: action, Root: e.Execution.Root, ProjectID: e.Request.ProjectID, RunID: e.Request.RunID, Args: slices.Clone(e.Execution.Args), Setup: e.Execution.Setup, Env: maps.Clone(e.Execution.Env), Outputs: slices.Clone(e.Execution.Outputs)}
+    env := maps.Clone(e.Execution.Env)
+    if action == "launch" && len(e.Request.GPUIDs) > 0 {
+        if env == nil {
+            env = map[string]string{}
+        }
+        if _, explicit := env["CUDA_VISIBLE_DEVICES"]; !explicit {
+            env["CUDA_VISIBLE_DEVICES"] = strings.Join(e.Request.GPUIDs, ",")
+        }
+    }
+    req := wire.Request{
+        FormatVersion:            wire.FormatVersion,
+        Version:                  e.Execution.Version,
+        Action:                   action,
+        Root:                     e.Execution.Root,
+        ProjectID:                e.Request.ProjectID,
+        RunID:                    e.Request.RunID,
+        Args:                     slices.Clone(e.Execution.Args),
+        Setup:                    e.Execution.Setup,
+        Env:                      env,
+        SharedDirs:               slices.Clone(e.Execution.SharedDirs),
+        Outputs:                  slices.Clone(e.Execution.Outputs),
+        AutoStop:                 e.Execution.AutoStop,
+        WebhookURL:               e.Execution.WebhookURL,
+        WebhookBearer:            e.Execution.WebhookBearer,
+        WebhookAllowInsecureHTTP: e.Execution.WebhookAllowInsecureHTTP,
+    }
     if action == "launch" {
         req.QueueRequestID = e.Request.ID
         req.AttemptedAt = e.Request.AttemptedAt
@@ -255,75 +404,62 @@ func queuedExecution(e queuestate.Entry, action string) wire.Request {
     return req
 }
 
-// QueueEvents reads the machine queue source independently of any Run.
-func QueueEvents(ctx context.Context, req wire.Request) (event.Page, error) {
-    if req.FormatVersion != wire.FormatVersion {
-        return event.Page{}, errors.New("BAD_FORMAT")
-    }
-    if !wire.CompatibleVersion(wire.Version, req.Version) {
-        return event.Page{}, errors.New("VERSION_MISMATCH")
-    }
-    if req.Events == nil {
-        return event.Page{}, errors.New("EVENT_INVALID")
-    }
+// releaseQueueSlotBestEffort marks a lost or cleaned queued run completed so its GPU slot is freed.
+func releaseQueueSlotBestEffort(runID, reason string) {
     root, err := QueueDirectory()
     if err != nil {
-        return event.Page{}, err
+        return
     }
-    binding := ""
-    if req.Queue != nil {
-        binding = req.Queue.HostBinding
+    path := filepath.Join(root, "state.sqlite3")
+    if _, err := os.Lstat(path); err != nil {
+        return
     }
-    identity, err := queueIdentity(binding)
+    identity, err := queueIdentity("")
     if err != nil {
-        return event.Page{}, err
+        return
     }
-    store, err := queuestate.Open(ctx, filepath.Join(root, "state.sqlite3"), identity, false)
+    ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+    defer cancel()
+    store, err := queuestate.Open(ctx, path, identity, true)
     if err != nil {
-        return event.Page{}, queuestate.ErrorCode(err)
+        queueDiagnostic(root, "release_slot_open:"+queuestate.ErrorCode(err).Error())
+        return
     }
-    defer store.Close()
-    page, err := store.Events(ctx, *req.Events)
-    return page, queuestate.ErrorCode(err)
+    if err := store.CompleteByRunID(ctx, runID, reason); err != nil {
+        queueDiagnostic(root, "release_slot_complete:"+queuestate.ErrorCode(err).Error())
+    }
+    store.Close()
+    wakeCoordinatorIfPresent()
 }
 
 // QueueRunGuard affects only Run IDs already claimed by this queue. An unrelated
 // direct Run never acquires queue prerequisites, even on a cloned queue database.
-// Call under the existing project-copy or launch lock before the side effect.
 func QueueRunGuard(req wire.Request, launching bool) error {
     root, err := QueueDirectory()
     if err != nil {
         return err
     }
-    // The durable routing claim lets unrelated direct Runs bypass the queue
-    // even when a queue database has a foreign version or cloned identity.
-    // A queue prepare is not acknowledged until this claim is durable.
     if _, err = os.Lstat(filepath.Join(root, "claims", req.RunID)); errors.Is(err, os.ErrNotExist) {
         return nil
     } else if err != nil {
         return errors.New("QUEUE_UNSAFE_STATE")
     }
-    store, err := queuestate.Open(context.Background(), filepath.Join(root, "state.sqlite3"), queuestate.Identity{}, false)
+    identity, err := queueIdentity("")
+    if err != nil {
+        return err
+    }
+    store, err := queuestate.Open(context.Background(), filepath.Join(root, "state.sqlite3"), identity, false)
     if err != nil {
         return queuestate.ErrorCode(err)
     }
+    defer store.Close()
     e, err := store.Run(context.Background(), req.RunID)
-    store.Close()
     if errors.Is(err, sql.ErrNoRows) {
         return errors.New("QUEUE_NO_START")
     }
     if err != nil {
         return queuestate.ErrorCode(err)
     }
-    identity, err := queueIdentity("")
-    if err != nil {
-        return err
-    }
-    store, err = queuestate.Open(context.Background(), filepath.Join(root, "state.sqlite3"), identity, false)
-    if err != nil {
-        return queuestate.ErrorCode(err)
-    }
-    defer store.Close()
     if e.Request.ProjectID != req.ProjectID || e.Execution.Root != req.Root {
         return errors.New("QUEUE_IDENTITY_MISMATCH")
     }
@@ -382,8 +518,9 @@ func claimQueuedRun(root, id string) error {
     return nil
 }
 
-// Coordinate is the detached, single-owner dispatch entrypoint. The executable
-// invokes it as __coordinate with the fixed private QueueDirectory path.
+// Coordinate is the detached, event-driven single-owner dispatch entrypoint.
+// Wakes immediately on SIGUSR1 (enqueue/resume/supervisor exit), checks active
+// jobs every 1s, triggers optional --idle-shutdown, and exits after 5m idle.
 func Coordinate(root string) error {
     expected, err := QueueDirectory()
     if err != nil || root != expected {
@@ -395,6 +532,12 @@ func Coordinate(root string) error {
     }
     ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
     defer cancel()
+    // Register SIGUSR1 handler before acquiring coordinator.lock or publishing coordinator.pid
+    // so an early wake signal can never trigger Linux's default termination action.
+    wakeCh := make(chan os.Signal, 4)
+    signal.Notify(wakeCh, syscall.SIGUSR1)
+    defer signal.Stop(wakeCh)
+
     store, err := queuestate.Open(ctx, filepath.Join(root, "state.sqlite3"), identity, true)
     if err != nil {
         return queuestate.ErrorCode(err)
@@ -405,22 +548,102 @@ func Coordinate(root string) error {
         return err
     }
     defer lock.Close()
+
+    pidPath := filepath.Join(root, "coordinator.pid")
+    if self, selfErr := process(os.Getpid()); selfErr == nil {
+        if bootID, bootErr := readBootID(); bootErr == nil {
+            _ = writeQueueFileAtomic(root, "coordinator.pid", []byte(fmt.Sprintf("%d %s %s\n", os.Getpid(), self.start, bootID)))
+            defer os.Remove(pidPath)
+        }
+    }
+
     engine := coordinator.Coordinator{Store: store, Policy: queue.FIFO{}, Runs: queueRuns{}}
-    timer := time.NewTicker(250 * time.Millisecond)
+    var idleSince time.Time
+    timer := time.NewTimer(time.Second)
     defer timer.Stop()
+
     for {
         if err = engine.Tick(ctx); err != nil && ctx.Err() == nil {
             queueDiagnostic(root, queuestate.ErrorCode(err).Error())
         }
+        status, statusErr := store.Status(ctx)
+        nextInterval := time.Second
+        if statusErr == nil {
+            busy := status.Reserved > 0 || (status.Queued > 0 && !status.Paused)
+            if busy {
+                idleSince = time.Time{}
+                nextInterval = time.Second
+            } else {
+                if idleSince.IsZero() {
+                    idleSince = time.Now()
+                }
+                idleFor := time.Since(idleSince)
+                if status.IdleShutdownMillis > 0 && !status.Paused {
+                    targetIdle := time.Duration(status.IdleShutdownMillis) * time.Millisecond
+                    if idleFor >= targetIdle {
+                        sendIdleShutdownWebhook(root, targetIdle)
+                        triggerRemoteShutdown()
+                        return nil
+                    }
+                    remaining := targetIdle - idleFor
+                    nextInterval = min(5*time.Second, max(200*time.Millisecond, remaining))
+                } else {
+                    if idleFor >= coordinatorIdleExit {
+                        return nil
+                    }
+                    nextInterval = 5 * time.Second
+                }
+            }
+        }
+        if !timer.Stop() {
+            select {
+            case <-timer.C:
+            default:
+            }
+        }
+        timer.Reset(nextInterval)
         select {
         case <-ctx.Done():
             return nil
+        case <-wakeCh:
         case <-timer.C:
         }
     }
 }
 
+func sendIdleShutdownWebhook(root string, idle time.Duration) {
+    cfg := loadQueueWebhook(root)
+    if cfg.URL == "" {
+        return
+    }
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = webhook.Send(ctx, nil, webhook.Config{
+        URL:               cfg.URL,
+        BearerToken:       cfg.Bearer,
+        AllowInsecureHTTP: cfg.AllowInsecureHTTP,
+    }, webhook.Payload{
+        Event:       "queue.idle_shutdown",
+        Status:      "idle",
+        Reason:      "IDLE_SHUTDOWN_" + idle.String(),
+        AutoStopped: true,
+        OccurredAt:  time.Now().UTC(),
+    })
+}
+
 type queueRuns struct{}
+
+func permanentQueueRunError(err error) (string, bool) {
+    if err == nil {
+        return "", false
+    }
+    code := err.Error()
+    switch code {
+    case "RUN_CLEANED", "RUN_NOT_FOUND", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_MISMATCH", "QUEUE_NO_START", "QUEUE_IDENTITY_MISMATCH", "COPY_FAILED", "START_FAILED":
+        return code, true
+    }
+    return "", false
+}
 
 func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) (coordinator.Outcome, error) {
     if err := ctx.Err(); err != nil {
@@ -428,21 +651,36 @@ func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) (coordinator.Ou
     }
     req := queuedExecution(e, "launch")
     if err := QueueRunGuard(req, true); err != nil {
+        if code, permanent := permanentQueueRunError(err); permanent {
+            return coordinator.Outcome{Terminal: true, Code: code}, err
+        }
         return coordinator.Outcome{Code: "QUEUE_NO_START"}, err
     }
     r, err := Handle(req)
-    return queueOutcome(e, r), err
+    return queueOutcomeWithError(e, r, err), err
 }
+
 func (queueRuns) Observe(ctx context.Context, e queuestate.Entry) (coordinator.Outcome, error) {
     if err := ctx.Err(); err != nil {
         return coordinator.Outcome{}, err
     }
     r, err := Handle(queuedExecution(e, "status"))
-    return queueOutcome(e, r), err
+    return queueOutcomeWithError(e, r, err), err
 }
+
+func queueOutcomeWithError(e queuestate.Entry, r *wire.RunRecord, err error) coordinator.Outcome {
+    if code, permanent := permanentQueueRunError(err); permanent {
+        return coordinator.Outcome{Terminal: true, Code: code}
+    }
+    return queueOutcome(e, r)
+}
+
 func queueOutcome(e queuestate.Entry, r *wire.RunRecord) coordinator.Outcome {
     if r == nil {
         return coordinator.Outcome{}
+    }
+    if r.Phase == "copying" && wire.Terminal(r.Status) {
+        return coordinator.Outcome{Terminal: true, Code: "COPY_FAILED"}
     }
     if r.Request.Root != e.Execution.Root || r.Request.RunID != e.Request.RunID || r.Request.ProjectID != e.Request.ProjectID || r.Request.Version != e.Execution.Version {
         return coordinator.Outcome{Code: "QUEUE_RUN_MISMATCH"}
@@ -482,6 +720,7 @@ func queueOwnerLock(root string, create bool) (*os.File, error) {
     }
     return file, nil
 }
+
 func coordinatorRunning(root string) bool {
     lock, err := queueOwnerLock(root, false)
     if lock != nil {
@@ -489,8 +728,48 @@ func coordinatorRunning(root string) bool {
     }
     return errors.Is(err, unix.EWOULDBLOCK)
 }
-func startCoordinator(root string) error {
+
+func signalCoordinator(root string) {
+    f, err := os.OpenFile(filepath.Join(root, "coordinator.pid"), os.O_RDONLY|unix.O_NOFOLLOW, 0)
+    if err != nil {
+        return
+    }
+    defer f.Close()
+    data, err := io.ReadAll(io.LimitReader(f, 256))
+    if err != nil {
+        return
+    }
+    fields := strings.Fields(string(data))
+    if len(fields) != 3 {
+        return
+    }
+    pid, err := strconv.Atoi(fields[0])
+    if err != nil || pid <= 1 {
+        return
+    }
+    expectedStart, expectedBoot := fields[1], fields[2]
+    currentBoot, err := readBootID()
+    if err != nil || currentBoot != expectedBoot {
+        return
+    }
+    if info, err := process(pid); err == nil && info.uid == uint32(os.Geteuid()) && info.start == expectedStart {
+        _ = unix.Kill(pid, unix.SIGUSR1)
+    }
+}
+
+func wakeCoordinatorIfPresent() {
+    root, err := QueueDirectory()
+    if err != nil {
+        return
+    }
     if coordinatorRunning(root) {
+        signalCoordinator(root)
+    }
+}
+
+func wakeOrStartCoordinator(root string) error {
+    if coordinatorRunning(root) {
+        signalCoordinator(root)
         return nil
     }
     exe, err := os.Executable()
@@ -514,12 +793,14 @@ func startCoordinator(root string) error {
     deadline := time.Now().Add(2 * time.Second)
     for time.Now().Before(deadline) {
         if coordinatorRunning(root) {
+            signalCoordinator(root)
             return nil
         }
         time.Sleep(10 * time.Millisecond)
     }
     return errors.New("QUEUE_COORDINATOR_UNCONFIRMED")
 }
+
 func queueDiagnostic(root, code string) {
     path := filepath.Join(root, "coordinator.log")
     flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND | unix.O_NOFOLLOW
@@ -532,93 +813,4 @@ func queueDiagnostic(root, code string) {
     }
     defer file.Close()
     fmt.Fprintln(file, time.Now().UTC().Format(time.RFC3339), code)
-}
-
-func cleanQueuedInput(ctx context.Context, e queuestate.Entry, dry bool) error {
-    if e.Request.State != "canceled" || e.Attempted {
-        return errors.New("QUEUE_NOT_CANCELABLE")
-    }
-    req := queuedExecution(e, "status")
-    if _, err := os.Lstat(req.Root); errors.Is(err, os.ErrNotExist) {
-        return nil
-    }
-    state, err := remotestate.Open(req.Root, false)
-    if err != nil {
-        return err
-    }
-    err = state.VerifyProject(req.ProjectID)
-    state.Close()
-    if err != nil {
-        return err
-    }
-    projectLock, err := lockProject(req.Root)
-    if err != nil {
-        return err
-    }
-    defer projectLock.Close()
-    dir, err := runPath(req)
-    if err != nil {
-        if err.Error() == "RUN_NOT_FOUND" {
-            return nil
-        }
-        return err
-    }
-    dataLock, err := lockData(dir, true)
-    if err != nil {
-        if err.Error() == "RUN_NOT_FOUND" {
-            return nil
-        }
-        return err
-    }
-    defer dataLock.Close()
-    record, err := read(dir)
-    if err != nil {
-        return err
-    }
-    if record.Phase != "prepared" && record.Phase != "copying" || record.SupervisorPID != 0 || record.ChildPID != 0 {
-        return errors.New("QUEUE_NOT_CANCELABLE")
-    }
-    launchLock, err := cleanupLock(filepath.Join(dir, "launch.lock"), !dry)
-    if err != nil {
-        return err
-    }
-    defer closeLock(launchLock)
-    if dry {
-        return nil
-    }
-    if ctx.Err() != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    root, err := os.OpenRoot(dir)
-    if err != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    var locked unix.Stat_t
-    info, statErr := root.Stat(".")
-    if statErr != nil {
-        root.Close()
-        return errors.New("CLEAN_UNSAFE")
-    }
-    opened, ok := info.Sys().(*syscall.Stat_t)
-    if unix.Fstat(int(dataLock.Fd()), &locked) != nil || !ok || opened.Ino != locked.Ino || uint64(opened.Dev) != uint64(locked.Dev) {
-        root.Close()
-        return errors.New("CLEAN_UNSAFE")
-    }
-    err = removeRunTree(ctx, root, ".")
-    root.Close()
-    if err != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    if err = os.Remove(dir); err != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    parent, err := os.Open(filepath.Dir(dir))
-    if err != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    defer parent.Close()
-    if err = parent.Sync(); err != nil {
-        return errors.New("QUEUE_CLEAN_UNCONFIRMED")
-    }
-    return nil
 }

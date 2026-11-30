@@ -59,16 +59,6 @@ func emitEvent(emit func(Event) error, e Event) error {
     return emit(e)
 }
 
-// Search performs one read-only bounded observation.
-func (s *Service) Search(ctx context.Context, p Provider, plan Plan, limit int) (SearchResult, error) {
-    inventory, ok := p.(Inventory)
-    if !ok {
-        return SearchResult{Plan: plan}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
-    }
-    page, err := inventory.Search(ctx, plan, limit)
-    return Select(page, plan), err
-}
-
 // Watch is read-only, foreground and deadline bounded. Unchanged inventories
 // produce at most a minute heartbeat, not a stream of full duplicate catalogs.
 func (s *Service) Watch(ctx context.Context, p Provider, plan Plan, limit int, emit func(Event) error) (SearchResult, error) {
@@ -147,11 +137,10 @@ func (s *Service) Watch(ctx context.Context, p Provider, plan Plan, limit int, e
 
 // AcquireInput is one explicitly authorized request for at most one resource.
 type AcquireInput struct {
-    // BeforeMutation records an optional waiting relation before allocation.
-    BeforeMutation     func(context.Context, Receipt) error
     Account            string
     Settings           Account
     Target, RemoteBase string
+    RemoteBaseExplicit bool
     Plan               Plan
     Limit              int
     AllowUnquoted      bool
@@ -168,6 +157,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
     }
     if !ValidProduct(in.Plan.Product) {
         return Receipt{}, invalid()
+    }
+    if err := validatePoolTiers(in.Plan.Requirements.Pool); err != nil {
+        return Receipt{}, err
     }
     if in.Plan.Clone != nil {
         if err := validateClone(in.Plan, in.Account); err != nil {
@@ -208,7 +200,10 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             }
             r := in.Plan.Requirements
             if !hasInventory {
-                if r.MaxComputeHourlyPrice != nil {
+                if r.MaxComputeHourlyPrice != nil || len(r.Pool) > 0 {
+                    if len(r.Pool) > 0 {
+                        return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
+                    }
                     return fault.New("PRICE_UNVERIFIABLE", "cloud_price_unverifiable", nil)
                 }
                 if !in.AllowUnquoted {
@@ -232,17 +227,12 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             if in.Plan.Continuous {
                 deadline = time.Time{}
             }
-            result, err = s.Receipts.New(Receipt{Operation: "acquire", Account: in.Account, Settings: in.Settings, Target: in.Target, RemoteBase: in.RemoteBase, Plan: in.Plan, AllowUnquoted: in.AllowUnquoted, CreatedAt: now, Deadline: deadline, Status: "not_created"})
+            result, err = s.Receipts.New(Receipt{Operation: "acquire", Account: in.Account, Settings: in.Settings, Target: in.Target, RemoteBase: in.RemoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Plan: in.Plan, AllowUnquoted: in.AllowUnquoted, CreatedAt: now, Deadline: deadline, Status: "not_created"})
             if err != nil {
                 return err
             }
             if err := s.Receipts.Save(result); err != nil {
                 return err
-            }
-            if in.BeforeMutation != nil {
-                if err := in.BeforeMutation(ctx, result); err != nil {
-                    return err
-                }
             }
             if !hasInventory {
                 if err := emitEvent(emit, Event{Type: "allocation_attempt", RequestID: result.ID}); err != nil {
@@ -283,20 +273,10 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                             found.Matches = kept
                         }
                         if len(found.Matches) > 0 {
-                            // Inventory is not a reservation. A second fresh
-                            // query must still contain the same eligible offer.
-                            id := found.Matches[0].ID
-                            fresh, e := scan.read(window, in.Plan, in.Limit)
-                            readErr = e
-                            if e == nil {
-                                found = Select(fresh, in.Plan)
-                                for _, offer := range found.Matches {
-                                    if offer.ID == id {
-                                        selected = &offer
-                                        break
-                                    }
-                                }
-                            }
+                            // Proceed straight to write-ahead intent and single pre-create
+                            // quote; the provider's create endpoint arbitrates stock races.
+                            offer := found.Matches[0]
+                            selected = &offer
                         }
                         key := observationKey(found)
                         if key != progressKey || time.Since(lastProgress) >= time.Minute {
@@ -337,7 +317,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     }
                     if err := emitEvent(emit, Event{Type: "creating", RequestID: result.ID, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds()}); err != nil {
                         result.Status = "not_created"
-                        _ = s.Receipts.Save(result)
+                        if saveErr := s.Receipts.Save(result); saveErr != nil {
+                            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                        }
                         return err
                     }
                     var ref Ref
@@ -357,17 +339,20 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     }
                     var api *APIError
                     if errors.As(err, &api) && !api.Unconfirmed {
-                        retryRead := in.Plan.Continuous && api.BeforeMutation && api.Transient
+                        hasWindow := in.Plan.Continuous || (wait > 0 && window.Err() == nil)
+                        retryRead := hasWindow && api.BeforeMutation && (api.Transient || (in.Plan.OfferID == "" && api.Code == "OFFER_CHANGED"))
                         result.Status = "rejected"
                         if retryRead {
                             result.Status = "not_created"
-                            failures++
+                            if api.Transient {
+                                failures++
+                            }
                         }
                         if api.NoStock {
                             result.Status = "no_stock"
                         }
                         if saveErr := s.Receipts.Save(result); saveErr != nil {
-                            return saveErr
+                            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
                         }
                         if !api.NoStock && !retryRead {
                             return err
@@ -375,14 +360,16 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                         readErr = err // Honor Retry-After on confirmed no-stock or pre-mutation reads.
                     } else {
                         result.Status = "uncertain"
-                        _ = s.Receipts.Save(result) // The durable intent already blocks repeats.
+                        if saveErr := s.Receipts.Save(result); saveErr != nil {
+                            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                        }
                         return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
                     }
                 }
                 if wait == 0 && !in.Plan.Continuous {
                     return fault.New("NO_MATCH", "cloud_no_match", nil)
                 }
-                delay := backoff(interval, failures, readErr)
+                delay := pollDelay(interval, failures, readErr, in.Plan.Continuous)
                 next := time.Now().Add(delay).UTC()
                 code := ""
                 if readErr != nil {
@@ -437,14 +424,28 @@ func validateCreate(p Plan, mode string) error {
     return nil
 }
 
-// Power submits once and observes the same resource. Accepted is not completed.
-func (s *Service) Power(ctx context.Context, b Binding, on bool, wait time.Duration, progress ...func(Event) error) (Receipt, error) {
+// PowerInput requests one explicitly authorized instance power mutation.
+type PowerInput struct {
+    Binding  Binding
+    On       bool
+    NoGPU    bool
+    Wait     time.Duration
+    Progress func(Event) error
+}
+
+// PowerWith submits one power mutation (including optional no-GPU start) and
+// observes the same resource. Accepted is not completed.
+func (s *Service) PowerWith(ctx context.Context, in PowerInput) (Receipt, error) {
+    b, on, wait := in.Binding, in.On, in.Wait
+    if in.NoGPU && !on {
+        return Receipt{}, invalid()
+    }
     var result Receipt
     notify := func(stage string) error {
-        if len(progress) == 0 || progress[0] == nil {
+        if in.Progress == nil {
             return nil
         }
-        return emitEvent(progress[0], Event{Type: stage, RequestID: result.ID, Instance: &b.Ref})
+        return emitEvent(in.Progress, Event{Type: stage, RequestID: result.ID, Instance: &b.Ref})
     }
     err := s.Receipts.Lock(ctx, "power-"+b.Ref.Account+"-"+b.Ref.ID, func() error {
         if err := s.Receipts.pending(b.Ref.Account, b.Ref.ID); err != nil {
@@ -453,6 +454,14 @@ func (s *Service) Power(ctx context.Context, b Binding, on bool, wait time.Durat
         p, err := s.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
         if err != nil {
             return err
+        }
+        var optStarter OptionStarter
+        if on && in.NoGPU {
+            var ok bool
+            optStarter, ok = p.(OptionStarter)
+            if !ok {
+                return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
+            }
         }
         operation, want := "stop", "stopped"
         if on {
@@ -475,7 +484,11 @@ func (s *Service) Power(ctx context.Context, b Binding, on bool, wait time.Durat
             return err
         }
         if on {
-            err = p.Start(ctx, b.Ref)
+            if in.NoGPU {
+                err = optStarter.StartWithOptions(ctx, b.Ref, StartOptions{NoGPU: true})
+            } else {
+                err = p.Start(ctx, b.Ref)
+            }
         } else {
             err = p.Stop(ctx, b.Ref)
         }
@@ -484,10 +497,19 @@ func (s *Service) Power(ctx context.Context, b Binding, on bool, wait time.Durat
             var api *APIError
             if errors.As(err, &api) && !api.Unconfirmed {
                 result.Status = "rejected"
+                if api.NoStock {
+                    result.Status = "no_stock"
+                }
             }
-            _ = s.Receipts.Save(result)
+            saveErr := s.Receipts.Save(result)
             if result.Status == "uncertain" {
+                if saveErr != nil {
+                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                }
                 return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
+            }
+            if saveErr != nil {
+                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
             }
             return err
         }
@@ -524,7 +546,68 @@ func (s *Service) Power(ctx context.Context, b Binding, on bool, wait time.Durat
     return result, Failure(err)
 }
 
-// Reconcile never creates/starts/stops resources. A human may bind an uncertain
+// Release permanently deletes an instance after recording a write-ahead intent.
+// An ambiguous response is never replayed; reconcile verifies whether the instance is gone.
+func (s *Service) Release(ctx context.Context, b Binding) (Receipt, error) {
+    var result Receipt
+    err := s.Receipts.Lock(ctx, "power-"+b.Ref.Account+"-"+b.Ref.ID, func() error {
+        if err := s.Receipts.pending(b.Ref.Account, b.Ref.ID); err != nil {
+            return err
+        }
+        p, err := s.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
+        if err != nil {
+            return err
+        }
+        releaser, ok := p.(Releaser)
+        if !ok {
+            return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
+        }
+        now := time.Now().UTC()
+        result, err = s.Receipts.New(Receipt{
+            Operation: "release",
+            Account:   b.Ref.Account,
+            Settings:  b.Settings,
+            CreatedAt: now,
+            Deadline:  now,
+            Status:    "intent",
+            Attempts:  1,
+            Instance:  &b.Ref,
+        })
+        if err != nil {
+            return err
+        }
+        if err := s.Receipts.Save(result); err != nil {
+            return err
+        }
+        err = releaser.Release(ctx, b.Ref)
+        if err != nil {
+            result.Status = "uncertain"
+            var api *APIError
+            if errors.As(err, &api) && !api.Unconfirmed {
+                result.Status = "rejected"
+            }
+            saveErr := s.Receipts.Save(result)
+            if result.Status == "uncertain" {
+                if saveErr != nil {
+                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                }
+                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
+            }
+            if saveErr != nil {
+                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+            }
+            return err
+        }
+        result.Status = "completed"
+        if err := s.Receipts.Save(result); err != nil {
+            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
+        }
+        return nil
+    })
+    return result, Failure(err)
+}
+
+// Reconcile never creates/starts/stops/releases resources. A human may bind an uncertain
 // allocation to its known ID, or explicitly attest that no instance was made.
 func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance bool) (Receipt, error) {
     r, err := s.Receipts.Load(id)
@@ -544,8 +627,8 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
         if r.Status != "intent" && r.Status != "uncertain" && r.Status != "accepted" {
             return invalid()
         }
-        if noInstance {
-            if r.Operation != "acquire" || r.Instance != nil || instance != "" {
+        if noInstance && r.Operation == "acquire" {
+            if r.Instance != nil || instance != "" {
                 return invalid()
             }
             r.Status = "not_created"
@@ -566,6 +649,12 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
             }
             observed, err := p.Get(ctx, *ref)
             if err != nil {
+                var api *APIError
+                if r.Operation == "release" && errors.As(err, &api) && api.Code == "INSTANCE_NOT_FOUND" {
+                    r.Instance = ref
+                    r.Status = "completed"
+                    return s.Receipts.Save(r)
+                }
                 return err
             }
             if source := r.Plan.Clone; source != nil && (*ref == source.Instance || observed.Region != source.Region) {
@@ -574,15 +663,28 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
             r.Instance = ref
             if r.Operation == "acquire" {
                 r.Status = "created"
-            } else {
-                want := "stopped"
-                if r.Operation == "start" {
-                    want = "running"
-                }
-                if observed.Status != want {
+            } else if r.Operation == "release" {
+                if noInstance && (observed.Status == "running" || observed.Status == "stopped") {
+                    r.Status = "not_applied"
+                } else {
                     return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
                 }
-                r.Status = "completed"
+            } else {
+                want, opposite := "stopped", "running"
+                if r.Operation == "start" {
+                    want, opposite = "running", "stopped"
+                }
+                if noInstance {
+                    if observed.Status != opposite {
+                        return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                    }
+                    r.Status = "not_applied"
+                } else {
+                    if observed.Status != want {
+                        return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                    }
+                    r.Status = "completed"
+                }
             }
         }
         return s.Receipts.Save(r)
@@ -591,9 +693,25 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
 }
 
 func backoff(base time.Duration, failures int, err error) time.Duration {
+    return pollDelay(base, failures, err, false)
+}
+
+func pollDelay(base time.Duration, failures int, err error, continuous bool) time.Duration {
+    if base <= 0 {
+        base = 2 * time.Second
+    }
     d := min(base*time.Duration(1<<min(failures, 5)), max(base, 5*time.Minute))
-    // Positive jitter never polls faster than the user's interval.
-    d += time.Duration(rand.Int64N(max(1, int64(d/5))))
+    if continuous {
+        // ±25% symmetric jitter prevents lockstep polling during continuous sniping.
+        span := max(int64(1), int64(d/4))
+        d += time.Duration(rand.Int64N(2*span+1) - span)
+        if d <= 0 {
+            d = time.Millisecond
+        }
+    } else {
+        // Positive jitter never polls faster than the user's interval.
+        d += time.Duration(rand.Int64N(max(1, int64(d/5))))
+    }
     var api *APIError
     if errors.As(err, &api) {
         d = max(d, api.RetryAfter)

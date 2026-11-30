@@ -15,15 +15,15 @@ type parsedCommand struct {
     path    string
     help    bool
 }
+
 type bootstrapOptions struct {
-    command       string
-    json          bool
-    interactive   bool
-    language      string
-    languageSet   bool
-    help          bool
-    version       bool
-    nativeChannel bool
+    command     string
+    json        bool
+    interactive bool
+    language    string
+    languageSet bool
+    help        bool
+    version     bool
 }
 
 func newParser(g *grammar) (*kong.Kong, error) {
@@ -86,7 +86,6 @@ func bootstrap(model *kong.Application, args []string) bootstrapOptions {
             }
         }
     }
-    result.nativeChannel = node.Path() == "notify channel"
     result.command = node.Path()
     return result
 }
@@ -163,14 +162,11 @@ func tracedNode(ctx *kong.Context) *kong.Node {
 func parseFailure() error { return inputFailure("invalid_value", "", "invalid_flags", nil, nil) }
 
 func targetForbidden(path string) bool {
-    if (path == "notify" || strings.HasPrefix(path, "notify ")) && path != "notify subscribe" {
-        return true
-    }
     if path == "cloud" || strings.HasPrefix(path, "cloud ") || path == "machine" || strings.HasPrefix(path, "machine ") {
         return true
     }
     switch path {
-    case "logs", "stop", "pull", "clean", "abandon", "inspect", "outputs", "wait", "queue show", "queue cancel", "queue clean":
+    case "logs", "stop", "pull", "clean", "inspect", "outputs", "wait":
         return true
     }
     return false

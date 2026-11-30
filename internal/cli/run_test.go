@@ -17,7 +17,6 @@ import (
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
-    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -30,14 +29,15 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
         want [][]string
     }{
         {name: "running", view: execution.View{Status: "running"}, want: [][]string{{"loaf", "status", id}, {"loaf", "logs", id, "-f"}}},
+        {name: "queued", view: execution.View{Status: "queued", Submission: "queued"}, want: [][]string{{"loaf", "wait", id}}},
         {name: "succeeded", view: execution.View{Status: "succeeded"}, want: [][]string{{"loaf", "pull", id}}},
         {name: "failed", view: execution.View{Status: "failed"}, want: [][]string{{"loaf", "logs", id}}},
+        {name: "lost", view: execution.View{Status: "lost", Reason: "HOST_REBOOTED"}, want: [][]string{{"loaf", "logs", id}}},
         {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "inspect", id}}},
         {name: "unconfirmed", view: execution.View{Submission: "uncertain", Status: "running"}, want: [][]string{{"loaf", "status", id}}},
         {name: "query-failed", view: execution.View{Status: "unknown", QueryError: "SSH_FAILED"}, want: [][]string{{"loaf", "status", id}}},
         {name: "cleaned-success", view: execution.View{Status: "succeeded", CleanedAt: &now}},
         {name: "partial-deletion", view: execution.View{Status: "succeeded", CleanupPending: true}},
-        {name: "abandoned", view: execution.View{Abandonment: &task.RunAbandonment{RequestedAt: now}}},
     } {
         t.Run(tc.name, func(t *testing.T) {
             tc.view.ID = id

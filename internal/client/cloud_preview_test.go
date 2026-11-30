@@ -18,7 +18,7 @@ func TestClonePreviewResolvesFrozenSourceLocally(t *testing.T) {
     name := "old"
     input := CloudAcquireInput{Name: "copy", CloneFrom: &name, RemoteBase: "~/projects", Limit: 100, ReadyTimeout: time.Minute}
     got, err := r.CloudPreview(context.Background(), input)
-    if err != nil || got.CloneSource == nil || *got.CloneSource != b.Ref || got.Account != "removed" || got.Plan.WaitTimeout != "30m" || len(got.Inherited) != 4 {
+    if err != nil || got.CloneSource == nil || *got.CloneSource != b.Ref || got.Account != "removed" || got.Plan.WaitTimeout != "30m" || len(got.Inherited) != 6 {
         t.Fatal(got, err)
     }
     image := "other-image"
@@ -67,5 +67,48 @@ func TestCloudAliasesFollowPrincipalNotConvenienceDefaults(t *testing.T) {
     b.Credential.Identity.ID = "different-user"
     if sameCloudPrincipal(a, b) {
         t.Fatal("different principal inherited alias")
+    }
+}
+
+func TestClonePreviewPreservesProfileOverridesAndPoolSafetyProvenance(t *testing.T) {
+    a := cloud.Account{Provider: "autodl", DefaultProduct: "standard", Credential: cloud.CredentialRef{Mode: "session", Env: "FIXTURE_TOKEN"}}
+    b := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "main", ID: "original"}, Settings: a}
+    count, disk := 4, 120
+    settings := config.Global{
+        Targets: map[string]config.Target{"old": {Cloud: &b, RemoteBase: "~/projects"}},
+        Cloud: cloud.Settings{
+            DefaultAccount: "main",
+            Accounts:       map[string]cloud.Account{"main": a},
+            Safety:         cloud.Ceiling{MaxComputeHourlyPrice: "2.40", Currency: "CNY"},
+        },
+        Resources: map[string]cloud.Profile{
+            "train": {
+                GPUCount: &count,
+                Pool:     []string{"RTX 4090<=2.60", "RTX 4090D<=2.20"},
+                AutoDL:   cloud.AutoDLProfile{ExpandDataDiskGB: &disk},
+            },
+        },
+    }
+    r := Resources{Settings: settings, CWD: t.TempDir()}
+    name := "old"
+    got, err := r.CloudPreview(context.Background(), CloudAcquireInput{
+        Name:         "copy",
+        CloneFrom:    &name,
+        Plan:         CloudPlanInput{Profile: "train"},
+        RemoteBase:   "~/projects",
+        Limit:        100,
+        ReadyTimeout: time.Minute,
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    if got.Plan.AutoDL.ExpandDataDiskGB != 120 || got.Plan.Requirements.GPUCount != 4 {
+        t.Fatalf("clone preview dropped profile disk/gpu_count overrides: %+v", got.Plan)
+    }
+    if got.Sources["autodl.expand_data_disk_gb"] != "user resources.train" || got.Sources["gpu_count"] != "user resources.train" {
+        t.Fatalf("clone preview overwrote profile provenance: %+v", got.Sources)
+    }
+    if got.Sources["pool"] != "user cloud.safety" {
+        t.Fatalf("expected pool safety provenance, got %q", got.Sources["pool"])
     }
 }

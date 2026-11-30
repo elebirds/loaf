@@ -6,6 +6,7 @@ import (
     "errors"
     "io"
     "os"
+    "os/exec"
     "path"
     "slices"
     "sync"
@@ -29,11 +30,17 @@ type CheckInput struct {
     Policy  CallPolicy
 }
 
+// HealthChecker is an optional transport capability for fetching remote machine health.
+type HealthChecker interface {
+    Health(context.Context, config.Target, string, wire.Request, bool) (*wire.MachineHealth, error)
+}
+
 // CheckResult carries a native error for presentation and a safe classified failure.
 type CheckResult struct {
     Target, ProjectID string
     Report            ssh.Report
     Runner            *execution.RunnerInfo
+    Health            *wire.MachineHealth
     Steps             map[string]string
     ElapsedMillis     int64
     Error             error
@@ -91,10 +98,6 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
     if c.Checker == nil {
         return CheckOutcome{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, err = c.State.Select(ctx, root, "")
-    if err != nil {
-        return CheckOutcome{}, err
-    }
     checks := CheckBatch{Checks: make([]CheckResult, len(names)), Selected: len(names)}
     examined := make([]bool, len(names))
     jobs := make(chan int)
@@ -116,7 +119,11 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
                 target := c.Settings.Targets[name]
                 dir := file.RemoteDir
                 if dir == "" {
-                    dir = path.Join(target.RemoteBase, project.ID)
+                    if project.ID != "" {
+                        dir = path.Join(target.RemoteBase, project.ID)
+                    } else {
+                        dir = target.RemoteBase
+                    }
                 }
                 request, cancel := context.WithTimeout(ctx, in.Timeout)
                 started := time.Now()
@@ -140,6 +147,30 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
                     }
                     if row.Error != nil {
                         row.Steps["runner"] = "failed"
+                    }
+                }
+                if row.Error == nil {
+                    rootDir := row.Report.RemoteDir
+                    if rootDir == "" {
+                        rootDir = dir
+                    }
+                    if hc, ok := c.Checker.(HealthChecker); ok && hc != nil {
+                        runnerPath := ""
+                        if row.Runner != nil {
+                            runnerPath = row.Runner.Path
+                        }
+                        req := wire.Request{
+                            FormatVersion: wire.FormatVersion,
+                            Version:       wire.Version,
+                            Action:        "machine-health",
+                            Root:          rootDir,
+                        }
+                        health, hErr := hc.Health(request, target, runnerPath, req, in.Policy.Batch)
+                        if hErr == nil {
+                            row.Health = health
+                        } else if runnerPath != "" || !isRunnerNotDeployed(hErr) {
+                            row.Error = hErr
+                        }
                     }
                 }
                 row.ElapsedMillis = time.Since(started).Milliseconds()
@@ -197,6 +228,14 @@ func (c *Machines) Check(ctx context.Context, in CheckInput) (CheckOutcome, erro
         return result, fault.New("CHECK_PARTIAL", "check_batch_partial", nil)
     }
     return result, nil
+}
+
+func isRunnerNotDeployed(err error) bool {
+    if errors.Is(err, os.ErrNotExist) {
+        return true
+    }
+    var exit *exec.ExitError
+    return errors.As(err, &exit) && exit.ExitCode() == 127
 }
 
 type diagnosticCheck struct {

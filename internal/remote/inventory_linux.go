@@ -33,13 +33,24 @@ func Inventory(ctx context.Context, req wire.Request) (wire.OutputInventory, err
             return result, &outputError{"UNSAFE_PATH", name}
         }
     }
+    resolvedRoot, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return result, err
+    }
+    req.Root = resolvedRoot
     req.Action = "status"
     dir, err := runPath(req)
     if err != nil {
+        if availability := cleanedAvailability(req, filepath.Join(req.Root, "runs", req.RunID)); availability != nil {
+            return result, availability
+        }
         return result, err
     }
     lock, err := lockData(dir, false)
     if err != nil {
+        if availability := cleanedAvailability(req, dir); availability != nil {
+            return result, availability
+        }
         return result, err
     }
     defer lock.Close()
@@ -54,11 +65,15 @@ func Inventory(ctx context.Context, req wire.Request) (wire.OutputInventory, err
         return result, errors.New("BAD_FORMAT")
     }
     work := filepath.Join(dir, "work")
-    real, err := filepath.EvalSymlinks(work)
-    if err != nil || real != work {
+    workInfo, err := os.Lstat(work)
+    if err != nil || !workInfo.IsDir() {
         return result, &outputError{"UNSAFE_PATH", "work"}
     }
-    root, err := os.OpenRoot(work)
+    realWork, err := filepath.EvalSymlinks(work)
+    if err != nil {
+        return result, &outputError{"UNSAFE_PATH", "work"}
+    }
+    root, err := os.OpenRoot(realWork)
     if err != nil {
         return result, &outputError{"OUTPUT_READ_FAILED", "work"}
     }
@@ -86,13 +101,14 @@ func Inventory(ctx context.Context, req wire.Request) (wire.OutputInventory, err
             kind = "directory"
         case info.Mode()&os.ModeSymlink != 0:
             kind = "symlink"
-            target, linkErr := root.Readlink(name)
-            resolved, resolveErr := filepath.EvalSymlinks(filepath.Join(work, filepath.FromSlash(name)))
-            rel, relErr := filepath.Rel(work, resolved)
-            if linkErr != nil || filepath.IsAbs(target) || resolveErr != nil || relErr != nil || !withinOutputs(filepath.ToSlash(rel), req.Outputs) {
+            _, linkErr := root.Readlink(name)
+            resolved, resolveErr := filepath.EvalSymlinks(filepath.Join(realWork, filepath.FromSlash(name)))
+            rel, relErr := filepath.Rel(realWork, resolved)
+            if linkErr != nil || resolveErr != nil || relErr != nil || !wire.ValidOutputPath(filepath.ToSlash(rel)) {
                 return &outputError{"UNSAFE_PATH", name}
             }
-            if _, err := root.Stat(name); err != nil {
+            targetInfo, err := os.Stat(resolved)
+            if err != nil || (!targetInfo.Mode().IsRegular() && !targetInfo.IsDir()) {
                 return &outputError{"UNSAFE_PATH", name}
             }
         case !info.Mode().IsRegular():

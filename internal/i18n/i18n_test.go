@@ -79,3 +79,24 @@ func TestCatalogCompletenessAndRendering(t *testing.T) {
         }
     }
 }
+
+func TestTryTextAndFallbackNeverPanicOnMissingKeys(t *testing.T) {
+    for _, locale := range []string{"en", "zh-Hans"} {
+        l, err := New(locale, nil)
+        if err != nil {
+            t.Fatal(err)
+        }
+        if got, ok := l.TryText("yes"); !ok || got == "" {
+            t.Fatalf("%s: TryText known key failed: %q %v", locale, got, ok)
+        }
+        if got, ok := l.TryText("nonexistent_future_enum_key"); ok || got != "" {
+            t.Fatalf("%s: TryText unknown key should return false: %q %v", locale, got, ok)
+        }
+        if got := l.TextOrFallback("nonexistent_future_enum_key", "FUTURE_VALUE"); got != "FUTURE_VALUE" {
+            t.Fatalf("%s: TextOrFallback returned %q", locale, got)
+        }
+        if got := l.TextOrFallback("run_reason_QUEUE_CANCELED", "QUEUE_CANCELED"); got == "QUEUE_CANCELED" || got == "" {
+            t.Fatalf("%s: expected localized run_reason_QUEUE_CANCELED, got %q", locale, got)
+        }
+    }
+}

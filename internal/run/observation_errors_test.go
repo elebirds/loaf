@@ -15,6 +15,13 @@ import (
 
 type failingObservations struct{ ObservationStore }
 
+func (f failingObservations) RunObservation(p, id string) (task.RunObservation, error) {
+    if f.ObservationStore == nil {
+        return task.RunObservation{}, nil
+    }
+    return f.ObservationStore.RunObservation(p, id)
+}
+
 func (failingObservations) SaveRunObservation(context.Context, string, string, task.RunObservation) error {
     return fault.New("BAD_CONFIG", "run_state", nil)
 }
@@ -74,7 +81,7 @@ func (r *factStreamRemote) Follow(_ context.Context, _ config.Target, _ string, 
         }
         offset := int64((i + 1) * 4)
         record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status, Phase: "command", SupervisorPID: 123}
-        if err := emit(wire.LogEvent{Type: kind, Record: record, Log: wire.LogChunk{Text: "log\n", Offset: offset, Cursor: testCursor(req, offset)}}); err != nil {
+        if err := emit(wire.LogEvent{Type: kind, Record: record, Log: wire.LogChunk{Text: "log\n", Offset: offset}}); err != nil {
             return err
         }
     }
@@ -97,7 +104,7 @@ func TestFollowSeparatesExecutionFactsFromConsumedLogCursor(t *testing.T) {
     service.Remote = remote
     sinkError := errors.New("consumer could not commit the second chunk")
     consumed := 0
-    observed, err := service.FollowResumable(context.Background(), submitted.Ref, 0, 100, true, "", func(v View, kind string) error {
+    observed, err := service.Follow(context.Background(), submitted.Ref, 0, 100, true, func(v View, kind string) error {
         consumed++
         if consumed == 2 {
             return sinkError
@@ -126,7 +133,7 @@ func TestFollowConfirmationSaveFailureDoesNotConsumeOrReconnect(t *testing.T) {
     stream := &factStreamRemote{}
     service.Remote = stream
     consumed := 0
-    observed, err := service.FollowResumable(context.Background(), submitted.Ref, 0, 100, true, "", func(View, string) error {
+    observed, err := service.Follow(context.Background(), submitted.Ref, 0, 100, true, func(View, string) error {
         consumed++
         return nil
     })

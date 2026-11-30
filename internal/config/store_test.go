@@ -2,11 +2,14 @@ package config
 
 import (
     "context"
-    "github.com/elebirds/loaf/internal/testutil"
+    "errors"
     "os"
     "os/exec"
     "path/filepath"
     "testing"
+
+    "github.com/elebirds/loaf/internal/cloud"
+    "github.com/elebirds/loaf/internal/testutil"
 )
 
 func testStore(t *testing.T) *Store { t.Helper(); return New(t.TempDir(), "", "") }
@@ -77,5 +80,76 @@ func TestRemotePaths(t *testing.T) {
         if !ValidRemotePath(s) {
             t.Errorf("rejected %q", s)
         }
+    }
+}
+
+func TestProjectNotifyRejectsBearerEnvAndValidateNotifyChecksFormat(t *testing.T) {
+    root := t.TempDir()
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[notify]\nwebhook = 'https://hooks.example.com/x'\nbearer_env = 'SECRET_KEY'\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    if _, _, err := Discover(context.Background(), root); err == nil {
+        t.Fatal("project loaf.toml accepted bearer_env")
+    }
+    if err := ValidateNotify(NotifySettings{BearerEnv: "BAD-ENV"}); err == nil {
+        t.Fatal("ValidateNotify accepted invalid bearer_env without webhook")
+    }
+    if err := ValidateNotify(NotifySettings{BearerEnv: "VALID_TOKEN_1"}); err != nil {
+        t.Fatalf("ValidateNotify rejected valid bearer_env without webhook: %v", err)
+    }
+}
+
+func TestDiscoverPropagatesContextCancellationAndStoreLoadValidatesTargets(t *testing.T) {
+    ctx, cancel := context.WithCancel(context.Background())
+    cancel()
+    if _, _, err := Discover(ctx, t.TempDir()); !errors.Is(err, context.Canceled) {
+        t.Fatalf("expected context.Canceled from Discover, got %v", err)
+    }
+    s := testStore(t)
+    if err := os.MkdirAll(filepath.Dir(s.ConfigFile), 0700); err != nil {
+        t.Fatal(err)
+    }
+    for _, body := range []string{
+        "format_version = 1\n[targets.'bad name']\ndestination = 'host'\nremote_base = '~/projects'\n",
+        "format_version = 1\n[targets.lab]\ndestination = 'host'\nremote_base = 'relative'\n",
+        "format_version = 1\n[targets.lab]\nremote_base = '~/projects'\n",
+        "format_version = 1\n[targets.gpu]\ndestination = 'host'\nremote_base = '~/projects'\n[targets.gpu.cloud.instance]\nprovider = 'autodl'\nproduct = 'standard'\naccount = 'demo'\nid = 'inst-1'\n[targets.gpu.cloud.account_settings]\nprovider = 'autodl'\ndefault_product = 'standard'\n[targets.gpu.cloud.account_settings.credential]\nmode = 'session'\nenv = 'TOK'\n",
+    } {
+        if err := os.WriteFile(s.ConfigFile, []byte(body), 0600); err != nil {
+            t.Fatal(err)
+        }
+        if _, err := s.Load(); err == nil {
+            t.Fatalf("Store.Load accepted invalid target config:\n%s", body)
+        }
+    }
+}
+
+func TestStoreAddPreservesRunModeForSameCloudInstanceOnly(t *testing.T) {
+    s := testStore(t)
+    ctx := context.Background()
+    acc := cloud.Account{Provider: "autodl", DefaultProduct: "standard", Credential: cloud.CredentialRef{Mode: "session", Env: "TOK"}}
+    b1 := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "demo", ID: "inst-1"}, Settings: acc}
+    b2 := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "demo", ID: "inst-2"}, Settings: acc}
+    if err := s.Add(ctx, "gpu", Target{Cloud: &b1, RemoteBase: "~/projects"}, false); err != nil {
+        t.Fatal(err)
+    }
+    if err := s.SetRunMode(ctx, "gpu", RunQueue); err != nil {
+        t.Fatal(err)
+    }
+    // Re-binding the exact same cloud instance (e.g., updating RemoteBase) preserves RunQueue.
+    if err := s.Add(ctx, "gpu", Target{Cloud: &b1, RemoteBase: "/root/autodl-tmp/loaf/projects"}, true); err != nil {
+        t.Fatal(err)
+    }
+    cfg, err := s.Load()
+    if err != nil || cfg.RunMode("gpu") != RunQueue {
+        t.Fatalf("same-instance rebind cleared run_mode: %+v %v", cfg.RunModes, err)
+    }
+    // Replacing with a different cloud instance clears RunQueue.
+    if err := s.Add(ctx, "gpu", Target{Cloud: &b2, RemoteBase: "/root/autodl-tmp/loaf/projects"}, true); err != nil {
+        t.Fatal(err)
+    }
+    cfg, err = s.Load()
+    if err != nil || cfg.RunMode("gpu") != RunDirect {
+        t.Fatalf("different-instance replace kept old run_mode: %+v %v", cfg.RunModes, err)
     }
 }

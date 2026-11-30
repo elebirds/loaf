@@ -9,11 +9,14 @@ import (
     "regexp"
     "sort"
     "strings"
+    "sync"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+var rsyncFlavorCache sync.Map // map[string]bool (binary path -> openrsync)
 
 // Rsync invokes the system sender with native OpenSSH and rsync-path arguments.
 type Rsync struct {
@@ -25,6 +28,7 @@ type Rsync struct {
 type SyncInput struct {
     Root, ProjectID, Mode string
     RunID                 string
+    Checksum              bool
     Paths                 []string
 }
 
@@ -71,7 +75,11 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     if err != nil {
         return result, err
     }
-    args := []string{"-rlptc", "--safe-links", "--from0", "--include-from=-", "--exclude=*", "--out-format=LOAF_CHANGE:%i", "--rsync-path=" + receiver, "-e", shell}
+    flags := "-rlpt"
+    if input.Checksum {
+        flags = "-rlptc"
+    }
+    args := []string{flags, "--safe-links", "--from0", "--include-from=-", "--exclude=*", "--out-format=LOAF_CHANGE:%i", "--rsync-path=" + receiver, "-e", shell}
     switch input.Mode {
     case "mirror":
         args = append(args, "--delete", "--delete-excluded")
@@ -87,8 +95,9 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     cmd := commandContext(ctx, r.Binary, args...)
     cmd.Env = session.env
     cmd.Stdin = strings.NewReader(filters)
-    var output, diagnostic bytes.Buffer
-    cmd.Stdout, cmd.Stderr = &output, &diagnostic
+    var counter changeCounter
+    var diagnostic diagnosticTail
+    cmd.Stdout, cmd.Stderr = &counter, &diagnostic
     // This group contains only this sender and its SSH transport, not any run.
     cancelTransfer(cmd, false)
     err = cmd.Run()
@@ -100,21 +109,23 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     if err != nil {
         return result, syncFailure(err, diagnostic.String())
     }
-    for _, line := range strings.Split(output.String(), "\n") {
-        item, ok := strings.CutPrefix(line, "LOAF_CHANGE:")
-        if ok && len(item) >= 2 && strings.ContainsRune("<>c", rune(item[0])) && (item[1] == 'f' || item[1] == 'L') {
-            result.ChangedFiles++
-        }
-    }
+    _, _ = counter.Write([]byte{'\n'})
+    result.ChangedFiles = counter.count
     return result, nil
 }
 
 func (r Rsync) receiverCommand(ctx context.Context, words []string) (string, error) {
-    version, err := commandContext(ctx, r.Binary, "--version").CombinedOutput()
-    if err != nil {
-        return "", syncFailure(err, string(version))
+    openrsync := false
+    if cached, ok := rsyncFlavorCache.Load(r.Binary); ok {
+        openrsync = cached.(bool)
+    } else {
+        version, err := commandContext(ctx, r.Binary, "--version").CombinedOutput()
+        if err != nil {
+            return "", syncFailure(err, string(version))
+        }
+        openrsync = bytes.HasPrefix(version, []byte("openrsync:"))
+        rsyncFlavorCache.Store(r.Binary, openrsync)
     }
-    openrsync := bytes.HasPrefix(version, []byte("openrsync:"))
     for i := range words {
         words[i] = Quote(words[i])
         if openrsync {

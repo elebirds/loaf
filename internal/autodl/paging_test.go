@@ -35,7 +35,7 @@ func TestOrdinarySearchWindowsKeepBudgetAndNonalignedOffset(t *testing.T) {
             }
             request := plan()
             request.Requirements.GPUCount = 1
-            page, err := p.(cloud.PagedInventory).SearchWindow(context.Background(), request, tc.limit, tc.offset)
+            page, err := p.(cloud.Inventory).Search(context.Background(), request, tc.limit, tc.offset)
             want := min(tc.limit, tc.total-tc.offset)
             if err != nil || page.Examined != want || len(page.Offers) != want || page.Offers[0].ID != fmt.Sprintf("m-%d", tc.offset) || page.Complete && tc.offset > 0 || calls > 3 {
                 t.Fatal(page, err, calls)

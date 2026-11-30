@@ -63,7 +63,8 @@ func TestRunnerStopGraceAndGroupCleanup(t *testing.T) {
         return r
     }
 
-    invoke("start", "cleanup", nil, `trap 'sleep .4; echo cleaned >cleaned; exit 23' TERM; echo ready >ready; while :; do sleep .02; done`)
+    f.prepareRun(ctx, info.Path, root, "project", "cleanup")
+    invoke("launch", "cleanup", nil, `trap 'sleep .4; echo cleaned >cleaned; exit 23' TERM; echo ready >ready; while :; do sleep .02; done`)
     ready("cleanup", "ready")
     grace := int64(1000)
     first := invoke("stop", "cleanup", &grace, "")
@@ -84,7 +85,8 @@ func TestRunnerStopGraceAndGroupCleanup(t *testing.T) {
     }
 
     command(t, "docker", "exec", "-d", "--user", "researcher", f.id, "/bin/sh", "-c", `echo $$ >"$1/sentinel.pid"; exec sleep 60`, "--", root)
-    invoke("start", "children", nil, `trap 'exit 0' TERM; sh -c 'trap "" TERM; echo $$ >worker.pid; while :; do sleep .05; done' & wait`)
+    f.prepareRun(ctx, info.Path, root, "project", "children")
+    invoke("launch", "children", nil, `trap 'exit 0' TERM; sh -c 'trap "" TERM; echo $$ >worker.pid; while :; do sleep .05; done' & wait`)
     ready("children", "worker.pid")
     grace = 100
     invoke("stop", "children", &grace, "")
@@ -165,7 +167,7 @@ func TestPublicStopWorkflow(t *testing.T) {
     setup := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "touch trained")
     waitRunFile(t, f, setup, "work/ready")
     stopped = runCLI(t, project, "stop", setup.ID, "--grace", "0s", "--json")
-    if stopped.Status != "stopped" || stopped.Phase != "setup" || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
+    if stopped.Status != "stopped" || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
         t.Fatal("setup stop failed", stopped)
     }
     f.shell(`test ! -e "$1/runs/$2/work/trained"`, setup.RemoteDir, setup.ID)
@@ -178,7 +180,7 @@ func TestPublicStopWorkflow(t *testing.T) {
         t.Fatal(err)
     }
     wait(t, 5*time.Second, func() bool {
-        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `test "$(awk '{print $3}' "/proc/$1/stat")" = Z`, "--", fmt.Sprint(record.ChildPID)).Run() == nil
+        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `test ! -e "/proc/$1/stat" && kill -0 "$(cat "$2/runs/$3/work/worker.pid")"`, "--", fmt.Sprint(record.ChildPID), orphaned.RemoteDir, orphaned.ID).Run() == nil
     })
     stopped = runCLI(t, project, "stop", orphaned.ID, "--grace", "0s", "--json")
     if stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 7 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
@@ -234,7 +236,7 @@ func TestCanceledStopKeepsAcceptedRequest(t *testing.T) {
         t.Fatal(err)
     }
     wait(t, 5*time.Second, func() bool {
-        return f.remoteSQL(started.RemoteDir, "SELECT count(*) FROM stop_requests WHERE run_id='"+started.ID+"'") == "1"
+        return f.remoteSQL(started.RemoteDir, "SELECT count(*) FROM runs WHERE run_id='"+started.ID+"' AND stop_requested_grace IS NOT NULL") == "1"
     })
     if err := interruptCommand(t, cmd); err != nil {
         t.Fatal(err)
@@ -266,13 +268,13 @@ func TestPublicStopRefusesLostSupervisor(t *testing.T) {
     f.shell(`kill -KILL "$1"`, fmt.Sprint(record.SupervisorPID))
     wait(t, 5*time.Second, func() bool {
         observed := runCLI(t, project, "status", started.ID, "--json")
-        return observed.Status == "unknown"
+        return observed.Status == "lost" && observed.Reason == "SUPERVISOR_LOST"
     })
     code, out := cli(t, project, "stop", started.ID, "--json")
-    if code != 3 || !bytes.Contains(out, []byte(`"code":"STOP_UNCONFIRMED"`)) || !bytes.Contains(out, []byte(`"status":"unknown"`)) {
+    if code != 0 || !bytes.Contains(out, []byte(`"status":"lost"`)) || !bytes.Contains(out, []byte(`"reason":"SUPERVISOR_LOST"`)) {
         t.Fatal(code, string(out))
     }
-    if f.remoteSQL(started.RemoteDir, "SELECT count(*) FROM stop_requests WHERE run_id='"+started.ID+"'") != "0" {
+    if f.remoteSQL(started.RemoteDir, "SELECT count(*) FROM runs WHERE run_id='"+started.ID+"' AND stop_requested_grace IS NOT NULL") != "0" {
         t.Fatal("stop accepted for a lost supervisor")
     }
     f.shell(`kill -0 "$1"`, fmt.Sprint(record.ChildPID))

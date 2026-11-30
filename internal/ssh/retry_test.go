@@ -17,7 +17,16 @@ import (
 )
 
 func TestReadRetriesOnlyTransientFailuresAndHonorsCancellation(t *testing.T) {
-    for _, detail := range []string{"Connection closed by fixture", "Permission denied", "Host key verification failed", "No such file or directory", "REMOTE HOST IDENTIFICATION HAS CHANGED"} {
+    for _, detail := range []string{
+        "Connection closed by fixture",
+        "Permission denied",
+        "Authentication failed",
+        "Too many authentication failures",
+        "Host key verification failed",
+        "No host key is known",
+        "No such file or directory",
+        "REMOTE HOST IDENTIFICATION HAS CHANGED",
+    } {
         calls := 0
         err := retryReadTrace(context.Background(), nil, func() error {
             calls++
@@ -66,7 +75,10 @@ func TestSilentReadFailureRetriesOnlyAfterItsPrivateMasterExited(t *testing.T) {
         {name: "live master", scoped: true, want: 1},
         {name: "dead master", scoped: true, exited: true, want: 2},
         {name: "auth failure", scoped: true, exited: true, detail: "Permission denied", want: 1},
+        {name: "auth failed variant", scoped: true, exited: true, detail: "Authentication failed", want: 1},
+        {name: "too many auth failures", scoped: true, exited: true, detail: "Too many authentication failures", want: 1},
         {name: "host trust failure", scoped: true, exited: true, detail: "Host key verification failed", want: 1},
+        {name: "unknown host key variant", scoped: true, exited: true, detail: "No host key is known", want: 1},
     } {
         t.Run(tc.name, func(t *testing.T) {
             session := connectionSession{}
@@ -92,7 +104,7 @@ func TestSilentReadFailureRetriesOnlyAfterItsPrivateMasterExited(t *testing.T) {
 }
 
 func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
-    for _, action := range []string{"version", "status", "logs", "launch", "stop"} {
+    for _, action := range []string{"version", "status", "status-batch", "machine-health", "launch", "stop"} {
         t.Run(action, func(t *testing.T) {
             count := filepath.Join(t.TempDir(), "calls")
             t.Setenv("COUNT_FILE", count)
@@ -101,7 +113,7 @@ func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
             _, err := c.Control(context.Background(), config.Target{Destination: "fixture"}, "/runner", wire.Request{Version: wire.Version, Action: action}, true)
             data, readErr := os.ReadFile(count)
             want := 1
-            if action == "version" || action == "status" || action == "logs" {
+            if action == "version" || action == "status" || action == "status-batch" || action == "machine-health" {
                 want = 2
             }
             if err == nil || readErr != nil || strings.Count(string(data), "call") != want || fault.Stage(err) == "" {

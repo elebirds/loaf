@@ -116,13 +116,13 @@ func TestPSPreferencesAndInvalidCombinations(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(o.Config.ConfigFile, append(data, []byte("\n[ps]\nlimit = 3\n")...), 0600); err != nil {
+    if err := os.WriteFile(o.Config.ConfigFile, append(data, []byte("\n[status]\nlimit = 3\n")...), 0600); err != nil {
         t.Fatal(err)
     }
     if code, list := psResult(t, o, "status"); code != 0 || list.Examined != 3 || list.Limit != 3 {
         t.Fatal(code, list)
     }
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[ps]\nlimit = 1\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[status]\nlimit = 1\n"), 0600); err != nil {
         t.Fatal(err)
     }
     if code, list := psResult(t, o, "status"); code != 0 || list.Examined != 1 || list.Limit != 1 {

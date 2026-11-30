@@ -5,9 +5,11 @@ import (
     "encoding/json"
     "errors"
     "os"
+    "os/exec"
     "path/filepath"
     "reflect"
     "strings"
+    "syscall"
     "testing"
     "time"
 
@@ -106,11 +108,12 @@ func TestCleanPreviewIsReadOnlyAndRemovalRetainsIDReceipt(t *testing.T) {
         t.Fatal(again, err)
     }
     req.Args = []string{"/bin/sh", "-c", "touch should-not-run"}
-    for _, action := range []string{"start", "launch"} {
-        req.Action = action
-        _, err := Handle(req)
-        expectCode(t, err, "RUN_CLEANED")
-    }
+    req.Action = "launch"
+    _, err = Handle(req)
+    expectCode(t, err, "RUN_CLEANED")
+    req.Action = "start"
+    _, err = Handle(req)
+    expectCode(t, err, "BAD_ACTION")
     _, err = Outputs(context.Background(), req)
     expectCode(t, err, "RUN_CLEANED")
 }
@@ -207,7 +210,7 @@ func TestCleanCancellationLeavesRetryableReceiptAndProtectedID(t *testing.T) {
     if err != nil || saved == nil || saved.CleanedAt != nil {
         t.Fatal(saved, err)
     }
-    req.Args, req.Action = []string{"/bin/true"}, "start"
+    req.Args, req.Action = []string{"/bin/true"}, "launch"
     _, err = Handle(req)
     expectCode(t, err, "CLEAN_UNCONFIRMED")
     complete, err := Clean(context.Background(), req, false)
@@ -221,16 +224,16 @@ func TestCleanCancellationLeavesRetryableReceiptAndProtectedID(t *testing.T) {
 
 func TestCleanReceiptFormatAndReplacedDirectoryStayUntouched(t *testing.T) {
     req, dir := cleanFixture(t)
-    testSQL(t, req.Root, "INSERT INTO cleanup_receipts VALUES(?,?,?,?,?,?,?,?)", req.RunID, wire.Version, req.Root, req.ProjectID, "invalid summary", nil, "1", "1")
+    testSQL(t, req.Root, "UPDATE runs SET cleanup_root=?, cleanup_project_id=?, cleanup_summary='invalid summary', cleanup_device='1', cleanup_inode='1' WHERE run_id=?", req.Root, req.ProjectID, req.RunID)
     _, err := Clean(context.Background(), req, false)
     expectCode(t, err, "BAD_FORMAT")
-    testSQL(t, req.Root, "DELETE FROM cleanup_receipts WHERE run_id=?", req.RunID)
+    testSQL(t, req.Root, "UPDATE runs SET cleanup_root='', cleanup_project_id='', cleanup_summary=NULL, no_start_at=NULL, cleaned_at=NULL, cleanup_device='0', cleanup_inode='0' WHERE run_id=?", req.RunID)
     receipt, err := Clean(context.Background(), req, true)
     if err != nil {
         t.Fatal(err)
     }
     receipt.Inode++
-    if err := saveCleanup(dir, receipt); err != nil {
+    if err := saveCleanup(req.Root, receipt); err != nil {
         t.Fatal(err)
     }
     _, err = Clean(context.Background(), req, false)
@@ -251,7 +254,7 @@ func TestCurrentVersionGateRejectsMismatchedRecordsWithoutMutation(t *testing.T)
         t.Fatal(err)
     }
     before := treeContents(t, req.Root)
-    for _, action := range []string{"status", "stop", "launch", "start"} {
+    for _, action := range []string{"status", "stop", "launch"} {
         req.Action = action
         req.Args = []string{"/bin/true"}
         _, err := Handle(req)
@@ -265,4 +268,216 @@ func TestCurrentVersionGateRejectsMismatchedRecordsWithoutMutation(t *testing.T)
     if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
         t.Fatal("cleanup mutated mismatched task")
     }
+}
+
+func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
+    ctx := context.Background()
+
+    t.Run("unstarted_prepared_writes_no_start_fence", func(t *testing.T) {
+        root := managedRoot(t)
+        writeSource(t, root, "cache/train.py", "print(1)")
+        req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "unstarted"}
+        dir, err := runPath(req)
+        if err != nil {
+            t.Fatal(err)
+        }
+        if _, err := copyWork(ctx, req, dir); err != nil {
+            t.Fatal(err)
+        }
+        preview, err := Clean(ctx, req, true)
+        if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
+            t.Fatalf("preview=%+v err=%v", preview, err)
+        }
+        receipt, err := Clean(ctx, req, false)
+        if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+            t.Fatalf("receipt=%+v err=%v", receipt, err)
+        }
+        if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+            t.Fatalf("unstarted payload not removed: %v", err)
+        }
+        req.Args = []string{"/bin/true"}
+        _, err = Handle(req)
+        expectCode(t, err, "RUN_CLEANED")
+    })
+
+    t.Run("missing_and_unowned_root", func(t *testing.T) {
+        parent := t.TempDir()
+        freshRoot := filepath.Join(parent, "not-yet-init")
+        req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: freshRoot, ProjectID: "project", RunID: "never_synced"}
+        preview, err := Clean(ctx, req, true)
+        if err != nil || preview == nil || preview.NoStartAt == nil || preview.CleanedAt != nil {
+            t.Fatalf("preview=%+v err=%v", preview, err)
+        }
+        if _, err := os.Stat(freshRoot); !errors.Is(err, os.ErrNotExist) {
+            t.Fatal("preview created uninitialized root")
+        }
+        receipt, err := Clean(ctx, req, false)
+        if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+            t.Fatalf("receipt=%+v err=%v", receipt, err)
+        }
+        req.Action = "launch"
+        req.Args = []string{"/bin/true"}
+        _, err = Handle(req)
+        expectCode(t, err, "RUN_CLEANED")
+
+        // Non-empty unowned root must be rejected on both preview and execute.
+        unowned := filepath.Join(parent, "foreign")
+        writeSource(t, unowned, "important.txt", "keep")
+        unownedReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: unowned, ProjectID: "project", RunID: "r1"}
+        _, err = Clean(ctx, unownedReq, true)
+        expectCode(t, err, "PROJECT_UNOWNED")
+        _, err = Clean(ctx, unownedReq, false)
+        expectCode(t, err, "PROJECT_UNOWNED")
+    })
+
+    t.Run("force_cleans_unknown_and_orphan_dir", func(t *testing.T) {
+        req, dir := cleanFixture(t)
+        r, err := read(dir)
+        if err != nil {
+            t.Fatal(err)
+        }
+        r.Status = "unknown"
+        r.CompletedAt = nil
+        if err := seedRecord(dir, r); err != nil {
+            t.Fatal(err)
+        }
+        _, err = Clean(ctx, req, false)
+        expectCode(t, err, "CLEAN_NOT_TERMINAL")
+        req.Force = true
+        receipt, err := Clean(ctx, req, false)
+        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
+            t.Fatalf("force clean unknown failed: receipt=%+v err=%v", receipt, err)
+        }
+        if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+            t.Fatal("force clean left run dir")
+        }
+
+        // Orphan directory with no SQLite record requires --force.
+        root := managedRoot(t)
+        orphanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "orphan"}
+        orphanDir := filepath.Join(root, "runs", "orphan")
+        writeSource(t, orphanDir, "work/junk.txt", "junk")
+        _, err = Clean(ctx, orphanReq, false)
+        expectCode(t, err, "RUN_NOT_FOUND")
+        orphanReq.Force = true
+        receipt, err = Clean(ctx, orphanReq, false)
+        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
+            t.Fatalf("force clean orphan failed: receipt=%+v err=%v", receipt, err)
+        }
+        if _, err := os.Stat(orphanDir); !errors.Is(err, os.ErrNotExist) {
+            t.Fatal("force clean left orphan dir")
+        }
+    })
+
+    t.Run("pid_reuse_safety_across_boot_ids", func(t *testing.T) {
+        bootBytes, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+        if err != nil {
+            t.Fatal(err)
+        }
+        currentBoot := strings.TrimSpace(string(bootBytes))
+        self, err := process(os.Getpid())
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        // Spawn a real Setpgid child process so groupAlive(childPGID) is genuinely true.
+        child := exec.Command("/bin/sleep", "30")
+        child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+        if err := child.Start(); err != nil {
+            t.Fatal(err)
+        }
+        t.Cleanup(func() {
+            _ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
+            _ = child.Wait()
+        })
+        childPGID := child.Process.Pid
+        if !groupAlive(childPGID) {
+            t.Fatalf("expected live child process group %d", childPGID)
+        }
+
+        // Across a host reboot (different BootID), even if SupervisorPID and ChildPID
+        // collide with a live PID/PGID on the new boot, preview stays read-only and
+        // Clean succeeds without --force!
+        req, dir := cleanFixture(t)
+        r, err := read(dir)
+        if err != nil {
+            t.Fatal(err)
+        }
+        r.Status = "running"
+        r.CompletedAt = nil
+        r.BootID = "previous-boot-id-different"
+        r.SupervisorPID = os.Getpid()
+        r.SupervisorStart = self.start
+        r.ChildPID = childPGID
+        if err := seedRecord(dir, r); err != nil {
+            t.Fatal(err)
+        }
+        before := treeContents(t, req.Root)
+        preview, err := Clean(ctx, req, true)
+        if err != nil || preview == nil || preview.Summary.Status != "lost" || preview.Summary.Reason != "HOST_REBOOTED" {
+            t.Fatalf("reboot preview failed: preview=%+v err=%v", preview, err)
+        }
+        if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
+            t.Fatal("clean preview mutated state on boot_id mismatch")
+        }
+        receipt, err := Clean(ctx, req, false)
+        if err != nil || receipt == nil || receipt.CleanedAt == nil || receipt.Summary.Status != "lost" || receipt.Summary.Reason != "HOST_REBOOTED" {
+            t.Fatalf("reboot clean failed despite different boot_id: receipt=%+v err=%v", receipt, err)
+        }
+        if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+            t.Fatal("rebooted run directory remained")
+        }
+
+        // On the SAME boot, a live SupervisorPID returns CLEAN_BUSY, and a dead supervisor
+        // with a still-alive ChildPID process group returns CLEAN_NOT_TERMINAL unless --force.
+        sameReq, sameDir := cleanFixture(t)
+        sr, err := read(sameDir)
+        if err != nil {
+            t.Fatal(err)
+        }
+        sr.Status = "running"
+        sr.CompletedAt = nil
+        sr.BootID = currentBoot
+        sr.SupervisorPID = os.Getpid()
+        sr.SupervisorStart = self.start
+        sr.ChildPID = childPGID
+        if err := seedRecord(sameDir, sr); err != nil {
+            t.Fatal(err)
+        }
+        _, err = Clean(ctx, sameReq, false)
+        expectCode(t, err, "CLEAN_BUSY")
+
+        // Now supervisor PID is dead/mismatched start on SAME boot, but ChildPID group is alive.
+        sr.SupervisorStart = "dead-start"
+        if err := seedRecord(sameDir, sr); err != nil {
+            t.Fatal(err)
+        }
+        _, err = Clean(ctx, sameReq, false)
+        expectCode(t, err, "CLEAN_NOT_TERMINAL")
+        sameReq.Force = true
+        receipt, err = Clean(ctx, sameReq, false)
+        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
+            t.Fatalf("force clean with live child group failed: receipt=%+v err=%v", receipt, err)
+        }
+    })
+
+    t.Run("holds_project_lock_and_fails_closed_on_boot_id_error", func(t *testing.T) {
+        req, dir := cleanFixture(t)
+        projLock, err := lockProject(req.Root)
+        if err != nil {
+            t.Fatal(err)
+        }
+        _, err = Clean(ctx, req, false)
+        expectCode(t, err, "CLEAN_BUSY")
+        projLock.Close()
+
+        origBoot := readBootID
+        readBootID = func() (string, error) { return "", errors.New("proc unavailable") }
+        t.Cleanup(func() { readBootID = origBoot })
+        _, err = Clean(ctx, req, false)
+        expectCode(t, err, "CLEAN_UNSAFE")
+        if _, statErr := os.Stat(dir); statErr != nil {
+            t.Fatalf("clean deleted dir when boot_id failed: %v", statErr)
+        }
+    })
 }

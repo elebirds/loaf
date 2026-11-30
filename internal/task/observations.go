@@ -4,12 +4,15 @@ import "time"
 
 // ObservedRun is a dated public observation, never a live status or private record.
 type ObservedRun struct {
-    ObservedAt  time.Time  `json:"observed_at"`
-    Status      string     `json:"status"`
-    Phase       string     `json:"phase,omitempty"`
-    ExitCode    *int       `json:"exit_code"`
-    Signal      string     `json:"signal,omitempty"`
-    CompletedAt *time.Time `json:"completed_at,omitempty"`
+    ObservedAt      time.Time  `json:"observed_at"`
+    Status          string     `json:"status"`
+    Phase           string     `json:"phase,omitempty"`
+    ExitCode        *int       `json:"exit_code"`
+    Signal          string     `json:"signal,omitempty"`
+    Reason          string     `json:"reason,omitempty"`
+    StopGraceMillis *int64     `json:"stop_grace_millis,omitempty"`
+    LogTail         string     `json:"log_tail,omitempty"`
+    CompletedAt     *time.Time `json:"completed_at,omitempty"`
 }
 
 // QueryFailure retains only a stable failure code and stage, without diagnostics.

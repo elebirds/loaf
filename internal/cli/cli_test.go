@@ -9,7 +9,7 @@ import (
     "strings"
     "testing"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/i18n"
@@ -170,7 +170,7 @@ func TestPromptCancellationIsNotAFileFailure(t *testing.T) {
             t.Fatal(err)
         }
         output := presenter{locale: locale}
-        for _, cause := range []error{interaction.ErrCanceled, context.Canceled} {
+        for _, cause := range []error{prompt.ErrCanceled, context.Canceled} {
             view := output.error(cause)
             if view.Code != "OPERATION_CANCELED" || view.Message != locale.Text("operation_canceled") {
                 t.Fatalf("%s: %+v", language, view)

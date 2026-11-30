@@ -60,9 +60,9 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     if argv[0] != "--server" || slices.Contains(argv, "--sender") || argv[len(argv)-2] != "." || argv[len(argv)-1] != "cache" {
         return errors.New("BAD_RECEIVER")
     }
+    ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+    defer cancel()
     return updateCache(args[1], args[2], func(cache string, lock *os.File) error {
-        ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-        defer cancel()
         argv[len(argv)-1] = cache + "/"
         cmd := exec.CommandContext(ctx, "rsync", argv...)
         cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diagnostic
@@ -82,17 +82,19 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
         if ctx.Err() != nil {
             return errors.New("TRANSFER_FAILED")
         }
-        if runID != "" {
-            root := filepath.Dir(cache)
-            req := wire.Request{FormatVersion: wire.FormatVersion, Version: args[0], Action: "launch", Root: root, ProjectID: args[2], RunID: runID}
-            dir, err := runPath(req)
-            if err != nil {
-                return err
-            }
-            _, err = copyWork(req, dir)
-            if err != nil {
-                return err
-            }
+        return nil
+    }, func(root string) error {
+        if runID == "" {
+            return nil
+        }
+        req := wire.Request{FormatVersion: wire.FormatVersion, Version: args[0], Action: "launch", Root: root, ProjectID: args[2], RunID: runID}
+        dir, err := runPath(req)
+        if err != nil {
+            return err
+        }
+        _, err = copyWork(ctx, req, dir)
+        if err != nil {
+            return err
         }
         if ctx.Err() != nil {
             return errors.New("TRANSFER_FAILED")
@@ -106,7 +108,7 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     })
 }
 
-func updateCache(root, project string, receive func(string, *os.File) error, guards ...func(string) error) error {
+func updateCache(root, project string, receive func(string, *os.File) error, afterSync func(string) error, guards ...func(string) error) error {
     root, err := initProject(root, project)
     if err != nil {
         return err
@@ -138,11 +140,143 @@ func updateCache(root, project string, receive func(string, *os.File) error, gua
     if err := receive(cache, lock); err != nil {
         return err
     }
-    return writeCacheState(root, true)
+    // Commit cache completion before copying work so a copyWork failure
+    // never falsely marks a valid synced cache as incomplete.
+    if err := writeCacheState(root, true); err != nil {
+        return err
+    }
+    if afterSync != nil {
+        return afterSync(root)
+    }
+    return nil
 }
 
-func initProject(root, project string) (string, error) {
-    if !identifier.MatchString(project) || strings.ContainsAny(root, "\x00\r\n") {
+// copyTreeCoW copies a source directory into dst with Linux FICLONE reflink CoW
+// fast-path and cancellation support, falling back to regular copy_file_range.
+func copyTreeCoW(ctx context.Context, srcRoot, dstRoot string) error {
+    if err := os.MkdirAll(dstRoot, 0700); err != nil {
+        return err
+    }
+    return filepath.WalkDir(srcRoot, func(srcPath string, d fs.DirEntry, walkErr error) error {
+        if walkErr != nil {
+            return walkErr
+        }
+        if err := ctx.Err(); err != nil {
+            return err
+        }
+        rel, err := filepath.Rel(srcRoot, srcPath)
+        if err != nil {
+            return err
+        }
+        if rel == "." {
+            return nil
+        }
+        dstPath := filepath.Join(dstRoot, rel)
+        typ := d.Type()
+        if typ.IsDir() {
+            info, err := d.Info()
+            if err != nil {
+                return err
+            }
+            mode := info.Mode().Perm() | 0700
+            return os.MkdirAll(dstPath, mode)
+        }
+        if typ&os.ModeSymlink != 0 {
+            target, err := os.Readlink(srcPath)
+            if err != nil {
+                return err
+            }
+            return os.Symlink(target, dstPath)
+        }
+        if !typ.IsRegular() {
+            return nil
+        }
+        info, err := d.Info()
+        if err != nil {
+            return err
+        }
+        return copyFileCoW(srcPath, dstPath, info.Mode().Perm())
+    })
+}
+
+func copyFileCoW(srcPath, dstPath string, mode fs.FileMode) error {
+    src, err := os.Open(srcPath)
+    if err != nil {
+        return err
+    }
+    defer src.Close()
+    dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0600)
+    if err != nil {
+        return err
+    }
+    if err := unix.IoctlFileClone(int(dst.Fd()), int(src.Fd())); err == nil {
+        return dst.Close()
+    }
+    if _, err := io.Copy(dst, src); err != nil {
+        dst.Close()
+        return err
+    }
+    return dst.Close()
+}
+
+// ensureSharedDirs creates persistent project shared/<dir> targets and mounts
+// them into runs/<id>/work/<dir> as relative symlinks. Conflicting files,
+// non-empty directories, or different symlinks fail instead of being ignored.
+func ensureSharedDirs(projectRoot, workDir string, dirs []string) error {
+    if len(dirs) == 0 {
+        return nil
+    }
+    sharedRoot := filepath.Join(projectRoot, "shared")
+    if err := os.MkdirAll(sharedRoot, 0700); err != nil {
+        return errors.New("WRITE_FAILED")
+    }
+    for _, rel := range dirs {
+        if !wire.ValidOutputPath(rel) {
+            return errors.New("UNSAFE_PATH")
+        }
+        target := filepath.Join(sharedRoot, filepath.FromSlash(rel))
+        if err := os.MkdirAll(target, 0700); err != nil {
+            return errors.New("WRITE_FAILED")
+        }
+        link := filepath.Join(workDir, filepath.FromSlash(rel))
+        if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+            return errors.New("WRITE_FAILED")
+        }
+        relTarget, err := filepath.Rel(filepath.Dir(link), target)
+        if err != nil {
+            return errors.New("UNSAFE_PATH")
+        }
+        if info, err := os.Lstat(link); err == nil {
+            if info.Mode()&os.ModeSymlink != 0 {
+                if existing, rErr := os.Readlink(link); rErr == nil && existing == relTarget {
+                    continue
+                }
+                return errors.New("UNSAFE_PATH")
+            }
+            if info.IsDir() {
+                entries, rErr := os.ReadDir(link)
+                if rErr == nil && len(entries) == 0 {
+                    if rmErr := os.Remove(link); rmErr != nil {
+                        return errors.New("WRITE_FAILED")
+                    }
+                } else {
+                    return errors.New("UNSAFE_PATH")
+                }
+            } else {
+                return errors.New("UNSAFE_PATH")
+            }
+        } else if !errors.Is(err, os.ErrNotExist) {
+            return errors.New("WRITE_FAILED")
+        }
+        if err := os.Symlink(relTarget, link); err != nil {
+            return errors.New("WRITE_FAILED")
+        }
+    }
+    return nil
+}
+
+func resolveSafeRoot(root string) (string, error) {
+    if strings.ContainsAny(root, "\x00\r\n") {
         return "", errors.New("UNSAFE_PATH")
     }
     home, err := os.UserHomeDir()
@@ -164,15 +298,42 @@ func initProject(root, project string) (string, error) {
     if root == "/" || root == home {
         return "", errors.New("UNSAFE_PATH")
     }
-    // Reject symlinked parents before creating anything at the requested path.
+    uid := uint32(os.Geteuid())
+    // Allow symlinks owned by current user or root (e.g. /root/autodl-tmp),
+    // while rejecting symlinks owned by untrusted users or escaping to / or $HOME.
     for dir := root; dir != "/"; dir = filepath.Dir(dir) {
-        info, err := os.Lstat(dir)
-        if err == nil && !info.IsDir() {
-            return "", errors.New("UNSAFE_PATH")
+        var st unix.Stat_t
+        err := unix.Lstat(dir, &st)
+        if errors.Is(err, unix.ENOENT) {
+            continue
         }
-        if err != nil && !errors.Is(err, fs.ErrNotExist) {
+        if err != nil {
             return "", errors.New("WRITE_FAILED")
         }
+        if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+            if st.Uid != uid && st.Uid != 0 {
+                return "", errors.New("UNSAFE_PATH")
+            }
+            resolved, rErr := filepath.EvalSymlinks(dir)
+            if rErr != nil || resolved == "/" || resolved == home {
+                return "", errors.New("UNSAFE_PATH")
+            }
+            continue
+        }
+        if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+            return "", errors.New("UNSAFE_PATH")
+        }
+    }
+    return root, nil
+}
+
+func initProject(root, project string) (string, error) {
+    if !identifier.MatchString(project) {
+        return "", errors.New("UNSAFE_PATH")
+    }
+    root, err := resolveSafeRoot(root)
+    if err != nil {
+        return "", err
     }
     if err := os.MkdirAll(root, 0700); err != nil {
         return "", errors.New("WRITE_FAILED")

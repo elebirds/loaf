@@ -1,6 +1,7 @@
 package cloud
 
 import (
+    "math"
     "regexp"
     "strings"
     "time"
@@ -23,6 +24,12 @@ type Ceiling struct {
     Currency              string `toml:"currency,omitempty"`
 }
 
+// PoolTier is one ordered GPU/price tier in a priority acquisition pool.
+type PoolTier struct {
+    GPUModel              string `json:"gpu_model"`
+    MaxComputeHourlyPrice *Money `json:"max_compute_hourly_price,omitempty"`
+}
+
 // Profile stores optional per-field overrides; nil and explicit zero differ.
 type Profile struct {
     Continuous            *bool         `toml:"continuous,omitempty"`
@@ -30,6 +37,7 @@ type Profile struct {
     Product               *string       `toml:"product,omitempty"`
     GPUVendor             *string       `toml:"gpu_vendor,omitempty"`
     GPUModels             []string      `toml:"gpu_models,omitzero"`
+    Pool                  []string      `toml:"pool,omitzero"`
     GPUCount              *int          `toml:"gpu_count,omitempty"`
     MinGPUMemoryGiB       *int          `toml:"min_gpu_memory_gib,omitempty"`
     MinCPUs               *int          `toml:"min_cpus,omitempty"`
@@ -56,16 +64,17 @@ type AutoDLProfile struct {
 
 // Requirements are hard filters, not preferences that can be silently relaxed.
 type Requirements struct {
-    MaxStorageDailyPrice  *Money   `json:"max_storage_daily_price,omitempty"`
-    GPUVendor             string   `json:"gpu_vendor,omitempty"`
-    GPUModels             []string `json:"gpu_models,omitempty"`
-    GPUCount              int      `json:"gpu_count"`
-    MinGPUMemoryGiB       int      `json:"min_gpu_memory_gib"`
-    MinCPUs               int      `json:"min_cpus"`
-    MinMemoryGiB          int      `json:"min_memory_gib"`
-    MinDiskGiB            int      `json:"min_disk_gib"`
-    Regions               []string `json:"regions,omitempty"`
-    MaxComputeHourlyPrice *Money   `json:"max_compute_hourly_price,omitempty"`
+    MaxStorageDailyPrice  *Money     `json:"max_storage_daily_price,omitempty"`
+    GPUVendor             string     `json:"gpu_vendor,omitempty"`
+    GPUModels             []string   `json:"gpu_models,omitempty"`
+    Pool                  []PoolTier `json:"pool,omitempty"`
+    GPUCount              int        `json:"gpu_count"`
+    MinGPUMemoryGiB       int        `json:"min_gpu_memory_gib"`
+    MinCPUs               int        `json:"min_cpus"`
+    MinMemoryGiB          int        `json:"min_memory_gib"`
+    MinDiskGiB            int        `json:"min_disk_gib"`
+    Regions               []string   `json:"regions,omitempty"`
+    MaxComputeHourlyPrice *Money     `json:"max_compute_hourly_price,omitempty"`
 }
 
 // ImageOptions are data, not a platform startup command for running training.
@@ -100,6 +109,96 @@ type Plan struct {
     WaitTimeout     string       `json:"wait_timeout"`
     PollInterval    string       `json:"poll_interval"`
     Clone           *CloneSource `json:"clone,omitempty"`
+}
+
+// ParsePool parses ordered priority tiers such as "RTX 4090<=2.6" or "RTX 4090D".
+func ParsePool(entries []string) ([]PoolTier, error) {
+    if len(entries) == 0 {
+        return nil, nil
+    }
+    if len(entries) > 64 {
+        return nil, invalid()
+    }
+    tiers := make([]PoolTier, 0, len(entries))
+    for _, raw := range entries {
+        if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
+            return nil, invalid()
+        }
+        entry := strings.TrimSpace(raw)
+        if entry == "" {
+            return nil, invalid()
+        }
+        if model, price, hasCap := strings.Cut(entry, "<="); hasCap {
+            model = strings.TrimSpace(model)
+            price = strings.TrimSpace(price)
+            if model == "" || price == "" || strings.Contains(price, "<=") {
+                return nil, invalid()
+            }
+            m, err := ParseMoney(price, "CNY")
+            if err != nil {
+                return nil, err
+            }
+            tiers = append(tiers, PoolTier{GPUModel: model, MaxComputeHourlyPrice: &m})
+        } else {
+            tiers = append(tiers, PoolTier{GPUModel: entry})
+        }
+    }
+    return tiers, nil
+}
+
+func validatePoolTiers(tiers []PoolTier) error {
+    if len(tiers) > 64 {
+        return invalid()
+    }
+    for _, tier := range tiers {
+        if strings.TrimSpace(tier.GPUModel) == "" || strings.ContainsAny(tier.GPUModel, "\x00\r\n") {
+            return invalid()
+        }
+        if tier.MaxComputeHourlyPrice != nil {
+            if _, err := ParseMoney(tier.MaxComputeHourlyPrice.Amount, tier.MaxComputeHourlyPrice.Currency); err != nil {
+                return err
+            }
+        }
+    }
+    return nil
+}
+
+// QueryGPUModels returns the ordered unique GPU model names to request from provider search.
+func (p Plan) QueryGPUModels() []string {
+    if len(p.Requirements.GPUModels) > 0 {
+        return append([]string{}, p.Requirements.GPUModels...)
+    }
+    tiers := p.Requirements.Pool
+    if len(tiers) == 0 {
+        return nil
+    }
+    seen := make(map[string]struct{}, len(tiers))
+    models := make([]string, 0, len(tiers))
+    for _, tier := range tiers {
+        if _, ok := seen[tier.GPUModel]; ok {
+            continue
+        }
+        seen[tier.GPUModel] = struct{}{}
+        models = append(models, tier.GPUModel)
+    }
+    return models
+}
+
+// HasComputeBudget reports whether every eligible match is bounded by an hourly compute cap.
+func (p Plan) HasComputeBudget() bool {
+    if p.Requirements.MaxComputeHourlyPrice != nil {
+        return true
+    }
+    tiers := p.Requirements.Pool
+    if len(tiers) == 0 {
+        return false
+    }
+    for _, tier := range tiers {
+        if tier.MaxComputeHourlyPrice == nil {
+            return false
+        }
+    }
+    return true
 }
 
 func invalid() error { return fault.New("BAD_CONFIG", "cloud_config", nil) }
@@ -147,9 +246,13 @@ func (a Account) Validate() error {
 // Resolve overlays each scalar independently and replaces entire allowlists.
 func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     r := Requirements{GPUCount: 1}
-    p := Plan{WaitTimeout: "0s", PollInterval: "10s"}
+    p := Plan{WaitTimeout: "0s", PollInterval: "2s"}
     price, currency := "", "CNY"
+    var rawPool []string
     for _, v := range layers {
+        if len(v.GPUModels) > 0 && len(v.Pool) > 0 {
+            return p, invalid()
+        }
         if v.Continuous != nil {
             p.Continuous = *v.Continuous
         }
@@ -175,6 +278,15 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         }
         if v.GPUModels != nil {
             r.GPUModels = append([]string{}, v.GPUModels...)
+            if len(v.GPUModels) > 0 {
+                rawPool = nil
+            }
+        }
+        if v.Pool != nil {
+            rawPool = append([]string{}, v.Pool...)
+            if len(v.Pool) > 0 {
+                r.GPUModels = nil
+            }
         }
         if v.Regions != nil {
             r.Regions = append([]string{}, v.Regions...)
@@ -231,7 +343,7 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     if currency != "CNY" || r.GPUCount < 1 || r.GPUCount > 64 || r.MinGPUMemoryGiB < 0 || r.MinCPUs < 0 || r.MinMemoryGiB < 0 || r.MinDiskGiB < 0 {
         return p, invalid()
     }
-    if p.AutoDL.ExpandSystemDiskGB < 0 || p.AutoDL.ExpandSystemDiskGB > 500 || p.AutoDL.ExpandDataDiskGB < 0 || p.AutoDL.ExpandDataDiskGB > int(^uint64(0)>>1)>>30 || p.AutoDL.CUDAFrom < 0 || p.AutoDL.GPUSpecID < 0 {
+    if p.AutoDL.ExpandSystemDiskGB < 0 || p.AutoDL.ExpandSystemDiskGB > 500 || p.AutoDL.ExpandDataDiskGB < 0 || int64(p.AutoDL.ExpandDataDiskGB) > math.MaxInt64>>30 || p.AutoDL.CUDAFrom < 0 || p.AutoDL.GPUSpecID < 0 {
         return p, invalid()
     }
     for _, list := range [][]string{r.GPUModels, r.Regions} {
@@ -243,6 +355,13 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
                 return p, invalid()
             }
         }
+    }
+    if len(rawPool) > 0 {
+        tiers, err := ParsePool(rawPool)
+        if err != nil {
+            return p, err
+        }
+        r.Pool = tiers
     }
     if price != "" {
         m, err := ParseMoney(price, currency)
@@ -262,6 +381,12 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         if r.MaxComputeHourlyPrice == nil || Less(m, *r.MaxComputeHourlyPrice) {
             r.MaxComputeHourlyPrice = &m
         }
+        for i := range r.Pool {
+            if r.Pool[i].MaxComputeHourlyPrice == nil || Less(m, *r.Pool[i].MaxComputeHourlyPrice) {
+                capped := m
+                r.Pool[i].MaxComputeHourlyPrice = &capped
+            }
+        }
     } else if safety.Currency != "" {
         return p, invalid()
     }
@@ -270,7 +395,7 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         return p, invalid()
     }
     poll, err := time.ParseDuration(p.PollInterval)
-    if err != nil || poll < 10*time.Second || poll > 10*time.Minute {
+    if err != nil || poll < time.Second || poll > 10*time.Minute {
         return p, invalid()
     }
     p.Requirements = r

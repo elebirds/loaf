@@ -15,20 +15,32 @@ import (
 // ExecutionSpec is a validated local execution value, not a source snapshot or
 // a submission identity. Environment values remain private to the launch request.
 type ExecutionSpec struct {
-    Args    []string
-    Setup   string
-    Env     map[string]string
-    Outputs []string
+    Args       []string
+    Setup      string
+    Env        map[string]string
+    SharedDirs []string
+    Outputs    []string
 }
 
-// ResolveExecution applies the command and output defaults shared by preview
+// ResolveExecution applies the command, shared_dirs, and output defaults shared by preview
 // and submission without allocating identities or performing side effects.
 func ResolveExecution(file config.ProjectFile, args []string) (ExecutionSpec, error) {
     spec := ExecutionSpec{Args: append([]string(nil), args...), Setup: file.Run.Setup, Env: maps.Clone(file.Run.Env)}
     if len(spec.Args) == 0 && strings.TrimSpace(file.Run.Command) != "" {
         spec.Args = []string{"/bin/sh", "-c", file.Run.Command}
     }
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Args: spec.Args, Setup: spec.Setup, Env: spec.Env}
+    seenShared := map[string]bool{}
+    for _, dir := range file.Shared {
+        dir = strings.TrimSuffix(strings.TrimSpace(dir), "/")
+        if dir == "" || !wire.ValidOutputPath(dir) {
+            return ExecutionSpec{}, fault.Invalid("shared_dirs", "invalid_value", "invalid_shared_dir")
+        }
+        if !seenShared[dir] {
+            seenShared[dir] = true
+            spec.SharedDirs = append(spec.SharedDirs, dir)
+        }
+    }
+    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Args: spec.Args, Setup: spec.Setup, Env: spec.Env, SharedDirs: spec.SharedDirs}
     if err := validateCommand(req); err != nil {
         return ExecutionSpec{}, err
     }

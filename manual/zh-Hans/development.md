@@ -4,81 +4,70 @@
 
 ## 架构
 
-Loaf 是拥有两个可执行文件的模块化单体，基础使用不依赖常驻服务或 API Server：
+Loaf 是单模块（`go.mod`）的模块化单体，由两个可执行文件组成，无需常驻守护进程或 API 服务：
 
 ```text
-loaf：Kong 命令声明 → 命令适配／呈现
-                   → client.Projects / Machines / Resources
-                   → run / cloud / 文件选择
-                   → OpenSSH / rsync / AutoDL / state / credentials
-                                   │
-loaf-runner：短时控制请求 ← SSH / rsync
-           → 受管项目 + 每 Run 独立 Supervisor
-           → 项目 SQLite 控制库 + 普通 payload 文件
+loaf: Kong 命令声明 → 命令适配器 / 行内 huh 提示 / 渲染
+                   → client.Projects / Machines / Queues / Resources
+                   → run / cloud / queue / webhook / sync
+                   → OpenSSH / rsync / AutoDL / SQLite 状态 / 凭据
+                                 │
+loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runner 缓存）
+          → cache/ + shared/ + runs/<id>/work（FICLONE CoW）
+          → 事件驱动 Supervisor（cmd.Wait + SIGUSR1 + boot_id → lost + bash exec "$@"）
+          → 按需 Coordinator（queue.sock + CUDA_VISIBLE_DEVICES 槽位）
+          → 项目 SQLite（.loaf-control-v3）+ 机器队列 SQLite（queue-v2）
 ```
 
-人和 Agent 共用 CLI 工作流。只有 GPU 获取使用多步 TUI；登录、添加机器和删除确认
-使用就地输入，不设置根级大厅或跨命令导航。配置按一次命令读取，资源用例在明确修改
-账户或配置后刷新自己的快照。
+人与 Agent 共用同一套 CLI 工作流。仅 GPU 租用（`loaf cloud acquire -i`）提供聚焦的 4 步 `huh` 行内交互；登录、添加机器与破坏性操作使用单步行内提示。没有全屏向导、仪表盘或跨命令菜单。配置是命令级快照；云资源工作流仅在显式保存配置后刷新自身视图。
 
 ### 模块职责与依赖方向
 
-- `cmd/loaf` 装配具体依赖和进程取消上下文。`internal/cli` 将声明式参数转成类型化请求，分别呈现有限结果、NDJSON 与原生流。Huh 负责普通输入和默认否确认；登录的用户名、密码、验证码由同一个有界原生输入会话负责。表单与进度使用 stderr，JSON 不进入提示流程。
-- `internal/client` 负责完整本地用例。**Projects** 组织项目计划、提交、观察、传输和清理；**Machines** 负责别名、检查及前台机器操作；**Resources** 负责资源计划、授权、获取、绑定和认证。调用者提供明确认证策略及进度接收函数，不传 parser、localizer 或输出模式。`App` 只负责聚合三个服务。
-- `internal/run` 拥有运行语义及恢复；纯函数 `ResolveExecution` 为预览和提交统一归一化、校验命令、setup、环境和输出选择，预览只展示环境变量名。`internal/cloud` 拥有资源条件、生命周期意图及小型 provider 能力；`internal/sync` 拥有文件选择与传输规则。接口由真正使用副作用的模块定义，不设置通用 Repository、后端注册中心或 DI 容器。
-- `internal/ssh`、`internal/autodl`、`internal/credentials` 负责外部适配。SSH 命令构造与引用集中在传输边界，继续复用系统 OpenSSH 和 rsync 协议。
-- `internal/task` 保存冻结任务位置、导航标签和公开观察等值类型。`internal/config` 读取 TOML、发现项目、合并偏好及校验值。`internal/state/local`、`internal/state/receipts`、`internal/state/remote` 通过 `database/sql` 和 `modernc.org/sqlite` 执行明确 SQL，不使用 ORM。本地保存意图与位置，远端保存执行事实。
-- `internal/remote` 负责受管目录、进程身份、进程组终止、回收和终态发布，只依赖 wire 类型及系统能力，不依赖 CLI、本地配置或云账户。`cmd/loaf-runner` 派发短时控制请求，或启动逐任务 Supervisor。
+- `cmd/loaf` 装配具体依赖和进程取消（并承载 `machine ssh-config` 使用的隐藏 `__ssh-proxy` 入口）。`internal/cli` 将声明参数转为强类型请求，负责有限结果、NDJSON 流、stderr 进度行与原生流渲染；`internal/cli/prompt` 提供轻量化行内 `huh` 与纯文本终端原语（`Select`、`MultiSelect`、`Input`、`Confirm`、`ConfirmTypedYes`、`PlainText`、`Secret`、`ReadSecretLine` 以及 `WithNative` 标准输入串行化），表单和进度写入 stderr，`--json` 永不交互。
+- `internal/client` 负责完整本地业务用例：**Projects** 负责任务规划、提交、观察、拉取与清理；**Machines** 管理别名、运行模式、`ssh-config`、健康检查与前台操作；**Queues** 协调可选单机队列；**Resources** 处理 AutoDL 目录查询、抢卡、克隆、绑定、电源、释放与认证。
+- `internal/run` 拥有执行语义、`ResolveExecution`（命令、`setup`、`env`、`shared_dirs`、输出）、本地终态缓存历史以及统一停止／清理。`internal/cloud` 拥有资源条件、`--pool` 优先级池、生命周期意图和 Provider 能力。`internal/queue` 拥有 FIFO 准入与策略契约；`internal/webhook` 发送无状态终态 JSON HTTP POST；`internal/sync` 负责文件选择、`!pattern` 反选与大文件护栏（`SYNC_TOO_LARGE`）。通过消费方拥有的接口隔离真实副作用。
+- `internal/ssh`、`internal/autodl` 与 `internal/credentials` 实现外部边界。Unix／macOS／WSL2 为静态与云目标均启用命令级私有 OpenSSH ControlMaster、进程内 Runner 校验缓存，以及云目标 `loaf ssh` 内存 askpass。
+- `internal/task` 维护冻结任务定位、标签与 `--job-key` 校验。`internal/config` 负责 TOML 读取、项目发现与偏好合并。`internal/state/db`、`internal/state/local`、`internal/state/receipts`、`internal/state/remote` 和 `internal/state/queue` 直接使用 `database/sql` 与 `modernc.org/sqlite`，不引入 ORM。
+- `internal/remote` 管理 Linux 目录、`FICLONE` CoW 快照、`shared_dirs` 挂载、统一 `bash` + `exec "$@"` 执行、事件驱动 Supervisor、按需 GPU Coordinator、`status-batch`、`machine-health`、输出校验（含 `work` 内部绝对软链）以及统一停止／清理，不依赖 CLI、本地配置或云账号。`cmd/loaf-runner` 分发控制请求、Supervisor 和 Coordinator。
 
-### 提交、异常恢复与清理
+### 提交、状态 Schema 与清理
 
-应用层生成计划、检查先决条件，先将任务身份和冻结绑定保存为 `preparing`。随后同步工作文件，Runner 排他认领该 ID 并准备独立工作副本。客户端在尝试一次启动前保存 `uncertain`，确认接管后再记录 `submitted`。响应丢失后观察**同一个 ID**，不会另生成 ID 重复提交。提交确认、执行状态、本次观察失败和本地保存失败分别保留；取消等待不等于停止已接管任务。
+客户端在同步前先以 `preparing`（或 `queued`）保存 Run ID 与冻结绑定；源码同步写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。直连提交先保存 `uncertain`，单次发起启动并确认后再记录 `submitted`；丢失响应时查询同一个 ID，绝不重放启动。
 
-数据库事务只覆盖短时元数据更新，不跨 SSH、HTTP、文件复制或任务运行。原有 OS 锁继续管理源码接收／复制、阶段准入、进程存活及 payload 访问。清理仅删除选定终态任务的 payload 和私有执行数据，持久保留 claim 与公开删除摘要，防止延迟启动重新执行；本地清理可用性与执行终态独立。
+v1.0 SQLite 布局：
+- **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 5**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），单次 CLI 生命周期复用连接池。
+- **远端项目数据库**（`.loaf-control-v3/state.sqlite3`）：**schema 5**，3 张表（`ownership`、`sync_state`、`runs`）。
+- **远端机器队列库**（`queue-v2/state.sqlite3`）：**schema 3**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
+
+SQL 事务只覆盖短元信息更新，绝不跨越 SSH、HTTP、文件拷贝或进程生命周期；同步、Supervisor 生命周期与数据删除由 OS 锁保护。统一 `Clean` 校验归属与无存活 Supervisor（`owner.lock`、`boot_id`、`uid`），记录清理墓碑或 `no_start_at` 围栏并擦除私密请求体，最后通过 `os.OpenRoot` 仅删除 `runs/<id>`。
 
 ### 正式版兼容边界
 
-从 `v1.0.0` 正式版起，新正式 `1.x` 客户端通过受支持的 wire、记录和数据库格式管理
-旧正式 `1.x` 工作。先验证所属格式，再使用软件兼容谓词；保留来源版本和冻结绑定，
-不把它们改写成调用者的版本。活跃 Supervisor 保持原进程和二进制。
-
-正式状态使用 `stable-v1/state.db`，开发版和 RC 使用 `state-v4/state.db`。
-本地／项目 schema 4 与队列 schema 2 分别记录正式或开发系列；把开发数据库移进
-稳定目录不会使它受支持。未知格式明确拒绝而不转换，不迁移历史开发状态。
-具体切换方式见[升级说明](upgrading.md)。
+从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端通过受支持的 wire、记录和数据库格式管理较早正式 `1.x` 工作。先校验格式再判定版本兼容，保留原始版本与冻结绑定，不热替换运行中的 Supervisor。开发版、`0.x` 与 RC 状态不导入、不迁移，详见[升级说明](upgrading.md)。
 
 ## 产品边界
 
-直接运行已经包含准备、同步和提交，不要求用户另走预检流程。GPU 表单与命令参数调用
-同一个 Resources 用例；新行为放在所属用例，不放进菜单导航或第二套命令模型。
-开发时检查被改动的路径及其具体副作用；集成复用现有共享检查和隔离入口，不另建门禁。
+保持直接执行的简洁：`loaf run` 一步完成检查、Runner 部署、同步、快照与提交。行内提示与命令行参数调用同一套强类型工作流。可选 FIFO 队列、`--auto-stop`、`--idle-shutdown` 与无状态 Webhook 不代表引入实验重试、抢占、DAG、多节点调度或中心化控制服务。
 
 ## 开发
 
 ```bash
-go run ./scripts/format.go    # Go 代码使用四空格格式化
-go tool depguard ./...       # 包依赖边界检查
-bash scripts/check.sh        # 格式、依赖、单元、静态、竞态及漏洞检查
-bash scripts/integration.sh  # SSH、Linux 进程与凭据测试，需要 Docker
+go run ./scripts/format.go    # 四空格 Go 格式化（禁止单独使用 gofmt）
+go tool depguard ./...        # 包依赖边界检查（depguard.toml）
+bash scripts/check.sh         # 格式、依赖、单测、vet、race、govulncheck 与 diff 检查
+bash scripts/build.sh         # 唯一完整构建入口（内嵌 Linux amd64/arm64 Runner）
+bash scripts/integration.sh   # 隔离 Docker SSH / Linux / 凭据集成测试
 bash scripts/integration.sh -run TestProjectRunWaitSetupAndRecovery
-bash scripts/integration.sh -run TestLinuxCloudCredentialStores
-LOAF_V1_COMPAT=1 bash scripts/integration.sh  # 同时验收正式 v1 跨版本管理
+LOAF_V1_COMPAT=1 bash scripts/integration.sh  # 包含正式 v1 升级兼容验收
 ```
 
-共享检查脚本在格式检查后运行固定版本的独立 depguard 工具，用少量禁止依赖规则保护 CLI、用例和远端边界，不为所有包维护依赖白名单。
+修改 `internal/cli/schema.go` 命令声明或帮助文案后，重新生成并校验双语命令参考：
 
-CI 启用 `LOAF_V1_COMPAT=1`，在同一集成套件中提供不同的正式 `v1.0.0`、`v1.1.0`
-产物，避免跳过升级验收。首个正式标签之前及校验该首次标签时，从当前源码构建两份
-候选；后续 CI 拉取标签，并使用实际发布的 `v1.0.0` 压缩包作为基线，下载失败即停止
-检查。本地也可通过 `LOAF_COMPAT_OLD_BIN` 指定冻结基线的可执行文件。
-这些候选版本仅用于验证合同，不表示 1.1 已发布。
+```bash
+LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
+go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
+```
 
-集成环境使用临时密钥和 CPU 脚本，验证发行包中的 macOS/宿主及 Linux 客户端原生 rsync、镜像边界、中断同步恢复、并发启动、同版本封装部署、跳板连接、断线执行、退出结果、进程组停止、有界等待、日志取消和增量下载。前台操作覆盖即时输出、字面 argv、PTY 登录、独立隧道和取消；历史及清理覆盖原目标绑定、明确删除范围、传输锁、重试和终态保留，不接触科研服务器。构建目标包括 macOS/Linux 客户端、Windows x64 ZIP 客户端及 Linux amd64、arm64 封装；交叉构建与实际运行分别验证。原生 Windows 固定使用配套的 MSYS2 OpenSSH/rsync 和独立连接，Linux 与 WSL2 保留私有连接复用。本地故障注入使用 Go 子进程 helper，控制台测试在 Unix 使用 PTY、在 Windows 使用测试独占的 ConPTY。Windows 单元测试覆盖私有 ACL、WAL 权限继承、跨进程锁、替换失败、数据库恢复、密码取消及 Job Object 进程归属。将 `LOAF_WINDOWS_TEST_VOLUME` 指向第二块本地 NTFS 盘可验证跨盘下载。在 WSL2 中，将 `LOAF_WSL_PROJECT_BASE` 指向 `/mnt/c` 下已有测试目录，可验证挂载项目与独立 Linux 私有状态目录。Windows 10 实际验收仍待独立测试环境。
+集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 串联、`FICLONE`、大文件护栏、多卡队列、Supervisor 生命周期与 `boot_id` 恢复、`wait --pull`、失败内联 `log_tail`、`machine ssh-config`、`check` 健康探测以及模拟 AutoDL 流程，不触碰真实服务器或付费账号。
 
-云测试通过模拟 API 验证两种 AutoDL 产品，并使用隔离 SSH 服务器验证原生密码认证、Provider 首次主机密钥自动接受、已知密钥变化拒绝、固定实例绑定及结果下载。跨进程测试覆盖会话过期、保存摘要后的重新认证、密码变更、登出后重新登录、凭据后端选择，以及响应丢失或客户端被杀后的恢复，确保不会重复租用或重放开关机请求。
-
-Linux 凭据 fixture 在容器私有会话中以普通用户运行 Secret Service 钥匙环，验证原生读写、从文件切换至钥匙环的登录生命周期，以及会话总线不可用的情况；不会挂载宿主钥匙环。平台 HTTP 仍由模拟服务提供，这些测试不能证明真实账号的接口可用性、当前库存或实际计费；真实租用验收需要单独授权账号及预算。
-
-可选的单目标 FIFO 队列使用显式启用的远端 Coordinator，直接运行不依赖它。Loaf 不提供实验重试、抢占、多节点调度、自动环境修复或自动云关机；云租用仍须显式触发。
-
-维护者显式推送 `vX.Y.Z` 或预发布标签后，发布工作流才会运行同一套 CI、SSH 检查和 `scripts/build.sh`，为压缩包生成来源证明并创建 Release。普通分支和 PR 没有发布权限。
+维护者通过显式推送 `vX.Y.Z` 或预发布标签触发发布流程：CI 运行全部检查与 SSH 集成测试、执行 `scripts/build.sh`、签署来源证明并创建 GitHub Release。

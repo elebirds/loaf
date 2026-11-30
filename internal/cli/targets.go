@@ -34,6 +34,7 @@ func printTargets(out io.Writer, data targetsResult, l *i18n.Localizer, details 
             continue
         }
         fmt.Fprintf(out, "  %s: %s\n", l.Text("targets_remote_base"), entry.RemoteBase)
+        fmt.Fprintln(out, "  "+l.Text("machine_run_mode", map[string]any{"Mode": entry.RunMode}))
         if len(entry.Args) > 0 {
             fmt.Fprintf(out, "  %s: %q\n", l.Text("targets_ssh_args"), entry.Args)
         }

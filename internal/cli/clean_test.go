@@ -14,14 +14,16 @@ import (
 
 type fakeCleaner struct {
     previews, cleans int
+    lastForce        bool
     failPreview      bool
     failClean        bool
     blockedID        string
     unconfirmedID    string
 }
 
-func (f *fakeCleaner) Preview(_ context.Context, ref task.RunRef, _, _ bool) (execution.CleanResult, error) {
+func (f *fakeCleaner) Preview(_ context.Context, ref task.RunRef, _, _, force bool) (execution.CleanResult, error) {
     f.previews++
+    f.lastForce = force
     result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: ref.RemoteDir + "/runs/" + ref.ID, Eligible: true, Ref: ref}
     if f.failPreview || ref.ID == f.blockedID {
         result.Eligible = false

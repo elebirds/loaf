@@ -1,19 +1,93 @@
 package remote
 
 import (
+    "context"
     "errors"
     "fmt"
+    "io"
     "os"
     "os/exec"
+    "os/signal"
     "path/filepath"
-    "strconv"
-    "strings"
+    "sync"
     "syscall"
     "time"
 
+    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
 )
+
+const maxLogFileBytes int64 = 256 << 20 // 256 MiB per file (rotates once to output.log.prev)
+
+type cappedLogWriter struct {
+    mu      sync.Mutex
+    path    string
+    file    *os.File
+    written int64
+    limit   int64
+}
+
+func openCappedLog(path string) (*cappedLogWriter, error) {
+    return openCappedLogWithLimit(path, maxLogFileBytes)
+}
+
+func openCappedLogWithLimit(path string, limit int64) (*cappedLogWriter, error) {
+    if limit <= 0 {
+        limit = maxLogFileBytes
+    }
+    f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+    if err != nil {
+        return nil, err
+    }
+    var size int64
+    if info, err := f.Stat(); err == nil {
+        size = info.Size()
+    }
+    return &cappedLogWriter{path: path, file: f, written: size, limit: limit}, nil
+}
+
+func (w *cappedLogWriter) Write(p []byte) (int, error) {
+    w.mu.Lock()
+    defer w.mu.Unlock()
+    if w.file == nil {
+        return 0, os.ErrClosed
+    }
+    limit := w.limit
+    if limit <= 0 {
+        limit = maxLogFileBytes
+    }
+    if w.written > 0 && w.written+int64(len(p)) > limit {
+        _ = w.file.Sync()
+        _ = w.file.Close()
+        w.file = nil
+        _ = os.Rename(w.path, w.path+".prev")
+        f, err := os.OpenFile(w.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+        if err != nil {
+            return 0, err
+        }
+        w.file = f
+        w.written = 0
+    }
+    n, err := w.file.Write(p)
+    w.written += int64(n)
+    return n, err
+}
+
+func (w *cappedLogWriter) SyncAndClose() error {
+    w.mu.Lock()
+    defer w.mu.Unlock()
+    if w.file == nil {
+        return nil
+    }
+    syncErr := w.file.Sync()
+    closeErr := w.file.Close()
+    w.file = nil
+    if syncErr != nil {
+        return syncErr
+    }
+    return closeErr
+}
 
 // Supervise owns one command until its real exit result has been durably saved.
 func Supervise(dir string) error {
@@ -25,11 +99,14 @@ func Supervise(dir string) error {
     if err != nil || expected != dir {
         return errors.New("UNSAFE_PATH")
     }
-    owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
+    owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
     if err != nil {
         return err
     }
     defer owner.Close()
+    if info, statErr := owner.Stat(); statErr != nil || !info.Mode().IsRegular() {
+        return errors.New("UNSAFE_PATH")
+    }
     if err := unix.Flock(int(owner.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
         return err
     }
@@ -45,60 +122,83 @@ func Supervise(dir string) error {
     if err != nil {
         return err
     }
-    boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+    boot, err := readBootID()
     if err != nil {
         return err
     }
     r.SupervisorPID = os.Getpid()
     r.SupervisorStart = self.start
-    r.BootID = strings.TrimSpace(string(boot))
-    finish := func() error {
-        lock, err := lockRun(dir)
-        if err != nil {
-            return err
-        }
-        defer lock.Close()
-        if terminal(r.Status) {
-            now := time.Now().UTC()
-            r.CompletedAt = &now
-        }
-        return save(dir, r)
-    }
-    log, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+    r.BootID = boot
+
+    sigCh := make(chan os.Signal, 4)
+    signal.Notify(sigCh, syscall.SIGUSR1, syscall.SIGTERM, syscall.SIGINT)
+    defer signal.Stop(sigCh)
+
+    logWriter, err := openCappedLog(filepath.Join(dir, "output.log"))
     if err != nil {
         return err
     }
-    defer log.Close()
-    phases := []struct {
-        name string
-        args []string
-    }{}
-    if r.Request.Setup != "" {
-        phases = append(phases, struct {
-            name string
-            args []string
-        }{"setup", []string{"/bin/sh", "-c", r.Request.Setup}})
-    }
-    phases = append(phases, struct {
-        name string
-        args []string
-    }{"command", r.Request.Args})
-    for _, phase := range phases {
-        if err := executePhase(dir, r, phase.name, phase.args, log); err != nil {
-            return err
-        }
-        if r.Status != "succeeded" {
-            break
-        }
-    }
-    if err := log.Sync(); err != nil {
+    if err := executeRun(dir, r, logWriter, sigCh); err != nil {
+        _ = logWriter.SyncAndClose()
         return err
     }
-    return finish()
+    logErr := logWriter.SyncAndClose()
+
+    lock, err := lockRun(dir)
+    if err != nil {
+        return err
+    }
+    if terminal(r.Status) {
+        now := time.Now().UTC()
+        if !r.CreatedAt.IsZero() && now.Before(r.CreatedAt) {
+            now = r.CreatedAt
+        }
+        r.CompletedAt = &now
+    }
+    saveErr := save(dir, r)
+    lock.Close()
+    if saveErr != nil {
+        return saveErr
+    }
+
+    if r.Request.QueueRequestID != "" {
+        wakeCoordinatorIfPresent()
+    }
+
+    shouldShutdown := r.Request.AutoStop && (r.Status == "succeeded" || r.Status == "failed")
+    if r.Request.WebhookURL != "" {
+        sendRunWebhook(dir, r, shouldShutdown)
+    }
+    if shouldShutdown {
+        waitBeforeAutoStop(dir)
+        triggerRemoteShutdown()
+    }
+    return logErr
 }
 
-func executePhase(dir string, r *wire.RunRecord, phase string, args []string, log *os.File) error {
-    // A stop accepted before this lock cannot slip through phase admission.
+var autoStopDelay = 15 * time.Second
+
+// waitBeforeAutoStop gives an active observer/puller a short window to notice
+// completion and then waits for any active output pull (shared flock on dir) to drain.
+func waitBeforeAutoStop(dir string) {
+    if autoStopDelay > 0 {
+        time.Sleep(autoStopDelay)
+    }
+    deadline := time.Now().Add(30 * time.Minute)
+    for {
+        lock, err := lockData(dir, true)
+        if err == nil {
+            lock.Close()
+            return
+        }
+        if err.Error() != "CLEAN_BUSY" || !time.Now().Before(deadline) {
+            return
+        }
+        time.Sleep(250 * time.Millisecond)
+    }
+}
+
+func executeRun(dir string, r *wire.RunRecord, logWriter *cappedLogWriter, sigCh <-chan os.Signal) error {
     lock, err := lockRun(dir)
     if err != nil {
         return err
@@ -120,57 +220,105 @@ func executePhase(dir string, r *wire.RunRecord, phase string, args []string, lo
         r.StopGraceMillis = &request.GraceMillis
         return nil
     }
-    command, err := startPhase(dir, r, phase, args, log)
+    cmd, pipeReader, pipeWriter, err := startCommand(dir, r, logWriter)
     lock.Close()
-    if err != nil || command == nil {
+    if err != nil || cmd == nil {
         return err
     }
-    return waitPhase(dir, r, command)
+    copyDone := make(chan struct{})
+    go func() {
+        defer close(copyDone)
+        _, _ = io.Copy(logWriter, pipeReader)
+        _ = pipeReader.Close()
+    }()
+    _ = pipeWriter.Close()
+    waitErr := waitCommand(dir, r, cmd, sigCh)
+    drainTimer := time.NewTimer(500 * time.Millisecond)
+    defer drainTimer.Stop()
+    select {
+    case <-copyDone:
+    case <-drainTimer.C:
+        _ = pipeReader.Close()
+    }
+    return waitErr
 }
 
-func startPhase(dir string, r *wire.RunRecord, phase string, args []string, log *os.File) (*exec.Cmd, error) {
-    r.Phase = phase
+func startCommand(dir string, r *wire.RunRecord, logWriter *cappedLogWriter) (*exec.Cmd, *os.File, *os.File, error) {
+    r.Phase = "command"
     r.ExitCode = nil
     r.Signal = ""
     r.ChildPID = 0
     r.Status = "running"
     if err := save(dir, r); err != nil {
-        return nil, err
+        return nil, nil, nil, err
     }
     work := filepath.Join(dir, "work")
-    program, err := executable(args[0], work, r.Request.Env)
+    cmd, err := buildCommand(r.Request.Root, work, r.Request)
     if err != nil {
-        fmt.Fprintf(log, "%s: %v\n", args[0], err)
+        fmt.Fprintf(logWriter, "%s: %v\n", r.Request.Args[0], err)
         r.Status = "failed"
         r.Reason = "EXEC_FAILED"
-        return nil, nil
+        return nil, nil, nil, nil
     }
-    command := exec.Command(program, args[1:]...)
-    command.Dir = work
-    command.Env = commandEnvironment(r.Request.Env)
-    command.Stdout = log
-    command.Stderr = log
-    command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-    if err := command.Start(); err != nil {
-        fmt.Fprintln(log, err)
+    pr, pw, err := os.Pipe()
+    if err != nil {
+        return nil, nil, nil, err
+    }
+    cmd.Stdout = pw
+    cmd.Stderr = pw
+    cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+    if err := cmd.Start(); err != nil {
+        pr.Close()
+        pw.Close()
+        fmt.Fprintln(logWriter, err)
         r.Status = "failed"
         r.Reason = "EXEC_FAILED"
-        return nil, nil
+        return nil, nil, nil, nil
     }
-    r.ChildPID = command.Process.Pid
+    r.ChildPID = cmd.Process.Pid
     if err := save(dir, r); err != nil {
         _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
-        _ = command.Wait()
-        return nil, err
+        _ = cmd.Wait()
+        pr.Close()
+        pw.Close()
+        return nil, nil, nil, err
     }
-    return command, nil
+    return cmd, pr, pw, nil
 }
 
-func waitPhase(dir string, r *wire.RunRecord, command *exec.Cmd) error {
+func waitCommand(dir string, r *wire.RunRecord, command *exec.Cmd, sigCh <-chan os.Signal) error {
+    done := make(chan error, 1)
+    go func() {
+        done <- command.Wait()
+    }()
+
     stopped := false
-    var deadline time.Time
+    terminatedByHost := false
     killed := false
-    acceptStop := func() {
+    var killTimer *time.Timer
+    var killCh <-chan time.Time
+    var graceDeadline time.Time
+
+    initiateStop := func(grace time.Duration, hostSignal bool) {
+        if stopped {
+            return
+        }
+        stopped = true
+        terminatedByHost = hostSignal
+        ms := grace.Milliseconds()
+        r.StopGraceMillis = &ms
+        graceDeadline = time.Now().Add(grace)
+        _ = unix.Kill(-r.ChildPID, unix.SIGTERM)
+        if grace <= 0 {
+            _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
+            killed = true
+            return
+        }
+        killTimer = time.NewTimer(grace)
+        killCh = killTimer.C
+    }
+
+    checkSQLiteStop := func() {
         if stopped {
             return
         }
@@ -178,57 +326,64 @@ func waitPhase(dir string, r *wire.RunRecord, command *exec.Cmd) error {
         if err != nil || request == nil {
             return
         }
-        stopped = true
-        r.StopGraceMillis = &request.GraceMillis
-        deadline = time.Now().Add(time.Duration(request.GraceMillis) * time.Millisecond)
-        _ = unix.Kill(-r.ChildPID, unix.SIGTERM)
+        initiateStop(time.Duration(request.GraceMillis)*time.Millisecond, false)
     }
+
+    // Check once immediately in case stop raced before signal registration.
+    checkSQLiteStop()
+
+    defer func() {
+        if killTimer != nil {
+            killTimer.Stop()
+        }
+    }()
+
     for {
-        var info unix.Siginfo
-        err := unix.Waitid(unix.P_PID, r.ChildPID, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
-        if err != nil && !errors.Is(err, unix.EINTR) {
-            r.Status = "unknown"
-            r.Reason = "WAIT_FAILED"
-            return nil
+        select {
+        case <-done:
+            goto exited
+        case sig := <-sigCh:
+            if sig == syscall.SIGUSR1 {
+                checkSQLiteStop()
+            } else {
+                initiateStop(5*time.Second, true)
+            }
+        case <-killCh:
+            killCh = nil
+            if !killed {
+                _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
+                killed = true
+            }
         }
-        if info.Signo != 0 {
-            break
-        }
-        acceptStop()
-        if stopped && !killed && !time.Now().Before(deadline) {
-            _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
-            killed = true
-        }
-        time.Sleep(20 * time.Millisecond)
     }
-    // Keep the unreaped group leader as an identity anchor until the last signal.
+
+exited:
+    // Reap complete; check if any descendant processes remain in the process group via O(1) kill(-pgid, 0).
     unconfirmed := false
     if groupAlive(r.ChildPID) {
-        if deadline.IsZero() {
+        if graceDeadline.IsZero() {
             _ = unix.Kill(-r.ChildPID, unix.SIGTERM)
-            deadline = time.Now().Add(wire.DefaultStopGrace)
+            graceDeadline = time.Now().Add(wire.DefaultStopGrace)
         }
-        for groupAlive(r.ChildPID) && time.Now().Before(deadline) {
-            // The leader can exit naturally before stop is accepted. Continue
-            // honoring the first stop policy while cleaning its remaining group.
-            acceptStop()
-            if !time.Now().Before(deadline) {
+        for groupAlive(r.ChildPID) && time.Now().Before(graceDeadline) {
+            checkSQLiteStop()
+            if !time.Now().Before(graceDeadline) {
                 break
             }
-            time.Sleep(10 * time.Millisecond)
+            time.Sleep(50 * time.Millisecond)
         }
         if groupAlive(r.ChildPID) && !killed {
             _ = unix.Kill(-r.ChildPID, unix.SIGKILL)
         }
-        deadline = time.Now().Add(5 * time.Second)
-        for groupAlive(r.ChildPID) && time.Now().Before(deadline) {
-            time.Sleep(10 * time.Millisecond)
+        killEnd := time.Now().Add(5 * time.Second)
+        for groupAlive(r.ChildPID) && time.Now().Before(killEnd) {
+            time.Sleep(50 * time.Millisecond)
         }
         if groupAlive(r.ChildPID) {
             unconfirmed = true
         }
     }
-    _ = command.Wait()
+
     if command.ProcessState == nil {
         r.Status = "unknown"
         r.Reason = "WAIT_FAILED"
@@ -248,6 +403,9 @@ func waitPhase(dir string, r *wire.RunRecord, command *exec.Cmd) error {
     }
     if stopped {
         r.Status = "stopped"
+        if terminatedByHost && r.Reason == "" {
+            r.Reason = "SUPERVISOR_TERMINATED"
+        }
     }
     if unconfirmed {
         r.Status = "unknown"
@@ -256,20 +414,62 @@ func waitPhase(dir string, r *wire.RunRecord, command *exec.Cmd) error {
     return nil
 }
 
-func groupAlive(group int) bool {
-    entries, err := os.ReadDir("/proc")
-    if err != nil {
-        return true
+// groupAlive checks whether any process still belongs to process group pgid in O(1) time.
+func groupAlive(pgid int) bool {
+    if pgid <= 1 {
+        return false
     }
-    for _, entry := range entries {
-        pid, err := strconv.Atoi(entry.Name())
-        if err != nil {
-            continue
-        }
-        p, err := process(pid)
-        if err == nil && p.group == group && p.state != "Z" {
-            return true
+    err := unix.Kill(-pgid, 0)
+    return !errors.Is(err, unix.ESRCH)
+}
+
+func sendRunWebhook(dir string, r *wire.RunRecord, autoStopped bool) {
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    tail := ""
+    if r.Status == "failed" || r.Status == "lost" {
+        tail = readFailureTail(dir)
+    }
+    cfg := webhook.Config{
+        URL:               r.Request.WebhookURL,
+        BearerToken:       r.Request.WebhookBearer,
+        AllowInsecureHTTP: r.Request.WebhookAllowInsecureHTTP,
+    }
+    _ = webhook.Send(ctx, nil, cfg, webhook.Payload{
+        Event:       "run.completed",
+        RunID:       r.Request.RunID,
+        Status:      r.Status,
+        ExitCode:    r.ExitCode,
+        Reason:      r.Reason,
+        LogTail:     tail,
+        AutoStopped: autoStopped,
+        OccurredAt:  time.Now().UTC(),
+    })
+}
+
+func runShutdownCandidate(candidate []string) error {
+    err := exec.Command(candidate[0], candidate[1:]...).Run()
+    if errors.Is(err, syscall.ENOEXEC) {
+        return exec.Command("/bin/sh", candidate...).Run()
+    }
+    return err
+}
+
+func triggerRemoteShutdown() {
+    for _, candidate := range [][]string{
+        {"/usr/bin/shutdown", "-h", "now"},
+        {"/sbin/shutdown", "-h", "now"},
+        {"/usr/sbin/shutdown", "-h", "now"},
+        {"/sbin/poweroff"},
+        {"/usr/sbin/poweroff"},
+    } {
+        if _, err := os.Stat(candidate[0]); err == nil {
+            if runShutdownCandidate(candidate) == nil {
+                return
+            }
         }
     }
-    return false
+    if found, err := exec.LookPath("shutdown"); err == nil {
+        _ = runShutdownCandidate([]string{found, "-h", "now"})
+    }
 }

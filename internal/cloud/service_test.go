@@ -42,7 +42,10 @@ type fakeStock struct {
     search   func(int) (InventoryPage, error)
 }
 
-func (p *fakeStock) Search(_ context.Context, _ Plan, _ int) (InventoryPage, error) {
+func (p *fakeStock) Search(_ context.Context, _ Plan, _, offset int) (InventoryPage, error) {
+    if offset > 0 {
+        return InventoryPage{}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
+    }
     p.searches++
     if p.search != nil {
         return p.search(p.searches)
@@ -155,14 +158,14 @@ func TestFreshInventoryCannotBroadenOrIgnorePriceChange(t *testing.T) {
     in.Plan.AutoDL.GPUSpecUUID = ""
     in.Plan.AutoDL.CUDAFrom = 0
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "2.00", Currency: "CNY"}
-    p.search = func(n int) (InventoryPage, error) {
-        price := "1.50"
-        if n == 2 {
-            price = "3.00"
-        }
-        return InventoryPage{Offers: []Offer{{ID: "same", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: price, Currency: "CNY"}}}, Complete: true}, nil
+    p.search = func(int) (InventoryPage, error) {
+        return InventoryPage{Offers: []Offer{{ID: "same", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "1.50", Currency: "CNY"}}}, Complete: true}, nil
     }
-    if _, err := s.Acquire(context.Background(), in, nil); errorCode(err) != "NO_MATCH" || p.creates != 0 || p.searches != 2 {
+    p.create = func() (Ref, error) {
+        // Pre-create quote observes price rose above budget before mutation.
+        return Ref{}, &APIError{Code: "OFFER_CHANGED", BeforeMutation: true}
+    }
+    if _, err := s.Acquire(context.Background(), in, nil); errorCode(err) != "NO_MATCH" || p.creates != 1 || p.searches != 1 {
         t.Fatal(err, p.creates, p.searches)
     }
 }
@@ -246,7 +249,7 @@ func TestReceiptUnknownFormatIsPreserved(t *testing.T) {
     _ = json.Unmarshal(data, &raw)
     raw["format_version"] = 999
     changed, _ := json.Marshal(raw)
-    if err := s.Receipts.store().SaveEvent(context.Background(), r.ID, r.CreatedAt.Format(time.RFC3339Nano), changed, "", nil); err != nil {
+    if err := s.Receipts.store().Save(context.Background(), r.ID, r.CreatedAt.Format(time.RFC3339Nano), changed); err != nil {
         t.Fatal(err)
     }
     if _, err := s.Receipts.Load(r.ID); err == nil {
@@ -263,7 +266,7 @@ func TestUncertainAcquisitionDoesNotPreventStoppingExistingInstance(t *testing.T
         t.Fatal(err)
     }
     b := Binding{Ref: Ref{Provider: "autodl", Product: "pro", Account: "demo", ID: "pro-existing"}, Settings: in.Settings}
-    r, err := s.Power(context.Background(), b, false, 0)
+    r, err := s.PowerWith(context.Background(), PowerInput{Binding: b, On: false})
     if err != nil || r.Status != "accepted" || r.Instance.ID != "pro-existing" {
         t.Fatal(r, err)
     }
@@ -304,7 +307,7 @@ func TestReconcileAndPowerUseFrozenProductNotAccountDefault(t *testing.T) {
         t.Fatal(reconciled, err)
     }
     b := Binding{Ref: *reconciled.Instance, Settings: reconciled.Settings}
-    result, err := s.Power(context.Background(), b, false, 0)
+    result, err := s.PowerWith(context.Background(), PowerInput{Binding: b, On: false})
     if err != nil || result.Status != "accepted" || opened != 3 || p.creates != 1 {
         t.Fatal(result, err, opened, p.creates)
     }

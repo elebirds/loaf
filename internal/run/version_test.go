@@ -21,7 +21,7 @@ func TestMismatchedLocatorNeverDeploysOrExecutes(t *testing.T) {
         func() error { _, err := service.Runs.Observe(context.Background(), ref, 0, 0, true); return err },
         func() error { _, err := service.Runs.Follow(context.Background(), ref, 0, 0, true, nil); return err },
         func() error { _, err := service.Runs.Stop(context.Background(), ref, nil, true); return err },
-        func() error { _, err := service.Preview(context.Background(), ref, true, false); return err },
+        func() error { _, err := service.Preview(context.Background(), ref, true, false, false); return err },
         func() error { _, err := service.Clean(context.Background(), cleanResult(ref), true); return err },
     } {
         err := operation()
@@ -72,7 +72,7 @@ func TestFormalUpgradeRetainsRunOriginAndCleanup(t *testing.T) {
         t.Fatal(details, err)
     }
     service.Runs.Remote = remote
-    preview, err := service.Preview(context.Background(), ref, true, false)
+    preview, err := service.Preview(context.Background(), ref, true, false, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -83,25 +83,5 @@ func TestFormalUpgradeRetainsRunOriginAndCleanup(t *testing.T) {
     saved, err := store.Run(ref.ProjectID, ref.ID)
     if err != nil || saved.Version != ref.Version || saved.Runner != ref.Runner || saved.Cleanup == nil {
         t.Fatal("cleanup changed the frozen binding", saved, err)
-    }
-}
-
-func TestFormalUpgradeCanAbandonOriginalPreparation(t *testing.T) {
-    original := wire.Version
-    defer func() { wire.Version = original }()
-    wire.Version = "v1.0.0"
-    service, ref, remote, store := abandonmentFixture(t)
-    wire.Version = "v1.1.0"
-    preview, err := service.Preview(context.Background(), ref, true, false)
-    if err != nil {
-        t.Fatal(err)
-    }
-    result, err := service.Abandon(context.Background(), preview, true)
-    if err != nil || result.CleanedAt == nil || result.NoStartAt == nil || result.Run.Version != "v1.0.0" || remote.mutations != 1 {
-        t.Fatal(result, err)
-    }
-    saved, err := store.Run(ref.ProjectID, ref.ID)
-    if err != nil || saved.Version != ref.Version || saved.Runner != ref.Runner || saved.Abandonment == nil {
-        t.Fatal(saved, err)
     }
 }

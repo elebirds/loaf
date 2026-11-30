@@ -86,7 +86,7 @@ func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
     }
     if existing == nil {
         existing = &stopRequest{1, grace.Milliseconds()}
-        state, err := remotestate.Open(req.Root, true)
+        state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
         if err != nil {
             return r, err
         }
@@ -96,6 +96,8 @@ func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
             return r, err
         }
     }
+    // Wake the verified supervisor immediately via SIGUSR1 instead of waiting for a poll tick.
+    _ = unix.Kill(r.SupervisorPID, unix.SIGUSR1)
     r.StopGraceMillis = &existing.GraceMillis
     return r, nil
 }

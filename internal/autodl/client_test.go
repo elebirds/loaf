@@ -199,7 +199,7 @@ func TestOrdinaryHardwareIsPerCardAndQuoteIsWholeInstance(t *testing.T) {
     }
     request := plan()
     request.Requirements.MaxStorageDailyPrice = &cloud.Money{Amount: "1.00", Currency: "CNY"}
-    page, err := p.(cloud.Inventory).Search(context.Background(), request, 100)
+    page, err := p.(cloud.Inventory).Search(context.Background(), request, 100, 0)
     if err != nil || len(page.Offers) != 1 {
         t.Fatal(page, err)
     }

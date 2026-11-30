@@ -38,6 +38,6 @@
   },
   "error": {
     "code": "QUERY_PARTIAL",
-    "message": "Some tasks could not be queried."
+    "message": "Some runs could not be queried; successful rows are included."
   }
 }

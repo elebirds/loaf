@@ -217,3 +217,75 @@ func TestHistoryDoesNotLetSlowAliasMonopolizeWorkers(t *testing.T) {
         t.Fatal("available machine was hidden behind slow alias entries", result)
     }
 }
+
+type batchHistoryRemote struct {
+    localRemote
+    mu           sync.Mutex
+    batchCalls   int
+    batchTargets []string
+    observeCalls int
+    batchErr     error
+}
+
+func (r *batchHistoryRemote) StatusBatch(_ context.Context, target config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    r.mu.Lock()
+    r.batchCalls++
+    r.batchTargets = append(r.batchTargets, target.Destination)
+    r.mu.Unlock()
+    if r.batchErr != nil {
+        return nil, nil, r.batchErr
+    }
+    records := make(map[string]*wire.RunRecord, len(req.RunIDs))
+    for _, id := range req.RunIDs {
+        reqCopy := req
+        reqCopy.RunID = id
+        records[id] = &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: reqCopy, Status: "running", Phase: "command", SupervisorPID: 123}
+    }
+    return records, nil, nil
+}
+
+func (r *batchHistoryRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+    r.mu.Lock()
+    r.observeCalls++
+    r.mu.Unlock()
+    return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 123}}, nil
+}
+
+func TestHistoryBatchNoPerRunFallbackSeparatesConnectionsAndPropagatesStateErrors(t *testing.T) {
+    // 1. StatusBatch failure must NOT fan out into N individual Observe calls.
+    refs := historyRefs()[:3]
+    for i := range refs {
+        refs[i].Submission = "submitted"
+    }
+    remote := &batchHistoryRemote{batchErr: fault.New("SSH_FAILED", "ssh_failed", nil)}
+    service := Service{Index: historyIndex{refs}, Remote: remote}
+    res, err := service.History(context.Background(), "project", HistoryFilters{}, 20, true)
+    var f *fault.Error
+    if !errors.As(err, &f) || f.Code != "QUERY_PARTIAL" || remote.batchCalls != 1 || remote.observeCalls != 0 || res.Unresolved != 3 {
+        t.Fatalf("batch failure fell back per-run: batch=%d observe=%d res=%+v err=%v", remote.batchCalls, remote.observeCalls, res, err)
+    }
+
+    // 2. Runs with the same target alias but different Connection must NOT share a batch.
+    refsSplit := historyRefs()[:4]
+    for i := range refsSplit {
+        refsSplit[i].Submission = "submitted"
+    }
+    refsSplit[0].Connection.Destination = "host-a"
+    refsSplit[1].Connection.Destination = "host-a"
+    refsSplit[2].Connection.Destination = "host-b"
+    refsSplit[3].Connection.Destination = "host-b"
+    remote2 := &batchHistoryRemote{}
+    service2 := Service{Index: historyIndex{refsSplit}, Remote: remote2}
+    res2, err := service2.History(context.Background(), "project", HistoryFilters{}, 20, true)
+    if err != nil || remote2.batchCalls != 2 || res2.Matched != 4 {
+        t.Fatalf("same alias different connections were merged: calls=%d targets=%v res=%+v err=%v", remote2.batchCalls, remote2.batchTargets, res2, err)
+    }
+
+    // 3. Observation persistence error in batch mode must propagate via StateError / STATE_PARTIAL.
+    remote3 := &batchHistoryRemote{}
+    service3 := Service{Index: historyIndex{refs}, Remote: remote3, Observations: failingObservations{}}
+    res3, err := service3.History(context.Background(), "project", HistoryFilters{}, 20, true)
+    if !errors.As(err, &f) || f.Code != "STATE_PARTIAL" || res3.StateErrors != 3 {
+        t.Fatalf("batch remember error swallowed: res=%+v err=%v", res3, err)
+    }
+}

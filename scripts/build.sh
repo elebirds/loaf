@@ -36,6 +36,7 @@ for target in $targets; do
         -o "$directory/$executable" ./cmd/loaf
     cp LICENSE README.md README.zh-Hans.md "$directory/"
     cp -R skills examples manual "$directory/"
+    find "$directory" -name .DS_Store -delete
     go run ./scripts/package -out "$directory" -version "$version" "$directory/$executable" \
         internal/bundle/assets/loaf-runner-linux-amd64 internal/bundle/assets/loaf-runner-linux-arm64
     if [[ "$os" == windows ]]; then

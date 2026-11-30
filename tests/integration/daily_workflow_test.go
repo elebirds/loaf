@@ -33,14 +33,14 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     if older.Status != "failed" || latest.Status != "succeeded" {
         t.Fatal(older, latest)
     }
-    // Queries repair the current helper without mutating the saved run outcome.
+    // Live refresh queries repair the current helper without mutating the saved run outcome.
     f.shell(`rm "$HOME/.local/share/loaf/bin/$1/loaf-runner"`, wire.Version)
-    if observed := runCLI(t, project, "status", older.ID, "--json"); observed.Status != "failed" {
+    if observed := runCLI(t, project, "status", older.ID, "--refresh", "--json"); observed.Status != "failed" {
         t.Fatal("missing runner was not repaired", observed)
     }
     mismatched := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"format_version\":99,\"version\":\"wrong-version\",\"ok\":true}'\n"
     f.shell(`set -eu; target="$HOME/.local/share/loaf/bin/$1/loaf-runner"; printf '%s' "$2" >"$target.replacement"; chmod 700 "$target.replacement"; mv "$target.replacement" "$target"`, wire.Version, mismatched)
-    if observed := runCLI(t, project, "status", latest.ID, "--json"); observed.Status != "succeeded" {
+    if observed := runCLI(t, project, "status", latest.ID, "--refresh", "--json"); observed.Status != "succeeded" {
         t.Fatal("mismatched runner was not updated", observed)
     }
     downloaded := pullCLI(t, project, 0, latest.ID, "--json")

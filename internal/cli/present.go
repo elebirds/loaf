@@ -11,7 +11,7 @@ import (
 )
 
 func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
-    if handled, err := printAsync(out, data, l); handled {
+    if handled, err := printQueue(out, data, l); handled {
         return err
     }
     if printCloud(out, data, l) {
@@ -21,19 +21,23 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     case versionResult:
         _, err := fmt.Fprintf(out, "loaf %s (%s/%s)\n", r.Version, r.OS, r.Arch)
         return err
-    case logAcknowledgement:
-        if !r.Acknowledged {
-            _, err := fmt.Fprintf(out, "%s  %s\n", r.RunID, l.Text("run_state_save_failed", map[string]any{"Code": r.StateError}))
-            return err
-        }
-        _, err := fmt.Fprintln(out, l.Text("log_acknowledged", map[string]any{"ID": r.RunID, "Offset": r.Offset}))
-        return err
     case addResult:
         fmt.Fprintln(out, l.Text("added", map[string]any{"Target": r.Target, "Destination": r.Destination}))
     case targetsResult:
         printTargets(out, r, l, false)
     case machineDetails:
         printTargets(out, r.targetsResult, l, true)
+    case client.RunModeResult:
+        fmt.Fprintln(out, l.Text("machine_mode_saved", map[string]any{"Target": r.Target, "Mode": r.RunMode}))
+    case client.SSHConfigResult:
+        if r.Written {
+            fmt.Fprintln(out, l.Text("machine_ssh_config_written", map[string]any{"Count": r.Targets, "Path": r.Path}))
+            if r.IncludeAdded {
+                fmt.Fprintln(out, l.Text("machine_ssh_config_include_added"))
+            }
+        } else {
+            fmt.Fprint(out, r.Content)
+        }
     case removeResult:
         fmt.Fprintln(out, l.Text("remove_done", map[string]any{"Target": r.Target}))
         if r.Selected {
@@ -59,8 +63,6 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printPull(out, r, l, ok)
     case cleanBatch:
         printClean(out, r, l)
-    case client.AbandonBatch:
-        printAbandon(out, r, l)
     case execution.LocalDetails:
         printLocalDetails(out, r, l)
     case execution.View:
@@ -76,6 +78,9 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
             fmt.Fprintln(out, l.Text("batch_state_errors", map[string]any{"Count": r.StateErrors, "Total": r.Unexamined}))
         }
         fmt.Fprintln(out, l.Text("wait_summary", map[string]any{"Count": r.Completed, "Total": r.Selected, "Value": r.QueryErrors, "Matched": r.Examined, "Bytes": r.Interrupted}))
+        for _, stop := range r.AutoStops {
+            printAutoStop(out, stop, l)
+        }
     case runList:
         if r.Source == "local" {
             fmt.Fprintln(out, l.Text("inspect_local"))

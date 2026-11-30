@@ -72,12 +72,12 @@ func TestCredentialStoreIsExplicitAndErrorsAreRedacted(t *testing.T) {
         return "", false
     }
     reads := 0
-    f.ReadSecret = func(ctx context.Context, ref cloud.CredentialRef) (string, error) {
+    f.ReadSession = func(ctx context.Context, ref cloud.CredentialRef) (cloud.Session, error) {
         reads++
         if ref != a.Credential || ctx.Err() != nil {
             t.Fatal(ref, ctx.Err())
         }
-        return "fixture-token", nil
+        return cloud.Session{Token: "fixture-token"}, nil
     }
     p, err := f.Open(context.Background(), "demo", a, "standard")
     if err != nil || reads != 1 {
@@ -86,10 +86,10 @@ func TestCredentialStoreIsExplicitAndErrorsAreRedacted(t *testing.T) {
     if _, err := p.List(context.Background(), 10); err != nil {
         t.Fatal(err)
     }
-    for _, reader := range []func(context.Context, cloud.CredentialRef) (string, error){nil, func(context.Context, cloud.CredentialRef) (string, error) {
-        return "", errors.New("fixture-token private diagnostic")
+    for _, reader := range []func(context.Context, cloud.CredentialRef) (cloud.Session, error){nil, func(context.Context, cloud.CredentialRef) (cloud.Session, error) {
+        return cloud.Session{}, errors.New("fixture-token private diagnostic")
     }} {
-        f.ReadSecret = reader
+        f.ReadSession = reader
         _, err := f.Open(context.Background(), "demo", a, "standard")
         var api *cloud.APIError
         if !errors.As(err, &api) || api.Code != "CREDENTIAL_STORE_UNAVAILABLE" || strings.Contains(err.Error(), "fixture-token") {

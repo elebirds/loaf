@@ -46,19 +46,39 @@ type Plan struct {
     Bytes    int64             `json:"selected_bytes"`
 }
 
-// SelectOptions contains project exclusions and private local Loaf storage paths.
+// SelectOptions contains project exclusions, size guardrails, and private local storage paths.
 type SelectOptions struct {
-    Mode             string
-    RespectGitignore *bool
-    Exclude          []string
-    Outputs          []string
-    PrivatePaths     []string
-    ResultsDir       string
+    Mode              string
+    RespectGitignore  *bool
+    Checksum          bool
+    Exclude           []string
+    Outputs           []string
+    SharedDirs        []string
+    PrivatePaths      []string
+    ResultsDir        string
+    MaxFileSizeBytes  int64
+    MaxTotalSizeBytes int64
+    AllowLarge        bool
+    DryRun            bool
 }
 
-// Defaults are name-based exclusions, including secrets even when tracked by Git.
-const defaultRules = `.git
-.venv/
+// Secret and control files are always excluded, even when tracked by Git or negated.
+const secretRules = `.git
+loaf.toml
+.env
+.env.*
+.ssh/
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+*.pem
+*.key
+`
+
+// Defaults are name-based exclusions for local environments, caches, and weights.
+// Custom !pattern negation rules in sync.exclude may re-include matching entries.
+const defaultRules = `.venv/
 venv/
 __pycache__/
 .pytest_cache/
@@ -69,15 +89,6 @@ __pycache__/
 .tox/
 .nox/
 node_modules/
-.env
-.env.*
-.ssh/
-id_rsa
-id_dsa
-id_ecdsa
-id_ed25519
-*.pem
-*.key
 *.pt
 *.pth
 *.ckpt
@@ -132,12 +143,35 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
     if err != nil {
         return p, err
     }
+    maxFile := o.MaxFileSizeBytes
+    if maxFile < 0 {
+        return p, fault.New("BAD_CONFIG", "sync_size", nil)
+    }
+    if maxFile == 0 {
+        maxFile = config.DefaultMaxSyncFileBytes
+    }
+    maxTotal := o.MaxTotalSizeBytes
+    if maxTotal < 0 {
+        return p, fault.New("BAD_CONFIG", "sync_size", nil)
+    }
+    if maxTotal == 0 {
+        maxTotal = config.DefaultMaxSyncTotalBytes
+    }
+    p.Policy.Checksum = o.Checksum
+    p.Policy.AllowLarge = o.AllowLarge
+    p.Policy.MaxFileSizeBytes = maxFile
+    p.Policy.MaxTotalSizeBytes = maxTotal
+
+    secrets, err := parseRules(secretRules, "", "default")
+    if err != nil {
+        return p, err
+    }
     defaults, err := parseRules(defaultRules, "", "default")
     if err != nil {
         return p, err
     }
     for _, pattern := range o.Exclude {
-        if strings.ContainsAny(pattern, "\x00\r\n") || strings.HasPrefix(pattern, "!") {
+        if pattern == "" || strings.ContainsAny(pattern, "\x00\r\n") || pattern == "!" {
             return p, fault.New("BAD_CONFIG", "sync_exclude", nil)
         }
     }
@@ -155,6 +189,14 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
             return p, fault.New("BAD_CONFIG", "sync_outputs", nil)
         }
         outputs[i] = output
+    }
+    sharedDirs := make([]string, 0, len(o.SharedDirs))
+    for _, dir := range o.SharedDirs {
+        dir = strings.TrimSuffix(strings.TrimSpace(dir), "/")
+        if dir == "" || !wire.ValidOutputPath(dir) {
+            return p, fault.Invalid("shared_dirs", "invalid_value", "invalid_shared_dir")
+        }
+        sharedDirs = append(sharedDirs, dir)
     }
     private := []string{}
     for _, name := range o.PrivatePaths {
@@ -247,21 +289,26 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
                 return fault.New("SOURCE_FAILED", "source_encoding", nil)
             }
             isDir := entry.IsDir()
-            blocked := false
-            for _, r := range []rules{defaults, custom} {
-                if m := r.match(rel, isDir); m != nil && m.Ignore() {
-                    exclude(rel, "excluded", r.source+": "+m.String(), isDir)
-                    blocked = true
-                    break
-                }
-            }
-            if blocked {
+            if m := secrets.match(rel, isDir); m != nil && m.Ignore() {
+                exclude(rel, "excluded", secrets.source+": "+m.String(), isDir)
                 continue
             }
+            customMatch := custom.match(rel, isDir)
+            if customMatch != nil && customMatch.Ignore() {
+                exclude(rel, "excluded", custom.source+": "+customMatch.String(), isDir)
+                continue
+            }
+            if customMatch == nil || !customMatch.Include() {
+                if m := defaults.match(rel, isDir); m != nil && m.Ignore() {
+                    exclude(rel, "excluded", defaults.source+": "+m.String(), isDir)
+                    continue
+                }
+            }
+            blocked := false
             for _, group := range []struct {
                 paths  []string
                 reason string
-            }{{outputs, "outputs"}, {private, "private_state"}, {results, "results"}} {
+            }{{outputs, "outputs"}, {sharedDirs, "shared_dir"}, {private, "private_state"}, {results, "results"}} {
                 for _, item := range group.paths {
                     if rel == item || strings.HasPrefix(rel, item+"/") {
                         exclude(rel, group.reason, item, isDir)
@@ -278,7 +325,8 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
             }
             if candidates != nil {
                 if isDir && candidates[rel] {
-                    return fault.New("SOURCE_FAILED", "source_submodule", map[string]any{"Path": rel})
+                    exclude(rel, "submodule", "", true)
+                    continue
                 }
                 if (isDir && !parents[rel]) || (!isDir && !candidates[rel]) {
                     exclude(rel, "gitignore", "", isDir)
@@ -326,7 +374,7 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
         }
         return p, fault.Wrap("SOURCE_FAILED", "source_read", err)
     }
-    if candidates != nil && len(gitExcluded) > 0 {
+    if o.DryRun && candidates != nil && len(gitExcluded) > 0 {
         if err := explainGit(ctx, root, gitExcluded, p.Excluded); err != nil {
             return p, fault.Wrap("SOURCE_FAILED", "source_git", err)
         }
@@ -380,7 +428,79 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
     }
     sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
     sort.Slice(p.Excluded, func(i, j int) bool { return p.Excluded[i].Path < p.Excluded[j].Path })
+    if !o.AllowLarge {
+        if err := checkSizeLimits(p.Files, p.Bytes, maxFile, maxTotal); err != nil {
+            return p, err
+        }
+    }
     return p, nil
+}
+
+func checkSizeLimits(files []File, totalBytes, maxFile, maxTotal int64) error {
+    oversizedCount := 0
+    for _, f := range files {
+        if f.Kind == "file" && f.Size > maxFile {
+            oversizedCount++
+        }
+    }
+    if oversizedCount == 0 && totalBytes <= maxTotal {
+        return nil
+    }
+    regular := make([]File, 0, len(files))
+    for _, f := range files {
+        if f.Kind == "file" {
+            regular = append(regular, f)
+        }
+    }
+    sort.Slice(regular, func(i, j int) bool {
+        if regular[i].Size != regular[j].Size {
+            return regular[i].Size > regular[j].Size
+        }
+        return regular[i].Path < regular[j].Path
+    })
+    top := regular[:min(5, len(regular))]
+    var detail strings.Builder
+    if oversizedCount > 0 && totalBytes > maxTotal {
+        fmt.Fprintf(&detail, "Selected sources exceed both single-file limit (%s) and total limit (%s; selected %s).", formatBytes(maxFile), formatBytes(maxTotal), formatBytes(totalBytes))
+    } else if oversizedCount > 0 {
+        fmt.Fprintf(&detail, "Selected file(s) exceed single-file limit (%s).", formatBytes(maxFile))
+    } else {
+        fmt.Fprintf(&detail, "Selected sources (%s) exceed total limit (%s).", formatBytes(totalBytes), formatBytes(maxTotal))
+    }
+    if len(top) > 0 {
+        detail.WriteString("\nLargest files:")
+        for _, f := range top {
+            fmt.Fprintf(&detail, "\n  - %s (%s)", f.Path, formatBytes(f.Size))
+        }
+    }
+    params := map[string]any{
+        "TotalBytes":        totalBytes,
+        "MaxFileSizeBytes":  maxFile,
+        "MaxTotalSizeBytes": maxTotal,
+        "OversizedFiles":    oversizedCount,
+        "TopFiles":          top,
+        "Detail":            detail.String(),
+    }
+    if len(top) > 0 {
+        params["LargestFile"] = top[0].Path
+        params["LargestFileBytes"] = top[0].Size
+    }
+    f := fault.New("SYNC_TOO_LARGE", "sync_too_large", params)
+    f.Hint = "sync_too_large_hint"
+    return f
+}
+
+func formatBytes(b int64) string {
+    switch {
+    case b >= 1<<30:
+        return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+    case b >= 1<<20:
+        return fmt.Sprintf("%.1f MiB", float64(b)/(1<<20))
+    case b >= 1<<10:
+        return fmt.Sprintf("%.1f KiB", float64(b)/(1<<10))
+    default:
+        return fmt.Sprintf("%d B", b)
+    }
 }
 
 func selectedLinkTarget(name string, selected map[string]bool, links map[string]string, depth int) bool {

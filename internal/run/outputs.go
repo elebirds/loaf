@@ -2,6 +2,7 @@ package run
 
 import (
     "context"
+    "path"
     "strings"
     "time"
 
@@ -26,9 +27,10 @@ type OutputBrowser struct {
 
 // OutputListing binds public metadata to one saved run and frozen selection.
 type OutputListing struct {
-    RunID  string   `json:"run_id"`
-    Target string   `json:"target"`
-    Paths  []string `json:"paths"`
+    RunID   string   `json:"run_id"`
+    Target  string   `json:"target"`
+    Paths   []string `json:"paths"`
+    WorkDir string   `json:"work_dir,omitempty"`
     wire.OutputInventory
 }
 
@@ -76,6 +78,9 @@ func (s OutputBrowser) List(ctx context.Context, ref task.RunRef, depth, limit i
                 return result, fault.New("BAD_RESPONSE", "pull_format", nil)
             }
         }
+        // Inventory has checked the identity and canonical work directory on
+        // the bound machine. Publish the location even for a partial selection.
+        result.WorkDir = path.Join(ref.RemoteDir, "runs", ref.ID, "work")
     }
     if err == nil && len(result.Missing) > 0 {
         err = fault.New("OUTPUT_MISSING", "pull_missing", nil)

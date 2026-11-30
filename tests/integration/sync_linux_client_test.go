@@ -63,7 +63,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     if sshTest := os.Getenv("LOAF_SSH_TEST"); sshTest != "" {
         command(t, "docker", "cp", sshTest, f.id+":/tmp/linux-client/ssh.test")
         runner := "/home/researcher/.local/share/loaf/bin/" + wire.Version + "/loaf-runner"
-        out := command(t, "docker", "exec", "--user", "researcher", "-e", "LOAF_NATIVE_SCOPE_RUNNER="+runner, f.id, "/tmp/linux-client/ssh.test", "-test.run=^TestNative(PrivateConnectionWithRsync|ResumableLogConnection)$", "-test.v")
+        out := command(t, "docker", "exec", "--user", "researcher", "-e", "LOAF_NATIVE_SCOPE_RUNNER="+runner, f.id, "/tmp/linux-client/ssh.test", "-test.run=^TestNativePrivateConnectionWithRsync$", "-test.v")
         t.Log(out)
     }
     // GNU rsync must not inject -l after SSH's -- when an endpoint includes a

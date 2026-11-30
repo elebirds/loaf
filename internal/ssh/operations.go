@@ -14,9 +14,10 @@ import (
 
 // ExecInput describes a foreground machine operation, not a durable Loaf run.
 type ExecInput struct {
-    Args  []string
-    CWD   string
-    Batch bool
+    Args        []string
+    CWD         string
+    ProjectRoot string
+    Batch       bool
 }
 
 // ExecResult reports only results confirmed by OpenSSH's exit status.
@@ -35,7 +36,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     }
     defer session.close()
     target, in.Batch = session.target, session.batch
-    command, err := execCommand(in.Args, in.CWD)
+    command, err := execCommand(in.Args, in.CWD, in.ProjectRoot)
     if err != nil {
         return result, err
     }
@@ -71,7 +72,6 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
 // Interactive opens the SSH user's native interactive shell. The caller supplies
 // real terminal descriptors so OpenSSH owns terminal modes and window resizing.
 func (c *Client) Interactive(ctx context.Context, target config.Target, stdin io.Reader, stdout, stderr io.Writer) error {
-    cloudTarget := target.Cloud != nil
     session, err := c.prepareDirect(ctx, target, false)
     if err != nil {
         return err
@@ -79,12 +79,8 @@ func (c *Client) Interactive(ctx context.Context, target config.Target, stdin io
     defer session.close()
     target = session.target
     args := []string{"-o", "ForkAfterAuthentication=no", "-o", "RemoteCommand=none", "-o", "SessionType=default", "-t"}
-    if cloudTarget {
-        // The prepared provider session owns host trust; this native terminal
-        // still owns password and key prompts rather than askpass.
-        session.env = append(withoutEnv(session.env, "SSH_ASKPASS_REQUIRE"), "SSH_ASKPASS_REQUIRE=never")
-    }
-    // Unlike options, interactive login intentionally allows OpenSSH prompts and PTY.
+    // Unlike options, interactive login intentionally allows OpenSSH prompts and PTY,
+    // while preserving the private in-memory cloud askpass helper when prepared.
     args = append(args, target.Args...)
     args = append(args, "--", target.Destination)
     cmd := foregroundProcess(ctx, c.Binary, args...)
@@ -144,11 +140,11 @@ func forwardArguments(target config.Target, local, remote int, batch bool) []str
     return append(args, "--", target.Destination)
 }
 
-func execCommand(args []string, cwd string) (string, error) {
-    if len(args) == 0 || args[0] == "" || strings.ContainsRune(cwd, 0) {
+func execCommand(args []string, cwd, projectRoot string) (string, error) {
+    if len(args) == 0 || args[0] == "" || strings.ContainsRune(cwd, 0) || strings.ContainsRune(projectRoot, 0) {
         return "", fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    words := []string{"/bin/sh", "-c", execDirectory, "loaf-exec", cwd}
+    words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd, projectRoot}
     for _, arg := range args {
         if strings.ContainsRune(arg, 0) {
             return "", fault.New("BAD_CONFIG", "exec_command", nil)
@@ -161,13 +157,56 @@ func execCommand(args []string, cwd string) (string, error) {
     return strings.Join(words, " "), nil
 }
 
-const execDirectory = `directory=$1
-shift
-case "$directory" in
-    ''|'~') directory=$HOME ;;
-    '~/'*) directory="$HOME/${directory#\~/}" ;;
+const execPreamble = `_loaf_dir=$1
+_loaf_proj=$2
+shift 2
+case "$_loaf_dir" in
+    ''|'~') _loaf_dir=$HOME ;;
+    '~/'*) _loaf_dir="$HOME/${_loaf_dir#\~/}" ;;
     /*) ;;
-    *) directory="$HOME/$directory" ;;
+    *) _loaf_dir="$HOME/$_loaf_dir" ;;
 esac
-CDPATH= cd -- "$directory" || exit 1
+case "$_loaf_proj" in
+    '') ;;
+    '~') _loaf_proj=$HOME ;;
+    '~/'*) _loaf_proj="$HOME/${_loaf_proj#\~/}" ;;
+    /*) ;;
+    *) _loaf_proj="$HOME/$_loaf_proj" ;;
+esac
+_loaf_prefix=
+_loaf_add_path() {
+    [ -n "$1" ] && [ -d "$1" ] || return 0
+    case ":$_loaf_prefix:${PATH:-}:" in
+        *":$1:"*) return 0 ;;
+    esac
+    if [ -n "$_loaf_prefix" ]; then
+        _loaf_prefix="$_loaf_prefix:$1"
+    else
+        _loaf_prefix=$1
+    fi
+}
+if [ -n "$_loaf_proj" ]; then
+    _loaf_add_path "$_loaf_proj/shared/.venv/bin"
+fi
+if [ -n "${HOME:-}" ]; then
+    _loaf_add_path "$HOME/.local/bin"
+fi
+_loaf_add_path /root/miniconda3/bin
+_loaf_add_path /opt/conda/bin
+if [ -n "${HOME:-}" ]; then
+    _loaf_add_path "$HOME/miniconda3/bin"
+    _loaf_add_path "$HOME/anaconda3/bin"
+fi
+_loaf_add_path /usr/local/cuda/bin
+if [ -n "$_loaf_prefix" ]; then
+    if [ -n "${PATH:-}" ]; then
+        PATH="$_loaf_prefix:$PATH"
+    else
+        PATH="$_loaf_prefix"
+    fi
+    export PATH
+fi
+CDPATH= cd -- "$_loaf_dir" || exit 1
+unset _loaf_dir _loaf_proj _loaf_prefix
+unset -f _loaf_add_path
 exec "$@"`

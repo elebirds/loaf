@@ -27,7 +27,7 @@ func writeZIP(destination, directory string) (err error) {
         if walkErr != nil {
             return walkErr
         }
-        if entry.IsDir() {
+        if entry.IsDir() || entry.Name() == ".DS_Store" {
             return nil
         }
         info, err := entry.Info()

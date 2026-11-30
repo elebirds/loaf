@@ -165,10 +165,14 @@ func validDigest(s string) bool {
     return err == nil && len(b) == 20 && s == strings.ToLower(s)
 }
 
-// Token is used by provider composition; it never renders a vault record.
-func (a *Authentication) Token(ctx context.Context, ref CredentialRef) (string, error) {
-    s, err := a.Read(ctx, ref)
-    return s.Token, err
+// UpdateSession persists a refreshed session token for an existing saved record
+// without changing its key, store, principal identity, or digest preference.
+func (a *Authentication) UpdateSession(ctx context.Context, account Account, s Session) error {
+    if account.Credential.Mode != "session" || account.Credential.Key == "" || account.Credential.Identity != s.Identity {
+        return &APIError{Code: "INVALID_CREDENTIAL_RECORD"}
+    }
+    _, err := a.Save(ctx, s, &account, account.Credential.Store, s.Digest != "")
+    return err
 }
 
 // Save stores only a verified session and optionally the protocol digest. A new

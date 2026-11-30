@@ -72,4 +72,22 @@ func TestTerminalObservationAndIndependentFailureSurviveLateReplies(t *testing.T
     if err != nil || !reflect.DeepEqual(got.Last, terminal) || !reflect.DeepEqual(got.Failure, failure) {
         t.Fatal(got, err)
     }
+    // Refreshing the same terminal failure with a new LogTail enriches the cached observation.
+    enriched := &task.ObservedRun{ObservedAt: stamp.Add(3 * time.Second), Status: "failed", ExitCode: new(7), CompletedAt: &stamp, LogTail: "traceback\nboom\n"}
+    if err := s.SaveRunObservation(context.Background(), ref.ProjectID, ref.ID, task.RunObservation{Last: enriched}); err != nil {
+        t.Fatal(err)
+    }
+    got, err = s.RunObservation(ref.ProjectID, ref.ID)
+    if err != nil || got.Last == nil || got.Last.LogTail != "traceback\nboom\n" {
+        t.Fatalf("cached terminal failure was not enriched with LogTail: %+v err=%v", got, err)
+    }
+    // A subsequent refresh with empty LogTail preserves the already-cached LogTail.
+    emptyTail := &task.ObservedRun{ObservedAt: stamp.Add(4 * time.Second), Status: "failed", ExitCode: new(7), CompletedAt: &stamp}
+    if err := s.SaveRunObservation(context.Background(), ref.ProjectID, ref.ID, task.RunObservation{Last: emptyTail}); err != nil {
+        t.Fatal(err)
+    }
+    got, err = s.RunObservation(ref.ProjectID, ref.ID)
+    if err != nil || got.Last == nil || got.Last.LogTail != "traceback\nboom\n" {
+        t.Fatalf("refresh with empty LogTail erased cached LogTail: %+v err=%v", got, err)
+    }
 }

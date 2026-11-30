@@ -35,8 +35,6 @@ func TestPackagedTerminalQueriesStayFinite(t *testing.T) {
         {"machines", []string{"machine"}, 0, false},
         {"interactive-machines", []string{"machine", "-i"}, 0, false},
         {"interactive-local-status", []string{"status", "--local", "-i"}, 0, false},
-        {"interactive-deliveries", []string{"notify", "-i"}, 0, false},
-        {"interactive-events", []string{"events", "-i"}, 0, false},
         {"missing-machine", []string{"machine", "add"}, 2, false},
         {"missing-resource", []string{"cloud", "acquire"}, 2, false},
         {"explicit-false", []string{"--interactive=false"}, 0, false},

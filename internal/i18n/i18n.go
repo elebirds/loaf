@@ -105,3 +105,24 @@ func (l *Localizer) Text(id string, data ...map[string]any) string {
     }
     return l.localizer.MustLocalize(c)
 }
+
+// TryText renders a catalog entry if present and returns false when missing.
+func (l *Localizer) TryText(id string, data ...map[string]any) (string, bool) {
+    c := &goi18n.LocalizeConfig{MessageID: id}
+    if len(data) != 0 {
+        c.TemplateData = data[0]
+    }
+    text, err := l.localizer.Localize(c)
+    if err != nil {
+        return "", false
+    }
+    return text, true
+}
+
+// TextOrFallback renders a catalog entry if present, or returns fallback.
+func (l *Localizer) TextOrFallback(id, fallback string, data ...map[string]any) string {
+    if text, ok := l.TryText(id, data...); ok {
+        return text
+    }
+    return fallback
+}

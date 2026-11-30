@@ -6,14 +6,19 @@ import (
     "encoding/hex"
     "errors"
     "time"
+    "unicode/utf8"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/ssh"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+// DefaultFailureLogTailLines is automatically fetched for failed/lost runs in JSON responses.
+const DefaultFailureLogTailLines = 60
 
 // RunIndex is the concrete local storage seam consumed by execution.
 type RunIndex interface {
@@ -22,8 +27,7 @@ type RunIndex interface {
     Runs(string) ([]task.RunRef, error)
 }
 
-// MetadataStore is optional for existing execution callers, required only for
-// annotations. Storage remains local and separate from execution records.
+// MetadataStore persists optional run names and tags.
 type MetadataStore interface {
     RunMetadata(string, string) (task.RunMetadata, error)
     SaveRunMetadata(context.Context, string, string, task.RunMetadata) error
@@ -36,6 +40,17 @@ type Remote interface {
     Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
+// BatchRemote is an optional fast-path interface for multi-run status queries.
+type BatchRemote interface {
+    StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error)
+}
+
+// QueueObserver reads and cancels admission facts for a frozen queued Run.
+type QueueObserver interface {
+    ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error)
+    CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
+}
+
 // Service composes existing SSH, native source transfer and private run locators.
 type Service struct {
     Index        RunIndex
@@ -43,63 +58,124 @@ type Service struct {
     Runner       func(context.Context, config.Target, string, bool) (string, error)
     Send         sources.Sender
     Remote       Remote
+    Queue        QueueObserver
     Metadata     MetadataStore
     Observations ObservationStore
 }
 
 // SubmitInput freezes one project's explicit execution inputs.
 type SubmitInput struct {
-    // BeforeSync records optional waiting relationships after identity is saved
-    // and before any project transfer or execution side effect.
-    BeforeSync func(context.Context, task.RunRef) error
-    Project    config.Project
-    File       config.ProjectFile
-    Target     string
-    Connection config.Target
-    RemoteDir  string
-    Plan       sources.Plan
-    Args       []string
-    Batch      bool
-    Metadata   task.RunMetadata
+    Claim                    func(context.Context, task.RunRef) (task.RunRef, error)
+    Project                  config.Project
+    File                     config.ProjectFile
+    Target                   string
+    Connection               config.Target
+    RemoteDir                string
+    Plan                     sources.Plan
+    Args                     []string
+    Batch                    bool
+    Metadata                 task.RunMetadata
+    AutoStop                 bool
+    WebhookURL               string
+    WebhookBearer            string
+    WebhookAllowInsecureHTTP bool
+}
+
+// AutoStopResult records the outcome of an authorized post-run machine stop.
+type AutoStopResult struct {
+    Target    string `json:"target,omitempty"`
+    Instance  string `json:"instance_id,omitempty"`
+    Method    string `json:"method"`
+    Status    string `json:"status"`
+    RequestID string `json:"request_id,omitempty"`
+    Error     string `json:"error,omitempty"`
 }
 
 // View exposes operational results without leaking private request environments.
 type View struct {
-    ID               string               `json:"run_id"`
-    Version          string               `json:"version"`
-    Name             string               `json:"name,omitempty"`
-    Tags             []string             `json:"tags,omitempty"`
-    Target           string               `json:"target"`
-    RemoteDir        string               `json:"remote_dir"`
-    Status           string               `json:"status"`
-    Submission       string               `json:"submission,omitempty"`
-    Phase            string               `json:"phase,omitempty"`
-    CreatedAt        time.Time            `json:"created_at"`
-    CompletedAt      *time.Time           `json:"completed_at,omitempty"`
-    ExitCode         *int                 `json:"exit_code"`
-    Signal           string               `json:"signal,omitempty"`
-    Reason           string               `json:"reason,omitempty"`
-    QueryError       string               `json:"query_error,omitempty"`
-    StateError       string               `json:"state_error,omitempty"`
-    Log              *wire.LogChunk       `json:"log,omitempty"`
-    StopGraceMillis  *int64               `json:"stop_grace_millis,omitempty"`
-    CleanedAt        *time.Time           `json:"cleaned_at,omitempty"`
-    CleanupPending   bool                 `json:"cleanup_pending,omitempty"`
-    Abandonment      *task.RunAbandonment `json:"abandonment,omitempty"`
-    LastObservation  *task.ObservedRun    `json:"last_observation,omitempty"`
-    LastQueryFailure *task.QueryFailure   `json:"last_query_failure,omitempty"`
-    ObservedAt       time.Time            `json:"observed_at,omitzero"`
-    QueryInterrupted bool                 `json:"query_interrupted,omitempty"`
-    Ref              task.RunRef          `json:"-"`
+    ID               string              `json:"run_id"`
+    Version          string              `json:"version"`
+    JobKey           string              `json:"job_key,omitempty"`
+    Name             string              `json:"name,omitempty"`
+    Tags             []string            `json:"tags,omitempty"`
+    Target           string              `json:"target"`
+    RemoteDir        string              `json:"remote_dir"`
+    Status           string              `json:"status"`
+    Submission       string              `json:"submission,omitempty"`
+    QueueRequestID   string              `json:"queue_request_id,omitempty"`
+    Queue            *queue.Request      `json:"queue,omitempty"`
+    Phase            string              `json:"phase,omitempty"`
+    CreatedAt        time.Time           `json:"created_at"`
+    CompletedAt      *time.Time          `json:"completed_at,omitempty"`
+    ExitCode         *int                `json:"exit_code"`
+    Signal           string              `json:"signal,omitempty"`
+    Reason           string              `json:"reason,omitempty"`
+    QueryError       string              `json:"query_error,omitempty"`
+    StateError       string              `json:"state_error,omitempty"`
+    Log              *wire.LogChunk      `json:"log,omitempty"`
+    LogTail          string              `json:"log_tail,omitempty"`
+    Pull             *sources.PullResult `json:"pull,omitempty"`
+    AutoStop         *AutoStopResult     `json:"auto_stop,omitempty"`
+    StopGraceMillis  *int64              `json:"stop_grace_millis,omitempty"`
+    CleanedAt        *time.Time          `json:"cleaned_at,omitempty"`
+    CleanupPending   bool                `json:"cleanup_pending,omitempty"`
+    LastObservation  *task.ObservedRun   `json:"last_observation,omitempty"`
+    LastQueryFailure *task.QueryFailure  `json:"last_query_failure,omitempty"`
+    ObservedAt       time.Time           `json:"observed_at,omitzero"`
+    QueryInterrupted bool                `json:"query_interrupted,omitempty"`
+    Ref              task.RunRef         `json:"-"`
 }
 
+func (v View) QueueState() string {
+    if v.Queue == nil {
+        return ""
+    }
+    return v.Queue.State
+}
+
+func (v View) QueueCanceled() bool {
+    return v.Queue != nil && v.Queue.State == "canceled" && v.Queue.AttemptedAt == nil
+}
+
+// SavedView reports the saved locator without inferring a live state.
+func SavedView(ref task.RunRef) View { return view(ref, nil) }
+
 func view(ref task.RunRef, r *wire.RunRecord) View {
-    v := View{ID: ref.ID, Version: ref.Version, Name: ref.Name, Tags: ref.Tags, Target: ref.Target, RemoteDir: ref.RemoteDir, CreatedAt: ref.CreatedAt, Status: "unknown", Submission: ref.Submission, Abandonment: ref.Abandonment, Ref: ref}
+    v := View{
+        ID:             ref.ID,
+        Version:        ref.Version,
+        JobKey:         ref.JobKey,
+        Name:           ref.Name,
+        Tags:           ref.Tags,
+        Target:         ref.Target,
+        RemoteDir:      ref.RemoteDir,
+        CreatedAt:      ref.CreatedAt,
+        Status:         "unknown",
+        Submission:     ref.Submission,
+        QueueRequestID: ref.QueueRequestID,
+        Ref:            ref,
+    }
+    if ref.Submission == "queued" {
+        v.Status = "queued"
+    }
     if ref.Cleanup != nil {
         summary := ref.Cleanup.Summary
-        v.Status, v.Phase, v.CreatedAt = summary.Status, summary.Phase, summary.CreatedAt
-        v.CompletedAt, v.ExitCode = summary.CompletedAt, summary.ExitCode
-        v.Signal, v.Reason, v.StopGraceMillis = summary.Signal, summary.Reason, summary.StopGraceMillis
+        if summary.Status != "" {
+            v.Status, v.Phase = summary.Status, summary.Phase
+            if !summary.CreatedAt.IsZero() {
+                v.CreatedAt = summary.CreatedAt
+            }
+            v.CompletedAt, v.ExitCode = summary.CompletedAt, summary.ExitCode
+            v.Signal, v.Reason, v.StopGraceMillis = summary.Signal, summary.Reason, summary.StopGraceMillis
+        } else if ref.Cleanup.NoStartAt != nil {
+            v.Status = "stopped"
+            v.Reason = "CANCELED_BEFORE_START"
+            v.CompletedAt = ref.Cleanup.NoStartAt
+        } else if ref.Cleanup.Forced {
+            v.Status = "lost"
+            v.Reason = "FORCE_CLEANED"
+            v.CompletedAt = ref.Cleanup.CleanedAt
+        }
         v.CleanedAt = ref.Cleanup.CleanedAt
         v.CleanupPending = v.CleanedAt == nil
         return v
@@ -121,6 +197,13 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
     return v
 }
 
+func refTimestamp(ref task.RunRef) time.Time {
+    if ref.AttemptedAt != nil {
+        return *ref.AttemptedAt
+    }
+    return ref.CreatedAt
+}
+
 // Submit never retries execution. Lost confirmation is resolved against the
 // same already-persisted ID, not by replaying a start request.
 func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(string)) (View, error) {
@@ -135,7 +218,21 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if err != nil {
         return View{}, err
     }
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", ProjectID: in.Project.ID, Args: spec.Args, Setup: spec.Setup, Env: spec.Env}
+    req := wire.Request{
+        FormatVersion:            wire.FormatVersion,
+        Version:                  wire.Version,
+        Action:                   "launch",
+        ProjectID:                in.Project.ID,
+        Args:                     spec.Args,
+        Setup:                    spec.Setup,
+        Env:                      spec.Env,
+        SharedDirs:               spec.SharedDirs,
+        Outputs:                  spec.Outputs,
+        AutoStop:                 in.AutoStop,
+        WebhookURL:               in.WebhookURL,
+        WebhookBearer:            in.WebhookBearer,
+        WebhookAllowInsecureHTTP: in.WebhookAllowInsecureHTTP,
+    }
     notify := func(stage string) {
         if progress != nil {
             progress(stage)
@@ -157,9 +254,32 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if _, err := rand.Read(id[:]); err != nil {
         return View{}, err
     }
-    ref := task.RunRef{ID: "r_" + hex.EncodeToString(id[:]), ProjectID: in.Project.ID, Target: in.Target, Connection: in.Connection, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version, Outputs: spec.Outputs, CreatedAt: time.Now().UTC(), Submission: "preparing"}
+    ref := task.RunRef{
+        ID:         "r_" + hex.EncodeToString(id[:]),
+        ProjectID:  in.Project.ID,
+        Target:     in.Target,
+        Connection: in.Connection,
+        RemoteDir:  report.RemoteDir,
+        Runner:     runner,
+        Version:    wire.Version,
+        Outputs:    spec.Outputs,
+        CreatedAt:  time.Now().UTC(),
+        Submission: "preparing",
+    }
     ref.Name, ref.Tags = metadata.Name, metadata.Tags
-    if err := s.Index.SaveRun(ctx, ref); err != nil {
+    if in.Claim != nil {
+        claimed, err := in.Claim(ctx, ref)
+        if err != nil {
+            if claimed.ID != "" {
+                claimed, _ = s.describe(claimed)
+                return view(claimed, nil), err
+            }
+            return View{}, err
+        }
+        if claimed.ID != "" {
+            ref = claimed
+        }
+    } else if err := s.Index.SaveRun(ctx, ref); err != nil {
         return View{}, err
     }
     if metadata.Name != "" || len(metadata.Tags) > 0 {
@@ -169,14 +289,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return result, err
         }
     }
-    if in.BeforeSync != nil {
-        if err := in.BeforeSync(ctx, ref); err != nil {
-            result := view(ref, nil)
-            result.StateError = "NOTIFY_FAILED"
-            return result, err
-        }
-    }
-    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: in.Plan.Policy.Mode}
+    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: in.Plan.Policy.Mode, Checksum: in.Plan.Policy.Checksum}
     for _, file := range in.Plan.Files {
         input.Paths = append(input.Paths, file.Path)
     }
@@ -221,8 +334,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             }
             return view(ref, record), remoteFault(err)
         }
-        // The caller may have canceled after acceptance; recovery is a bounded,
-        // read-only check and cannot restart or stop the remote process.
         recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
         query := req
         query.Action = "status"
@@ -254,7 +365,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
 
 func definiteRejection(code string) bool {
     switch code {
-    case "BAD_COMMAND", "BAD_ENV", "BAD_FORMAT", "VERSION_MISMATCH", "UNSAFE_PATH", "PROJECT_MISMATCH", "RUN_NOT_FOUND", "COPY_FAILED", "START_FAILED", "RUN_ABANDONED":
+    case "BAD_COMMAND", "BAD_ENV", "BAD_FORMAT", "VERSION_MISMATCH", "UNSAFE_PATH", "PROJECT_MISMATCH", "RUN_NOT_FOUND", "COPY_FAILED", "START_FAILED", "RUN_CLEANED":
         return true
     }
     return false
@@ -266,6 +377,7 @@ func matching(ref task.RunRef, r *wire.RunRecord) bool {
     }
     return ref.QueueRequestID == "" || ref.QueueRequestID == r.Request.QueueRequestID || r.Request.QueueRequestID == "" && r.SupervisorPID == 0 && !wire.Terminal(r.Status) && (r.Phase == "copying" || r.Phase == "prepared")
 }
+
 func accepted(ref task.RunRef, r *wire.RunRecord) bool {
     return matching(ref, r) && (ref.QueueRequestID == "" || ref.QueueRequestID == r.Request.QueueRequestID) && (r.SupervisorPID > 0 || wire.Terminal(r.Status) && r.Phase != "copying")
 }
@@ -287,14 +399,14 @@ func (s Service) Select(projectID, id string) (task.RunRef, error) {
     if len(refs) == 0 {
         return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
-    if len(refs) > 1 && refs[0].AttemptedAt.Equal(*refs[1].AttemptedAt) {
+    if len(refs) > 1 && refTimestamp(refs[0]).Equal(refTimestamp(refs[1])) {
         return task.RunRef{}, fault.New("RUN_AMBIGUOUS", "run_ambiguous", nil)
     }
     return s.describe(refs[0])
 }
 
 func (s Service) describe(ref task.RunRef) (task.RunRef, error) {
-    if s.Metadata != nil {
+    if s.Metadata != nil && ref.Name == "" && len(ref.Tags) == 0 {
         m, err := s.Metadata.RunMetadata(ref.ProjectID, ref.ID)
         if err != nil {
             return ref, err
@@ -308,8 +420,51 @@ func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {
     return wire.Request{FormatVersion: wire.FormatVersion, Version: ref.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, WaitMillis: int64((wait + time.Millisecond - 1) / time.Millisecond), Tail: tail}
 }
 
+// cachedTerminalView returns a locally saved terminal outcome if available.
+func (s Service) cachedTerminalView(ref task.RunRef) (View, bool) {
+    if ref.Cleanup != nil {
+        return view(ref, nil), true
+    }
+    if s.Observations == nil {
+        return View{}, false
+    }
+    obs, err := s.Observations.RunObservation(ref.ProjectID, ref.ID)
+    if err != nil || obs.Last == nil || !wire.Terminal(obs.Last.Status) {
+        return View{}, false
+    }
+    v := view(ref, nil)
+    v.Status = obs.Last.Status
+    v.Phase = obs.Last.Phase
+    v.ExitCode = obs.Last.ExitCode
+    v.Signal = obs.Last.Signal
+    v.Reason = obs.Last.Reason
+    v.StopGraceMillis = obs.Last.StopGraceMillis
+    v.LogTail = obs.Last.LogTail
+    v.CompletedAt = obs.Last.CompletedAt
+    v.ObservedAt = obs.Last.ObservedAt
+    v.LastObservation = obs.Last
+    v.LastQueryFailure = obs.Failure
+    return v, true
+}
+
 // Observe queries a bound locator without reading today's target configuration.
-func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (result View, resultErr error) {
+func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
+    return s.observe(ctx, ref, wait, tail, batch, false, true)
+}
+
+// ObserveLifecycle follows admission (including waiting while queued) until there is a Run
+// to observe or a durable no-start. When refresh is false, confirmed local terminal results
+// are returned without contacting old/stopped machines.
+func (s Service) ObserveLifecycle(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
+    return s.observe(ctx, ref, wait, tail, batch, true, true)
+}
+
+// ObserveCached returns locally confirmed terminal outcomes without SSH unless refresh is true.
+func (s Service) ObserveCached(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, refresh bool) (View, error) {
+    return s.observe(ctx, ref, wait, tail, batch, true, refresh)
+}
+
+func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, lifecycle, refresh bool) (result View, resultErr error) {
     var queryErr error
     defer func() {
         if err := s.remember(ctx, ref, result, queryErr); err != nil {
@@ -319,25 +474,107 @@ func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     if err := currentVersion(ref); err != nil {
         return view(ref, nil), err
     }
-    if ref.Cleanup != nil || ref.Abandonment != nil && ref.Abandonment.NoStartAt != nil {
+    if ref.Cleanup != nil {
         return view(ref, nil), nil
+    }
+    if !refresh && wait == 0 && tail == 0 {
+        if cached, ok := s.cachedTerminalView(ref); ok {
+            return cached, nil
+        }
     }
     bound := ref
     prepared, prepareErr := s.prepareRef(ctx, ref, batch)
     if prepareErr != nil {
-        result := view(ref, nil)
+        result = view(ref, nil)
         result.QueryError = errorCode(prepareErr)
         queryErr = prepareErr
         return result, prepareErr
     }
     ref = prepared
-    timeout, cancel := context.WithTimeout(ctx, wait+20*time.Second)
-    defer cancel()
-    observed, err := s.Remote.Observe(timeout, ref.Connection, ref.Runner, request(ref, wait, tail), batch)
-    result = view(ref, nil)
-    if matching(ref, observed.Record) {
-        result = view(ref, observed.Record)
+    remainingWait := wait
+    var admission *queue.Request
+    if lifecycle && ref.QueueRequestID != "" && ref.Submission != "submitted" {
+        deadline := time.Time{}
+        if wait > 0 {
+            deadline = time.Now().Add(wait)
+        }
+        for {
+            result = view(bound, nil)
+            reqTimeout, cancel := context.WithTimeout(ctx, 20*time.Second)
+            var err error
+            if s.Queue == nil {
+                err = fault.New("SSH_FAILED", "ssh_missing", nil)
+            } else {
+                admission, err = s.Queue.ObserveQueue(reqTimeout, ref, batch)
+            }
+            cancel()
+            if err != nil {
+                if ctx.Err() != nil {
+                    return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
+                }
+                if fault.Stage(err) == "local_state" {
+                    return result, recordStateError(&result, err)
+                }
+                queryErr = err
+                result.QueryError = errorCode(err)
+                return result, err
+            }
+            result.Queue = admission
+            if admission.State == "queued" || admission.State == "preparing" {
+                result.Status = admission.State
+            } else if admission.State == "canceled" {
+                result.Status = "stopped"
+                result.Reason = "QUEUE_CANCELED"
+            }
+            if admission.AttemptedAt != nil || admission.State == "canceled" {
+                break
+            }
+            if deadline.IsZero() || !time.Now().Before(deadline) {
+                return result, nil
+            }
+            step := min(time.Second, time.Until(deadline))
+            timer := time.NewTimer(step)
+            select {
+            case <-ctx.Done():
+                timer.Stop()
+                return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
+            case <-timer.C:
+            }
+        }
+        if admission != nil && admission.AttemptedAt == nil {
+            return result, nil
+        }
+        if !deadline.IsZero() {
+            remainingWait = max(0, time.Until(deadline))
+        }
     }
+    const maxObserveSlice = 5 * time.Minute
+    observeDeadline := time.Time{}
+    if remainingWait > maxObserveSlice {
+        observeDeadline = time.Now().Add(remainingWait)
+    }
+    var observed wire.Observation
+    var err error
+    for {
+        sliceWait := remainingWait
+        if !observeDeadline.IsZero() {
+            sliceWait = max(0, time.Until(observeDeadline))
+            if sliceWait > maxObserveSlice {
+                sliceWait = maxObserveSlice
+            }
+        }
+        timeout, cancel := context.WithTimeout(ctx, sliceWait+20*time.Second)
+        observed, err = s.Remote.Observe(timeout, ref.Connection, ref.Runner, request(ref, sliceWait, tail), batch)
+        cancel()
+        if err != nil || observed.Record == nil || wire.Terminal(observed.Record.Status) || observed.Record.Status == "unknown" || observeDeadline.IsZero() || !time.Now().Before(observeDeadline) {
+            break
+        }
+    }
+    result = view(bound, nil)
+    if matching(ref, observed.Record) {
+        result = view(bound, observed.Record)
+    }
+    result.Queue = admission
     if err != nil {
         if ctx.Err() != nil {
             return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
@@ -357,11 +594,14 @@ func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         return result, queryErr
     }
     result.ObservedAt = time.Now().UTC()
-    result.Log = &observed.Log
+    if tail > 0 {
+        result.Log = &observed.Log
+    }
+    if (result.Status == "failed" || result.Status == "lost") && observed.Log.Text != "" {
+        result.LogTail = trimTailBytes(observed.Log.Text, 32*1024)
+    }
     queueAccepted := ref.QueueRequestID != "" && accepted(ref, observed.Record) && observed.Record.Request.AttemptedAt != nil && !observed.Record.Request.AttemptedAt.IsZero()
-    if ref.Submission == "uncertain" && result.Status != "unknown" && accepted(ref, observed.Record) || queueAccepted && (ref.Submission == "preparing" || ref.Submission == "uncertain") {
-        // Confirm the saved ID after a successful observation. This changes
-        // only its local submission locator, never sends another start.
+    if ref.Submission == "uncertain" && result.Status != "unknown" && accepted(ref, observed.Record) || queueAccepted && (ref.Submission == "preparing" || ref.Submission == "queued" || ref.Submission == "uncertain") {
         bound.Submission = "submitted"
         if queueAccepted {
             attempted := observed.Record.Request.AttemptedAt.UTC()
@@ -380,18 +620,22 @@ func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     return result, nil
 }
 
+func trimTailBytes(s string, maxBytes int) string {
+    if maxBytes <= 0 {
+        return ""
+    }
+    if len(s) <= maxBytes {
+        return s
+    }
+    start := len(s) - maxBytes
+    for start < len(s) && !utf8.RuneStart(s[start]) {
+        start++
+    }
+    return s[start:]
+}
+
 // Follow observes one run over one SSH connection; callback errors only close it.
-func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool, emit func(View, string) error) (View, error) {
-    return s.follow(ctx, ref, wait, tail, batch, "", false, RecoveryOptions{}, emit)
-}
-
-// FollowResumable resumes only confirmed chunks and permits one transient
-// reconnect. Existing Follow keeps its single-connection behavior.
-func (s Service) FollowResumable(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool, cursor string, emit func(View, string) error) (View, error) {
-    return s.follow(ctx, ref, wait, tail, batch, cursor, true, RecoveryOptions{}, emit)
-}
-
-func (s Service) follow(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool, cursor string, recover bool, recovery RecoveryOptions, emit func(View, string) error) (last View, resultErr error) {
+func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool, emit func(View, string) error) (last View, resultErr error) {
     var queryErr error
     defer func() {
         if err := s.remember(ctx, ref, last, queryErr); err != nil {
@@ -402,15 +646,6 @@ func (s Service) follow(ctx context.Context, ref task.RunRef, wait time.Duration
         return view(ref, nil), err
     }
     req := request(ref, wait, tail)
-    confirmedOffset := int64(-1)
-    confirmedFile := ""
-    if cursor != "" {
-        c, err := wire.DecodeLogCursor(cursor)
-        if err != nil || !c.Matches(req) {
-            return view(ref, nil), fault.New("BAD_CONFIG", "log_cursor_invalid", nil)
-        }
-        confirmedOffset, confirmedFile = c.Offset, c.FileID
-    }
     bound := ref
     prepared, err := s.prepareRef(ctx, ref, batch)
     if err != nil {
@@ -421,152 +656,57 @@ func (s Service) follow(ctx context.Context, ref task.RunRef, wait time.Duration
     }
     ref = prepared
     last = view(ref, nil)
-    deadline := time.Time{}
-    if wait > 0 {
-        deadline = time.Now().Add(wait)
+    var localErr error
+    err = s.Remote.Follow(ctx, ref.Connection, ref.Runner, req, batch, func(event wire.LogEvent) error {
+        if event.Record != nil && !wire.CompatibleVersion(wire.Version, event.Record.Request.Version) {
+            return versionMismatch(event.Record.Request.Version)
+        }
+        if !matching(ref, event.Record) {
+            return errors.New("BAD_RESPONSE")
+        }
+        next := view(ref, event.Record)
+        next.Log = &event.Log
+        next.ObservedAt = time.Now().UTC()
+        queueAccepted := ref.QueueRequestID != "" && accepted(ref, event.Record) && event.Record.Request.AttemptedAt != nil && !event.Record.Request.AttemptedAt.IsZero()
+        confirm := ref.Submission == "uncertain" && next.Status != "unknown" && accepted(ref, event.Record) || queueAccepted && (ref.Submission == "preparing" || ref.Submission == "queued" || ref.Submission == "uncertain")
+        if confirm {
+            bound.Submission, ref.Submission = "submitted", "submitted"
+            if queueAccepted {
+                attempted := event.Record.Request.AttemptedAt.UTC()
+                bound.AttemptedAt, ref.AttemptedAt = &attempted, &attempted
+            }
+            next.Submission, next.Ref = "submitted", bound
+        }
+        consumedLog := last.Log
+        last = next
+        last.Log = consumedLog
+        if confirm {
+            saved, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+            saveErr := s.Index.SaveRun(saved, bound)
+            cancelSave()
+            if saveErr != nil {
+                localErr = recordStateError(&last, saveErr)
+                return localErr
+            }
+        }
+        if emit != nil {
+            if err := emit(next, event.Type); err != nil {
+                var known *fault.Error
+                localErr = err
+                if !errors.As(err, &known) {
+                    localErr = fault.Wrap("LOG_CONSUMER_FAILED", "log_consumer_failed", err)
+                }
+                return localErr
+            }
+        }
+        last = next
+        return nil
+    })
+    if localErr != nil {
+        return last, localErr
     }
-    recoveryDeadline := time.Time{}
-    recovering := false
-    remainingRecovery := recovery.Budget
-    for attempt := 0; ; attempt++ {
-        req.Resume = cursor
-        if !deadline.IsZero() {
-            remaining := time.Until(deadline)
-            if remaining <= 0 && attempt > 0 {
-                break
-            }
-            if remaining <= 0 {
-                remaining = time.Millisecond
-            }
-            req.WaitMillis = int64((remaining + time.Millisecond - 1) / time.Millisecond)
-        }
-        ended, emitted := false, false
-        var localErr error
-        attemptCtx, cancelAttempt := context.WithCancel(ctx)
-        var budgetTimer *time.Timer
-        if !recoveryDeadline.IsZero() && recovering {
-            budgetTimer = time.AfterFunc(max(0, time.Until(recoveryDeadline)), cancelAttempt)
-        }
-        err = s.Remote.Follow(attemptCtx, ref.Connection, ref.Runner, req, batch, func(event wire.LogEvent) error {
-            if event.Record != nil && !wire.CompatibleVersion(wire.Version, event.Record.Request.Version) {
-                return versionMismatch(event.Record.Request.Version)
-            }
-            if !matching(ref, event.Record) {
-                return errors.New("BAD_RESPONSE")
-            }
-            if recover {
-                c, decodeErr := wire.DecodeLogCursor(event.Log.Cursor)
-                if decodeErr != nil || !c.Matches(req) || c.Offset != event.Log.Offset {
-                    return errors.New("BAD_RESPONSE")
-                }
-                if c.Offset < confirmedOffset || (c.Offset == confirmedOffset && event.Log.Text != "") || (confirmedFile != "" && c.FileID != confirmedFile) {
-                    return errors.New("BAD_RESPONSE")
-                }
-            }
-            next := view(ref, event.Record)
-            next.Log = &event.Log
-            next.ObservedAt = time.Now().UTC()
-            confirm := ref.Submission == "uncertain" && next.Status != "unknown" && accepted(ref, event.Record)
-            if confirm {
-                bound.Submission, ref.Submission = "submitted", "submitted"
-                next.Submission, next.Ref = "submitted", bound
-            }
-            // The execution fact is known before the consumer accepts the log.
-            // Keep only the previous consumed chunk in the returned log/cursor.
-            consumedLog := last.Log
-            last = next
-            last.Log = consumedLog
-            if confirm {
-                saved, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-                saveErr := s.Index.SaveRun(saved, bound)
-                cancelSave()
-                if saveErr != nil {
-                    localErr = recordStateError(&last, saveErr)
-                    return localErr
-                }
-            }
-            if emit != nil {
-                if err := emit(next, event.Type); err != nil {
-                    var known *fault.Error
-                    localErr = err
-                    if !errors.As(err, &known) {
-                        localErr = fault.Wrap("LOG_CONSUMER_FAILED", "log_consumer_failed", err)
-                    }
-                    return localErr
-                }
-            }
-            if budgetTimer != nil {
-                budgetTimer.Stop()
-            }
-            if recovering {
-                if !recoveryDeadline.IsZero() {
-                    remainingRecovery = max(0, time.Until(recoveryDeadline))
-                    recoveryDeadline = time.Time{}
-                }
-                recovery.notify("recovered")
-                recovering = false
-            }
-            last = next
-            emitted = true
-            if event.Log.Cursor != "" {
-                cursor = event.Log.Cursor
-                if recover {
-                    c, _ := wire.DecodeLogCursor(cursor)
-                    confirmedOffset, confirmedFile = c.Offset, c.FileID
-                }
-            }
-            ended = event.Type == "end"
-            return nil
-        })
-        if budgetTimer != nil {
-            budgetTimer.Stop()
-        }
-        cancelAttempt()
-        if localErr != nil {
-            return last, localErr
-        }
-        if err == nil {
-            return last, nil
-        }
-        if recovery.Budget > 0 && !recoveryDeadline.IsZero() && time.Until(recoveryDeadline) <= 0 {
-            recovery.notify("exhausted")
-            err = fault.Wrap("LOG_RECOVERY_EXHAUSTED", "log_recovery_exhausted", err)
-            break
-        }
-        if !recover || ended || (emitted && cursor == "") || ctx.Err() != nil || !ssh.IsTransientReadError(err) {
-            break
-        }
-        if recovery.Budget == 0 && attempt > 0 {
-            recovery.notify("exhausted")
-            break
-        }
-        if recovery.Budget > 0 {
-            if recoveryDeadline.IsZero() {
-                recoveryDeadline = time.Now().Add(remainingRecovery)
-            }
-            if time.Until(recoveryDeadline) <= 0 {
-                recovery.notify("exhausted")
-                err = fault.Wrap("LOG_RECOVERY_EXHAUSTED", "log_recovery_exhausted", err)
-                break
-            }
-        }
-        if !recovering {
-            recovery.notify("reconnecting")
-            recovering = true
-        }
-        delay := min(2*time.Second, 250*time.Millisecond*time.Duration(1<<min(attempt, 3)))
-        if !recoveryDeadline.IsZero() {
-            delay = min(delay, time.Until(recoveryDeadline))
-        }
-        timer := time.NewTimer(delay)
-        select {
-        case <-ctx.Done():
-            timer.Stop()
-        case <-timer.C:
-        }
-        if ctx.Err() != nil {
-            break
-        }
+    if err == nil {
+        return last, nil
     }
     if ctx.Err() != nil {
         return last, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
@@ -587,21 +727,11 @@ func errorCode(err error) string {
     }
     return "QUERY_FAILED"
 }
+
 func remoteFault(err error) error {
     var f *fault.Error
     if errors.As(err, &f) {
         return err
-    }
-    if errorCode(err) == "BAD_LOG_CURSOR" {
-        return fault.New("BAD_CONFIG", "log_cursor_invalid", nil)
-    }
-    if errorCode(err) == "RUN_ABANDONED" {
-        return abandonFault("RUN_ABANDONED", err)
-    }
-    if errorCode(err) == "LOG_CHANGED" {
-        f := fault.New("LOG_CHANGED", "log_changed", nil)
-        f.Hint = "log_changed_hint"
-        return f
     }
     if errorCode(err) == "VERSION_MISMATCH" {
         return versionMismatch("unknown")

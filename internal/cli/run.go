@@ -3,6 +3,7 @@ package cli
 import (
     "fmt"
     "io"
+    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/i18n"
@@ -10,10 +11,9 @@ import (
 )
 
 func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
-    state := v.Status
-    switch state {
-    case "starting", "running", "succeeded", "failed", "stopped", "unknown":
-        state = l.Text("run_status_" + state)
+    state := localizedRunState(v.Status, l)
+    if v.Status == "unknown" && v.Queue != nil {
+        state = localizedQueueState(v.Queue.State, l)
     }
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, state)
     if v.Name != "" {
@@ -28,11 +28,11 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
     if v.Submission == "uncertain" {
         fmt.Fprintf(out, "  %s", l.Text("run_submission_uncertain"))
     }
-    if v.Submission == "preparing" {
+    if v.Submission == "preparing" && v.Queue == nil {
         fmt.Fprintf(out, "  %s", l.Text("run_submission_preparing"))
     }
     if v.Phase != "" {
-        fmt.Fprintf(out, "  %s", l.Text("run_phase_"+v.Phase))
+        fmt.Fprintf(out, "  %s", localizedRunPhase(v.Phase, l))
     }
     if v.ExitCode != nil {
         fmt.Fprintf(out, "  %s", l.Text("run_exit", map[string]any{"Value": *v.ExitCode}))
@@ -41,22 +41,12 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
         fmt.Fprintf(out, "  %s", v.Signal)
     }
     if v.Reason != "" {
-        fmt.Fprintf(out, "  %s", l.Text("run_reason_"+v.Reason))
+        fmt.Fprintf(out, "  %s", localizedRunReason(v.Reason, l))
     }
     if v.CleanedAt != nil {
         fmt.Fprintf(out, "  %s", l.Text("clean_status_cleaned"))
     } else if v.CleanupPending {
         fmt.Fprintf(out, "  %s", l.Text("clean_status_pending"))
-    }
-    if v.Abandonment != nil {
-        state := "abandon_status_pending"
-        if v.Abandonment.NoStartAt != nil {
-            state = "abandon_status_fenced"
-        }
-        if v.Abandonment.CleanedAt != nil {
-            state = "abandon_status_cleaned"
-        }
-        fmt.Fprintf(out, "  %s", l.Text(state))
     }
     if v.QueryInterrupted {
         fmt.Fprintf(out, "  %s", l.Text("wait_interrupted_row"))
@@ -82,6 +72,29 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
         if v.Log.Truncated {
             fmt.Fprintln(out, l.Text("logs_truncated"))
         }
+    } else if (v.Status == "failed" || v.Status == "lost") && v.LogTail != "" {
+        fmt.Fprintln(out, l.Text("run_log_tail"))
+        fmt.Fprint(out, v.LogTail)
+        if !strings.HasSuffix(v.LogTail, "\n") {
+            fmt.Fprintln(out)
+        }
+    }
+    if v.Pull != nil {
+        printPull(out, *v.Pull, l, true)
+    }
+    if v.AutoStop != nil {
+        printAutoStop(out, *v.AutoStop, l)
+    }
+}
+
+func printAutoStop(out io.Writer, a execution.AutoStopResult, l *i18n.Localizer) {
+    switch {
+    case a.Error != "":
+        fmt.Fprintln(out, l.Text("run_auto_stop_failed", map[string]any{"Target": a.Target, "Code": a.Error}))
+    case a.Method == "cloud_api":
+        fmt.Fprintln(out, l.Text("run_auto_stop_cloud_api", map[string]any{"Target": a.Target, "ID": a.Instance, "Request": a.RequestID}))
+    case a.Method == "remote_shutdown":
+        fmt.Fprintln(out, l.Text("run_auto_stop_remote", map[string]any{"Target": a.Target}))
     }
 }
 
@@ -89,17 +102,22 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
 func runNextActions(v execution.View) ([]nextAction, error) {
-    if v.ID == "" || v.Abandonment != nil || v.CleanedAt != nil || v.CleanupPending {
+    if v.ID == "" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
         return nil, nil
     }
     kind, argv := "status", []string{"loaf", "status", v.ID}
-    if v.Submission == "preparing" {
+    if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
+        kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
+    } else if v.Submission == "preparing" {
         kind, argv = "inspect", []string{"loaf", "inspect", v.ID}
     } else if v.Submission == "uncertain" || v.QueryError != "" || v.Status == "unknown" {
         kind = "query"
     } else if v.Status == "succeeded" {
+        if v.Pull != nil && len(v.Pull.MissingPaths) == 0 {
+            return nil, nil
+        }
         kind, argv = "pull", []string{"loaf", "pull", v.ID}
-    } else if v.Status == "failed" || v.Status == "stopped" {
+    } else if v.Status == "failed" || v.Status == "stopped" || v.Status == "lost" {
         kind, argv = "logs", []string{"loaf", "logs", v.ID}
     }
     next, err := uxJNextAction(kind, argv, false)
@@ -130,6 +148,9 @@ func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     if v.Phase != "" {
         fmt.Fprintln(out, "  "+localizedRunPhase(v.Phase, l))
     }
+    if v.Reason != "" {
+        fmt.Fprintln(out, "  "+localizedRunReason(v.Reason, l))
+    }
     if v.Submission == "uncertain" {
         fmt.Fprintln(out, "  "+l.Text("run_submission_uncertain"))
     }
@@ -153,15 +174,22 @@ func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
 }
 
 func localizedRunState(state string, l *i18n.Localizer) string {
-    switch state {
-    case "starting", "running", "succeeded", "failed", "stopped", "unknown":
-        return l.Text("run_status_" + state)
+    if state == "" {
+        return ""
     }
-    return state
+    return l.TextOrFallback("run_status_"+state, state)
 }
+
 func localizedRunPhase(phase string, l *i18n.Localizer) string {
     if phase == "" {
         return ""
     }
-    return l.Text("run_phase_" + phase)
+    return l.TextOrFallback("run_phase_"+phase, phase)
+}
+
+func localizedRunReason(reason string, l *i18n.Localizer) string {
+    if reason == "" {
+        return ""
+    }
+    return l.TextOrFallback("run_reason_"+reason, reason)
 }

@@ -14,37 +14,39 @@ import (
     "github.com/elebirds/loaf/internal/filelock"
     "github.com/elebirds/loaf/internal/localpath"
     "github.com/elebirds/loaf/internal/privatefs"
-    "github.com/elebirds/loaf/internal/state/eventlog"
     "github.com/elebirds/loaf/internal/wire"
     "modernc.org/sqlite"
 )
 
 const applicationID = 0x4c4f4146
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 const localSchema = `
-CREATE TABLE compatibility (singleton INTEGER PRIMARY KEY CHECK(singleton=1), series TEXT NOT NULL);
+CREATE TABLE meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), series TEXT NOT NULL);
 CREATE TABLE projects (root TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, target TEXT NOT NULL);
-CREATE TABLE runs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, attempted_at TEXT, submission TEXT NOT NULL, data BLOB NOT NULL);
-CREATE INDEX runs_project ON runs(project_id, attempted_at DESC, id);
-CREATE TABLE run_metadata (run_id TEXT PRIMARY KEY REFERENCES runs(id), project_id TEXT NOT NULL, data BLOB NOT NULL);
-CREATE TABLE observations (run_id TEXT PRIMARY KEY REFERENCES runs(id), project_id TEXT NOT NULL, data BLOB NOT NULL);
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    attempted_at TEXT,
+    submission TEXT NOT NULL,
+    queue_request_id TEXT NOT NULL DEFAULT '',
+    data BLOB NOT NULL,
+    metadata BLOB,
+    observation BLOB,
+    queue_binding BLOB
+);
+CREATE INDEX runs_project ON runs(project_id, created_at DESC, id);
+CREATE UNIQUE INDEX runs_queue_request ON runs(queue_request_id) WHERE queue_request_id != '';
+CREATE TABLE job_keys (
+    project_id TEXT NOT NULL,
+    job_key TEXT NOT NULL,
+    run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
+    PRIMARY KEY(project_id, job_key)
+);
 CREATE TABLE cloud_requests (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data BLOB NOT NULL);
-CREATE TABLE queue_bindings (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data BLOB NOT NULL);
-CREATE TABLE notify_destinations (name TEXT PRIMARY KEY, data BLOB NOT NULL);
-CREATE TABLE notify_subscriptions (id TEXT PRIMARY KEY, registration_key TEXT UNIQUE, status TEXT NOT NULL, data BLOB NOT NULL);
-CREATE TABLE notify_sources (id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL REFERENCES notify_subscriptions(id), next_poll_at TEXT NOT NULL, data BLOB NOT NULL);
-CREATE INDEX notify_source_due ON notify_sources(next_poll_at,id);
-CREATE TABLE notify_cursors (binding_id TEXT PRIMARY KEY REFERENCES notify_sources(id), source_id TEXT NOT NULL, cursor TEXT NOT NULL);
-CREATE TABLE notify_inbox (received_sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, source_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload BLOB NOT NULL, UNIQUE(source_id,sequence));
-CREATE TABLE notify_deliveries (id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL REFERENCES notify_subscriptions(id), destination TEXT NOT NULL, event_id TEXT NOT NULL, stage TEXT NOT NULL, next_attempt_at TEXT NOT NULL, next_lookup_at TEXT NOT NULL, parent_id TEXT UNIQUE, data BLOB NOT NULL);
-CREATE INDEX notify_pending_due ON notify_deliveries(stage,next_attempt_at,id);
-CREATE INDEX notify_lookup_due ON notify_deliveries(stage,next_lookup_at,id);
-CREATE TABLE notify_dedup (subscription_id TEXT NOT NULL, destination TEXT NOT NULL, event_id TEXT NOT NULL, delivery_id TEXT NOT NULL, PRIMARY KEY(subscription_id,destination,event_id));
-CREATE TABLE notify_attempts (delivery_id TEXT NOT NULL REFERENCES notify_deliveries(id) ON DELETE CASCADE, number INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(delivery_id,number));
-` + eventlog.Schema + `
 PRAGMA application_id=1280262470;
-PRAGMA user_version=4;
+PRAGMA user_version=5;
 `
 
 // Open opens an existing database read-only, or initializes the current schema
@@ -106,8 +108,6 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     }
     var version, app int
     readSchema := func() error {
-        // One statement observes both identifiers in the same SQLite snapshot,
-        // including while another process is committing initial schema setup.
         return database.QueryRowContext(ctx, "SELECT user_version, application_id FROM pragma_user_version, pragma_application_id").Scan(&version, &app)
     }
     if err = readSchema(); err != nil {
@@ -121,8 +121,6 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
         }
         defer unlock()
         initializationLocked = true
-        // Another opener may have initialized the file while we waited. Only
-        // schema/WAL setup needs this lock; ordinary writers use SQLite locks.
         if err = readSchema(); err != nil {
             return fail(err)
         }
@@ -143,7 +141,7 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
                 _, err = tx.ExecContext(ctx, localSchema)
             }
             if err == nil {
-                _, err = tx.ExecContext(ctx, "INSERT INTO compatibility VALUES(1,?)", wire.StateSeries(wire.Version))
+                _, err = tx.ExecContext(ctx, "INSERT INTO meta VALUES(1,?)", wire.StateSeries(wire.Version))
             }
         }
         if err == nil {
@@ -162,7 +160,7 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
         return fail(fmt.Errorf("unsupported state schema: %d", version))
     }
     var series string
-    if err = database.QueryRowContext(ctx, "SELECT series FROM compatibility WHERE singleton=1").Scan(&series); err != nil {
+    if err = database.QueryRowContext(ctx, "SELECT series FROM meta WHERE singleton=1").Scan(&series); err != nil {
         return fail(errors.New("invalid state compatibility series"))
     }
     if series != wire.StateSeries(wire.Version) {
@@ -217,8 +215,6 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     return database, nil
 }
 
-// lockInitialization serializes only connection/schema setup across processes.
-// The caller releases it before returning a connection or starting any use-case transaction.
 func lockInitialization(ctx context.Context, path string) (func(), error) {
     file, err := filelock.Acquire(ctx, path, 2*time.Second)
     if err != nil {

@@ -8,7 +8,7 @@ import (
     "strconv"
     "strings"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/fault"
@@ -43,21 +43,24 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         v := g.Profile.Remove
         if !v.Yes {
             if !c.interactiveInput() {
+                if c.ui && !c.options.Interactive {
+                    return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+                }
                 return nil, fault.Invalid("--yes", "missing_argument", "cloud_confirm_required")
             }
-            accepted, e := c.input.Confirm(ctx, interaction.Confirmation{Title: p.locale.Text("cloud_profile_remove_confirm", map[string]any{"Target": v.Name}), Kind: interaction.ConfirmDefaultNo, AcceptLabel: p.locale.Text("yes"), RejectLabel: p.locale.Text("no")})
+            accepted, e := c.input.Confirm(ctx, p.locale.Text("cloud_profile_remove_confirm", map[string]any{"Target": v.Name}), "", false, p.locale.Text("yes"), p.locale.Text("no"))
             if e != nil {
                 return nil, e
             }
             if !accepted {
-                return nil, interaction.ErrCanceled
+                return nil, prompt.ErrCanceled
             }
         }
         rows, e := r.RemoveCloudProfile(ctx, v.Name)
         return cloudProfilesResult{Profiles: rows}, e
     case "cloud account use":
         return complete(r.UseCloudAccount(ctx, g.AccountCommands.Use.Name, g.Product))
-    case "cloud profile", "cloud profile list", "cloud profile show":
+    case "cloud profile list", "cloud profile show":
         name := ""
         if path == "cloud profile show" {
             name = g.Profile.Show.Name
@@ -66,8 +69,7 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         return cloudProfilesResult{Profiles: rows}, e
     case "cloud catalog gpu", "cloud catalog region", "cloud catalog image":
         v := g.Catalog.GPU
-        category := "gpu"
-        kind := ""
+        category, kind := "gpu", ""
         if path == "cloud catalog region" {
             v = g.Catalog.Region
             category = "region"
@@ -78,7 +80,7 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
             category = "image"
         }
         return r.CloudCatalog(ctx, selectInput, cloud.CatalogInput{Category: category, Kind: kind, Query: v.Query, Limit: v.Limit})
-    case "cloud account", "cloud account list":
+    case "cloud account list":
         return complete(r.CloudAccounts())
     case "cloud account add":
         v := g.AccountCommands.Add
@@ -106,22 +108,36 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         return complete(r.CloudCredentials(ctx, client.CloudInstanceInput{Select: selectInput, ID: g.Credentials.ID, ShowPassword: g.Credentials.ShowPassword}))
     case "cloud start", "cloud stop":
         v := g.Stop
+        noGPU := false
         if path == "cloud start" {
-            v = g.Start
+            v = g.Start.powerCommand
+            noGPU = g.Start.NoGPU
         }
         id, e := cloudInstanceID(v.ID)
         if e != nil {
             return nil, e
         }
-        runCtx, cancel := context.WithCancel(ctx)
-        defer cancel()
-        feedback := &cloudFeedback{call: c, mode: v.Progress, cancel: cancel, ctx: runCtx}
-        defer func() {
-            if e := feedback.close(); e != nil && err == nil {
-                err = e
-            }
-        }()
-        result, err := r.CloudPower(runCtx, client.CloudPowerInput{Select: selectInput, ID: id, Start: path == "cloud start", Yes: v.Yes, Wait: v.Wait, Progress: feedback.emit}, approval)
+        if !v.Yes && c.ui && !c.options.Interactive {
+            return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+        }
+        feedback := &cloudFeedback{call: c, mode: v.Progress}
+        result, err := r.CloudPower(ctx, client.CloudPowerInput{Select: selectInput, ID: id, Start: path == "cloud start", NoGPU: noGPU, Yes: v.Yes, Wait: v.Wait, Progress: feedback.emit}, approval)
+        if result.Receipt != nil && (result.Receipt.ID != "" || result.Receipt.Instance != nil) {
+            return *result.Receipt, err
+        }
+        if result.Reference.ID != "" {
+            return result.Reference, err
+        }
+        return nil, err
+    case "cloud release":
+        id, e := cloudInstanceID(g.Release.ID)
+        if e != nil {
+            return nil, e
+        }
+        if !g.Release.Yes && c.ui && !c.options.Interactive {
+            return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+        }
+        result, err := r.CloudRelease(ctx, client.CloudReleaseInput{Select: selectInput, ID: id, Yes: g.Release.Yes}, approval)
         if result.Receipt != nil && (result.Receipt.ID != "" || result.Receipt.Instance != nil) {
             return *result.Receipt, err
         }
@@ -158,21 +174,23 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
     case "cloud bind":
         v := g.Bind
         if v.Instance == "" && v.Request == "" {
-            return nil, fault.Invalid("instance/--request", "missing_argument", "cloud_instance_required")
+            return nil, fault.Invalid("--instance/--request", "missing_argument", "cloud_instance_required")
         }
-        runCtx, cancel := context.WithCancel(ctx)
-        defer cancel()
-        feedback := &cloudFeedback{call: c, mode: v.Progress, cancel: cancel, ctx: runCtx}
-        defer func() {
-            if e := feedback.close(); e != nil && err == nil {
-                err = e
-            }
-        }()
-        result, bindErr := r.CloudBind(runCtx, client.CloudBindInput{Select: selectInput, Name: v.Name, Instance: v.Instance, Request: v.Request, RemoteBase: v.RemoteDir, Replace: v.Replace, ReadyTimeout: v.ReadyTimeout, Progress: feedback.emit})
-        if closeErr := feedback.close(); closeErr != nil {
-            return result, closeErr
+        feedback := &cloudFeedback{call: c, mode: v.Progress}
+        bindIn := client.CloudBindInput{
+            Select:              selectInput,
+            Name:                v.Name,
+            Instance:            v.Instance,
+            Request:             v.Request,
+            RemoteBase:          v.RemoteDir,
+            Replace:             v.Replace,
+            DefaultReadyTimeout: v.ReadyTimeout == nil,
+            Progress:            feedback.emit,
         }
-        return result, bindErr
+        if v.ReadyTimeout != nil {
+            bindIn.ReadyTimeout = *v.ReadyTimeout
+        }
+        return r.CloudBind(ctx, bindIn)
     case "cloud requests":
         if g.Requests.ID != "" {
             return r.CloudRequest(ctx, selectInput, g.Requests.ID)
@@ -180,37 +198,52 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         return r.CloudRequests(ctx, selectInput)
     case "cloud reconcile":
         v := g.Reconcile
+        if v.NoInstance && !v.Yes && c.ui && !c.options.Interactive {
+            return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+        }
         return r.CloudReconcile(ctx, client.CloudReconcileInput{Select: selectInput, Request: v.ID, Instance: v.Instance, NoInstance: v.NoInstance, Yes: v.Yes}, approval)
     }
     return nil, parseFailure()
 }
 
 func (c *invocation) approveCloud(ctx context.Context, approval client.CloudApproval) error {
-    p := c.output
+    p, l := c.output, c.output.locale
     target := approval.Target
     if target == approval.InstanceID {
         target = ""
     }
-    d := interaction.Document{Title: p.locale.Text("cloud_ui_approve_" + approval.Operation), Context: cloudScope(p.locale, approval.Account, approval.Product, target)}
-    if p.cloudWizard && approval.Operation == "acquire" {
-        d.Context = withCloudRoadmap(d.Context, p.locale, 4)
+    var lines []string
+    lines = append(lines, l.TextOrFallback("cloud_ui_approve_"+approval.Operation, approval.Operation))
+    if scope := cloudScopeLine(l, approval.Account, approval.Product, target); scope != "" {
+        lines = append(lines, scope)
     }
     if approval.InstanceID != "" {
-        d.Rows = append(d.Rows, interaction.Row{Label: p.locale.Text("cloud_ui_label_instance"), Value: approval.InstanceID})
+        lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_instance"), approval.InstanceID))
     }
     if approval.RequestID != "" {
-        d.Rows = append(d.Rows, interaction.Row{Label: p.locale.Text("cloud_ui_label_request"), Value: approval.RequestID})
+        lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_request"), approval.RequestID))
     }
-    d.Body = p.locale.Text("cloud_ui_notice_" + approval.Operation)
     if approval.Plan != nil {
-        d.Rows = cloudPlanRows(p.locale, *approval.Plan, p.regionCatalog)
+        lines = append(lines, cloudPlanSummaryLines(l, *approval.Plan, p.regionCatalog)...)
         if approval.Plan.Clone != nil {
-            d.Body = p.locale.Text("cloud_ui_clone_notice") + "\n" + d.Body
+            lines = append(lines, l.Text("cloud_ui_clone_notice"))
         }
     }
-    yes, err := c.input.Confirm(ctx, interaction.Confirmation{Title: p.locale.Text("cloud_ui_type_yes"), Summary: &d, Kind: interaction.ConfirmTypedYes})
+    if approval.NoGPU {
+        lines = append(lines, l.Text("cloud_ui_no_gpu_notice"))
+    }
+    if approval.Replace {
+        lines = append(lines, l.Text("cloud_ui_replace_notice"))
+    }
+    if approval.ReleaseSource {
+        lines = append(lines, l.Text("cloud_ui_release_source_notice"))
+    }
+    if notice, ok := l.TryText("cloud_ui_notice_" + approval.Operation); ok {
+        lines = append(lines, notice)
+    }
+    yes, err := c.input.ConfirmTypedYes(ctx, l.Text("cloud_ui_type_yes"), strings.Join(lines, "\n"))
     if err != nil {
-        if errors.Is(err, context.Canceled) || errors.Is(err, interaction.ErrCanceled) {
+        if errors.Is(err, context.Canceled) || errors.Is(err, prompt.ErrCanceled) {
             p.cloudDeclined = true
         }
         return err
@@ -237,26 +270,29 @@ func (c *invocation) cloudEvent(event cloud.Event) error {
 
 func (c *invocation) login(ctx context.Context) (any, error) {
     v, g := c.grammar.Cloud.Login, c.grammar.Cloud
-    return c.loginRequest(ctx, client.LoginInput{Name: v.Name, Username: v.Username, PhoneArea: v.PhoneArea, CredentialStore: v.CredentialStore, Product: g.Product, PasswordStdin: v.PasswordStdin, Prompt: v.Prompt, Verify: v.Verify, Remember: v.RememberPassword, Replace: v.Replace, Default: v.Default})
+    return c.loginRequest(ctx, client.LoginInput{
+        Name: v.Name, Username: v.Username, PhoneArea: v.PhoneArea,
+        CredentialStore: v.CredentialStore, Product: g.Product,
+        PasswordStdin: v.PasswordStdin, Prompt: v.Prompt, Verify: v.Verify,
+        Remember: v.RememberPassword, Replace: v.Replace, Default: v.Default,
+    })
 }
 
 // loginRequest borrows the same native input session for an explicit typed login.
-// Acquisition can authenticate in place without changing its command grammar.
 func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (any, error) {
     p := c.output
     prompts := client.LoginPrompts{}
-    plain := c.input.Plain()
     if !c.policy.Batch && (c.interactiveInput() || in.Prompt || in.Verify) {
         prompts.Username = func(ctx context.Context) (string, error) {
-            value, err := plain.Text(ctx, interaction.TextPrompt{Title: p.locale.Text("cloud_username_prompt"), MaxBytes: 4096})
+            value, err := c.input.PlainText(ctx, p.locale.Text("cloud_username_prompt"), 4096)
             return value, loginInputError(err, "cloud_username_required")
         }
         prompts.Password = func(ctx context.Context) ([]byte, error) {
-            value, err := plain.Secret(ctx, interaction.SecretPrompt{Title: p.locale.Text("cloud_password_prompt"), MaxBytes: 4096})
+            value, err := c.input.Secret(ctx, p.locale.Text("cloud_password_prompt"), 4096)
             return value, loginInputError(err, "cloud_password_required")
         }
         prompts.Verification = func(ctx context.Context) ([]byte, error) {
-            value, err := plain.Secret(ctx, interaction.SecretPrompt{Title: p.locale.Text("cloud_verification_prompt"), MaxBytes: 4096})
+            value, err := c.input.Secret(ctx, p.locale.Text("cloud_verification_prompt"), 4096)
             return value, loginInputError(err, "cloud_verification_required")
         }
     }
@@ -268,10 +304,31 @@ func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (an
 }
 
 func (f ResourceFlags) plan(product *string) (client.CloudPlanInput, error) {
-    profile := cloud.Profile{Product: product, GPUVendor: f.GPUVendor, GPUCount: f.GPUCount, MinCPUs: f.MinCPUs, MaxComputeHourlyPrice: f.MaxComputeHourlyPrice, Currency: f.Currency, WaitTimeout: f.Wait, PollInterval: f.PollInterval, AutoDL: cloud.AutoDLProfile{Image: f.Image, PrivateImageUUID: f.PrivateImage, GPUSpecID: f.GPUSpecID, GPUSpecUUID: f.GPUSpec, CUDAFrom: f.CUDAFrom, ExpandSystemDiskGB: f.ExpandSystemDisk, ExpandDataDiskGB: f.ExpandDataDisk}}
+    profile := cloud.Profile{
+        Product:               product,
+        GPUVendor:             f.GPUVendor,
+        GPUCount:              f.GPUCount,
+        MinCPUs:               f.MinCPUs,
+        MaxComputeHourlyPrice: f.MaxComputeHourlyPrice,
+        Currency:              f.Currency,
+        WaitTimeout:           f.Wait,
+        PollInterval:          f.PollInterval,
+        AutoDL: cloud.AutoDLProfile{
+            Image:              f.Image,
+            PrivateImageUUID:   f.PrivateImage,
+            GPUSpecID:          f.GPUSpecID,
+            GPUSpecUUID:        f.GPUSpec,
+            CUDAFrom:           f.CUDAFrom,
+            ExpandSystemDiskGB: f.ExpandSystemDisk,
+            ExpandDataDiskGB:   f.ExpandDataDisk,
+        },
+    }
     profile.MaxStorageDailyPrice = f.MaxStorageDailyPrice
     if f.GPUModel.Present {
         profile.GPUModels = f.GPUModel.Values
+    }
+    if f.Pool.Present {
+        profile.Pool = f.Pool.Values
     }
     if f.Region.Present {
         profile.Regions = f.Region.Values
@@ -293,7 +350,7 @@ func (f ResourceFlags) plan(product *string) (client.CloudPlanInput, error) {
 }
 
 func loginInputError(err error, message string) error {
-    if errors.Is(err, interaction.ErrEmptySecret) || errors.Is(err, interaction.ErrInputTooLong) || errors.Is(err, interaction.ErrTerminalRequired) || errors.Is(err, io.EOF) {
+    if errors.Is(err, prompt.ErrEmptySecret) || errors.Is(err, prompt.ErrInputTooLong) || errors.Is(err, prompt.ErrTerminalRequired) || errors.Is(err, io.EOF) {
         return fault.New("BAD_CONFIG", message, nil)
     }
     return err

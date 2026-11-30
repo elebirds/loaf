@@ -32,14 +32,8 @@ type Synchronizer interface {
 
 // RunCleaner owns preview and revalidated cleanup operations.
 type RunCleaner interface {
-    Preview(context.Context, task.RunRef, bool, bool) (execution.CleanResult, error)
+    Preview(context.Context, task.RunRef, bool, bool, bool) (execution.CleanResult, error)
     Clean(context.Context, execution.CleanResult, bool) (execution.CleanResult, error)
-}
-
-// RunAbandoner fences explicit preparations without changing execution status.
-type RunAbandoner interface {
-    Preview(context.Context, task.RunRef, bool, bool) (execution.AbandonResult, error)
-    Abandon(context.Context, execution.AbandonResult, bool) (execution.AbandonResult, error)
 }
 
 // OutputBrowser reads bounded metadata within frozen outputs.
@@ -61,8 +55,6 @@ type MachineOperations interface {
 
 // Dependencies are assembled once by the executable. No service locator is used.
 type Dependencies struct {
-    Events     EventService
-    Notify     NotificationService
     Queue      QueueService
     Config     *config.Store
     State      *local.Store
@@ -70,30 +62,31 @@ type Dependencies struct {
     Runner     RunnerVerifier
     Syncer     Synchronizer
     Cleaner    RunCleaner
-    Abandoner  RunAbandoner
     Outputs    OutputBrowser
     Puller     OutputPuller
     Runs       *execution.Service
     Operations MachineOperations
     Cloud      *cloud.Service
     Auth       *cloud.Authentication
+    LookupEnv  func(string) (string, bool)
     CWD        string
     Trace      *ssh.Trace
 }
 
 // Projects owns project planning and durable run workflows.
 type Projects struct {
-    Notify    NotificationService
     Config    *config.Store
     State     *local.Store
     Settings  config.Global
     Runs      *execution.Service
     Syncer    Synchronizer
     Cleaner   RunCleaner
-    Abandoner RunAbandoner
     Outputs   OutputBrowser
     Puller    OutputPuller
+    Cloud     *cloud.Service
+    LookupEnv func(string) (string, bool)
     CWD       string
+    queues    *Queues
 }
 
 // Machines owns configured targets and foreground machine operations.
@@ -110,7 +103,6 @@ type Machines struct {
 
 // Resources owns cloud acquisition, binding and account authentication.
 type Resources struct {
-    Notify     NotificationService
     Config     *config.Store
     Settings   config.Global
     Cloud      *cloud.Service
@@ -123,8 +115,6 @@ type Resources struct {
 
 // App is only a composition facade; workflows live on focused services.
 type App struct {
-    Events    EventService
-    Notify    NotificationService
     Queue     QueueService
     Projects  *Projects
     Machines  *Machines
@@ -137,12 +127,10 @@ func New(d Dependencies, settings config.Global) *App {
         d.Trace = &ssh.Trace{}
     }
     return &App{
-        Events:    d.Events,
-        Notify:    d.Notify,
         Queue:     d.Queue,
-        Projects:  &Projects{Notify: d.Notify, Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Abandoner: d.Abandoner, Outputs: d.Outputs, Puller: d.Puller, CWD: d.CWD},
+        Projects:  &Projects{Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Outputs: d.Outputs, Puller: d.Puller, Cloud: d.Cloud, LookupEnv: d.LookupEnv, CWD: d.CWD},
         Machines:  &Machines{Config: d.Config, State: d.State, Settings: settings, Checker: d.Checker, Runner: d.Runner, Operations: d.Operations, Trace: d.Trace, CWD: d.CWD},
-        Resources: &Resources{Notify: d.Notify, Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
+        Resources: &Resources{Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
     }
 }
 

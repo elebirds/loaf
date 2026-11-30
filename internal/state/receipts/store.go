@@ -6,9 +6,7 @@ import (
     "database/sql"
     "os"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/state/db"
-    "github.com/elebirds/loaf/internal/state/eventlog"
 )
 
 // Store shares the local state database without depending on cloud policy types.
@@ -16,9 +14,8 @@ type Store struct {
     Path string
 }
 
-// SaveEvent atomically saves the request and its public confirmed transition.
-func (s Store) SaveEvent(ctx context.Context, id, created string, data []byte, key string, fact *event.Envelope) error {
-
+// Save atomically persists one cloud request receipt.
+func (s Store) Save(ctx context.Context, id, created string, data []byte) error {
     database, err := db.Open(ctx, s.Path, true)
     if err != nil {
         return err
@@ -34,18 +31,11 @@ func (s Store) SaveEvent(ctx context.Context, id, created string, data []byte, k
     if err != nil {
         return err
     }
-    if fact != nil {
-        if _, err = eventlog.Append(ctx, tx, key, *fact); err != nil {
-            return err
-        }
-    }
     return tx.Commit()
-
 }
 
 // Load reads one original request without creating storage.
 func (s Store) Load(ctx context.Context, id string) ([]byte, error) {
-
     database, err := db.Open(ctx, s.Path, false)
     if err != nil {
         return nil, err
@@ -57,12 +47,10 @@ func (s Store) Load(ctx context.Context, id string) ([]byte, error) {
         err = os.ErrNotExist
     }
     return data, err
-
 }
 
 // List returns the bounded durable request inventory in deterministic order.
 func (s Store) List(ctx context.Context) ([][]byte, error) {
-
     database, err := db.Open(ctx, s.Path, false)
     if os.IsNotExist(err) {
         return [][]byte{}, nil
@@ -78,14 +66,11 @@ func (s Store) List(ctx context.Context) ([][]byte, error) {
     defer rows.Close()
     result := [][]byte{}
     for rows.Next() {
-
         var data []byte
         if err := rows.Scan(&data); err != nil {
             return nil, err
         }
         result = append(result, data)
-
     }
     return result, rows.Err()
-
 }

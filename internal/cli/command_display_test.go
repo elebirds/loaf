@@ -120,17 +120,17 @@ func TestUXJHelpExamplesUseSafeDisplayAndRetainHelpOnFailure(t *testing.T) {
 
 func TestUXJCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
     cases := [][]string{
-        {"loaf", "run", "--wait=0s", "--name=种子 1", "--tag=a,b", "--tag=seed1", "--json", "--", "python3", "a b.py", "", "--json", "--rate", "-1"},
+        {"loaf", "run", "--wait=0s", "--name=种子 1", "--tag=a,b", "--tag=seed1", "--queue", "--auto-stop", "--json", "--", "python3", "a b.py", "", "--json", "--rate", "-1"},
         {"loaf", "run", "--", "/bin/sh", "-c", `printf '%s' "$HOME"`},
         {"loaf", "exec", "--cwd=", "--", "printf", "%s", "双引号\"", ""},
-        {"loaf", "queue", "submit", "--name=seed 1", "--", "python3", "a b.py", "--yes"},
+        {"loaf", "queue", "enable", "--slots=2", "--gpus=0,1", "--gpus-per-slot=1", "--idle-shutdown=15m"},
         {"loaf", "sync", "--dry-run", "--respect-gitignore=false", "--exclude=dir with spaces/", "--exclude=*.tmp"},
         {"loaf", "pull", "r_fixture", "--checksum=false", "--path=outputs/a,b.csv", "--path=outputs/seed 1", "--to=./export dir"},
         {"loaf", "logs", "r_fixture", "--tail=0"},
         {"loaf", "stop", "r_fixture", "--grace=0s"},
         {"loaf", "check", "--targets=" + cloudCSV([]string{"a,b", "c\"d", "中文 空格"})},
         {"loaf", "cloud", "profile", "save", "empty", "--region=", "--gpu-model=", "--min-cpus=0", "--continuous=false", "--wait=0s"},
-        {"loaf", "notify", "subscribe", "run:r_fixture", "--destination=research", "--replay=false"},
+        {"loaf", "inspect", "--job-key=pilot/a/1"},
     }
     for _, argv := range cases {
         first, err := uxJReadCommand(argv)
@@ -184,8 +184,7 @@ func TestUXJNextActionCopiesPublicArgvWithoutApproval(t *testing.T) {
         {"loaf", "run", "python3", "train.py"}, {"loaf", "exec", "--"},
         {"loaf", "logs", "r_frozen", "--target=other"}, {"loaf", "machine", "list", "--dry-run"},
         {"loaf", "ssh", "--json"}, {"loaf", "forward", "6006", "--json"},
-        {"loaf", "notify", "channel", "--socket=/tmp/fixture.sock", "--session=fixture", "--json"},
-        {"loaf", "private-unknown-command"}, {"loaf", "inspect"},
+        {"loaf", "private-unknown-command"}, {"loaf", "inspect"}, {"loaf", "inspect", "r_1", "--job-key=k"},
     } {
         a, err := uxJNextAction("inspect", argv, false)
         if err == nil || len(a.Command) != 0 || strings.Contains(err.Error(), "private") {
@@ -216,8 +215,7 @@ func TestUXJDeliveredDomainCommandsRoundTrip(t *testing.T) {
         {"F", []string{"loaf", "pull", "r_fixture", "--path", "outputs/模型 [1]*?,.txt", "--to", "./review copy", "--checksum=false"}, false},
         {"F-retry", []string{"loaf", "pull", "r_fixture", "--into", "./comparison"}, false},
         {"G", []string{"loaf", "clean", "r_one", "r_two", "--dry-run"}, false},
-        {"H", []string{"loaf", "queue", "show", "q_fixture"}, false},
-        {"I", []string{"loaf", "notify", "delivery", "show", "d_fixture"}, false},
+        {"H", []string{"loaf", "queue", "list"}, false},
     }
     for _, tc := range cases {
         t.Run(tc.domain, func(t *testing.T) {
@@ -339,8 +337,7 @@ func TestUXJEachDomainLocalErrorsNeverPromptOrWriteState(t *testing.T) {
         {"E", []string{"logs", "--tail=-1"}},
         {"F", []string{"pull", "r_one", "r_two"}},
         {"G", []string{"clean"}},
-        {"H", []string{"queue", "submit", "program"}},
-        {"I", []string{"notify", "destination", "add", "fixture"}},
+        {"H", []string{"queue", "enable", "--slots=bad"}},
     }
     for _, tc := range tests {
         for _, language := range []string{"en", "zh-Hans"} {
@@ -351,7 +348,6 @@ func TestUXJEachDomainLocalErrorsNeverPromptOrWriteState(t *testing.T) {
                     o.In = uxJNoInput{t}
                     o.Interactive = structured // JSON must also override TTY.
                     o.Queue = &fakeQueue{}
-                    o.Notify = &fakeNotify{}
                     args := []string{"--lang", language}
                     if structured {
                         args = append(args, "--json")
@@ -381,7 +377,7 @@ func TestUXJEachDomainLocalErrorsNeverPromptOrWriteState(t *testing.T) {
 }
 
 func TestUXJHelpAndVersionRemainOffline(t *testing.T) {
-    for _, args := range [][]string{{"--help"}, {"--json"}, {"help", "run", "--json"}, {"version", "--json"}, {"--version", "--json"}, {"help", "notify", "channel", "--json"}} {
+    for _, args := range [][]string{{"--help"}, {"--json"}, {"help", "run", "--json"}, {"version", "--json"}, {"--version", "--json"}, {"help", "queue", "--json"}} {
         var out, diagnostic bytes.Buffer
         code := Execute(context.Background(), args, Options{In: uxJNoInput{t}, Out: &out, Err: &diagnostic, Interactive: true, InitError: errors.New("PRIVATE"), Language: "invalid-personal-language", Env: map[string]string{"LANG": "C"}})
         if code != 0 || diagnostic.Len() != 0 || strings.Contains(out.String(), "PRIVATE") {

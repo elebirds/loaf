@@ -22,7 +22,7 @@ type processOwner struct {
 
 func commandContext(ctx context.Context, binary string, args ...string) *process {
     cmd := exec.CommandContext(ctx, binary, args...)
-    cmd.WaitDelay = 2 * time.Second
+    cmd.WaitDelay = 200 * time.Millisecond
     return &process{Cmd: cmd}
 }
 

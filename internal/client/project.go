@@ -29,7 +29,20 @@ type UseResult struct {
 type TargetEntry struct {
     Name string `json:"name"`
     config.Target
-    Selected bool `json:"selected"`
+    Selected bool           `json:"selected"`
+    RunMode  config.RunMode `json:"run_mode"`
+}
+
+type RunModeResult struct {
+    Target  string         `json:"target"`
+    RunMode config.RunMode `json:"run_mode"`
+}
+
+func (c *Machines) SetRunMode(ctx context.Context, name string, mode config.RunMode) (RunModeResult, error) {
+    if err := c.Config.SetRunMode(ctx, name, mode); err != nil {
+        return RunModeResult{}, err
+    }
+    return RunModeResult{Target: name, RunMode: mode}, nil
 }
 
 // TargetChoice reports project preference without creating one.
@@ -123,7 +136,7 @@ func (c *Machines) Targets(ctx context.Context, name string) (TargetsResult, err
     }
     result := TargetsResult{Targets: []TargetEntry{}, Project: choice}
     for _, name := range names {
-        result.Targets = append(result.Targets, TargetEntry{Name: name, Target: c.Settings.Targets[name], Selected: choice.Target == name})
+        result.Targets = append(result.Targets, TargetEntry{Name: name, Target: c.Settings.Targets[name], Selected: choice.Target == name, RunMode: c.Settings.RunMode(name)})
     }
     return result, nil
 }
@@ -149,17 +162,17 @@ func (c *Projects) boundProject(ctx context.Context) (config.Project, config.Pro
     return personal, file, err
 }
 
-func (c *Machines) machine(ctx context.Context, explicit string) (string, config.Target, config.ProjectFile, error) {
+func (c *Machines) machine(ctx context.Context, explicit string) (string, config.Target, config.Project, config.ProjectFile, error) {
     root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
-        return "", config.Target{}, file, err
+        return "", config.Target{}, config.Project{}, file, err
     }
     project, err := c.State.Existing(root)
     if err != nil {
-        return "", config.Target{}, file, err
+        return "", config.Target{}, config.Project{}, file, err
     }
     name, target, err := config.Resolve(explicit, project, file, c.Settings)
-    return name, target, file, err
+    return name, target, project, file, err
 }
 
 func (c *Projects) sourcePlan(ctx context.Context, root string, file config.ProjectFile, policy config.SyncPolicy, pull config.PullPolicy) (sources.Plan, error) {
@@ -167,5 +180,18 @@ func (c *Projects) sourcePlan(ctx context.Context, root string, file config.Proj
     if err != nil {
         return sources.Plan{}, err
     }
-    return sources.Select(ctx, root, sources.SelectOptions{Mode: policy.Mode, RespectGitignore: &policy.RespectGitignore, Exclude: policy.Exclude, Outputs: file.Outputs.Paths, ResultsDir: resultBase, PrivatePaths: []string{filepath.Dir(c.Config.ConfigFile), c.State.Dir}})
+    shared := append([]string(nil), file.Shared...)
+    return sources.Select(ctx, root, sources.SelectOptions{
+        Mode:              policy.Mode,
+        RespectGitignore:  &policy.RespectGitignore,
+        Checksum:          policy.Checksum,
+        Exclude:           policy.Exclude,
+        Outputs:           file.Outputs.Paths,
+        SharedDirs:        shared,
+        ResultsDir:        resultBase,
+        PrivatePaths:      []string{filepath.Dir(c.Config.ConfigFile), c.State.Dir},
+        MaxFileSizeBytes:  policy.MaxFileSizeBytes,
+        MaxTotalSizeBytes: policy.MaxTotalSizeBytes,
+        AllowLarge:        policy.AllowLarge,
+    })
 }

@@ -48,9 +48,10 @@ func (r *Resources) Login(ctx context.Context, input LoginInput, policy CallPoli
     if input.PhoneArea != nil {
         in.PhoneArea = *input.PhoneArea
     }
+    switchingStore := input.CredentialStore != nil && previous != nil && previous.Credential.Store != "" && *input.CredentialStore != previous.Credential.Store
     if previous != nil && previous.Credential.Key != "" && !input.PasswordStdin && !input.Prompt {
         saved, err := r.Auth.Read(ctx, previous.Credential)
-        if err != nil {
+        if err != nil && !switchingStore {
             var api *cloud.APIError
             if !errors.As(err, &api) || api.Code != "AUTH_REQUIRED" {
                 return result, cloud.Failure(err)

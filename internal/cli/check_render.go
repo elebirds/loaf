@@ -8,7 +8,6 @@ import (
     "unicode"
 
     "github.com/charmbracelet/x/ansi"
-    "github.com/elebirds/loaf/internal/cli/interaction"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/i18n"
     "github.com/elebirds/loaf/internal/ssh"
@@ -17,10 +16,13 @@ import (
 func (c *invocation) check(ctx context.Context) (any, error) {
     v := c.grammar.Check
     var result client.CheckOutcome
-    err := c.input.WithNative(ctx, nil, func() error {
-        var err error
-        result, err = c.app.Machines.Check(ctx, client.CheckInput{Target: c.grammar.Target, Targets: v.Targets.Values, Timeout: v.Timeout, Runner: v.Runner, Report: v.Report, Policy: c.policy})
-        return err
+    err := c.input.WithNative(ctx, func() error {
+        var callErr error
+        result, callErr = c.app.Machines.Check(ctx, client.CheckInput{
+            Target: c.grammar.Target, Targets: v.Targets.Values,
+            Timeout: v.Timeout, Runner: v.Runner, Report: v.Report, Policy: c.policy,
+        })
+        return callErr
     })
     if result.Single != nil {
         return c.output.check(*result.Single), err
@@ -46,29 +48,18 @@ func checkCoverage(batch checkBatch, l *i18n.Localizer) string {
 }
 
 func printCheck(out io.Writer, row checkResult, l *i18n.Localizer) {
-    fmt.Fprintln(out, checkDocument(row, l).Content(76, false, false))
-}
-
-func printCheckBatch(out io.Writer, batch checkBatch, l *i18n.Localizer) {
-    for _, row := range batch.Checks {
-        printCheck(out, row, l)
+    fmt.Fprintf(out, "%s — %s\n", row.Target, checkState(row, l))
+    if row.Error != nil {
+        fmt.Fprintf(out, "%s: %s\n", row.Error.Code, checkFailureSummary(row.Error, l))
     }
-    fmt.Fprintln(out, checkCoverage(batch, l))
-}
-
-// checkDocument summarizes finite observations; JSON retains technical details.
-
-func checkDocument(row checkResult, l *i18n.Localizer) interaction.Document {
-    doc := interaction.Document{Title: row.Target + " — " + checkState(row, l)}
-    var body strings.Builder
-
     for _, step := range []string{"connect", "authentication", "platform", "runner"} {
         state := row.Steps[step]
         if state == "" {
             state = "not_checked"
         }
-        doc.Rows = append(doc.Rows, interaction.Row{Label: l.Text("check_step_" + step), Value: l.Text("check_step_state_" + state)})
+        fmt.Fprintf(out, "  %s: %s\n", l.Text("check_step_"+step), l.TextOrFallback("check_step_state_"+state, state))
     }
+    var body strings.Builder
     if row.Report.OS != "" {
         fmt.Fprintf(&body, "%s: %s / %s\n", l.Text("platform"), row.Report.OS, checkKnown(row.Report.Arch, l))
     }
@@ -102,21 +93,49 @@ func checkDocument(row checkResult, l *i18n.Localizer) interaction.Document {
     if row.Report.OS != "" {
         fmt.Fprintf(&body, "%s: %.2f GiB\n", l.Text("disk"), float64(row.Report.DiskAvailableBytes)/(1<<30))
     }
+    if row.Health != nil {
+        if row.Health.TotalDiskGB > 0 || row.Health.FreeDiskGB > 0 {
+            fmt.Fprintln(&body, l.Text("health_disk", map[string]any{
+                "Value": fmt.Sprintf("%.1f", row.Health.FreeDiskGB),
+                "Total": fmt.Sprintf("%.1f", row.Health.TotalDiskGB),
+            }))
+        }
+        if row.Health.HasAutoDLTmp {
+            fmt.Fprintln(&body, l.Text("health_autodl_tmp"))
+        }
+        for _, gpu := range row.Health.GPUs {
+            fmt.Fprintln(&body, l.Text("health_gpu", map[string]any{
+                "Count":   gpu.Index,
+                "Name":    gpu.Name,
+                "Value":   gpu.MemoryUsedMB,
+                "Total":   gpu.MemoryTotalMB,
+                "Matched": gpu.Utilization,
+                "Pending": gpu.Processes,
+            }))
+        }
+    }
     for _, issue := range row.Report.Issues {
-        fmt.Fprintln(&body, "• "+l.Text(issue))
+        fmt.Fprintln(&body, "• "+l.TextOrFallback(issue, issue))
     }
     if row.Error != nil {
-        doc.Context = row.Error.Code + ": " + checkFailureSummary(row.Error, l)
         fmt.Fprintln(&body, checkRecovery(row.Error, l))
     }
-    doc.Body = checkDisplay(strings.TrimSpace(body.String()))
-    return doc
+    if text := checkDisplay(strings.TrimSpace(body.String())); text != "" {
+        fmt.Fprintln(out, text)
+    }
+}
+
+func printCheckBatch(out io.Writer, batch checkBatch, l *i18n.Localizer) {
+    for _, row := range batch.Checks {
+        printCheck(out, row, l)
+    }
+    fmt.Fprintln(out, checkCoverage(batch, l))
 }
 
 func checkDisplay(text string) string {
     return strings.Map(func(r rune) rune {
         if unicode.IsControl(r) && r != '\n' && r != '\t' {
-            return '�'
+            return '\uFFFD'
         }
         return r
     }, ansi.Strip(text))
@@ -138,7 +157,7 @@ func checkFailureSummary(err *errorView, l *i18n.Localizer) string {
     if kind == "" {
         kind = "operation_failed"
     }
-    return l.Text("trace_reason_" + kind)
+    return l.TextOrFallback("trace_reason_"+kind, kind)
 }
 
 func checkRecovery(err *errorView, l *i18n.Localizer) string {

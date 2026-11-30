@@ -38,8 +38,9 @@ func TestPreviewAndSubmissionShareExecutionNormalization(t *testing.T) {
         }
     }
     service, in, _, _ := executionFixture(t)
+    in.File.Shared = []string{"data/", ".venv", "data"}
     spec, err := ResolveExecution(in.File, in.Args)
-    if err != nil || !slices.Equal(spec.Outputs, []string{"outputs"}) {
+    if err != nil || !slices.Equal(spec.Outputs, []string{"outputs"}) || !slices.Equal(spec.SharedDirs, []string{"data", ".venv"}) {
         t.Fatal(spec, err)
     }
     if _, err := service.Submit(context.Background(), in, nil); err != nil {

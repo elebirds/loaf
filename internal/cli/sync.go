@@ -48,7 +48,7 @@ func printSync(out io.Writer, r syncResult, l *i18n.Localizer) {
         if !r.DryRun && ex.Reason != "unsafe_link" && ex.Reason != "broken_link" && ex.Reason != "excluded_link_target" && ex.Reason != "special_file" {
             continue
         }
-        reason := l.Text("sync_reason_" + ex.Reason)
+        reason := l.TextOrFallback("sync_reason_"+ex.Reason, ex.Reason)
         if ex.Rule != "" {
             reason += " (" + strconv.Quote(ex.Rule) + ")"
         }

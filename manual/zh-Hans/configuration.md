@@ -2,78 +2,117 @@
 
 [首页](../../README.zh-Hans.md) · [命令参考](commands.md) · [English](../en/configuration.md)
 
-任务列表命令为 `status`，原配置节仍保留为 `[ps]`。
+## 项目配置（`loaf.toml`）
 
-## 项目配置
-
-项目按最近的 `loaf.toml`、Git 工作树根目录、当前目录的顺序识别，无须 `init`。可选的项目配置可以指定机器、远端目录和同步策略：
+项目按最近的 `loaf.toml`、Git 工作树根目录、当前目录的顺序自动识别，无须 `init`。`loaf.toml` 本身始终从源码上传中排除。
 
 ```toml
-target = "autodl"
-remote_dir = "~/projects/my-research"
+target = "gpu"
+remote_dir = "/root/autodl-tmp/loaf/projects/my-research"
+shared_dirs = [".venv", "data"]
+
+[run]
+command = "python3 train.py"
+setup = "conda activate ml"
+wait = "30s"
+
+[run.env]
+EXPERIMENT_NAME = "baseline"
 
 [sync]
-mode = "mirror"            # 改为 update 可保留远端已删除或被排除的旧文件
+mode = "mirror"                # 改为 update 可保留远端已删除或被排除的旧文件
 respect_gitignore = true
-exclude = ["data/", "checkpoints/"]
+checksum = false
+max_file_size = "50MiB"        # 单文件大文件护栏（默认 50MiB）
+max_total_size = "200MiB"      # 总上传体积护栏（默认 200MiB）
+exclude = ["scratch/", "!weights/small.pt"]
 
 [outputs]
 paths = ["outputs", "checkpoints"]
+
+[pull]
+base_dir = "loaf-results"
+checksum = false
+
+[notify]
+webhook = "https://hooks.example/loaf"
+# bearer_env 仅允许写在用户 config.toml 中，禁止写在共享的 loaf.toml 中
 ```
 
-目标选择顺序为 `--target`、当前项目的 `loaf machine use` 设置、TOML 中的 `target`。个人选择不会改写项目 TOML。未设置 `remote_dir` 时，各项目使用稳定 ID，在目标的远端基目录下拥有独立路径。可以通过 `loaf machine add ... --remote-dir '~/projects'` 设置基目录。
+### 目标选择与远端目录
 
-`--target` 只为本次调用选机；保存项目默认机器使用 `machine use`。
-一次性目标选择和 GPU 核对都不会修改项目 TOML。
+目标解析顺序为 `--target`、当前项目的 `loaf machine use` 设置、`loaf.toml` 中的 `target`。个人选择不会改写 `loaf.toml`。未设置 `remote_dir` 时，每个项目自动获得稳定 ID，并存放在目标的 `remote_base` 下（默认为 `~/.local/share/loaf/projects`；在 `/root/autodl-tmp` 可写的 AutoDL 实例上首次绑定时自动探测设为 `/root/autodl-tmp/loaf/projects`）。可通过 `loaf machine add ... --remote-dir '~/projects'` 自定义基目录。
 
-用户配置位于 `~/.config/loaf/config.toml`。项目标识、个人选择、任务位置、标签、观察、
-清理摘要、云操作收据及通知共用一个本地数据库。正式 `1.x` 构建使用
-`~/.local/state/loaf/stable-v1/state.db`，本代开发构建使用
-`~/.local/state/loaf/state-v4/state.db`。`XDG_CONFIG_HOME`、`XDG_STATE_HOME` 分别覆盖
-配置和状态根目录。凭据仍保存在选定的 keyring 或独立私有 `credentials/` 目录。
+`--target` 仅对本次调用生效；`loaf machine use NAME` 保存当前项目的个人默认机器，两者都不修改 `loaf.toml`。
 
-原生 Windows 默认使用 `%APPDATA%\loaf\config.toml`，数据库保存在
-`%LOCALAPPDATA%\loaf` 下，同样按系列选择 `stable-v1` 或 `state-v4` 子目录。
-XDG 覆盖仍优先，并在指定根目录下追加 `loaf`。配置、状态、凭据及锁使用私有
-Windows ACL，现有权限不安全时明确拒绝。WSL 状态与凭据保存在独立的 Linux
-主目录，不与 Windows 共用。`LOAF_MSYS2_ROOT` 选择配套原生传输工具，见[安装说明](installation.md)。
+### 持久 `shared_dirs` 与 `[run]`
 
-兼容承诺从 `v1.0.0` 正式版开始，不导入开发版、`0.x` 与 RC 历史；切换系列前请阅读[升级说明](upgrading.md)。
+- `shared_dirs`（仅限 `loaf.toml` 顶层）声明工作目录相对路径（如 `[".venv", "data"]`）。每次任务启动前，远端 helper 会创建 `<project>/shared/<dir>`，并以相对软链挂载到 `runs/<run-id>/work/<dir>`；同时这些目录会自动从源码同步中排除。
+- 顶层 `shared_dirs` 与 `[run]` 下的 `command`、`setup`、`env` **仅属于项目配置**，不从用户全局配置继承。
+- `[run] setup` 在 `bash` 中运行（若存在 `conda.sh` 会自动加载）并通过 `exec "$@"` 衔接主命令，因此 `conda activate`、`export` 和 `cd` 均可延续生效，同时完整保留 `loaf run --` 后的字面参数边界。
 
-每个新远端项目在 `<远端项目>/.loaf-control-v2/state.sqlite3` 保存 schema 4 控制库；
-源码、逐任务工作副本、日志和产物仍是普通文件。保留原命名空间，使旧 handler 明确
-拒绝新 schema，而不能绕开放弃准备的收据。机器队列在 SSH 用户的
-`~/.local/share/loaf/queue-v1/state.sqlite3` 使用 schema 2，目录名不表示 schema 版本。
-存储会记录正式／开发系列，遇到其他系列时拒绝而不转换。SQLite 文件使用私有权限、
-WAL、FULL 同步和有界锁等待；软件、JSON、wire 与数据库分别管理版本。
+## 用户配置（`config.toml`）与状态库
 
-在用户配置中增加 `[sync]` 可设置个人同步默认值，保留已有 `format_version` 和机器配置：
+用户配置位于 `~/.config/loaf/config.toml`（`format_version = 1`），保存机器别名（`[targets.<alias>]`）、目标运行模式（`[run_modes]`，由 `loaf machine set` 管理）、个人默认偏好（`[sync]`、`[run] wait`、`[status]`、`[logs]`、`[stop]`、`[pull]`、`[exec]`、`[notify]`）以及云资源配置（`[cloud]`、`[resources.<profile>]`）。
 
 ```toml
+format_version = 1
+language = "zh-Hans"
+
 [sync]
 mode = "mirror"
 respect_gitignore = true
 exclude = ["scratch/"]
+
+[run]
+wait = "10s"
+
+[logs]
+tail = 100
+
+[stop]
+grace = "10s"
+
+[status]
+limit = 20
+
+[exec]
+cwd = ""
+
+[notify]
+webhook = "https://hooks.example/loaf"
+bearer_env = "LOAF_HOOK_TOKEN"
 ```
 
-个人默认值也支持 `[run] wait = "10s"` 和 `[logs] tail = 100`。按显式参数、项目偏好、用户偏好、内置默认（`wait = "0s"`、`tail = 100`）的顺序生效，零值可以显式覆盖。可执行命令、setup 和环境变量仅属于项目，不从全局配置继承。
+### 本地与远端 SQLite 存储
 
-项目与用户设置还支持 `[ps] limit = 20`、`[exec] cwd = ""`。列表数量接受 1–1000，显式零值是错误，不会回退默认。exec 目录的空字符串可显式恢复远端主目录，即使较低优先级配置选择了其他目录。两项均按命令行、项目、用户、内置默认的顺序生效。
+- **本地状态库：** 正式 `1.x` 构建使用 `~/.local/state/loaf/stable-v1/state.db`，开发版与 RC 使用 `~/.local/state/loaf/state-v4/state.db`；`XDG_CONFIG_HOME` 与 `XDG_STATE_HOME` 可覆盖根目录。本地 SQLite 采用 **schema 5**，共 **5 张表**（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），并在单次 CLI 进程内复用连接。凭据单独保存在所选 keyring 或私有 `credentials/` 目录中。
+- **原生 Windows：** 默认使用 `%APPDATA%\loaf\config.toml` 与 `%LOCALAPPDATA%\loaf\<series>\state.db`（`stable-v1` 或 `state-v4`）；XDG 覆盖仍优先并在其下追加 `loaf`。配置、状态、凭据与锁使用私有 Windows ACL，权限不安全时明确拒绝。WSL 状态与凭据独立保存在 Linux 主目录中。`LOAF_MSYS2_ROOT` 指定配套传输工具目录，详见[安装说明](installation.md)。
+- **远端项目状态库：** `<远端项目>/.loaf-control-v3/state.sqlite3` 采用 **schema 5**，共 **3 张表**（`ownership`、`sync_state`、`runs`）。源码缓存（`cache/`）、持久共享目录（`shared/`）、独立工作副本（`runs/<id>/work`）、日志和产物均为普通文件。
+- **远端机器队列库：** `~/.local/share/loaf/queue-v2/state.sqlite3` 采用 **schema 3**，共 **2 张表**（`queue_owner`、`queue_requests`），保存 GPU 槽位分配（`slot_index`、`gpu_ids`）与 `--idle-shutdown` 策略。
 
-`run.wait` 只作用于提交。`status <任务ID>` 仅在显式提供 `--wait` 时等待，列表查询不会等待任务结束。
+所有 SQLite 数据库均记录正式／开发兼容系列，遇到其他系列或未知 schema 时直接拒绝而不转换；统一采用私有权限、WAL 模式（含 `SQLITE_FCNTL_PERSIST_WAL`）、`synchronous=FULL` 与有界锁超时。兼容承诺自 `v1.0.0` 正式版开始，详见[升级说明](upgrading.md)。
 
-新提交前可用 `loaf run --dry-run --json` 查看逐字段生效值及来源。
-帮助中的 `default` 是内置值，不是已解析的项目值。复制计划时保留显式 `0s`、`0`、
-`false` 和允许的空值；省略会重新继承配置。云资源 CSV 列表替换低优先级列表，
-同步排除项则追加。重复字面选项 `--path=` 表示一个空路径，不表示空列表，会被拒绝。
+## 优先级、显式覆盖与离线预览
 
-预览只显示环境变量名。值应保留在所需项目配置或获准的凭据机制中，不加入复制命令、
-诊断报告或通知正文。新的预览读取当前输入，不重建旧任务的私有执行规格。
+所有偏好统一遵循 **显式命令行参数 → 项目 `loaf.toml` → 用户 `config.toml` → 内置默认**，标量逐项独立继承：
 
-同步策略按显式命令行参数、项目配置、全局默认、内置默认的顺序生效；内置默认是 `mirror` 和 `respect_gitignore = true`。标量逐项继承，排除项跨层追加，不替换内置保护规则。`respect_gitignore = false` 关闭 Git 跟踪及忽略选择，不关闭 Loaf 自身排除规则。`update` 保留远端已在本地删除或新被排除的旧文件，人类输出会提示这一点。JSON 包含生效的 `policy` 及选择、排除结果。
+- `[run] wait`：默认 `"0s"`（0s–24h），仅作用于 `loaf run`；`loaf status <id>` 仅在显式提供 `--wait` 时等待。
+- `[logs] tail`：默认 `100`（0–10000）；显式 `0` 表示不读取初始行。
+- `[stop] grace`：默认 `"10s"`（0s–5m）；`0s` 允许立即升级为 `SIGKILL`。
+- `[status] limit`：默认 `20`（1–1000）；显式 `0` 为越界错误。
+- `[exec] cwd`：默认 `""`（远端用户主目录）；显式空字符串可覆盖较低优先级的目录设置。
+- `[pull] base_dir` / `checksum`：默认 `"loaf-results"` 与 `false`。
+- `[sync]`：默认 `mode = "mirror"`、`respect_gitignore = true`、`checksum = false`、`max_file_size = "50MiB"`、`max_total_size = "200MiB"`、`allow_large = false`。`exclude` 跨层追加，支持 `!pattern` 反选非敏感默认规则（如 `!weights/small.pt`）；敏感与控制文件（`.git`、`loaf.toml`、`.env*`、`.ssh/`、私钥、`*.pem`、`*.key`）始终排除，不可反选。`respect_gitignore = false` 仅关闭 Git 忽略规则，不关闭 Loaf 自身保护规则。
+- `[notify]`：`webhook` 与 `allow_insecure_http = false` 可在用户 `config.toml` 或项目 `loaf.toml` 中设置；`bearer_env` **仅允许写在用户配置**（`~/.config/loaf/config.toml`）中，`loaf.toml` 中配置 `bearer_env` 会被拒绝，以防不可信仓库窃取本机环境变量。通过 `loaf.toml` 或 `--webhook` 覆盖接收地址时，不会沿用为其他端点配置的 `bearer_env`。
+- `[run_modes]`：由 `loaf machine set <alias> --run-mode direct|queue` 配置，可用 `loaf run --queue` 或 `--direct` 单次覆盖。
+
+提交前可用 `loaf run --dry-run --json` 离线查看逐字段生效值与来源：
 
 ```bash
+loaf run --dry-run --json -- python3 train.py
 loaf sync --dry-run --mode update
-loaf sync --respect-gitignore=false --exclude 'scratch/' --exclude '*.tmp'
-loaf sync --json
+loaf sync --respect-gitignore=false --exclude 'scratch/' --exclude '!small.pt' --json
 ```
+
+帮助输出中的 `default` 为内置默认值，而非已解析的项目配置。复制计划时请保留显式 `0s`、`0`、`false` 和有效空值；省略参数会重新继承配置。云资源 CSV 列表（`--gpu-model`、`--pool`、`--region`）替换低优先级列表，而 `sync.exclude` 追加。运行预览仅列出环境变量**名称**，不暴露私密值。

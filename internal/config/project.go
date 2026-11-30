@@ -18,12 +18,14 @@ type ProjectFile struct {
     Target    string                   `toml:"target"`
     RemoteDir string                   `toml:"remote_dir"`
     Run       RunSettings              `toml:"run"`
-    PS        PSSettings               `toml:"ps"`
+    Status    StatusSettings           `toml:"status,omitempty"`
     Logs      LogSettings              `toml:"logs"`
     Stop      StopSettings             `toml:"stop"`
     Pull      PullSettings             `toml:"pull"`
     Exec      ExecSettings             `toml:"exec"`
+    Notify    ProjectNotifySettings    `toml:"notify,omitempty"`
     Sync      SyncSettings             `toml:"sync"`
+    Shared    []string                 `toml:"shared_dirs,omitempty"`
     Resources map[string]cloud.Profile `toml:"resources,omitempty"`
     Outputs   struct {
         Paths []string `toml:"paths"`
@@ -62,7 +64,7 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
             if _, err := ResolveWait(c.Run.Wait); err != nil {
                 return "", c, err
             }
-            if _, err := ResolvePSLimit(c.PS); err != nil {
+            if _, err := ResolveStatusLimit(c.Status); err != nil {
                 return "", c, err
             }
             if _, err := ResolveTail(c.Logs); err != nil {
@@ -77,6 +79,9 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
             if _, err := ResolveExecCWD(c.Exec); err != nil {
                 return "", c, err
             }
+            if err := ValidateNotify(NotifySettings{Webhook: c.Notify.Webhook, AllowInsecureHTTP: c.Notify.AllowInsecureHTTP}); err != nil {
+                return "", c, err
+            }
             if err := validateCloud(cloud.Settings{}, c.Resources); err != nil {
                 return "", c, err
             }
@@ -89,12 +94,17 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
             break
         }
     }
+    if err := ctx.Err(); err != nil {
+        return "", c, err
+    }
     cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
     if out, err := cmd.Output(); err == nil {
         root, err = localpath.Canonical(strings.TrimSpace(string(out)))
         if err != nil {
             return "", c, err
         }
+    } else if ctxErr := ctx.Err(); ctxErr != nil {
+        return "", c, ctxErr
     }
     return root, c, nil
 }

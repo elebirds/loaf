@@ -13,39 +13,45 @@ import (
     "sort"
     "time"
 
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/filelock"
     "github.com/elebirds/loaf/internal/privatefs"
+    "github.com/elebirds/loaf/internal/state/db"
     "github.com/elebirds/loaf/internal/state/receipts"
 )
 
 // Receipt is a minimal write-ahead intent and current result. It contains no
 // token/password, raw API responses, training state machine, or event history.
 type Receipt struct {
-    FormatVersion int       `json:"format_version"`
-    ID            string    `json:"request_id"`
-    Operation     string    `json:"operation"`
-    Account       string    `json:"account"`
-    Settings      Account   `json:"account_settings"`
-    Target        string    `json:"target,omitempty"`
-    RemoteBase    string    `json:"remote_base,omitempty"`
-    Plan          Plan      `json:"plan"`
-    AllowUnquoted bool      `json:"allow_unquoted"`
-    CreatedAt     time.Time `json:"created_at"`
-    Deadline      time.Time `json:"deadline"`
-    Attempts      int       `json:"attempts"`
-    Status        string    `json:"status"`
-    Instance      *Ref      `json:"instance,omitempty"`
-    Offer         *Offer    `json:"offer,omitempty"`
+    FormatVersion      int       `json:"format_version"`
+    ID                 string    `json:"request_id"`
+    Operation          string    `json:"operation"`
+    Account            string    `json:"account"`
+    Settings           Account   `json:"account_settings"`
+    Target             string    `json:"target,omitempty"`
+    RemoteBase         string    `json:"remote_base,omitempty"`
+    RemoteBaseExplicit bool      `json:"remote_base_explicit,omitempty"`
+    Plan               Plan      `json:"plan"`
+    AllowUnquoted      bool      `json:"allow_unquoted"`
+    CreatedAt          time.Time `json:"created_at"`
+    Deadline           time.Time `json:"deadline"`
+    Attempts           int       `json:"attempts"`
+    Status             string    `json:"status"`
+    Instance           *Ref      `json:"instance,omitempty"`
+    Offer              *Offer    `json:"offer,omitempty"`
 }
 
 // Receipts validates cloud intents backed by the shared local SQLite database.
 type Receipts struct{ Dir string }
 
-var receiptID = regexp.MustCompile(`^c_[0-9a-f]{24}$`)
-var localName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-var lockScope = regexp.MustCompile(`^[A-Za-z0-9_-]{1,240}$`)
+var (
+    receiptID             = regexp.MustCompile(`^c_[0-9a-f]{24}$`)
+    localName             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+    lockScope             = regexp.MustCompile(`^[A-Za-z0-9_-]{1,240}$`)
+    receiptPruneThreshold = 5000
+    receiptPruneTarget    = 4000
+    errReceiptLimit       = errors.New("receipt limit exceeded")
+)
 
 func (s Receipts) store() receipts.Store {
     return receipts.Store{Path: filepath.Join(s.Dir, "state.db")}
@@ -55,11 +61,11 @@ func (r Receipt) validate() error {
     if r.FormatVersion != 1 || !receiptID.MatchString(r.ID) || !localName.MatchString(r.Account) || r.Settings.Validate() != nil || r.CreatedAt.IsZero() || (!r.Plan.Continuous && r.Deadline.Before(r.CreatedAt)) || (r.Plan.Continuous && (r.Operation != "acquire" || !r.Deadline.IsZero())) || r.Attempts < 0 {
         return invalid()
     }
-    if r.Operation != "acquire" && r.Operation != "start" && r.Operation != "stop" {
+    if r.Operation != "acquire" && r.Operation != "start" && r.Operation != "stop" && r.Operation != "release" {
         return invalid()
     }
     switch r.Status {
-    case "intent", "uncertain", "created", "ready", "accepted", "completed", "rejected", "no_stock", "not_created":
+    case "intent", "uncertain", "created", "ready", "accepted", "completed", "rejected", "no_stock", "not_created", "not_applied":
     default:
         return invalid()
     }
@@ -89,6 +95,14 @@ func (s Receipts) New(r Receipt) (Receipt, error) {
     return r, nil
 }
 
+func isSettledReceiptStatus(status string) bool {
+    switch status {
+    case "ready", "completed", "rejected", "no_stock", "not_created", "not_applied":
+        return true
+    }
+    return false
+}
+
 // Save durably records an intent or outcome before releasing its operation lock.
 func (s Receipts) Save(r Receipt) error {
     if err := r.validate(); err != nil {
@@ -98,36 +112,67 @@ func (s Receipts) Save(r Receipt) error {
     if err != nil {
         return err
     }
-    return s.store().SaveEvent(context.Background(), r.ID, r.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), data, "cloud:"+r.ID+":"+r.Status, r.publicEvent())
+    if err := s.store().Save(context.Background(), r.ID, r.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), data); err != nil {
+        return err
+    }
+    if isSettledReceiptStatus(r.Status) {
+        _ = s.pruneSettled(context.Background())
+    }
+    return nil
 }
 
-func (r Receipt) publicEvent() *event.Envelope {
-    kind := ""
-    switch {
-    case r.Status == "uncertain":
-        kind = "resource.attention_required"
-    case r.Operation == "acquire" && r.Status == "created":
-        kind = "resource.acquired"
-    case r.Operation == "acquire" && r.Status == "ready":
-        kind = "resource.ready"
-    case r.Operation == "start" && r.Status == "completed":
-        kind = "resource.started"
-    case r.Operation == "stop" && r.Status == "completed":
-        kind = "resource.stopped"
+// pruneSettled deletes only the oldest settled terminal receipts when the table
+// exceeds receiptPruneThreshold. Pending, unready, and unreadable rows are never deleted.
+func (s Receipts) pruneSettled(ctx context.Context) error {
+    database, err := db.Open(ctx, s.store().Path, true)
+    if err != nil {
+        return err
     }
-    if kind == "" {
+    defer database.Close()
+    tx, err := database.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    var total int
+    if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM cloud_requests").Scan(&total); err != nil {
+        return err
+    }
+    if total <= receiptPruneThreshold {
         return nil
     }
-    e := &event.Envelope{Type: kind, Subject: event.Subject{Kind: "resource_operation", ID: r.ID}, Correlation: event.Correlation{CloudRequestID: r.ID}, Data: event.Data{Status: r.Status}, OccurredAt: time.Now().UTC()}
-    if r.Status == "uncertain" {
-        e.Data.Code = "CLOUD_UNCONFIRMED"
+    excess := total - receiptPruneTarget
+    rows, err := tx.QueryContext(ctx, "SELECT id, data FROM cloud_requests ORDER BY created_at ASC, id ASC")
+    if err != nil {
+        return err
     }
-    if r.Instance != nil {
-        e.Subject = event.Subject{Kind: "resource", ID: r.Instance.Provider + ":" + r.Instance.Product + ":" + r.Instance.ID}
-        e.Data.InstanceID = r.Instance.ID
-        e.Data.Product = r.Instance.Product
+    toDelete := make([]string, 0, min(excess, 1024))
+    for rows.Next() && len(toDelete) < excess {
+        var id string
+        var raw []byte
+        if err := rows.Scan(&id, &raw); err != nil {
+            rows.Close()
+            return err
+        }
+        r, err := decodeReceipt(raw)
+        if err != nil {
+            continue
+        }
+        if isSettledReceiptStatus(r.Status) {
+            toDelete = append(toDelete, id)
+        }
     }
-    return e
+    if err := rows.Err(); err != nil {
+        rows.Close()
+        return err
+    }
+    rows.Close()
+    for _, id := range toDelete {
+        if _, err := tx.ExecContext(ctx, "DELETE FROM cloud_requests WHERE id=?", id); err != nil {
+            return err
+        }
+    }
+    return tx.Commit()
 }
 
 func decodeReceipt(data []byte) (Receipt, error) {
@@ -164,7 +209,7 @@ func (s Receipts) List() ([]Receipt, error) {
         return nil, err
     }
     if len(data) > 10000 {
-        return nil, fault.New("BAD_CONFIG", "cloud_receipt", nil)
+        return nil, fault.Wrap("BAD_CONFIG", "cloud_receipt", errReceiptLimit)
     }
     rows := make([]Receipt, 0, len(data))
     for _, raw := range data {
@@ -208,6 +253,11 @@ func (s Receipts) Lock(ctx context.Context, scope string, fn func() error) error
 
 func (s Receipts) pending(account, instance string) error {
     rows, err := s.List()
+    if errors.Is(err, errReceiptLimit) {
+        if pruneErr := s.pruneSettled(context.Background()); pruneErr == nil {
+            rows, err = s.List()
+        }
+    }
     if err != nil {
         return err
     }

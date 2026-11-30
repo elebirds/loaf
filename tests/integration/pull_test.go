@@ -38,8 +38,9 @@ func TestNativeOutputTransfer(t *testing.T) {
     }
     root := `/home/researcher/results 中文 'single' "double" $literal`
     f.managedRemote(root)
+    f.prepareRun(ctx, runner.Path, root, "project", "run")
     links := nativeSymlinks(t)
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "project", RunID: "run", Args: []string{"/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; echo ready >ready; while [ ! -f release ]; do sleep .02; done; exit 7`}}
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "run", Args: []string{"/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; echo ready >ready; while [ ! -f release ]; do sleep .02; done; exit 7`}}
     if !links {
         req.Args[len(req.Args)-1] = strings.ReplaceAll(req.Args[len(req.Args)-1], "ln -s '中文 space.json' outputs/latest; ", "")
     }

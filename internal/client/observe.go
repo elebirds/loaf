@@ -2,13 +2,14 @@ package client
 
 import (
     "context"
-    "errors"
+    "path/filepath"
     "time"
 
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
-    "github.com/elebirds/loaf/internal/state/local"
+    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -16,6 +17,7 @@ import (
 type PSInput struct {
     ID                         string
     Local                      bool
+    Refresh                    bool
     Wait                       string
     Limit                      *int
     Target, Name, Since, Until *string
@@ -72,21 +74,21 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
                 return PSResult{}, err
             }
         }
-        observed, err := service.Observe(ctx, ref, budget, tail, in.Policy.Batch)
+        observed, err := service.ObserveCached(ctx, ref, budget, tail, in.Policy.Batch, in.Refresh)
         if budget == 0 {
             observed.Log = nil
         }
         return PSResult{View: &observed}, err
     }
-    layers := []config.PSSettings{c.Settings.PS, file.PS}
+    layers := []config.StatusSettings{c.Settings.Status, file.Status}
     if in.Limit != nil {
-        layers = append(layers, config.PSSettings{Limit: in.Limit})
+        layers = append(layers, config.StatusSettings{Limit: in.Limit})
     }
-    limit, err := config.ResolvePSLimit(layers...)
+    limit, err := config.ResolveStatusLimit(layers...)
     if err != nil {
         return PSResult{}, err
     }
-    filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Name: value(in.Name), Tags: in.Tags}
+    filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Name: value(in.Name), Tags: in.Tags, Refresh: in.Refresh}
     for _, bound := range []struct {
         input *string
         dest  **time.Time
@@ -123,6 +125,23 @@ func (c *Projects) Inspect(ctx context.Context, id string) (execution.LocalDetai
     return service.Inspect(project, id)
 }
 
+// InspectJob resolves a caller key offline before reading the original locator.
+func (c *Projects) InspectJob(ctx context.Context, key string) (execution.LocalDetails, error) {
+    project, _, err := c.boundProject(ctx)
+    if err != nil {
+        return execution.LocalDetails{}, err
+    }
+    ref, err := c.State.FindJob(ctx, project.ID, key)
+    if err != nil {
+        return execution.LocalDetails{}, err
+    }
+    if ref.ID == "" {
+        return execution.LocalDetails{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
+    }
+    service := execution.Service{Index: c.State, Metadata: c.State, Observations: c.State}
+    return service.Inspect(project, ref.ID)
+}
+
 // StopInput retains the distinction between default grace and explicit zero.
 type StopInput struct {
     ID     string
@@ -147,65 +166,155 @@ func (c *Projects) Stop(ctx context.Context, in StopInput, emit ProgressFunc) (e
     return c.Runs.Stop(ctx, ref, grace, in.Policy.Batch)
 }
 
+// WaitInput configures bounded waiting with optional auto-pull, cloud auto-stop, and webhook notification.
+type WaitInput struct {
+    IDs      []string
+    Tags     []string
+    Timeout  time.Duration
+    Pull     bool
+    Into     *string
+    AutoStop bool
+    Webhook  *string
+    Policy   CallPolicy
+}
+
 // Wait observes a frozen set without scheduling or stopping workloads.
-func (c *Projects) Wait(ctx context.Context, ids, tags []string, timeout time.Duration, policy CallPolicy, changed func(execution.View)) (execution.WaitResult, error) {
-    if timeout <= 0 || timeout > 24*time.Hour {
+func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(execution.View)) (execution.WaitResult, error) {
+    if in.Timeout <= 0 || in.Timeout > 24*time.Hour {
         return execution.WaitResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
     }
     if c.Runs == nil {
         return execution.WaitResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, _, err := c.boundProject(ctx)
+    project, file, err := c.boundProject(ctx)
     if err != nil {
         return execution.WaitResult{}, err
     }
-    refs, err := c.Runs.Freeze(project.ID, ids, tags)
+    webhookCfg, err := resolveWebhook(c.Settings.Notify, file.Notify, in.Webhook, c.LookupEnv)
     if err != nil {
         return execution.WaitResult{}, err
     }
-    return c.Runs.Wait(ctx, refs, timeout, policy.Batch, changed)
+    refs, err := c.Runs.Freeze(project.ID, in.IDs, in.Tags)
+    if err != nil {
+        return execution.WaitResult{}, err
+    }
+    type cloudTargetStop struct {
+        target  string
+        binding cloud.Binding
+    }
+    var cloudTargets []cloudTargetStop
+    if in.AutoStop {
+        seen := map[cloud.Ref]bool{}
+        for _, ref := range refs {
+            if ref.Connection.Cloud == nil || seen[ref.Connection.Cloud.Ref] {
+                continue
+            }
+            seen[ref.Connection.Cloud.Ref] = true
+            cloudTargets = append(cloudTargets, cloudTargetStop{target: ref.Target, binding: *ref.Connection.Cloud})
+        }
+        if len(cloudTargets) == 0 || c.Cloud == nil {
+            return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
+        }
+    }
+    result, waitErr := c.Runs.Wait(ctx, refs, in.Timeout, in.Policy.Batch, changed)
+    var pullErr error
+    if in.Pull {
+        succeeded := make([]int, 0, len(result.Runs))
+        for i, v := range result.Runs {
+            if v.Status == "succeeded" {
+                succeeded = append(succeeded, i)
+            }
+        }
+        for _, idx := range succeeded {
+            runView := result.Runs[idx]
+            pullIn := PullInput{IDs: []string{runView.ID}, Policy: in.Policy}
+            if in.Into != nil {
+                if len(result.Runs) > 1 {
+                    dest := filepath.Join(*in.Into, runView.ID)
+                    pullIn.To = &dest
+                } else {
+                    pullIn.To = in.Into
+                }
+            }
+            pulled, err := c.Pull(ctx, pullIn, nil)
+            if pulled.Single != nil {
+                result.Runs[idx].Pull = pulled.Single
+            }
+            if err != nil && pullErr == nil {
+                pullErr = err
+            }
+        }
+    }
+    var stopErr error
+    if in.AutoStop && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
+        allNaturalTerminal := true
+        for _, v := range result.Runs {
+            if v.Status != "succeeded" && v.Status != "failed" {
+                allNaturalTerminal = false
+                break
+            }
+        }
+        if allNaturalTerminal {
+            for _, target := range cloudTargets {
+                res, err := c.stopCloudInstance(ctx, target.target, target.binding)
+                result.AutoStops = append(result.AutoStops, res)
+                if err != nil && stopErr == nil {
+                    stopErr = err
+                }
+            }
+        }
+    }
+    if webhookCfg.URL != "" && len(result.Runs) > 0 {
+        sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+        for _, v := range result.Runs {
+            if !wire.Terminal(v.Status) {
+                continue
+            }
+            _ = webhook.Send(sendCtx, nil, webhookCfg, webhook.Payload{
+                Event:      "run.completed",
+                RunID:      v.ID,
+                JobKey:     v.JobKey,
+                Name:       v.Name,
+                Target:     v.Target,
+                Status:     v.Status,
+                ExitCode:   v.ExitCode,
+                Reason:     v.Reason,
+                LogTail:    v.LogTail,
+                OccurredAt: time.Now().UTC(),
+            })
+        }
+        cancel()
+    }
+    if waitErr != nil {
+        return result, waitErr
+    }
+    if pullErr != nil {
+        return result, pullErr
+    }
+    return result, stopErr
 }
 
-// LogsInput describes bounded observation or explicitly opted-in cursor recovery.
+// LogsInput describes bounded log reading or streaming follow.
 type LogsInput struct {
-    ID                            string
-    Tail                          *int
-    Follow, Reconnect             bool
-    Resume, ResumeFile, AckCursor *string
-    RecoveryBudget                *time.Duration
-    Policy                        CallPolicy
+    ID     string
+    Tail   *int
+    Follow bool
+    Policy CallPolicy
 }
 
-// LogsResult includes offline cursor acknowledgement or an observed run.
+// LogsResult holds the observed run and log chunk.
 type LogsResult struct {
-    View         execution.View
-    Acknowledged bool
-    Offset       int64
+    View execution.View
 }
 
-// LogsFeedback reports consumed chunks and disconnected waiting, not output format.
-// Emit returns true only when successful consumption may advance the resume file.
-// An error stops observation without acknowledging that chunk.
+// LogsFeedback receives streamed log chunks when Follow is true.
 type LogsFeedback struct {
-    Emit     func(execution.View, string) (acknowledged bool, err error)
-    Recovery func(string)
+    Emit func(execution.View, string) error
 }
 
-// Logs persists only explicitly acknowledged chunks after successful consumption.
+// Logs observes or streams logs for one saved run binding.
 func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback) (LogsResult, error) {
-    fileName, ack, resume := value(in.ResumeFile), value(in.AckCursor), value(in.Resume)
-    budget := value(in.RecoveryBudget)
-    if (in.ResumeFile != nil && fileName == "") || (in.AckCursor != nil && ack == "") || (fileName != "" && in.Resume != nil) ||
-        (ack != "" && (fileName == "" || in.Follow || in.Reconnect || in.Tail != nil || in.RecoveryBudget != nil)) ||
-        (fileName != "" && ack == "" && !in.Follow) || budget < 0 || budget > 24*time.Hour || (in.RecoveryBudget != nil && !in.Follow) ||
-        ((in.Resume != nil || in.Reconnect) && !in.Follow) || (in.Resume != nil && (resume == "" || in.Tail != nil)) {
-        return LogsResult{}, fault.Invalid("--resume", "conflicting_arguments", "log_resume_flags")
-    }
-    service := c.Runs
-    if ack != "" {
-        service = &execution.Service{Index: c.State, Metadata: c.State}
-    }
-    if service == nil {
+    if c.Runs == nil {
         return LogsResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     project, file, err := c.boundProject(ctx)
@@ -220,78 +329,17 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
     if err != nil {
         return LogsResult{}, err
     }
-    ref, err := service.Select(project.ID, in.ID)
+    ref, err := c.Runs.Select(project.ID, in.ID)
     if err != nil {
         return LogsResult{}, err
-    }
-    if ack != "" {
-        cursor, err := wire.DecodeLogCursor(ack)
-        if err != nil || !cursor.Matches(wire.Request{Version: ref.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID}) {
-            return LogsResult{}, fault.New("BAD_CONFIG", "log_cursor_invalid", nil)
-        }
-        result := LogsResult{View: execution.View{ID: ref.ID}}
-        if err := local.SaveLogCheckpoint(ctx, fileName, ack); err != nil {
-            result.View.StateError, err = checkpointError(err)
-            return result, err
-        }
-        result.Acknowledged, result.Offset = true, cursor.Offset
-        return result, nil
-    }
-    if fileName != "" {
-        resume, err = local.ReadLogCheckpoint(fileName)
-        if err != nil {
-            return LogsResult{}, err
-        }
-        if resume != "" && in.Tail != nil {
-            return LogsResult{}, fault.Invalid("--resume", "conflicting_arguments", "log_resume_flags")
-        }
     }
     if err := execution.AvailabilityError(ref); err != nil {
         return LogsResult{}, err
     }
     if !in.Follow {
-        observed, err := service.Observe(ctx, ref, 0, tail, in.Policy.Batch)
+        observed, err := c.Runs.Observe(ctx, ref, 0, tail, in.Policy.Batch)
         return LogsResult{View: observed}, err
     }
-    var checkpointErr error
-    var checkpointCode string
-    emit := func(view execution.View, kind string) error {
-        if feedback.Emit == nil {
-            return nil
-        }
-        acknowledged, err := feedback.Emit(view, kind)
-        if err != nil {
-            return err
-        }
-        if acknowledged && fileName != "" && view.Log != nil {
-            if err := local.SaveLogCheckpoint(ctx, fileName, view.Log.Cursor); err != nil {
-                checkpointCode, checkpointErr = checkpointError(err)
-                return checkpointErr
-            }
-        }
-        return nil
-    }
-    var observed execution.View
-    if in.Reconnect || resume != "" || fileName != "" || in.RecoveryBudget != nil {
-        observed, err = service.FollowRecovering(ctx, ref, 0, tail, in.Policy.Batch, resume, execution.RecoveryOptions{Budget: budget, Progress: feedback.Recovery}, emit)
-    } else {
-        observed, err = service.Follow(ctx, ref, 0, tail, in.Policy.Batch, emit)
-    }
-    if checkpointErr != nil {
-        observed.StateError = checkpointCode
-    }
+    observed, err := c.Runs.Follow(ctx, ref, 0, tail, in.Policy.Batch, feedback.Emit)
     return LogsResult{View: observed}, err
-}
-
-// checkpointError preserves validation/safety faults and gives native I/O
-// failures a checkpoint-specific code rather than a remote query failure.
-func checkpointError(err error) (string, error) {
-    var known *fault.Error
-    if errors.As(err, &known) {
-        return known.Code, err
-    }
-    if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-        return "OPERATION_CANCELED", fault.Wrap("OPERATION_CANCELED", "operation_canceled", err)
-    }
-    return "LOG_CHECKPOINT_FAILED", fault.Wrap("LOG_CHECKPOINT_FAILED", "log_checkpoint_failed", err)
 }

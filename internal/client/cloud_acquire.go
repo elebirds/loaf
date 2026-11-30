@@ -2,11 +2,11 @@ package client
 
 import (
     "context"
+    "errors"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
-    "github.com/elebirds/loaf/internal/event"
     "github.com/elebirds/loaf/internal/fault"
 )
 
@@ -28,6 +28,61 @@ func (c *Resources) resourcePlan(ctx context.Context, in CloudPlanInput, default
     return plan, err
 }
 
+func (c *Resources) populateImageCompatibility(ctx context.Context, name string, a cloud.Account, provider cloud.Provider, plan *cloud.Plan, requireCatalog, verifyImage bool) error {
+    if plan == nil || plan.Clone != nil || plan.AutoDL.Compatibility != nil {
+        return nil
+    }
+    kind, id := "base", plan.AutoDL.Image
+    if plan.AutoDL.PrivateImageUUID != "" {
+        kind, id = "private", plan.AutoDL.PrivateImageUUID
+    }
+    if id == "" {
+        return nil
+    }
+    if provider == nil {
+        if a.Credential.Mode == "developer" {
+            if requireCatalog {
+                return fault.New("UNSUPPORTED_CAPABILITY", "cloud_catalog_unsupported", nil)
+            }
+            return nil
+        }
+        var err error
+        provider, err = c.Cloud.Open(ctx, name, a, plan.Product)
+        if err != nil {
+            return cloud.Failure(err)
+        }
+    }
+    catalog, ok := provider.(cloud.Catalog)
+    if !ok {
+        if requireCatalog {
+            return fault.New("UNSUPPORTED_CAPABILITY", "cloud_catalog_unsupported", nil)
+        }
+        return nil
+    }
+    page, err := catalog.Catalog(ctx, cloud.CatalogInput{Category: "image", Kind: kind, Query: id, Limit: 1000})
+    if err != nil {
+        var api *cloud.APIError
+        if errors.As(err, &api) && api.Code == "UNSUPPORTED_CAPABILITY" {
+            if requireCatalog {
+                return fault.New("UNSUPPORTED_CAPABILITY", "cloud_catalog_unsupported", nil)
+            }
+            return nil
+        }
+        return cloud.Failure(err)
+    }
+    for _, item := range page.Items {
+        if item.ID == id {
+            plan.AutoDL.Compatibility = &cloud.ImageCompatibility{Vendor: item.Vendor, Architecture: item.Architecture, CUDA: item.CUDA}
+            plan.AutoDL.Name = item.Name
+            return nil
+        }
+    }
+    if requireCatalog || verifyImage {
+        return fault.Invalid("--image", "invalid_value", "cloud_image_unknown")
+    }
+    return nil
+}
+
 func (c *Resources) searchProvider(ctx context.Context, in CloudSearchInput) (cloud.Provider, cloud.Plan, error) {
     if in.Limit < 1 || in.Limit > 1000 {
         return nil, cloud.Plan{}, cloudConfigError()
@@ -44,13 +99,20 @@ func (c *Resources) searchProvider(ctx context.Context, in CloudSearchInput) (cl
     plan.AutoDL.Compatibility = in.Plan.Compatibility
     plan.AutoDL.Name = in.Plan.ImageName
     provider, err := c.Cloud.Open(ctx, name, a, plan.Product)
-    return provider, plan, cloud.Failure(err)
+    if err != nil {
+        return nil, plan, cloud.Failure(err)
+    }
+    explicitImage := in.Plan.Explicit.AutoDL.Image != nil || in.Plan.Explicit.AutoDL.PrivateImageUUID != nil
+    if err := c.populateImageCompatibility(ctx, name, a, provider, &plan, false, explicitImage); err != nil {
+        return nil, plan, err
+    }
+    return provider, plan, nil
 }
 
-func (c *Resources) acquisitionPlan(ctx context.Context, in CloudAcquireInput) (string, cloud.Account, cloud.Plan, error) {
+func (c *Resources) acquisitionPlan(ctx context.Context, in CloudAcquireInput) (string, cloud.Account, cloud.Plan, *cloud.Binding, error) {
     plan, err := c.resourcePlan(ctx, in.Plan)
     if err != nil {
-        return "", cloud.Account{}, plan, err
+        return "", cloud.Account{}, plan, nil, err
     }
     if in.CloneFrom == nil {
         name, a, err := c.selectAccount(in.Select)
@@ -59,13 +121,13 @@ func (c *Resources) acquisitionPlan(ctx context.Context, in CloudAcquireInput) (
         plan.AutoDL.Name = in.Plan.ImageName
         plan.OfferID = in.OfferID
         applyOffer(&plan, in)
-        return name, a, plan, err
+        return name, a, plan, nil, err
     }
     if err := validateCloneOptions(in); err != nil {
-        return "", cloud.Account{}, plan, err
+        return "", cloud.Account{}, plan, nil, err
     }
     if target, ok := c.Settings.Targets[*in.CloneFrom]; ok && target.Cloud == nil {
-        return "", cloud.Account{}, plan, fault.Invalid("--clone-from", "conflicting_arguments", "cloud_clone_options")
+        return "", cloud.Account{}, plan, nil, fault.Invalid("--clone-from", "conflicting_arguments", "cloud_clone_options")
     }
     selection := in.Select
     if _, ok := c.Settings.Targets[*in.CloneFrom]; !ok && selection.Product == nil && plan.Product != "" {
@@ -73,37 +135,45 @@ func (c *Resources) acquisitionPlan(ctx context.Context, in CloudAcquireInput) (
     }
     sourceBinding, err := c.binding(selection, *in.CloneFrom)
     if err != nil {
-        return "", cloud.Account{}, plan, err
+        return "", cloud.Account{}, plan, nil, err
     }
     if plan.Product != "" && plan.Product != sourceBinding.Ref.Product {
-        return "", cloud.Account{}, plan, fault.New("BAD_CONFIG", "cloud_product_mismatch", nil)
+        return "", cloud.Account{}, plan, nil, fault.New("BAD_CONFIG", "cloud_product_mismatch", nil)
     }
     name, a := sourceBinding.Ref.Account, sourceBinding.Settings
     if sourceBinding.Ref.Product != "standard" || a.Credential.Mode != "session" {
-        return name, a, plan, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
+        return name, a, plan, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
     }
     p, err := c.Cloud.Open(ctx, name, a, sourceBinding.Ref.Product)
     if err != nil {
-        return name, a, plan, cloud.Failure(err)
+        return name, a, plan, nil, cloud.Failure(err)
     }
     cloner, ok := p.(cloud.Cloner)
     if !ok {
-        return name, a, plan, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
+        return name, a, plan, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
     }
     source, err := cloner.CloneSource(ctx, sourceBinding.Ref)
     if err != nil {
-        return name, a, plan, cloud.Failure(err)
+        return name, a, plan, nil, cloud.Failure(err)
     }
     wait := "30m"
-    plan, err = c.resourcePlan(ctx, in.Plan, cloud.Profile{WaitTimeout: &wait, AutoDL: cloud.AutoDLProfile{ExpandDataDiskGB: &source.ExpandDataDiskGB}})
+    defaults := cloud.Profile{WaitTimeout: &wait, AutoDL: cloud.AutoDLProfile{ExpandDataDiskGB: &source.ExpandDataDiskGB}}
+    if source.GPUModel != "" && len(in.Plan.Explicit.Pool) == 0 {
+        defaults.GPUModels = []string{source.GPUModel}
+    }
+    if source.GPUCount > 0 {
+        count := source.GPUCount
+        defaults.GPUCount = &count
+    }
+    plan, err = c.resourcePlan(ctx, in.Plan, defaults)
     if err != nil {
-        return name, a, plan, err
+        return name, a, plan, nil, err
     }
     plan.Product = sourceBinding.Ref.Product
     plan, err = cloud.PrepareClone(plan, source)
     plan.OfferID = in.OfferID
     applyOffer(&plan, in)
-    return name, a, plan, err
+    return name, a, plan, &sourceBinding, err
 }
 
 // A fixed candidate ignores inherited monitoring preferences, never explicit flags.
@@ -133,7 +203,7 @@ func (c *Resources) CloudClonePlan(ctx context.Context, in CloudAcquireInput) (s
     if in.CloneFrom == nil {
         return "", cloud.Plan{}, cloudConfigError()
     }
-    name, _, plan, err := c.acquisitionPlan(ctx, in)
+    name, _, plan, _, err := c.acquisitionPlan(ctx, in)
     return name, plan, err
 }
 
@@ -146,10 +216,23 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         result.Preview = &preview
         return result, err
     }
-    if err := validateNotificationNames(ctx, c.Notify, in.Notify); err != nil {
-        return result, err
+    if in.ReleaseSource && in.CloneFrom == nil {
+        return result, fault.Invalid("--release-source", "conflicting_arguments", "cloud_clone_options")
     }
-    if !config.ValidName(in.Name) || !config.ValidRemotePath(in.RemoteBase) || in.ReadyTimeout < 0 || in.ReadyTimeout > 10*time.Minute || in.Limit < 1 || in.Limit > 1000 {
+    remoteBase := in.RemoteBase
+    autoDetectRemote := !in.RemoteBaseExplicit && (remoteBase == "" || remoteBase == DefaultRemoteBase)
+    if remoteBase == "" {
+        remoteBase = DefaultRemoteBase
+    }
+    maxReady := maxReadyTimeout
+    readyTimeout := in.ReadyTimeout
+    if in.CloneFrom != nil {
+        maxReady = MaxCloneReadyTimeout
+        if !in.ReadyTimeoutExplicit && readyTimeout == 0 {
+            readyTimeout = DefaultCloneReadyTimeout
+        }
+    }
+    if !config.ValidName(in.Name) || !config.ValidRemotePath(remoteBase) || readyTimeout < 0 || readyTimeout > maxReady || in.Limit < 1 || in.Limit > 1000 {
         return result, cloudConfigError()
     }
     checkTarget := func() error {
@@ -157,15 +240,17 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         if err != nil {
             return err
         }
-        if _, ok := current.Targets[in.Name]; ok {
-            return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": in.Name})
+        if !in.Replace {
+            if _, ok := current.Targets[in.Name]; ok {
+                return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": in.Name})
+            }
         }
         return nil
     }
     if err := checkTarget(); err != nil {
         return result, err
     }
-    name, a, plan, err := c.acquisitionPlan(ctx, in)
+    name, a, plan, sourceBinding, err := c.acquisitionPlan(ctx, in)
     if err != nil {
         return result, err
     }
@@ -177,29 +262,18 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         return result, err
     }
     if (plan.Continuous || plan.OfferID != "") && plan.Clone == nil {
-        kind, id := "base", plan.AutoDL.Image
-        if plan.AutoDL.PrivateImageUUID != "" {
-            kind, id = "private", plan.AutoDL.PrivateImageUUID
-        }
-        page, e := c.CloudCatalog(ctx, CloudSelect{Account: &name, Product: &plan.Product}, cloud.CatalogInput{Category: "image", Kind: kind, Query: id, Limit: 1000})
-        if e != nil {
-            return result, e
-        }
-        found := false
-        for _, item := range page.Items {
-            if item.ID == id {
-                plan.AutoDL.Compatibility = &cloud.ImageCompatibility{Vendor: item.Vendor, Architecture: item.Architecture, CUDA: item.CUDA}
-                plan.AutoDL.Name = item.Name
-                found = true
-                break
-            }
-        }
-        if !found {
-            return result, fault.Invalid("--image", "invalid_value", "cloud_image_unknown")
+        if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, true, true); err != nil {
+            return result, err
         }
     }
-    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "acquire", Plan: &plan, Account: name, Product: plan.Product, Target: in.Name}); err != nil {
+    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "acquire", Plan: &plan, Account: name, Product: plan.Product, Target: in.Name, Replace: in.Replace, ReleaseSource: in.ReleaseSource}); err != nil {
         return result, err
+    }
+    if plan.Clone == nil {
+        explicitImage := in.Plan.Explicit.AutoDL.Image != nil || in.Plan.Explicit.AutoDL.PrivateImageUUID != nil
+        if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, false, explicitImage); err != nil {
+            return result, err
+        }
     }
     if emit != nil {
         if err := emit(cloud.Event{Type: "authorized", At: time.Now().UTC(), Plan: &plan, Account: name, Target: in.Name}); err != nil {
@@ -216,27 +290,24 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         }
         return nil
     }
-    var waiting func(context.Context, cloud.Receipt) error
-    if len(in.Notify) > 0 {
-        waiting = func(ctx context.Context, receipt cloud.Receipt) error {
-            registrar, ok := c.Notify.(ResourceNotificationRegistrar)
-            if !ok {
-                return asyncError("NOTIFY_UNAVAILABLE", nil)
-            }
-            _, err := registrar.RegisterResource(ctx, ResourceNotificationInput{Subject: event.Subject{Kind: "resource_operation", ID: receipt.ID}, Destinations: in.Notify})
-            return err
-        }
-    }
-    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{BeforeMutation: waiting, Account: name, Settings: a, Target: in.Name, RemoteBase: in.RemoteBase, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
+    r, err := c.Cloud.Acquire(ctx, cloud.AcquireInput{Account: name, Settings: a, Target: in.Name, RemoteBase: remoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Plan: plan, Limit: in.Limit, AllowUnquoted: in.AllowUnquoted, CheckTarget: checkTarget}, observe)
     result.Acquisition = &CloudAcquisition{Receipt: r, Observation: observation}
     if err != nil {
+        if plan.Clone != nil {
+            var f *fault.Error
+            if errors.As(err, &f) && f.Code == "NO_STOCK" {
+                copied := *f
+                copied.Hint = "cloud_clone_no_stock_hint"
+                err = &copied
+            }
+        }
         return result, err
     }
     if r.Instance == nil {
         return result, fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
     }
     b := cloud.Binding{Ref: *r.Instance, Settings: a}
-    bound, err := c.bindCloud(ctx, in.Name, b, in.RemoteBase, false, in.ReadyTimeout, plan.Clone, emit)
+    bound, err := c.bindCloud(ctx, in.Name, b, remoteBase, in.Replace, autoDetectRemote, readyTimeout, plan.Clone, emit)
     bound.Request = &r
     bound.Observation = observation
     result.Binding = &bound
@@ -248,5 +319,19 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
     }
     r.Status = "ready"
     result.Acquisition.Receipt = r
+    if in.ReleaseSource && sourceBinding != nil && sourceBinding.Ref != b.Ref {
+        rel, relErr := c.Cloud.Release(ctx, *sourceBinding)
+        result.SourceRelease = &rel
+        bound.SourceRelease = &rel
+        result.Binding = &bound
+        if relErr != nil {
+            return result, relErr
+        }
+        if emit != nil {
+            if err := emit(cloud.Event{Type: "source_released", At: time.Now().UTC(), Instance: &sourceBinding.Ref, RequestID: rel.ID, Target: in.Name}); err != nil {
+                return result, err
+            }
+        }
+    }
     return result, nil
 }

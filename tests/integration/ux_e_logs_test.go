@@ -3,9 +3,7 @@ package integration
 import (
     "bytes"
     "context"
-    "errors"
     "os"
-    "path/filepath"
     "strings"
     "testing"
     "time"
@@ -32,8 +30,7 @@ func TestUXEPublicHumanLogsPreserveBytesAndFrozenBinding(t *testing.T) {
     }
     for _, language := range []string{"en", "zh-Hans"} {
         ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-        checkpoint := filepath.Join(t.TempDir(), "cursor.json")
-        cmd := stopCLICommand(ctx, project, "logs", accepted.ID, "-f", "--resume-file", checkpoint, "--lang", language)
+        cmd := stopCLICommand(ctx, project, "logs", accepted.ID, "-f", "--lang", language)
         var stderr bytes.Buffer
         cmd.Stderr = &stderr
         out, err := cmd.Output()
@@ -41,9 +38,6 @@ func TestUXEPublicHumanLogsPreserveBytesAndFrozenBinding(t *testing.T) {
         l, _ := i18n.New(language, nil)
         if err != nil || string(out) != expected || !strings.Contains(stderr.String(), accepted.ID) || strings.Contains(stderr.String(), "fixture-body") || strings.Count(stderr.String(), l.Text("ux_e_follow_done")) != 1 || !strings.Contains(stderr.String(), l.Text("run_exit", map[string]any{"Value": 7})) {
             t.Fatal(err, string(out), stderr.String())
-        }
-        if _, err := os.Stat(checkpoint); !errors.Is(err, os.ErrNotExist) {
-            t.Fatal("pipe auto-acknowledged logs", err)
         }
     }
 }

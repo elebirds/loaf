@@ -20,38 +20,29 @@ import (
     "time"
 )
 
-const installerVersion = "v1.2.3-rc.1"
+const (
+    installerVersion  = "v1.2.3"
+    prereleaseVersion = "v1.2.4-rc.1"
+)
 
 type unixInstallerFixture struct {
     t             *testing.T
     home, mockBin string
     temp, install string
     script, url   string
+    latestTarget  string
     badChecksum   bool
     requests      []string
     mu            sync.Mutex
 }
 
-func newUnixInstallerFixture(t *testing.T, system, arch string, badChecksum bool) *unixInstallerFixture {
+func makeUnixArchive(t *testing.T, version string) []byte {
     t.Helper()
-    root := t.TempDir()
-    script, err := filepath.Abs("../install.sh")
-    if err != nil {
-        t.Fatal(err)
-    }
-    f := &unixInstallerFixture{t: t, home: filepath.Join(root, "home ' with spaces"), mockBin: filepath.Join(root, "tools"), temp: filepath.Join(root, "temporary"), script: script, badChecksum: badChecksum}
-    f.install = filepath.Join(f.home, ".local/share/loaf/cli")
-    for _, dir := range []string{f.home, f.mockBin, f.temp} {
-        if err := os.MkdirAll(dir, 0700); err != nil {
-            t.Fatal(err)
-        }
-    }
-    f.write(filepath.Join(f.mockBin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo "+system+" ;; -m) echo "+arch+" ;; *) exit 1 ;; esac\n", 0700)
     var archive bytes.Buffer
     compressed := gzip.NewWriter(&archive)
     writer := tar.NewWriter(compressed)
     files := map[string]string{
-        "loaf":                      "#!/bin/sh\nprintf '%s\\n' '" + installerVersion + "'\n",
+        "loaf":                      "#!/bin/sh\nprintf '%s\\n' '" + version + "'\n",
         "README.md":                 "fixture README\n",
         "manual/en/installation.md": "fixture manual\n",
         "skills/loaf/SKILL.md":      "fixture Skill\n",
@@ -75,26 +66,65 @@ func newUnixInstallerFixture(t *testing.T, system, arch string, badChecksum bool
     if err := compressed.Close(); err != nil {
         t.Fatal(err)
     }
+    return archive.Bytes()
+}
+
+func newUnixInstallerFixture(t *testing.T, system, arch string, badChecksum bool) *unixInstallerFixture {
+    t.Helper()
+    root := t.TempDir()
+    script, err := filepath.Abs("../install.sh")
+    if err != nil {
+        t.Fatal(err)
+    }
+    f := &unixInstallerFixture{
+        t:  t, home: filepath.Join(root, "home ' with spaces"), mockBin: filepath.Join(root, "tools"),
+        temp: filepath.Join(root, "temporary"), script: script, latestTarget: "/releases/tag/" + installerVersion, badChecksum: badChecksum,
+    }
+    f.install = filepath.Join(f.home, ".local/share/loaf/cli")
+    for _, dir := range []string{f.home, f.mockBin, f.temp} {
+        if err := os.MkdirAll(dir, 0700); err != nil {
+            t.Fatal(err)
+        }
+    }
+    f.write(filepath.Join(f.mockBin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo "+system+" ;; -m) echo "+arch+" ;; *) exit 1 ;; esac\n", 0700)
+    archives := map[string][]byte{
+        installerVersion:  makeUnixArchive(t, installerVersion),
+        prereleaseVersion: makeUnixArchive(t, prereleaseVersion),
+    }
     server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
         f.mu.Lock()
         f.requests = append(f.requests, r.URL.RequestURI())
+        target := f.latestTarget
         f.mu.Unlock()
         switch {
-        case r.URL.Path == "/releases.atom":
-            // The feed id must not be mistaken for its first release entry.
-            // An older formal release follows the default RC in compact XML.
-            w.Header().Set("Content-Type", "application/atom+xml")
-            fmt.Fprintf(w, `<feed xmlns="http://www.w3.org/2005/Atom"><id>tag:github.com,2008:https://github.com/elebirds/loaf/releases</id><entry><id>tag:github.com,2008:Repository/1426692274/%s</id></entry><entry><id>tag:github.com,2008:Repository/1426692274/v1.1.0</id></entry></feed>`, installerVersion)
-        case strings.HasPrefix(r.URL.Path, "/download/"+installerVersion+"/") && strings.HasSuffix(r.URL.Path, ".tar.gz"):
-            w.Write(archive.Bytes())
-        case r.URL.Path == "/download/"+installerVersion+"/loaf_"+installerVersion+"_checksums.txt":
-            sum := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
-            if f.badChecksum {
-                sum = strings.Repeat("0", 64)
+        case r.URL.Path == "/releases/latest":
+            http.Redirect(w, r, target, http.StatusFound)
+        case strings.HasPrefix(r.URL.Path, "/releases/tag/") || r.URL.Path == "/releases":
+            w.WriteHeader(http.StatusOK)
+            _, _ = w.Write([]byte("release page"))
+        case strings.HasPrefix(r.URL.Path, "/download/"):
+            rest := strings.TrimPrefix(r.URL.Path, "/download/")
+            version, file, ok := strings.Cut(rest, "/")
+            data, known := archives[version]
+            if !ok || !known {
+                http.NotFound(w, r)
+                return
             }
-            for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
-                fmt.Fprintf(w, "%s  loaf_%s_%s.tar.gz\n", sum, installerVersion, target)
+            if strings.HasSuffix(file, ".tar.gz") {
+                _, _ = w.Write(data)
+                return
             }
+            if file == "loaf_"+version+"_checksums.txt" {
+                sum := fmt.Sprintf("%x", sha256.Sum256(data))
+                if f.badChecksum {
+                    sum = strings.Repeat("0", 64)
+                }
+                for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+                    fmt.Fprintf(w, "%s  loaf_%s_%s.tar.gz\n", sum, version, target)
+                }
+                return
+            }
+            http.NotFound(w, r)
         default:
             http.NotFound(w, r)
         }
@@ -131,7 +161,7 @@ func (f *unixInstallerFixture) env(shell string, extra ...string) []string {
             env = append(env, value)
         }
     }
-    return append(env, append([]string{"HOME=" + f.home, "PATH=" + f.mockBin + ":" + os.Getenv("PATH"), "TMPDIR=" + f.temp, "SHELL=" + shell, "LOAF_RELEASES_URL=" + f.url + "/releases.atom", "LOAF_DOWNLOAD_URL=" + f.url + "/download"}, extra...)...)
+    return append(env, append([]string{"HOME=" + f.home, "PATH=" + f.mockBin + ":" + os.Getenv("PATH"), "TMPDIR=" + f.temp, "SHELL=" + shell, "LOAF_RELEASES_URL=" + f.url + "/releases/latest", "LOAF_DOWNLOAD_URL=" + f.url + "/download"}, extra...)...)
 }
 
 func (f *unixInstallerFixture) run(shell string, extra ...string) (string, error) {
@@ -144,7 +174,7 @@ func (f *unixInstallerFixture) run(shell string, extra ...string) (string, error
     return string(out), err
 }
 
-func TestUnixInstallerLatestRCOverwriteAndPATH(t *testing.T) {
+func TestUnixInstallerLatestStableOverwriteAndPATH(t *testing.T) {
     f := newUnixInstallerFixture(t, "Linux", "x86_64", false)
     binary := filepath.Join(f.install, "loaf")
     bashRC, bashProfile := filepath.Join(f.home, ".bashrc"), filepath.Join(f.home, ".bash_profile")
@@ -244,10 +274,10 @@ func TestUnixInstallerPlatformAndShells(t *testing.T) {
     }
 }
 
-func TestUnixInstallerExplicitVersionAndNoPATH(t *testing.T) {
+func TestUnixInstallerExplicitPrereleaseAndNoPATH(t *testing.T) {
     f := newUnixInstallerFixture(t, "Linux", "amd64", false)
-    out, err := f.run("/bin/bash", "LOAF_VERSION="+installerVersion, "LOAF_NO_MODIFY_PATH=1")
-    if err != nil {
+    out, err := f.run("/bin/bash", "LOAF_VERSION="+prereleaseVersion, "LOAF_NO_MODIFY_PATH=1")
+    if err != nil || !strings.Contains(out, prereleaseVersion) {
         t.Fatalf("install: %v\n%s", err, out)
     }
     f.mu.Lock()
@@ -265,6 +295,19 @@ func TestUnixInstallerExplicitVersionAndNoPATH(t *testing.T) {
     out, err = f.run("/usr/bin/fish", "LOAF_VERSION="+installerVersion, "LOAF_NO_MODIFY_PATH=1")
     if err != nil || !strings.Contains(out, "or set -gx PATH ") {
         t.Fatalf("fish opt-out activation: %v\n%s", err, out)
+    }
+}
+
+func TestUnixInstallerRejectsPrereleaseAndMissingStableOnDefaultDiscovery(t *testing.T) {
+    for _, target := range []string{"/releases/tag/" + prereleaseVersion, "/releases"} {
+        f := newUnixInstallerFixture(t, "Linux", "amd64", false)
+        f.mu.Lock()
+        f.latestTarget = target
+        f.mu.Unlock()
+        out, err := f.run("/bin/sh", "LOAF_NO_MODIFY_PATH=1")
+        if err == nil || !strings.Contains(out, "No valid published stable release") {
+            t.Fatalf("target %s should fail stable discovery: err=%v out=%s", target, err, out)
+        }
     }
 }
 

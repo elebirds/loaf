@@ -17,6 +17,8 @@ type SyncInput struct {
     Mode             *string
     RespectGitignore *bool
     Exclude          []string
+    Checksum         *bool
+    AllowLarge       *bool
     Policy           CallPolicy
 }
 
@@ -51,7 +53,8 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    policy, err := config.ResolveSync(c.Settings.Sync, file.Sync, config.SyncSettings{Mode: value(in.Mode), RespectGitignore: in.RespectGitignore, Exclude: in.Exclude})
+    syncOverride := config.SyncSettings{Mode: value(in.Mode), RespectGitignore: in.RespectGitignore, Exclude: in.Exclude, Checksum: in.Checksum, AllowLarge: in.AllowLarge}
+    policy, err := config.ResolveSync(c.Settings.Sync, file.Sync, syncOverride)
     if err != nil {
         return result, err
     }

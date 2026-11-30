@@ -14,7 +14,13 @@ func TestSyncSettingsMergeIndividualFieldsAndAppendExclusions(t *testing.T) {
     project := SyncSettings{Mode: "mirror", Exclude: []string{"project/"}}
     cli := SyncSettings{RespectGitignore: &yes, Exclude: []string{"command/"}}
     policy, err := ResolveSync(global, project, cli)
-    want := SyncPolicy{"mirror", true, []string{"global/", "project/", "command/"}}
+    want := SyncPolicy{
+        Mode:              "mirror",
+        RespectGitignore:  true,
+        MaxFileSizeBytes:  DefaultMaxSyncFileBytes,
+        MaxTotalSizeBytes: DefaultMaxSyncTotalBytes,
+        Exclude:           []string{"global/", "project/", "command/"},
+    }
     if err != nil || !reflect.DeepEqual(policy, want) || len(global.Exclude) != 1 {
         t.Fatal(policy, err)
     }
@@ -26,7 +32,10 @@ func TestSyncSettingsMergeIndividualFieldsAndAppendExclusions(t *testing.T) {
     if err != nil || policy.RespectGitignore || policy.Mode != "mirror" {
         t.Fatal("unset project field masked a global default", policy, err)
     }
-    for _, layer := range []SyncSettings{{Mode: "typo"}, {Exclude: []string{"!.env"}}, {Exclude: []string{"a\nb"}}, {Exclude: []string{""}}} {
+    if _, err := ResolveSync(SyncSettings{Exclude: []string{"!keep.bin"}, MaxFileSize: "100MiB", MaxTotalSize: "1GB"}); err != nil {
+        t.Fatal("rejected valid negation or byte size", err)
+    }
+    for _, layer := range []SyncSettings{{Mode: "typo"}, {Exclude: []string{"!"}}, {Exclude: []string{"a\nb"}}, {Exclude: []string{""}}, {MaxFileSize: "bad"}, {MaxFileSize: "0"}, {MaxFileSize: "0MB"}, {MaxTotalSize: "-1MB"}} {
         if _, err := ResolveSync(layer); err == nil {
             t.Fatal("accepted invalid settings", layer)
         }

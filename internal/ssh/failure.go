@@ -33,26 +33,9 @@ func FailureKind(err error) string {
     }
     var f *fault.Error
     if errors.As(err, &f) {
-        detail, _ := f.Params["Detail"].(string)
-        detail = strings.ToLower(detail)
-        tests := []struct {
-            kind     string
-            patterns []string
-        }{
-            {"host_trust", []string{"host key verification failed", "remote host identification has changed"}},
-            {"authentication", []string{"permission denied", "authentication failed", "too many authentication failures"}},
-            {"configuration", []string{"bad configuration", "bad owner or permissions", "bad configuration option"}},
-            {"name_resolution", []string{"could not resolve hostname", "name or service not known", "nodename nor servname"}},
-            {"connection_refused", []string{"connection refused"}},
-            {"connection_timeout", []string{"connection timed out", "operation timed out"}},
-            {"connection_reset", []string{"connection reset"}},
-            {"connection_closed", []string{"connection closed", "broken pipe", "unexpected end of file"}},
-        }
-        for _, test := range tests {
-            for _, pattern := range test.patterns {
-                if strings.Contains(detail, pattern) {
-                    return test.kind
-                }
+        if detail, ok := f.Params["Detail"].(string); ok && detail != "" {
+            if kind, _ := diagnosticKind(strings.ToLower(detail)); kind != "ssh_transport" {
+                return kind
             }
         }
         var scoped *scopedTransportError

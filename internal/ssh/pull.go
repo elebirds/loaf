@@ -139,7 +139,7 @@ func (r Rsync) pull(ctx context.Context, target config.Target, runner, destinati
         return result, pullFailure("PULL_FAILED", err, "")
     }
     shell, host := r.remoteShell(target, batch)
-    args := []string{"-rlt", "--relative", "--safe-links", "--from0", "--files-from=-", "--out-format=LOAF_CHANGE:%i", "--rsync-path=" + sender, "-e", shell}
+    args := []string{"-rlt", "--relative", "--copy-unsafe-links", "--from0", "--files-from=-", "--out-format=LOAF_CHANGE:%i", "--rsync-path=" + sender, "-e", shell}
     if input.Checksum {
         args = append(args, "--checksum")
     }

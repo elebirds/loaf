@@ -8,22 +8,28 @@ import (
     "encoding/json"
     "errors"
     "io"
+    "math"
     "net/http"
     "net/url"
     "regexp"
+    "sort"
     "strconv"
     "strings"
+    "sync"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
 )
 
+const maxParallelQuotes = 5
+
 // Factory manually composes the two concrete products. HTTP is an injectable
 // transport for contract tests, not a configurable platform/token destination.
 type Factory struct {
-    HTTP       *http.Client
-    LookupEnv  func(string) (string, bool)
-    ReadSecret func(context.Context, cloud.CredentialRef) (string, error)
+    HTTP        *http.Client
+    LookupEnv   func(string) (string, bool)
+    ReadSession func(context.Context, cloud.CredentialRef) (cloud.Session, error)
+    SaveSession func(context.Context, cloud.Account, cloud.Session) error
 }
 
 // Open resolves a user-owned credential reference only when an API is needed.
@@ -41,14 +47,14 @@ func (f Factory) Open(ctx context.Context, name string, a cloud.Account, product
         return nil, err
     }
     token := ""
+    var session *cloud.Session
     if a.Credential.Env != "" && f.LookupEnv != nil {
         token, _ = f.LookupEnv(a.Credential.Env)
     } else if a.Credential.Key != "" {
-        if f.ReadSecret == nil {
+        if f.ReadSession == nil {
             return nil, &cloud.APIError{Code: "CREDENTIAL_STORE_UNAVAILABLE"}
         }
-        var err error
-        token, err = f.ReadSecret(ctx, a.Credential)
+        s, err := f.ReadSession(ctx, a.Credential)
         if err != nil {
             var api *cloud.APIError
             if errors.As(err, &api) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -56,12 +62,17 @@ func (f Factory) Open(ctx context.Context, name string, a cloud.Account, product
             }
             return nil, &cloud.APIError{Code: "CREDENTIAL_STORE_UNAVAILABLE"}
         }
+        token = s.Token
+        session = &s
     }
     if token == "" || strings.ContainsAny(token, "\r\n\x00") {
         return nil, &cloud.APIError{Code: "AUTH_REQUIRED"}
     }
     api := f.newAPI(a, product, token)
     api.account = name
+    api.session = session
+    api.refresh = f.Login
+    api.saveSession = f.SaveSession
     if a.Credential.Identity != (cloud.Identity{}) {
         actual, standard, pro, err := api.inspectIdentity(ctx)
         if err != nil {
@@ -105,12 +116,100 @@ func (f Factory) newAPI(a cloud.Account, product, token string) *api {
 }
 
 type api struct {
-    account      string
-    settings     cloud.Account
-    product      string
-    token        string
-    http         *http.Client
-    host, prefix string
+    account            string
+    settings           cloud.Account
+    product            string
+    mu                 sync.Mutex
+    token              string
+    session            *cloud.Session
+    refresh            func(context.Context, cloud.LoginInput) (cloud.Session, error)
+    saveSession        func(context.Context, cloud.Account, cloud.Session) error
+    noRefresh          bool
+    refreshFailedToken string
+    refreshErr         error
+    http               *http.Client
+    host, prefix       string
+}
+
+func (a *api) currentToken() string {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+    return a.token
+}
+
+func (a *api) setToken(token string) {
+    a.mu.Lock()
+    a.token = token
+    a.mu.Unlock()
+}
+
+func (a *api) canRefresh() bool {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+    return !a.noRefresh && a.settings.Credential.Mode == "session" && a.session != nil && a.session.Digest != "" && a.refresh != nil
+}
+
+func permanentRefreshFailure(err error) bool {
+    if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+        return false
+    }
+    var api *cloud.APIError
+    if !errors.As(err, &api) {
+        return false
+    }
+    switch api.Code {
+    case "AUTH_CHALLENGE_REQUIRED", "AUTH_INVALID_CREDENTIALS", "AUTH_FAILED", "IDENTITY_MISMATCH":
+        return true
+    }
+    return false
+}
+
+// refreshSession transparently re-authenticates once using the stored SHA-1 digest.
+// Concurrent callers observing the same expired token share one login attempt;
+// challenges (captcha/SMS) stop cleanly without looping.
+func (a *api) refreshSession(ctx context.Context, failedToken string) (string, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+    if a.token != "" && a.token != failedToken {
+        return a.token, nil
+    }
+    if a.refreshErr != nil && a.refreshFailedToken == failedToken {
+        return "", a.refreshErr
+    }
+    if a.noRefresh || a.settings.Credential.Mode != "session" || a.session == nil || a.session.Digest == "" || a.refresh == nil {
+        return "", nil
+    }
+    in := cloud.LoginInput{
+        Username:  a.session.Username,
+        PhoneArea: a.session.PhoneArea,
+        Digest:    a.session.Digest,
+        DeviceID:  a.session.DeviceID,
+    }
+    fresh, err := a.refresh(ctx, in)
+    if err != nil {
+        if permanentRefreshFailure(err) {
+            a.refreshFailedToken = failedToken
+            a.refreshErr = err
+        }
+        return "", err
+    }
+    if a.settings.Credential.Identity != (cloud.Identity{}) && fresh.Identity != a.settings.Credential.Identity {
+        err = &cloud.APIError{Code: "IDENTITY_MISMATCH"}
+        a.refreshFailedToken = failedToken
+        a.refreshErr = err
+        return "", err
+    }
+    a.token = fresh.Token
+    updated := fresh
+    a.session = &updated
+    a.refreshFailedToken = ""
+    a.refreshErr = nil
+    if a.saveSession != nil && a.settings.Credential.Key != "" {
+        saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+        _ = a.saveSession(saveCtx, a.settings, fresh)
+        cancel()
+    }
+    return a.token, nil
 }
 
 // Standard uses a web-session token, with ordinary console inventory.
@@ -128,7 +227,7 @@ func text(o object, key string) string {
     return value
 }
 
-func integer(o object, key string) *int {
+func integer64(o object, key string) *int64 {
     raw := o[key]
     if len(raw) == 0 || string(raw) == "null" {
         return nil
@@ -141,7 +240,15 @@ func integer(o object, key string) *int {
     if err != nil || n < 0 {
         return nil
     }
-    value := int(n)
+    return &n
+}
+
+func integer(o object, key string) *int {
+    n := integer64(o, key)
+    if n == nil || *n > math.MaxInt {
+        return nil
+    }
+    value := int(*n)
     return &value
 }
 
@@ -160,10 +267,27 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // request preserves ambiguity on every mutating transport or server failure.
 // It exposes only an allowlisted code, never arbitrary provider diagnostics.
+// When a saved session with a stored SHA-1 digest encounters 401/TokenExpired,
+// it refreshes once transparently and retries the rejected request once.
 func (a *api) request(ctx context.Context, method, path string, body any, mutation bool) (json.RawMessage, error) {
+    usedToken := a.currentToken()
+    raw, authExpired, err := a.requestOnce(ctx, method, path, body, mutation, usedToken)
+    if err != nil && authExpired && a.canRefresh() {
+        newToken, refreshErr := a.refreshSession(ctx, usedToken)
+        if refreshErr != nil {
+            return nil, refreshErr
+        }
+        if newToken != "" {
+            raw, _, err = a.requestOnce(ctx, method, path, body, mutation, newToken)
+        }
+    }
+    return raw, err
+}
+
+func (a *api) requestOnce(ctx context.Context, method, path string, body any, mutation bool, token string) (json.RawMessage, bool, error) {
     data, err := json.Marshal(body)
     if err != nil {
-        return nil, err
+        return nil, false, err
     }
     address := a.host + a.endpoint(path)
     var input io.Reader = bytes.NewReader(data)
@@ -177,9 +301,9 @@ func (a *api) request(ctx context.Context, method, path string, body any, mutati
     }
     request, err := http.NewRequestWithContext(ctx, method, address, input)
     if err != nil {
-        return nil, &cloud.APIError{Code: "BAD_REQUEST"}
+        return nil, false, &cloud.APIError{Code: "BAD_REQUEST"}
     }
-    request.Header.Set("Authorization", a.token)
+    request.Header.Set("Authorization", token)
     request.Header.Set("Content-Type", "application/json")
     request.Header.Set("Accept", "application/json")
     request.Header.Set("User-Agent", "loaf")
@@ -188,7 +312,7 @@ func (a *api) request(ctx context.Context, method, path string, body any, mutati
     }
     response, err := a.http.Do(request)
     if err != nil {
-        return nil, &cloud.APIError{Code: "TRANSPORT", Transient: true, Unconfirmed: mutation}
+        return nil, false, &cloud.APIError{Code: "TRANSPORT", Transient: true, Unconfirmed: mutation}
     }
     defer response.Body.Close()
     failure := &cloud.APIError{Code: "INVALID_RESPONSE", HTTPStatus: response.StatusCode, Unconfirmed: mutation}
@@ -196,25 +320,32 @@ func (a *api) request(ctx context.Context, method, path string, body any, mutati
     failure.RetryAfter = retryAfter(response.Header.Get("Retry-After"))
     raw, err := io.ReadAll(io.LimitReader(response.Body, 4*1024*1024+1))
     if err != nil || len(raw) > 4*1024*1024 {
-        return nil, failure
+        return nil, false, failure
     }
     var envelope struct {
         Code string          `json:"code"`
         Data json.RawMessage `json:"data"`
     }
     if json.Unmarshal(raw, &envelope) != nil {
-        return nil, failure
+        if response.StatusCode == 401 {
+            failure.Code = "AUTH_REQUIRED"
+            failure.Unconfirmed = false
+            return nil, true, failure
+        }
+        return nil, false, failure
     }
     if response.StatusCode < 200 || response.StatusCode >= 300 {
         if response.StatusCode == 401 || response.StatusCode == 403 {
             failure.Code = "AUTH_REQUIRED"
             failure.Unconfirmed = false
+            return nil, response.StatusCode == 401, failure
         }
-        return nil, failure
+        return nil, false, failure
     }
     if envelope.Code != "Success" {
         // Deliberately narrow: no message matching or retrying arbitrary API
         // errors. Unknown failure codes require human inspection, not a charge.
+        authExpired := false
         switch envelope.Code {
         case "NoStock", "GPUStockNotEnough", "MachineGpuNumUpdateFailed":
             failure.Code = "NO_STOCK"
@@ -223,18 +354,25 @@ func (a *api) request(ctx context.Context, method, path string, body any, mutati
         case "TokenExpired", "InvalidToken", "AuthenticationFailed", "AuthorizeFailed":
             failure.Code = "AUTH_REQUIRED"
             failure.Unconfirmed = false
+            authExpired = true
+        case "NeedCaptcha", "CaptchaRequired", "NeedSMS", "SMSRequired", "VerifyCodeRequired", "NeedVerifyCode":
+            failure.Code = "AUTH_CHALLENGE_REQUIRED"
+            failure.Unconfirmed = false
+        case "InstanceNotFound", "InstanceNotExist", "NotFound", "RecordNotFound":
+            failure.Code = "INSTANCE_NOT_FOUND"
+            failure.Unconfirmed = false
         case "RequestParameterIsWrong", "InvalidParameter", "InsufficientBalance", "PermissionDenied":
             failure.Code = envelope.Code
             failure.Unconfirmed = false
         default:
             failure.Code = "PROVIDER_REJECTED"
         }
-        return nil, failure
+        return nil, authExpired, failure
     }
     if envelope.Data == nil {
-        return nil, failure
+        return nil, false, failure
     }
-    return envelope.Data, nil
+    return envelope.Data, false, nil
 }
 
 // endpoint follows the web console's explicit subaccount namespace. The three
@@ -314,7 +452,7 @@ func (a *api) instance(o object) (cloud.Instance, error) {
         status = "stopped"
     case "starting", "powering_on", "creating":
         status = "starting"
-    case "stopping", "powering_off":
+    case "stopping", "powering_off", "shutting_down":
         status = "stopping"
     }
     return cloud.Instance{Ref: a.ref(id), Name: text(o, "machine_alias"), Status: status, NativeStatus: native, Region: text(o, "region_sign"), CloneDataStatus: cloneDataStatus(o), ObservedAt: time.Now().UTC()}, nil
@@ -357,6 +495,14 @@ func (a *api) listedInstance(ctx context.Context, ref cloud.Ref) (object, error)
     return nil, &cloud.APIError{Code: code}
 }
 
+func mapInstanceNotFound(err error) error {
+    var api *cloud.APIError
+    if errors.As(err, &api) && (api.HTTPStatus == http.StatusNotFound || api.Code == "INSTANCE_NOT_FOUND") {
+        return &cloud.APIError{Code: "INSTANCE_NOT_FOUND", HTTPStatus: api.HTTPStatus}
+    }
+    return err
+}
+
 func (a *api) snapshot(ctx context.Context, ref cloud.Ref) (object, error) {
     if a.product == "standard" {
         return a.listedInstance(ctx, ref)
@@ -366,7 +512,7 @@ func (a *api) snapshot(ctx context.Context, ref cloud.Ref) (object, error) {
     }
     raw, err := a.request(ctx, "GET", a.prefix+"/snapshot", map[string]string{"instance_uuid": ref.ID}, false)
     if err != nil {
-        return nil, err
+        return nil, mapInstanceNotFound(err)
     }
     var o object
     if json.Unmarshal(raw, &o) != nil || o == nil {
@@ -379,19 +525,19 @@ func (a *api) snapshot(ctx context.Context, ref cloud.Ref) (object, error) {
 func (a *api) Get(ctx context.Context, ref cloud.Ref) (cloud.Instance, error) {
     o, err := a.snapshot(ctx, ref)
     if err != nil {
-        return cloud.Instance{}, err
+        return cloud.Instance{}, mapInstanceNotFound(err)
     }
     if a.product == "pro" && a.settings.Credential.Mode == "developer" {
         raw, err := a.request(ctx, "GET", a.prefix+"/status", map[string]string{"instance_uuid": ref.ID}, false)
         if err != nil {
-            return cloud.Instance{}, err
+            return cloud.Instance{}, mapInstanceNotFound(err)
         }
         o["status"] = raw
     }
     if a.product == "pro" && a.settings.Credential.Mode == "session" && text(o, "status") == "" {
         o, err = a.listedInstance(ctx, ref)
         if err != nil {
-            return cloud.Instance{}, err
+            return cloud.Instance{}, mapInstanceNotFound(err)
         }
     }
     return a.instance(o)
@@ -446,7 +592,7 @@ func (a *api) Connection(ctx context.Context, ref cloud.Ref) (cloud.Connection, 
 var hostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 var userName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
-func (a *api) power(ctx context.Context, ref cloud.Ref, on bool) error {
+func (a *api) power(ctx context.Context, ref cloud.Ref, on, noGPU bool) error {
     if err := a.check(ref); err != nil {
         return err
     }
@@ -454,14 +600,35 @@ func (a *api) power(ctx context.Context, ref cloud.Ref, on bool) error {
     op := "/power_off"
     if on {
         op = "/power_on"
-        body["payload"] = "gpu"
+        if noGPU {
+            // AutoDL's Pro developer API only accepts payload:"gpu"; web
+            // console session endpoints accept payload:"non_gpu".
+            if a.settings.Credential.Mode == "developer" {
+                return &cloud.APIError{Code: "UNSUPPORTED_CAPABILITY"}
+            }
+            body["payload"] = "non_gpu"
+        } else {
+            body["payload"] = "gpu"
+        }
     }
     _, err := a.request(ctx, "POST", a.prefix+op, body, true)
     return err
 }
 
-func (a *api) Start(ctx context.Context, ref cloud.Ref) error { return a.power(ctx, ref, true) }
-func (a *api) Stop(ctx context.Context, ref cloud.Ref) error  { return a.power(ctx, ref, false) }
+func (a *api) Start(ctx context.Context, ref cloud.Ref) error { return a.power(ctx, ref, true, false) }
+func (a *api) StartWithOptions(ctx context.Context, ref cloud.Ref, opts cloud.StartOptions) error {
+    return a.power(ctx, ref, true, opts.NoGPU)
+}
+func (a *api) Stop(ctx context.Context, ref cloud.Ref) error { return a.power(ctx, ref, false, false) }
+
+// Release permanently deletes an AutoDL instance via the product's release endpoint.
+func (a *api) Release(ctx context.Context, ref cloud.Ref) error {
+    if err := a.check(ref); err != nil {
+        return err
+    }
+    _, err := a.request(ctx, "POST", a.prefix+"/release", map[string]string{"instance_uuid": ref.ID}, true)
+    return err
+}
 
 func created(a *api, raw json.RawMessage, err error) (cloud.Ref, error) {
     if err != nil {
@@ -484,7 +651,7 @@ func created(a *api, raw json.RawMessage, err error) (cloud.Ref, error) {
 
 func (p *Pro) Create(ctx context.Context, plan cloud.Plan, _ *cloud.Offer) (cloud.Ref, error) {
     image := plan.AutoDL
-    if image.GPUSpecUUID == "" || image.Image == "" || image.CUDAFrom == 0 || plan.Requirements.GPUCount > 4 || image.ExpandDataDiskGB != 0 {
+    if image.GPUSpecUUID == "" || !validID.MatchString(image.GPUSpecUUID) || image.Image == "" || !validID.MatchString(image.Image) || image.PrivateImageUUID != "" || image.GPUSpecID != 0 || image.CUDAFrom <= 0 || plan.Requirements.GPUCount < 1 || plan.Requirements.GPUCount > 4 || image.ExpandDataDiskGB != 0 || image.ExpandSystemDiskGB < 0 || image.ExpandSystemDiskGB > 500 {
         return cloud.Ref{}, &cloud.APIError{Code: "BAD_REQUEST"}
     }
     body := map[string]any{"req_gpu_amount": plan.Requirements.GPUCount, "expand_system_disk_by_gb": image.ExpandSystemDiskGB, "gpu_spec_uuid": image.GPUSpecUUID, "image_uuid": image.Image, "cuda_v_from": image.CUDAFrom}
@@ -496,14 +663,14 @@ func (p *Pro) Create(ctx context.Context, plan cloud.Plan, _ *cloud.Offer) (clou
 }
 
 func (s *Standard) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Offer) (cloud.Ref, error) {
-    if offer == nil || !validID.MatchString(offer.ID) || (plan.AutoDL.Image == "") == (plan.AutoDL.PrivateImageUUID == "") || plan.AutoDL.Image != "" && !validID.MatchString(plan.AutoDL.Image) || plan.AutoDL.PrivateImageUUID != "" && !validID.MatchString(plan.AutoDL.PrivateImageUUID) || plan.AutoDL.ExpandSystemDiskGB != 0 {
+    if offer == nil || !validID.MatchString(offer.ID) || plan.Requirements.GPUCount < 1 || plan.Requirements.GPUCount > 64 || plan.AutoDL.ExpandDataDiskGB < 0 || int64(plan.AutoDL.ExpandDataDiskGB) > math.MaxInt64>>30 || (plan.AutoDL.Image == "") == (plan.AutoDL.PrivateImageUUID == "") || plan.AutoDL.Image != "" && !validID.MatchString(plan.AutoDL.Image) || plan.AutoDL.PrivateImageUUID != "" && !validID.MatchString(plan.AutoDL.PrivateImageUUID) || plan.AutoDL.ExpandSystemDiskGB != 0 {
         return cloud.Ref{}, &cloud.APIError{Code: "BAD_REQUEST"}
     }
     compute, storage, err := s.quote(ctx, plan, offer.ID)
     if err != nil {
         return cloud.Ref{}, creationReadFailure(err)
     }
-    if err := checkPrice(compute, plan.Requirements); err != nil {
+    if err := cloud.CheckOfferPrice(offer.Model, compute, plan); err != nil {
         return cloud.Ref{}, err
     }
     if err := checkStorage(storage, plan.Requirements); err != nil {
@@ -520,22 +687,48 @@ func (s *Standard) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Off
     return created(s.api, raw, err)
 }
 
-// Search normalizes only fields whose units the adapter knows. Unrecognized
-// hardware fields remain unknown rather than guessing a model's specifications.
-func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit int) (cloud.InventoryPage, error) {
-    return s.SearchWindow(ctx, plan, limit, 0)
+func stripPriceRequirements(r cloud.Requirements) cloud.Requirements {
+    eligible := r
+    eligible.MaxComputeHourlyPrice = nil
+    eligible.MaxStorageDailyPrice = nil
+    if len(r.Pool) > 0 {
+        stripped := make([]cloud.PoolTier, len(r.Pool))
+        for i, tier := range r.Pool {
+            stripped[i] = cloud.PoolTier{GPUModel: tier.GPUModel}
+        }
+        eligible.Pool = stripped
+    }
+    return eligible
 }
 
-func (s *Standard) SearchWindow(ctx context.Context, plan cloud.Plan, limit, offset int) (cloud.InventoryPage, error) {
+// Search normalizes only fields whose units the adapter knows. Unrecognized
+// hardware fields remain unknown rather than guessing a model's specifications.
+func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset int) (cloud.InventoryPage, error) {
     result := cloud.InventoryPage{Offers: []cloud.Offer{}, ObservedAt: time.Now().UTC(), ScanOffset: offset}
     if limit < 1 || limit > 1000 || offset < 0 || offset > 1000000 {
         return result, &cloud.APIError{Code: "BAD_REQUEST"}
     }
+    models := plan.QueryGPUModels()
+    if models == nil {
+        models = []string{}
+    }
+    regions := append([]string{}, plan.Requirements.Regions...)
+    if regions == nil {
+        regions = []string{}
+    }
+    eligibleReq := stripPriceRequirements(plan.Requirements)
+    type candidate struct {
+        index    int
+        tier     int
+        paygHint int64
+        hasHint  bool
+        pinned   bool
+    }
+    candidates := []candidate{}
     size := min(100, limit)
     skip := offset % size
+    finished := false
     for page := offset/size + 1; result.Examined < limit; page++ {
-        models := append([]string{}, plan.Requirements.GPUModels...)
-        regions := append([]string{}, plan.Requirements.Regions...)
         body := map[string]any{"charge_type": "payg", "default_order": true, "gpu_idle_num": plan.Requirements.GPUCount, "gpu_type_name": models, "region_sign_list": regions, "page_index": page, "page_size": size}
         if plan.Clone != nil {
             body["cpu_arch"] = []string{plan.Clone.Architecture}
@@ -596,40 +789,142 @@ func (s *Standard) SearchWindow(ctx context.Context, plan cloud.Plan, limit, off
                     *offer.DiskGiB += plan.AutoDL.ExpandDataDiskGB
                 }
             }
-            eligible := plan.Requirements
-            eligible.MaxComputeHourlyPrice = nil
-            eligible.MaxStorageDailyPrice = nil
-            if len(cloud.Match(offer, eligible)) == 0 {
-                offer.ComputeHourlyPrice, offer.StorageDailyPrice, err = s.quote(ctx, plan, id)
-                if err != nil {
-                    return result, err
-                }
-            }
+            idx := len(result.Offers)
             result.Offers = append(result.Offers, offer)
+            if len(cloud.Match(offer, eligibleReq)) == 0 {
+                c := candidate{
+                    index:  idx,
+                    tier:   cloud.PoolModelTier(offer.Model, plan.Requirements),
+                    pinned: plan.OfferID != "" && offer.ID == plan.OfferID,
+                }
+                if hint := integer64(o, "payg_price"); hint != nil && *hint > 0 {
+                    c.paygHint = *hint
+                    c.hasHint = true
+                }
+                if !c.pinned && c.hasHint {
+                    if hintPrice, err := cloud.MilliCNY(c.paygHint, offer.GPUCount); err == nil && hintPrice != nil {
+                        if len(plan.Requirements.Pool) > 0 {
+                            hintOffer := offer
+                            hintOffer.ComputeHourlyPrice = hintPrice
+                            tier := cloud.PoolTierIndex(hintOffer, plan.Requirements)
+                            if tier < 0 {
+                                continue
+                            }
+                            c.tier = tier
+                        } else if cap := plan.Requirements.MaxComputeHourlyPrice; cap != nil {
+                            if hintPrice.Currency != cap.Currency || cloud.Less(*cap, *hintPrice) {
+                                continue
+                            }
+                        }
+                    }
+                }
+                candidates = append(candidates, c)
+            }
         }
         if take < len(rows) {
             result.HasMore, result.NextOffset = true, offset+result.Examined
-            return result, nil
+            finished = true
+            break
         }
         if len(data.List) < size || data.Total != nil && *data.Total <= offset+result.Examined || data.MaxPage != nil && page >= *data.MaxPage {
             result.Complete = offset == 0
-            return result, nil
+            finished = true
+            break
         }
         skip = 0
     }
-    result.HasMore, result.NextOffset = true, offset+result.Examined
+    if !finished {
+        result.HasMore, result.NextOffset = true, offset+result.Examined
+    }
+    if len(candidates) > 0 {
+        sort.SliceStable(candidates, func(i, j int) bool {
+            a, b := candidates[i], candidates[j]
+            if a.pinned != b.pinned {
+                return a.pinned
+            }
+            if a.tier != b.tier {
+                if a.tier < 0 {
+                    return false
+                }
+                if b.tier < 0 {
+                    return true
+                }
+                return a.tier < b.tier
+            }
+            if a.hasHint != b.hasHint {
+                return a.hasHint
+            }
+            if a.hasHint && a.paygHint != b.paygHint {
+                return a.paygHint < b.paygHint
+            }
+            return a.index < b.index
+        })
+        topK := candidates[:min(len(candidates), maxParallelQuotes)]
+        type quoteResult struct {
+            compute *cloud.Money
+            storage *cloud.Money
+        }
+        quoted := make([]quoteResult, len(topK))
+        quoteCtx, cancel := context.WithCancel(ctx)
+        defer cancel()
+        var wg sync.WaitGroup
+        var errMu sync.Mutex
+        var firstErr error
+        sem := make(chan struct{}, maxParallelQuotes)
+        for k, cand := range topK {
+            wg.Add(1)
+            go func(slot int, offerID string) {
+                defer wg.Done()
+                select {
+                case sem <- struct{}{}:
+                    defer func() { <-sem }()
+                case <-quoteCtx.Done():
+                    return
+                }
+                compute, storage, err := s.quote(quoteCtx, plan, offerID)
+                if err != nil {
+                    errMu.Lock()
+                    if firstErr == nil {
+                        firstErr = err
+                        cancel()
+                    }
+                    errMu.Unlock()
+                    return
+                }
+                quoted[slot] = quoteResult{compute: compute, storage: storage}
+            }(k, result.Offers[cand.index].ID)
+        }
+        wg.Wait()
+        if firstErr != nil {
+            return result, firstErr
+        }
+        for k, cand := range topK {
+            result.Offers[cand.index].ComputeHourlyPrice = quoted[k].compute
+            result.Offers[cand.index].StorageDailyPrice = quoted[k].storage
+        }
+    }
     return result, nil
 }
 
 func allocated(o object, key string, count, divisor int) *int {
-    raw := integer(o, key)
-    if raw == nil || int64(*raw) > int64(^uint64(0)>>1)/int64(count) {
+    raw := integer64(o, key)
+    if raw == nil || count <= 0 || divisor <= 0 || *raw > math.MaxInt64/int64(count) {
         return nil
     }
-    n := *raw * count / divisor
+    scaled := (*raw * int64(count)) / int64(divisor)
+    if scaled > math.MaxInt {
+        return nil
+    }
+    n := int(scaled)
     return &n
 }
 
 var _ cloud.Provider = (*Standard)(nil)
 var _ cloud.Provider = (*Pro)(nil)
 var _ cloud.Inventory = (*Standard)(nil)
+var _ cloud.OptionStarter = (*Standard)(nil)
+var _ cloud.OptionStarter = (*WebPro)(nil)
+var _ cloud.OptionStarter = (*Pro)(nil)
+var _ cloud.Releaser = (*Standard)(nil)
+var _ cloud.Releaser = (*WebPro)(nil)
+var _ cloud.Releaser = (*Pro)(nil)

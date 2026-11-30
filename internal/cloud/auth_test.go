@@ -77,18 +77,18 @@ func TestAuthenticationUsesExplicitStoreAndKeepsHistoricalReferences(t *testing.
     if err != nil || switched.Credential.Store != "file" || switched.Credential.Key == original.Credential.Key {
         t.Fatal(switched, err)
     }
-    if _, err := a.Token(ctx, original.Credential); err != nil {
+    if _, err := a.Read(ctx, original.Credential); err != nil {
         t.Fatal("switch deleted old run access", err)
     }
     if err := a.Forget(ctx, switched.Credential); err != nil || len(files.values) != 0 || len(keyring.values) != 1 {
         t.Fatal(err)
     }
-    if _, err := a.Token(ctx, switched.Credential); err == nil {
+    if _, err := a.Read(ctx, switched.Credential); err == nil {
         t.Fatal("logged-out credential remained")
     }
     fileReads := files.reads
     keyring.err = errors.New("private error: secret-token")
-    _, err = a.Token(ctx, original.Credential)
+    _, err = a.Read(ctx, original.Credential)
     apiCode(t, err, "CREDENTIAL_STORE_UNAVAILABLE")
     if files.reads != fileReads {
         t.Fatal("silently fell back to file")

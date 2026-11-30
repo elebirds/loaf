@@ -45,9 +45,3 @@ type CatalogPage struct {
 type Catalog interface {
     Catalog(context.Context, CatalogInput) (CatalogPage, error)
 }
-
-// PagedInventory optionally supports a bounded window inside the same frozen
-// requirements. A window after offset zero is never a complete stock snapshot.
-type PagedInventory interface {
-    SearchWindow(context.Context, Plan, int, int) (InventoryPage, error)
-}

@@ -4,9 +4,9 @@ import (
     "context"
     "os"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
 )
 
 func terminalPassword(ctx context.Context) ([]byte, error) {
-    return interaction.ReadTerminalSecret(ctx, os.Stdin, 4096)
+    return prompt.ReadTerminalSecret(ctx, os.Stdin, 4096)
 }

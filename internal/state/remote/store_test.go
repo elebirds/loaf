@@ -160,3 +160,63 @@ func TestConcurrentClaimsHaveOneWinner(t *testing.T) {
         t.Fatal(winners)
     }
 }
+
+func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t *testing.T) {
+    // Crash mid-init leaving staging dir + lock file must recover instead of bricking root.
+    root := t.TempDir()
+    if err := os.Mkdir(filepath.Join(root, Namespace+".init"), 0700); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(filepath.Join(root, ".loaf-init.lock"), nil, 0600); err != nil {
+        t.Fatal(err)
+    }
+    if err := Initialize(root, "project"); err != nil {
+        t.Fatalf("Initialize failed to recover stale staging artifacts: %v", err)
+    }
+    if _, err := os.Stat(filepath.Join(root, Namespace+".init")); !os.IsNotExist(err) {
+        t.Fatalf("stale init dir remained: %v", err)
+    }
+
+    // SaveCleanup must not regress status from 'cleaned' back to 'fenced'.
+    s, err := Open(root, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer s.Close()
+    now := time.Now().UTC()
+    cleaned := &wire.CleanupReceipt{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_clean", NoStartAt: &now, CleanedAt: &now}
+    if err := s.SaveCleanup(cleaned); err != nil {
+        t.Fatal(err)
+    }
+    staleFence := &wire.CleanupReceipt{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_clean", NoStartAt: &now}
+    if err := s.SaveCleanup(staleFence); err != nil {
+        t.Fatal(err)
+    }
+    var status string
+    if err := s.db.QueryRow("SELECT status FROM runs WHERE run_id='r_clean'").Scan(&status); err != nil || status != "cleaned" {
+        t.Fatalf("status regressed: %q err=%v", status, err)
+    }
+
+    // Runs() must return VERSION_MISMATCH / BAD_FORMAT instead of silently skipping rows.
+    rec := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_bad_ver"}, Status: "running", Phase: "command", CreatedAt: now}
+    if err := s.CreateRun(rec); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.db.Exec(`UPDATE runs SET request=replace(request, '"version":"dev"', '"version":"incompatible-v0"') WHERE run_id='r_bad_ver'`); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Runs([]string{"r_bad_ver"}); err == nil || err.Error() != "VERSION_MISMATCH" {
+        t.Fatalf("Runs silently skipped incompatible version: %v", err)
+    }
+
+    rec2 := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_bad_id"}, Status: "running", Phase: "command", CreatedAt: now}
+    if err := s.CreateRun(rec2); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.db.Exec(`UPDATE runs SET request=replace(request, '"run_id":"r_bad_id"', '"run_id":"r_wrong"') WHERE run_id='r_bad_id'`); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Runs([]string{"r_bad_id"}); err == nil || err.Error() != "BAD_FORMAT" {
+        t.Fatalf("Runs silently skipped mismatched run_id: %v", err)
+    }
+}

@@ -13,14 +13,14 @@ type pagedStock struct {
     windows func(int) InventoryPage
 }
 
-func (p *pagedStock) SearchWindow(_ context.Context, _ Plan, limit, offset int) (InventoryPage, error) {
+func (p *pagedStock) Search(_ context.Context, _ Plan, limit, offset int) (InventoryPage, error) {
     if limit != 100 {
         panic("limit changed")
     }
     p.offsets = append(p.offsets, offset)
     return p.windows(offset), nil
 }
-func TestPagedAcquisitionRotatesAndRechecksSameWindow(t *testing.T) {
+func TestPagedAcquisitionRotatesAndCreatesWithoutRescan(t *testing.T) {
     p := &pagedStock{fakeStock: &fakeStock{fakeProvider: &fakeProvider{}}}
     p.windows = func(offset int) InventoryPage {
         if offset == 0 {
@@ -33,27 +33,21 @@ func TestPagedAcquisitionRotatesAndRechecksSameWindow(t *testing.T) {
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3", Currency: "CNY"}
     s.Wait = func(context.Context, time.Duration) error { return nil }
     receipt, err := s.Acquire(context.Background(), in, nil)
-    if err != nil || receipt.Offer == nil || receipt.Offer.ID != "later-host" || p.creates != 1 || !reflect.DeepEqual(p.offsets, []int{0, 100, 100}) {
+    if err != nil || receipt.Offer == nil || receipt.Offer.ID != "later-host" || p.creates != 1 || !reflect.DeepEqual(p.offsets, []int{0, 100}) {
         t.Fatal(receipt, err, p.offsets)
     }
 }
 func TestPinnedLaterWindowNeverSubstitutesOtherOffer(t *testing.T) {
     p := &pagedStock{fakeStock: &fakeStock{fakeProvider: &fakeProvider{}}}
-    reads := 0
     p.windows = func(offset int) InventoryPage {
-        reads++
-        id := "wanted"
-        if reads > 1 {
-            id = "replacement"
-        }
-        return InventoryPage{Examined: 1, ScanOffset: offset, Offers: []Offer{{ID: id, GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2", Currency: "CNY"}}}}
+        return InventoryPage{Examined: 1, ScanOffset: offset, Offers: []Offer{{ID: "replacement", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2", Currency: "CNY"}}}}
     }
     s, in := serviceFixture(t, p)
     in.Plan.OfferID = "wanted"
     in.Plan.InventoryOffset = 150
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3", Currency: "CNY"}
     receipt, err := s.Acquire(context.Background(), in, nil)
-    if errorCode(err) != "NO_MATCH" || p.creates != 0 || receipt.Instance != nil || !reflect.DeepEqual(p.offsets, []int{150, 150}) {
+    if errorCode(err) != "NO_MATCH" || p.creates != 0 || receipt.Instance != nil || !reflect.DeepEqual(p.offsets, []int{150}) {
         t.Fatal(receipt, err, p.offsets)
     }
 }

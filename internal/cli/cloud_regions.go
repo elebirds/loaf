@@ -3,7 +3,7 @@ package cli
 import (
     "strings"
 
-    "github.com/elebirds/loaf/internal/cli/interaction"
+    "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/i18n"
 )
@@ -58,7 +58,7 @@ func regionGroups(items []cloud.CatalogItem) []regionGroup {
 }
 
 type regionMenu struct {
-    choices   []interaction.Choice
+    choices   []prompt.Choice
     selected  []string
     members   map[string][]string
     defaulted bool
@@ -93,14 +93,14 @@ func newRegionMenu(items []cloud.CatalogItem, current []string, l *i18n.Localize
         if partial {
             label = l.Text("cloud_region_all", map[string]any{"Value": label})
         }
-        menu.choices = append(menu.choices, interaction.Choice{Label: label, Value: key})
+        menu.choices = append(menu.choices, prompt.Choice{Label: label, Value: key})
         menu.members[key] = group.ids
         if len(chosen) == len(group.ids) {
             menu.selected = append(menu.selected, key)
         } else if partial {
             key = "exact:" + group.ids[0]
             label = l.Text("cloud_region_exact", map[string]any{"Value": group.label, "Region": strings.Join(chosen, ", ")})
-            menu.choices = append(menu.choices, interaction.Choice{Label: label, Value: key})
+            menu.choices = append(menu.choices, prompt.Choice{Label: label, Value: key})
             menu.members[key] = chosen
             menu.selected = append(menu.selected, key)
         }
@@ -109,11 +109,9 @@ func newRegionMenu(items []cloud.CatalogItem, current []string, l *i18n.Localize
         if known[id] {
             continue
         }
-        // A bounded catalog may omit a saved exact value. Keep it selectable
-        // rather than silently dropping it or turning the scope into all regions.
         known[id] = true
         key := "exact:" + id
-        menu.choices = append(menu.choices, interaction.Choice{Label: id, Value: key})
+        menu.choices = append(menu.choices, prompt.Choice{Label: id, Value: key})
         menu.members[key] = []string{id}
         menu.selected = append(menu.selected, key)
     }

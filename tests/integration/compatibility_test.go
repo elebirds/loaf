@@ -5,14 +5,10 @@ import (
     "context"
     "encoding/json"
     "errors"
-    "io"
-    "net/http"
-    "net/http/httptest"
     "os"
     "os/exec"
     "path/filepath"
     "strings"
-    "sync"
     "testing"
     "time"
 
@@ -90,16 +86,12 @@ func TestPackagedV1Compatibility(t *testing.T) {
     f := newFixture(t)
     project := compatibilityProject(t, f, old)
 
-    t.Run("run-cursor-stop-clean-abandon", func(t *testing.T) {
+    t.Run("run-logs-stop-clean", func(t *testing.T) {
         started := compatibilityData[execution.View](t, old, project, 0, "run", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; printf 'before-upgrade\n'; printf original >outputs/result.txt; printf ready >ready; while [ ! -f release ]; do sleep .03; done; printf 'after-upgrade\n'`)
         waitRunFile(t, f, started, "work/ready")
         logs := compatibilityData[execution.View](t, old, project, 0, "logs", started.ID, "--json")
-        if logs.Log == nil || logs.Log.Cursor == "" || !strings.Contains(logs.Log.Text, "before-upgrade") {
+        if logs.Log == nil || !strings.Contains(logs.Log.Text, "before-upgrade") {
             t.Fatal(logs)
-        }
-        cursor, err := wire.DecodeLogCursor(logs.Log.Cursor)
-        if err != nil || cursor.Version != before.Version {
-            t.Fatal(cursor, err)
         }
         supervisor := f.remoteSQL(started.RemoteDir, "SELECT supervisor_pid FROM runs WHERE run_id='"+started.ID+"'")
         inspected := compatibilityData[execution.LocalDetails](t, current, project, 0, "inspect", started.ID, "--json")
@@ -111,7 +103,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal("client update replaced the Supervisor", supervisor, got)
         }
         f.shell(`touch "$1/runs/$2/work/release"`, started.RemoteDir, started.ID)
-        code, stream := compatibilityCLI(t, current, project, "logs", started.ID, "-f", "--resume", logs.Log.Cursor, "--json")
+        code, stream := compatibilityCLI(t, current, project, "logs", started.ID, "-f", "--json")
         if code != 0 {
             t.Fatal(code, string(stream))
         }
@@ -134,8 +126,8 @@ func TestPackagedV1Compatibility(t *testing.T) {
                 ends++
             }
         }
-        if ends != 1 || text != "after-upgrade\n" {
-            t.Fatal("old cursor replayed or skipped bytes", ends, text, string(stream))
+        if ends != 1 || !strings.Contains(text, "before-upgrade\n") || !strings.Contains(text, "after-upgrade\n") {
+            t.Fatal("follow stream lost bytes across version boundary", ends, text, string(stream))
         }
         pulled := compatibilityData[sources.PullResult](t, current, project, 0, "pull", started.ID, "--json")
         if data, err := os.ReadFile(filepath.Join(pulled.Destination, "outputs", "result.txt")); err != nil || string(data) != "original" {
@@ -154,70 +146,24 @@ func TestPackagedV1Compatibility(t *testing.T) {
         }
 
         // Real copy failure leaves an old preparation, not an executed Run.
+        // Unified clean fences and removes the unstarted preparation.
         sourceFile(t, project, "loaf.toml", "[sync]\nmode='update'\n[outputs]\npaths=['outputs']\n")
         compatibilityData[any](t, old, project, 0, "sync", "--json")
-        f.shell(`mkfifo "$1/cache/zz-v1-unsupported"`, stopping.RemoteDir)
+        f.shell(`touch "$1/cache/zz-v1-unreadable"; chmod 000 "$1/cache/zz-v1-unreadable"`, stopping.RemoteDir)
         prepared := compatibilityData[execution.View](t, old, project, 1, "run", "--json", "--", "/bin/true")
         if prepared.ID == "" || prepared.Submission != "preparing" || prepared.Version != before.Version {
             t.Fatal(prepared)
         }
-        compatibilityData[client.AbandonBatch](t, current, project, 0, "abandon", prepared.ID, "--dry-run", "--json")
-        abandoned := compatibilityData[client.AbandonBatch](t, current, project, 0, "abandon", prepared.ID, "--yes", "--json")
-        if len(abandoned.Runs) != 1 || abandoned.Runs[0].NoStartAt == nil || abandoned.Runs[0].CleanedAt == nil || abandoned.Runs[0].Run.Version != before.Version {
-            t.Fatal(abandoned)
+        compatibilityData[client.CleanBatch](t, current, project, 0, "clean", prepared.ID, "--dry-run", "--json")
+        cleaned := compatibilityData[client.CleanBatch](t, current, project, 0, "clean", prepared.ID, "--yes", "--json")
+        if len(cleaned.Runs) != 1 || !cleaned.Runs[0].Cleaned || cleaned.Runs[0].Run.Version != before.Version {
+            t.Fatal(cleaned)
         }
-        f.shell(`rm "$1/cache/zz-v1-unsupported"`, stopping.RemoteDir)
-    })
-
-    t.Run("notification-state-and-dedup", func(t *testing.T) {
-        notificationProject := compatibilityProject(t, f, old)
-        var mu sync.Mutex
-        accepted, uncertain := 0, 0
-        receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-            io.Copy(io.Discard, r.Body)
-            mu.Lock()
-            if r.URL.Path == "/uncertain" {
-                uncertain++
-            } else {
-                accepted++
-            }
-            mu.Unlock()
-            if r.URL.Path == "/uncertain" {
-                connection, _, err := w.(http.Hijacker).Hijack()
-                if err == nil {
-                    connection.Close()
-                }
-                return
-            }
-            w.WriteHeader(http.StatusAccepted)
-        }))
-        defer receiver.Close()
-        for _, name := range []string{"accepted", "uncertain"} {
-            compatibilityData[client.DestinationRecord](t, old, notificationProject, 0, "notify", "destination", "add", name, "--kind", "webhook", "--endpoint", receiver.URL+"/"+name, "--json")
+        fenced := compatibilityData[execution.LocalDetails](t, current, project, 0, "inspect", prepared.ID, "--json")
+        if fenced.Version != before.Version || fenced.CleanedAt == nil {
+            t.Fatal("unified clean lost old preparation origin", fenced)
         }
-        first := compatibilityData[execution.View](t, old, notificationProject, 0, "run", "--notify", "accepted", "--notify", "uncertain", "--wait", "5s", "--json", "--", "/bin/true")
-        if first.Status != "succeeded" {
-            t.Fatal(first)
-        }
-        compatibilityData[client.NotifyServeResult](t, old, notificationProject, 3, "notify", "serve", "--once", "--json")
-        // A second original-version intent has not yet been collected or sent.
-        second := compatibilityData[execution.View](t, old, notificationProject, 0, "run", "--notify", "accepted", "--wait", "5s", "--json", "--", "/bin/true")
-        if second.Status != "succeeded" {
-            t.Fatal(second)
-        }
-        result := compatibilityData[client.NotifyServeResult](t, current, notificationProject, 3, "notify", "serve", "--once", "--json")
-        if result.Attempted != 1 || result.Accepted != 1 || result.Unconfirmed != 1 {
-            t.Fatal("upgrade lost pending/unconfirmed state", result)
-        }
-        replay := compatibilityData[client.NotifyServeResult](t, current, notificationProject, 3, "notify", "serve", "--once", "--json")
-        if replay.Attempted != 0 || replay.Unconfirmed != 1 {
-            t.Fatal("upgrade replayed accepted or ambiguous sends", replay)
-        }
-        mu.Lock()
-        defer mu.Unlock()
-        if accepted != 2 || uncertain != 1 {
-            t.Fatal("source cursor or dedup was reset", accepted, uncertain)
-        }
+        f.shell(`chmod 600 "$1/cache/zz-v1-unreadable"; rm "$1/cache/zz-v1-unreadable"`, stopping.RemoteDir)
     })
 
     t.Run("old-coordinator-new-admission", func(t *testing.T) {
@@ -228,37 +174,40 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal(enabled)
         }
         coordinator := f.shell(`pgrep -f "^/home/researcher/.local/share/loaf/bin/$1/loaf-runner __coordinate "`, before.Version)
-        first := compatibilityData[client.QueueSubmitResult](t, old, firstProject, 0, "queue", "submit", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; while [ ! -f /tmp/loaf-v1-queue-release ]; do sleep .03; done; printf old >outputs/result.txt`)
-        if first.Request == nil {
+        first := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--queue", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; while [ ! -f /tmp/loaf-v1-queue-release ]; do sleep .03; done; printf old >outputs/result.txt`)
+        if first.Queue == nil || first.QueueRequestID == "" {
             t.Fatal(first)
         }
         sourceFile(t, secondProject, "input.txt", "frozen-new-input")
-        second := compatibilityData[client.QueueSubmitResult](t, current, secondProject, 0, "queue", "submit", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; cat input.txt >outputs/result.txt`)
-        if second.Request == nil || second.Request.TargetID != first.Request.TargetID || second.Request.Sequence <= first.Request.Sequence {
+        second := compatibilityData[execution.View](t, current, secondProject, 0, "run", "--queue", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; cat input.txt >outputs/result.txt`)
+        if second.Queue == nil || second.Queue.TargetID != first.Queue.TargetID || second.Queue.Sequence <= first.Queue.Sequence {
             t.Fatal("upgrade created a second capacity ledger", first, second)
         }
-        waiting := compatibilityData[queue.Result](t, current, secondProject, 0, "queue", "show", second.Request.ID, "--json")
-        if waiting.Request == nil || waiting.Request.State != "queued" {
+        waiting := compatibilityData[execution.View](t, current, secondProject, 0, "status", second.ID, "--json")
+        if waiting.Queue == nil || waiting.Queue.State != "queued" {
             t.Fatal("new submission bypassed old Coordinator capacity", waiting)
         }
         sourceFile(t, secondProject, "input.txt", "later-edit")
         compatibilityData[any](t, current, secondProject, 0, "sync", "--json")
-        canceled := compatibilityData[client.QueueSubmitResult](t, old, firstProject, 0, "queue", "submit", "--json", "--", "/bin/true")
-        if canceled.Request == nil {
+        canceled := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--queue", "--json", "--", "/bin/true")
+        if canceled.Queue == nil {
             t.Fatal(canceled)
         }
-        compatibilityData[queue.Result](t, current, firstProject, 0, "queue", "cancel", canceled.Request.ID, "--json")
-        compatibilityData[any](t, current, firstProject, 0, "queue", "clean", canceled.Request.ID, "--yes", "--json")
+        stopped := compatibilityData[execution.View](t, current, firstProject, 0, "stop", canceled.ID, "--json")
+        if stopped.Status != "stopped" || stopped.Reason != "QUEUE_CANCELED" {
+            t.Fatal("unified stop did not cancel old queued run", stopped)
+        }
+        compatibilityData[any](t, current, firstProject, 0, "clean", canceled.ID, "--yes", "--json")
         f.shell(`touch /tmp/loaf-v1-queue-release`)
         wait(t, 20*time.Second, func() bool {
-            result := compatibilityData[execution.View](t, current, secondProject, 0, "status", second.Request.RunID, "--json")
+            result := compatibilityData[execution.View](t, current, secondProject, 0, "status", second.ID, "--json")
             return result.Status == "succeeded"
         })
-        oldResult := compatibilityData[queue.Result](t, current, firstProject, 0, "queue", "show", first.Request.ID, "--json")
-        if oldResult.Request == nil || oldResult.Request.RunID != first.Request.RunID {
+        oldResult := compatibilityData[execution.View](t, current, firstProject, 0, "status", first.ID, "--json")
+        if oldResult.ID != first.ID || oldResult.Status != "succeeded" {
             t.Fatal("upgrade replaced the original queued Run", oldResult)
         }
-        pulled := compatibilityData[sources.PullResult](t, current, secondProject, 0, "pull", second.Request.RunID, "--json")
+        pulled := compatibilityData[sources.PullResult](t, current, secondProject, 0, "pull", second.ID, "--json")
         if data, err := os.ReadFile(filepath.Join(pulled.Destination, "outputs", "result.txt")); err != nil || string(data) != "frozen-new-input" {
             t.Fatal("old Coordinator lost the new frozen input", string(data), err)
         }

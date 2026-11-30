@@ -7,6 +7,7 @@ import (
     "strings"
     "testing"
     "time"
+    "unicode/utf8"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -240,5 +241,94 @@ func TestLatestAmbiguityAndBoundObservation(t *testing.T) {
     }
     if request(actual, time.Nanosecond, 100).WaitMillis != 1 {
         t.Fatal("positive wait became an unbounded follow")
+    }
+}
+
+func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T) {
+    service, input, _, remote := executionFixture(t)
+    store := service.Index.(*local.Store)
+    input.WebhookURL = "http://10.0.0.5/hook"
+    input.WebhookAllowInsecureHTTP = true
+    input.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
+        return store.ClaimJob(ctx, "train-exp-42", ref, nil)
+    }
+    submitted, err := service.Submit(context.Background(), input, nil)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if submitted.JobKey != "train-exp-42" || submitted.Ref.JobKey != "train-exp-42" {
+        t.Fatalf("Submit dropped JobKey: %+v", submitted)
+    }
+    if !remote.request.WebhookAllowInsecureHTTP {
+        t.Fatalf("Submit dropped WebhookAllowInsecureHTTP: %+v", remote.request)
+    }
+    saved, err := store.Run(input.Project.ID, submitted.ID)
+    if err != nil || saved.JobKey != "train-exp-42" || saved.Submission != "submitted" {
+        t.Fatalf("persisted RunRef lost JobKey: %+v err=%v", saved, err)
+    }
+}
+
+func TestTrimTailBytesPreservesUTF8Boundaries(t *testing.T) {
+    s := "你好世界"
+    trimmed := trimTailBytes(s, 7)
+    if !utf8.ValidString(trimmed) || trimmed != "世界" {
+        t.Fatalf("got %q (valid=%v), want %q", trimmed, utf8.ValidString(trimmed), "世界")
+    }
+    if got := trimTailBytes(s, 0); got != "" {
+        t.Fatalf("got %q, want empty", got)
+    }
+}
+
+type followEventRemote struct {
+    Remote
+    events []wire.LogEvent
+}
+
+func (f followEventRemote) Follow(_ context.Context, _ config.Target, _ string, _ wire.Request, _ bool, emit func(wire.LogEvent) error) error {
+    for _, ev := range f.events {
+        if err := emit(ev); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+
+func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
+    service, input, _, _ := executionFixture(t)
+    store := service.Index.(*local.Store)
+    now := time.Now().UTC()
+    ref := task.RunRef{
+        ID:             "r_000000000000000000000099",
+        ProjectID:      input.Project.ID,
+        Target:         input.Target,
+        Connection:     input.Connection,
+        RemoteDir:      "/remote/project",
+        Runner:         "/remote/runner",
+        Version:        wire.Version,
+        QueueRequestID: "q_000000000000000000000099",
+        CreatedAt:      now,
+        Submission:     "queued",
+    }
+    if err := store.SaveRun(context.Background(), ref); err != nil {
+        t.Fatal(err)
+    }
+    attempted := now.Add(time.Second)
+    req := request(ref, 0, 100)
+    req.QueueRequestID = ref.QueueRequestID
+    req.AttemptedAt = &attempted
+    service.Remote = followEventRemote{
+        events: []wire.LogEvent{{
+            Type:   "chunk",
+            Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 456},
+            Log:    wire.LogChunk{Text: "started\n"},
+        }},
+    }
+    got, err := service.Follow(context.Background(), ref, 0, 100, true, nil)
+    if err != nil || got.Submission != "submitted" {
+        t.Fatalf("Follow did not promote queued run: got=%+v err=%v", got, err)
+    }
+    saved, err := store.Run(ref.ProjectID, ref.ID)
+    if err != nil || saved.Submission != "submitted" || saved.AttemptedAt == nil || !saved.AttemptedAt.Equal(attempted) {
+        t.Fatalf("persisted queued run not promoted: %+v err=%v", saved, err)
     }
 }

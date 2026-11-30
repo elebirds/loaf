@@ -30,7 +30,7 @@ func TestHostNativeScopedRecovery(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    cmd := exec.CommandContext(ctx, binary, "-test.run=^TestNative(PrivateConnectionWithRsync|ResumableLogConnection)$", "-test.v")
+    cmd := exec.CommandContext(ctx, binary, "-test.run=^TestNativePrivateConnectionWithRsync$", "-test.v")
     cmd.Env = append(os.Environ(), "LOAF_NATIVE_SCOPE_RUNNER="+runner.Path, "LOAF_NATIVE_SCOPE_CONFIG="+f.config, "LOAF_NATIVE_SCOPE_DEST=researcher@fixture", "LOAF_NATIVE_SCOPE_ROOT=/home/researcher/native 'space' scope")
     out, err := cmd.CombinedOutput()
     if err != nil {

@@ -41,11 +41,11 @@ func TestBoundedLogTailsAndFinalStream(t *testing.T) {
     }
     huge := strings.Repeat("x", logLimit*2)
     writeSource(t, dir, "output.log", huge)
-    chunk, err := readLogFile(dir, 100, nil, req, nil)
+    chunk, err := readLogFile(dir, 100, nil, logLimit)
     if err != nil || len(chunk.Text) > logLimit || !chunk.Truncated || chunk.Offset != int64(len(huge)) {
         t.Fatal(len(chunk.Text), chunk.Offset, err)
     }
-    zero, err := readLogFile(dir, 0, nil, req, nil)
+    zero, err := readLogFile(dir, 0, nil, logLimit)
     if err != nil || zero.Text != "" || zero.Offset != int64(len(huge)) {
         t.Fatal(zero, err)
     }
@@ -54,7 +54,7 @@ func TestBoundedLogTailsAndFinalStream(t *testing.T) {
     position := int64(0)
     var joined strings.Builder
     for position < int64(len(unicode)) {
-        part, err := readLogFile(dir, 0, &position, req, nil)
+        part, err := readLogFile(dir, 0, &position, logLimit)
         if err != nil || !utf8.ValidString(part.Text) || part.Offset <= position {
             t.Fatal(part.Offset, err)
         }
@@ -66,7 +66,7 @@ func TestBoundedLogTailsAndFinalStream(t *testing.T) {
     }
     os.Remove(filepath.Join(dir, "output.log"))
     os.Symlink("/etc/passwd", filepath.Join(dir, "output.log"))
-    if _, err := readLogFile(dir, 100, nil, req, nil); err == nil {
+    if _, err := readLogFile(dir, 100, nil, logLimit); err == nil {
         t.Fatal("followed log symlink")
     }
 }
@@ -105,9 +105,9 @@ func TestQueryDoesNotCreateDirectoriesOrRewriteUnknownRecords(t *testing.T) {
     }
 }
 
-func TestLogCursorResumesBytesAndRejectsChangedIdentityOrBoundary(t *testing.T) {
+func TestCappedLogWriterRotationAndFailureTail(t *testing.T) {
     root := managedRoot(t)
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: "project", RunID: "cursor", Tail: 100}
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "rotated", Tail: 0}
     dir, err := runPath(req)
     if err != nil {
         t.Fatal(err)
@@ -115,58 +115,85 @@ func TestLogCursorResumesBytesAndRejectsChangedIdentityOrBoundary(t *testing.T) 
     if err := os.Mkdir(dir, 0700); err != nil {
         t.Fatal(err)
     }
-    if chunk, err := readLogFile(dir, 100, nil, req, nil); err != nil || chunk.Text != "" || chunk.Offset != 0 {
-        t.Fatal(chunk, err)
-    }
-    path := filepath.Join(dir, "output.log")
-    first, err := readLogRequest(req, "")
-    if err != nil || first.Offset != 0 || first.Cursor == "" {
-        t.Fatal(first, err)
-    }
-    writeSource(t, dir, "output.log", "first 中文\n")
-    initial, err := readLogRequest(req, first.Cursor)
-    if err != nil || initial.Text != "first 中文\n" || initial.Cursor == "" {
-        t.Fatal(initial, err)
-    }
-    f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+    logPath := filepath.Join(dir, "output.log")
+    w, err := openCappedLogWithLimit(logPath, 64)
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := f.WriteString("second\n"); err != nil {
+    firstChunk := strings.Repeat("a", 40) + "\n"
+    secondChunk := strings.Repeat("b", 40) + "\n"
+    thirdChunk := "after-rotation\n"
+    if _, err := w.Write([]byte(firstChunk)); err != nil {
         t.Fatal(err)
     }
-    f.Close()
-    resumed, err := readLogRequest(req, initial.Cursor)
-    if err != nil || resumed.Text != "second\n" || resumed.Offset != int64(len("first 中文\nsecond\n")) {
-        t.Fatal(resumed, err)
-    }
-    other := req
-    other.RunID = "other"
-    if _, err := readLogRequest(other, initial.Cursor); err == nil || err.Error() != "BAD_LOG_CURSOR" {
+    if _, err := w.Write([]byte(secondChunk)); err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(path, []byte("rewritten content that is longer than the cursor"), 0600); err != nil {
+    if _, err := w.Write([]byte(thirdChunk)); err != nil {
         t.Fatal(err)
     }
-    if _, err := readLogRequest(req, initial.Cursor); err == nil || err.Error() != "LOG_CHANGED" {
-        t.Fatal("accepted same-inode rewrite", err)
-    }
-    writeSource(t, dir, "output.log", "first 中文\nsecond\n")
-    fresh, err := readLogRequest(req, "")
-    if err != nil {
+    if err := w.SyncAndClose(); err != nil {
         t.Fatal(err)
     }
-    if err := os.Rename(path, path+".old"); err != nil {
+    if _, err := w.Write([]byte("closed")); err == nil {
+        t.Fatal("wrote to closed cappedLogWriter")
+    }
+    prevData, err := os.ReadFile(logPath + ".prev")
+    if err != nil || string(prevData) != firstChunk {
+        t.Fatalf("prev=%q err=%v", string(prevData), err)
+    }
+    curData, err := os.ReadFile(logPath)
+    if err != nil || string(curData) != secondChunk+thirdChunk {
+        t.Fatalf("cur=%q err=%v", string(curData), err)
+    }
+
+    // Stream offset larger than rotated file size resets cleanly to 0.
+    staleOffset := int64(9999)
+    resumed, err := readLogFile(dir, 0, &staleOffset, logLimit)
+    if err != nil || resumed.Text != secondChunk+thirdChunk || resumed.Offset != int64(len(secondChunk+thirdChunk)) {
+        t.Fatalf("resumed=%+v err=%v", resumed, err)
+    }
+
+    // readFailureTail returns at most 60 lines and caps at 32 KiB.
+    var lines strings.Builder
+    for i := 1; i <= 80; i++ {
+        lines.WriteString("line-")
+        lines.WriteString(strings.Repeat("0", 3))
+        lines.WriteByte('\n')
+    }
+    lines.WriteString("final-error-line\n")
+    writeSource(t, dir, "output.log", lines.String())
+    tail := readFailureTail(dir)
+    if gotLines := strings.Count(tail, "\n"); gotLines != failureTailLines {
+        t.Fatalf("got %d lines, want %d", gotLines, failureTailLines)
+    }
+    if !strings.HasSuffix(tail, "final-error-line\n") {
+        t.Fatalf("tail missing final line: %q", tail)
+    }
+
+    // Observe with Tail==0 auto-attaches failure tail for failed/lost runs, but not succeeded.
+    code := 1
+    if err := seedRecord(dir, &wire.RunRecord{FormatVersion: 1, Request: req, Status: "failed", ExitCode: &code}); err != nil {
         t.Fatal(err)
     }
-    writeSource(t, dir, "output.log", "first 中文\nsecond\n")
-    if _, err := readLogRequest(req, fresh.Cursor); err == nil || err.Error() != "LOG_CHANGED" {
-        t.Fatal("accepted replacement", err)
+    obs, err := Observe(context.Background(), req)
+    if err != nil || obs.Log.Text != tail {
+        t.Fatalf("observe failed auto-tail mismatch: err=%v len=%d want=%d", err, len(obs.Log.Text), len(tail))
     }
-    if err := os.Remove(path); err != nil {
+    zero := 0
+    if err := seedRecord(dir, &wire.RunRecord{FormatVersion: 1, Request: req, Status: "succeeded", ExitCode: &zero}); err != nil {
         t.Fatal(err)
     }
-    if _, err := readLogRequest(req, fresh.Cursor); err == nil || err.Error() != "LOG_CHANGED" {
-        t.Fatal("accepted disappearance", err)
+    obsOK, err := Observe(context.Background(), req)
+    if err != nil || obsOK.Log.Text != "" {
+        t.Fatalf("observe succeeded should not attach tail when Tail=0: %+v %v", obsOK.Log, err)
+    }
+
+    // Failure tail respects failureTailMaxBytes cap for giant lines.
+    giant := strings.Repeat("Z", failureTailMaxBytes*2) + "\n"
+    writeSource(t, dir, "output.log", giant)
+    capped := readFailureTail(dir)
+    if len(capped) > failureTailMaxBytes || len(capped) == 0 {
+        t.Fatalf("giant tail len=%d max=%d", len(capped), failureTailMaxBytes)
     }
 }

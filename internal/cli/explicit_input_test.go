@@ -10,14 +10,14 @@ import (
 
 func TestUXCoreTerminalDoesNotImplicitlyEnableForms(t *testing.T) {
     for _, language := range []string{"en", "zh-Hans"} {
-        for _, args := range [][]string{nil, {"cloud"}, {"machine"}, {"status"}, {"queue"}, {"notify"}, {"events"}, {"--interactive=false"}, {"cloud", "--interactive=false"}} {
+        for _, args := range [][]string{nil, {"cloud"}, {"machine"}, {"status"}, {"queue"}, {"--interactive=false"}, {"cloud", "--interactive=false"}} {
             o := fixture(t)
             if len(args) > 0 && args[0] == "status" {
                 o, _, _ = psFixture(t)
             }
-            o.Interactive, o.TerminalOutput, o.TerminalError = true, true, true
+            o.Interactive, o.TerminalError = true, true
             o.In = uxCoreNoInput{t}
-            o.Queue, o.Notify, o.Events = &fakeQueue{}, &fakeNotify{}, &fakeEvents{}
+            o.Queue = &fakeQueue{}
             code, out, diagnostic := run(t, o, append([]string{"--lang", language}, args...)...)
             if code != 0 || out == "" || diagnostic != "" {
                 t.Fatal(args, code, out, diagnostic)

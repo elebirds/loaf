@@ -25,8 +25,8 @@ func (s RunSummary) Valid() bool {
     return Terminal(s.Status) && !s.CreatedAt.IsZero() && s.CompletedAt != nil && !s.CompletedAt.Before(s.CreatedAt)
 }
 
-// CleanupReceipt is the small deletion recovery marker kept outside a run's
-// directory. A nil CleanedAt means the same explicit ID must be retried.
+// CleanupReceipt is the small deletion recovery marker kept in project state.
+// For unstarted runs fenced before launch, NoStartAt records the fence time.
 type CleanupReceipt struct {
     FormatVersion int        `json:"format_version"`
     Version       string     `json:"version"`
@@ -34,7 +34,9 @@ type CleanupReceipt struct {
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
     Summary       RunSummary `json:"summary"`
+    NoStartAt     *time.Time `json:"no_start_at,omitempty"`
     CleanedAt     *time.Time `json:"cleaned_at,omitempty"`
+    Forced        bool       `json:"forced,omitempty"`
     Device        uint64     `json:"device"`
     Inode         uint64     `json:"inode"`
 }

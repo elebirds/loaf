@@ -30,7 +30,7 @@ type StopSettings struct {
     Grace string `toml:"grace,omitempty"`
 }
 
-// ResolveStopGrace retains absence so legacy runners can use their own default.
+// ResolveStopGrace retains absence so the runner uses wire.DefaultStopGrace.
 // An explicit zero is a request to escalate without a grace interval.
 func ResolveStopGrace(layers ...StopSettings) (*time.Duration, error) {
     var result *time.Duration
@@ -59,7 +59,7 @@ func ResolveWait(layers ...string) (time.Duration, error) {
             continue
         }
         duration, err := time.ParseDuration(value)
-        if err != nil || duration < 0 || duration > 5*time.Minute {
+        if err != nil || duration < 0 || duration > 24*time.Hour {
             reason := "out_of_range"
             if err != nil {
                 reason = "invalid_type"

@@ -31,10 +31,12 @@ type helpValue struct {
     Configurable   bool     `json:"configurable"`
     ConfigKey      string   `json:"config_key,omitempty"`
 }
+
 type helpChild struct {
     Name        string `json:"name"`
     Description string `json:"description"`
 }
+
 type helpResult struct {
     Help      string      `json:"help"`
     Command   string      `json:"command"`
@@ -141,8 +143,6 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
                 v.Configurable, v.ConfigKey = false, ""
             }
             if flag.Name == "product" && node.Path() != "cloud search" && node.Path() != "cloud watch" && node.Path() != "cloud acquire" {
-                // Non-acquisition calls resolve accounts or frozen bindings,
-                // not resource-profile product defaults.
                 v.ConfigKey = ""
                 v.Configurable = false
             }
@@ -151,9 +151,6 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
             }
             if flag.Name == "json" && node.Path() == "forward" {
                 v.Description = l.Text("forward_json")
-            }
-            if (flag.Name == "json" || flag.Name == "trace") && node.Path() == "notify channel" {
-                v.Description = l.Text("notify_channel_native")
             }
             h.Flags = append(h.Flags, v)
         }
@@ -172,10 +169,6 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
     renderHelp(&text, node, h, l)
     h.Help = text.String()
     return h
-}
-
-func printHelp(out io.Writer, node *kong.Node, l *i18n.Localizer) {
-    fmt.Fprint(out, helpData(node, l).Help)
 }
 
 func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer) {
@@ -207,8 +200,6 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer)
         for _, example := range h.Examples {
             display, err := uxJCommandDisplay(example)
             if err != nil {
-                // Keep the rest of help available without emitting the unsafe
-                // example. The grammar/reference test rejects such examples.
                 display = (&presenter{locale: l, command: node.Path()}).error(err).Message
             }
             fmt.Fprintln(out, "  "+display)
@@ -237,7 +228,6 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer)
             heading := "flags"
             switch group {
             case "common", "environment", "conditions", "advanced", "global":
-                // These existing bilingual headings are shared with Cloud.
                 heading = "cloud_help_" + group
             }
             fmt.Fprintln(out, "\n"+l.Text(heading))
@@ -301,6 +291,7 @@ func displayWidth(s string) int {
     }
     return n
 }
+
 func padFlag(s string, cells int) string {
     return s + strings.Repeat(" ", max(0, cells-displayWidth(s)))
 }

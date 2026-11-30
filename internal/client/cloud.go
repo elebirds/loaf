@@ -2,6 +2,8 @@ package client
 
 import (
     "context"
+    "errors"
+    "maps"
     "sort"
     "time"
 
@@ -143,17 +145,47 @@ func (c *Resources) CloudPower(ctx context.Context, in CloudPowerInput, approve 
     if err != nil {
         return result, err
     }
-    if in.Wait < 0 || in.Wait > 30*time.Minute {
+    if in.Wait < 0 || in.Wait > 30*time.Minute || (in.NoGPU && !in.Start) {
         return result, cloudConfigError()
     }
     op := "stop"
     if in.Start {
         op = "start"
     }
-    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: op, InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID}); err != nil {
+    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: op, InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID, NoGPU: in.NoGPU}); err != nil {
         return result, err
     }
-    r, err := c.Cloud.Power(ctx, b, in.Start, in.Wait, in.Progress)
+    r, err := c.Cloud.PowerWith(ctx, cloud.PowerInput{Binding: b, On: in.Start, NoGPU: in.NoGPU, Wait: in.Wait, Progress: in.Progress})
+    result.Receipt = &r
+    if err != nil && in.Start && !in.NoGPU {
+        var f *fault.Error
+        if errors.As(err, &f) && f.Code == "NO_STOCK" {
+            copied := *f
+            copied.Params = maps.Clone(f.Params)
+            if copied.Params == nil {
+                copied.Params = map[string]any{}
+            }
+            copied.Params["Target"] = in.ID
+            copied.Params["InstanceID"] = b.Ref.ID
+            copied.Hint = "cloud_start_no_stock_hint"
+            err = &copied
+        }
+    }
+    return result, err
+}
+
+// CloudRelease confirms and permanently deletes one cloud instance, retaining
+// uncertain outcomes for reconciliation.
+func (c *Resources) CloudRelease(ctx context.Context, in CloudReleaseInput, approve ApproveCloud) (PowerResult, error) {
+    b, err := c.binding(in.Select, in.ID)
+    result := PowerResult{Reference: b.Ref}
+    if err != nil {
+        return result, err
+    }
+    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "release", InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID}); err != nil {
+        return result, err
+    }
+    r, err := c.Cloud.Release(ctx, b)
     result.Receipt = &r
     return result, err
 }
@@ -227,10 +259,14 @@ func (c *Resources) CloudReconcile(ctx context.Context, in CloudReconcileInput, 
     }
     if in.NoInstance {
         product := saved.Plan.Product
+        instanceID := in.Instance
         if saved.Instance != nil {
             product = saved.Instance.Product
+            if instanceID == "" {
+                instanceID = saved.Instance.ID
+            }
         }
-        if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "no-instance", InstanceID: in.Instance, Account: saved.Account, Product: product, RequestID: saved.ID}); err != nil {
+        if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "no-instance", InstanceID: instanceID, Account: saved.Account, Product: product, RequestID: saved.ID}); err != nil {
             return saved, err
         }
     }
@@ -248,7 +284,12 @@ func (c *Resources) AddCloudAccount(ctx context.Context, in CloudAccountInput) (
     if err := c.Config.AddCloudAccount(ctx, in.Name, in.Account, in.Replace, in.Default); err != nil {
         return CloudAccounts{}, err
     }
-    return c.CloudAccounts()
+    settings, err := c.Config.Load()
+    if err != nil {
+        return CloudAccounts{}, err
+    }
+    c.Settings = settings
+    return CloudAccounts{Accounts: settings.Cloud.Accounts, Default: settings.Cloud.DefaultAccount}, nil
 }
 
 // RemoveCloudAccount removes configuration without redirecting saved bindings.
@@ -256,5 +297,10 @@ func (c *Resources) RemoveCloudAccount(ctx context.Context, name string) (CloudA
     if err := c.Config.RemoveCloudAccount(ctx, name); err != nil {
         return CloudAccounts{}, err
     }
-    return c.CloudAccounts()
+    settings, err := c.Config.Load()
+    if err != nil {
+        return CloudAccounts{}, err
+    }
+    c.Settings = settings
+    return CloudAccounts{Accounts: settings.Cloud.Accounts, Default: settings.Cloud.DefaultAccount}, nil
 }

@@ -117,7 +117,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
         if originalID == "" {
             originalID = syncer.ID
         }
-        if syncer.ID != originalID || len(syncer.Plan.Files) != 2 {
+        if syncer.ID != originalID || len(syncer.Plan.Files) != 1 {
             t.Fatal(syncer)
         }
     }
@@ -188,7 +188,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     p := response.Data.Policy
-    if p.Mode != "mirror" || p.RespectGitignore || strings.Join(p.Exclude, ",") != "global.py,project.py,command.py" || len(response.Data.Files) != 3 {
+    if p.Mode != "mirror" || p.RespectGitignore || strings.Join(p.Exclude, ",") != "global.py,project.py,command.py" || len(response.Data.Files) != 2 {
         t.Fatal(out)
     }
     code, out, stderr = run(t, o, "sync", "--dry-run", "--mode", "update", "--respect-gitignore", "--json")

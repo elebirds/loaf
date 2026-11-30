@@ -1,9 +1,9 @@
 #Requires -Version 5.1
 
-# Install the newest public Loaf release, including release candidates.
-# Set LOAF_VERSION to choose an exact release, or LOAF_INSTALL_DIR to change
+# Install the latest stable public Loaf release.
+# Set LOAF_VERSION to choose an exact release (including prereleases), or LOAF_INSTALL_DIR to change
 # the complete package directory. LOAF_NO_MODIFY_PATH=1 leaves PATH untouched.
-# LOAF_RELEASES_URL overrides the Atom feed used to discover the newest release.
+# LOAF_RELEASES_URL overrides the URL used to discover the latest stable release.
 
 function Get-LoafUserPath {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
@@ -83,7 +83,7 @@ function Add-LoafPath {
     if (-not $installDir) { $installDir = Join-Path $env:LOCALAPPDATA 'Loaf\bin' }
     $installDir = [IO.Path]::GetFullPath($installDir)
     $releasesUrl = $env:LOAF_RELEASES_URL
-    if (-not $releasesUrl) { $releasesUrl = 'https://github.com/elebirds/loaf/releases.atom' }
+    if (-not $releasesUrl) { $releasesUrl = 'https://github.com/elebirds/loaf/releases/latest' }
     $downloadUrl = $env:LOAF_DOWNLOAD_URL
     if (-not $downloadUrl) { $downloadUrl = 'https://github.com/elebirds/loaf/releases/download' }
 
@@ -94,17 +94,25 @@ function Add-LoafPath {
         [Net.ServicePointManager]::SecurityProtocol = $previousTls -bor [Net.SecurityProtocolType]::Tls12
         $version = $env:LOAF_VERSION
         if (-not $version) {
-            [xml] $feed = (Invoke-WebRequest -UseBasicParsing -Uri $releasesUrl -TimeoutSec 30).Content
-            $namespaces = [Xml.XmlNamespaceManager]::new($feed.NameTable)
-            $namespaces.AddNamespace('atom', 'http://www.w3.org/2005/Atom')
-            $entry = $feed.SelectSingleNode('/atom:feed/atom:entry[1]/atom:id', $namespaces)
-            if ($null -eq $entry) { throw 'No published Loaf release was found.' }
-            if ($entry.InnerText -notmatch '^tag:github\.com,2008:Repository/[0-9]+/(.+)$') {
-                throw 'The Loaf release feed contains an invalid release ID.'
+            # GitHub's /releases/latest redirects to the newest stable release tag
+            # (never prereleases/RCs) without REST API quota or credentials.
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $releasesUrl -TimeoutSec 30
+            $resolvedUri = $null
+            if ($null -ne $response.BaseResponse) {
+                if ($response.BaseResponse.PSObject.Properties['ResponseUri'] -and $null -ne $response.BaseResponse.ResponseUri) {
+                    $resolvedUri = $response.BaseResponse.ResponseUri.AbsoluteUri
+                } elseif ($response.BaseResponse.PSObject.Properties['RequestMessage'] -and $null -ne $response.BaseResponse.RequestMessage -and $null -ne $response.BaseResponse.RequestMessage.RequestUri) {
+                    $resolvedUri = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+                }
+            }
+            if (-not $resolvedUri -or $resolvedUri -notmatch '/releases/tag/([^/?#]+)$') {
+                throw 'No published stable Loaf release was found. Set LOAF_VERSION to choose an exact release.'
             }
             $version = $Matches[1]
-        }
-        if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
+            if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+                throw "Invalid stable Loaf release version: $version"
+            }
+        } elseif ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
             throw "Invalid Loaf release version: $version"
         }
 
@@ -129,7 +137,7 @@ function Add-LoafPath {
         try {
             Copy-Item -LiteralPath $source -Destination (Join-Path $installDir 'loaf.exe') -Force
         } catch {
-            throw "Cannot replace $(Join-Path $installDir 'loaf.exe'). Check that the directory is writable; close Loaf or Bridge processes using this executable, then rerun. $($_.Exception.Message)"
+            throw "Cannot replace $(Join-Path $installDir 'loaf.exe'). Check that the directory is writable; close Loaf processes using this executable, then rerun. $($_.Exception.Message)"
         }
         foreach ($item in Get-ChildItem -LiteralPath $package -Force) {
             if ($item.Name -ne 'loaf.exe') {

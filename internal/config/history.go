@@ -2,15 +2,15 @@ package config
 
 import "github.com/elebirds/loaf/internal/fault"
 
-// PSSettings controls the number of eligible recent locators queried, not the
+// StatusSettings controls the number of eligible recent locators queried, not the
 // number of status matches returned. A missing value retains the previous scope.
-type PSSettings struct {
+type StatusSettings struct {
     Limit *int `toml:"limit,omitempty"`
 }
 
-// ResolvePSLimit applies scalar overrides with the existing default of 20.
+// ResolveStatusLimit applies scalar overrides with the existing default of 20.
 // Zero remains invalid; it must not silently remove the bounded-query guarantee.
-func ResolvePSLimit(layers ...PSSettings) (int, error) {
+func ResolveStatusLimit(layers ...StatusSettings) (int, error) {
     limit := 20
     for _, layer := range layers {
         if layer.Limit == nil {

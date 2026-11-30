@@ -31,7 +31,7 @@ func (p *uxCloud) Catalog(_ context.Context, in cloud.CatalogInput) (cloud.Catal
     }
     return page, nil
 }
-func (p *uxCloud) Search(_ context.Context, _ cloud.Plan, _ int) (cloud.InventoryPage, error) {
+func (p *uxCloud) Search(_ context.Context, _ cloud.Plan, _, _ int) (cloud.InventoryPage, error) {
     p.searches++
     if p.searches <= p.emptyPolls {
         return cloud.InventoryPage{Offers: []cloud.Offer{}, Complete: true}, nil
@@ -122,14 +122,15 @@ func TestCloudUXHumanWizardSelectsActualHostAndNeverConfirmsImplicitly(t *testin
         t.Run(map[bool]string{false: "cancel", true: "accept"}[accept], func(t *testing.T) {
             o, p := uxFixture(t)
             o.Interactive = true
-            answers := []string{"", "1", "", "", "", "", "2", "", "", "", "", "", "", "", "", "no"}
+            // 4-step inline flow: GPU model (1), GPU count (1), region (""), budget ("3.00"), wait ("3" = 0s), image ("1"), alias (""), save profile ("n"), confirm ("no"/"yes")
+            answers := []string{"1", "1", "", "3.00", "3", "1", "", "n", "no"}
             if accept {
                 answers[len(answers)-1] = "yes"
             }
             o.In = strings.NewReader(strings.Join(answers, "\n") + "\n")
             code, out, stderr := run(t, o, "-i", "cloud", "acquire")
             if accept {
-                if code != 0 || p.creates != 1 || p.picked != "wanted" {
+                if code != 0 || p.creates != 1 || p.picked != "cheap" {
                     t.Fatal(code, out, stderr, p.creates, p.picked)
                 }
                 settings, err := o.Config.Load()
@@ -148,7 +149,7 @@ type wizardCloner struct{ *cliCloner }
 func (p *wizardCloner) Catalog(ctx context.Context, in cloud.CatalogInput) (cloud.CatalogPage, error) {
     return (&uxCloud{}).Catalog(ctx, in)
 }
-func (p *wizardCloner) Search(context.Context, cloud.Plan, int) (cloud.InventoryPage, error) {
+func (p *wizardCloner) Search(context.Context, cloud.Plan, int, int) (cloud.InventoryPage, error) {
     yes := true
     return cloud.InventoryPage{Complete: true, Examined: 1, Offers: []cloud.Offer{{ID: "host", Model: "RTX 4090", GPUCount: 1, Vendor: "nvidia", Region: "west-D", Available: &yes, ComputeHourlyPrice: &cloud.Money{Amount: "2.78", Currency: "CNY"}, StorageDailyPrice: &cloud.Money{Amount: "1.00", Currency: "CNY"}}}}, nil
 }
@@ -174,7 +175,8 @@ func TestCloudUXCloneWizardKeepsRemovedAccountsFrozenSource(t *testing.T) {
         return p, nil
     }
     o.Interactive = true
-    o.In = strings.NewReader(strings.Join([]string{"1", "1", "", "", "", "", "", "", "", "", "", "", "", "yes"}, "\n") + "\n")
+    // Clone skips GPU/region/image: budget ("3.00"), wait ("3" = 0s), alias ("gpu"), release-source ("n"), save profile ("n"), confirm ("yes")
+    o.In = strings.NewReader(strings.Join([]string{"3.00", "3", "gpu", "n", "n", "yes"}, "\n") + "\n")
     code, out, diagnostic := run(t, o, "-i", "cloud", "acquire", "--clone-from", "source")
     if code != 0 || p.clones != 1 || p.creates != 0 || p.plan.Clone == nil || p.plan.Clone.Instance != binding.Ref || p.plan.AutoDL.ExpandDataDiskGB != 150 {
         t.Fatal(code, out, diagnostic, p)

@@ -199,9 +199,11 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
         t.Fatal(err)
     }
     defer rebound.Close()
-    if _, err := Open(ctx, path, Identity{Host: "cloned-host-2", Binding: "standard:instance-3"}, false); err != nil {
+    verified, err := Open(ctx, path, Identity{Host: "cloned-host-2", Binding: "standard:instance-3"}, false)
+    if err != nil {
         t.Fatalf("idle auto-rebind did not persist new identity: %v", err)
     }
+    defer verified.Close()
 }
 
 func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {

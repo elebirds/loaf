@@ -140,7 +140,7 @@ func (r Rsync) pull(ctx context.Context, target config.Target, runner, destinati
     var changes changeCounter
     diagnostic := &diagnosticTail{}
     cmd.Stdout, cmd.Stderr = &changes, diagnostic
-    cancelTransfer(cmd, true)
+    defer cancelTransfer(cmd, true)()
     err = cmd.Run()
     if ctx.Err() != nil {
         return result, pullFailure("PULL_CANCELED", ctx.Err(), diagnostic.String())

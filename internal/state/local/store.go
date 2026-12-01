@@ -36,13 +36,14 @@ func New(dir string) *Store {
 // Existing reads a saved personal project choice, or an empty choice.
 func (s *Store) Existing(root string) (config.Project, error) {
     var p config.Project
-    database, err := s.Open(context.Background(), false)
+    database, release, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return p, nil
     }
     if err != nil {
         return p, stateError(err)
     }
+    defer release()
     err = database.QueryRow("SELECT id,root,target FROM projects WHERE root=?", root).Scan(&p.ID, &p.Root, &p.Target)
     if errors.Is(err, sql.ErrNoRows) {
         return p, nil
@@ -56,10 +57,11 @@ func (s *Store) Select(ctx context.Context, root, target string) (config.Project
     if !filepath.IsAbs(root) || (target != "" && !config.ValidName(target)) {
         return p, fault.New("BAD_CONFIG", "invalid_target", nil)
     }
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return p, stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return p, stateError(err)
@@ -139,10 +141,11 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
     if !task.ValidRun(ref) {
         return fault.New("BAD_CONFIG", "run_state", nil)
     }
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return stateError(err)
@@ -181,13 +184,14 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
 
 // Run reads one explicit project-scoped identity, including preparation attempts.
 func (s *Store) Run(projectID, id string) (task.RunRef, error) {
-    database, err := s.Open(context.Background(), false)
+    database, release, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
     if err != nil {
         return task.RunRef{}, stateError(err)
     }
+    defer release()
     ref, err := scanRun(database.QueryRow("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND id=?", projectID, id).Scan)
     if errors.Is(err, sql.ErrNoRows) {
         return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
@@ -198,13 +202,14 @@ func (s *Store) Run(projectID, id string) (task.RunRef, error) {
 // Runs returns one project's submitted, uncertain, or queued locators, latest first.
 func (s *Store) Runs(projectID string) ([]task.RunRef, error) {
     result := []task.RunRef{}
-    database, err := s.Open(context.Background(), false)
+    database, release, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return result, nil
     }
     if err != nil {
         return nil, stateError(err)
     }
+    defer release()
     rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND submission!='preparing' ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
     if err != nil {
         return nil, stateError(err)
@@ -225,10 +230,11 @@ func (s *Store) RecordCleanup(ctx context.Context, ref task.RunRef, cleanup *tas
     if !task.ValidRun(ref) || cleanup != nil && !cleanup.Valid() {
         return fault.New("BAD_CONFIG", "run_state", nil)
     }
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return stateError(err)
@@ -268,10 +274,11 @@ func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next 
     if err != nil {
         return err
     }
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return stateError(err)
@@ -313,13 +320,14 @@ func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next 
 // RunObservation returns dated public facts and the last query failure.
 func (s *Store) RunObservation(projectID, id string) (task.RunObservation, error) {
     var out task.RunObservation
-    database, err := s.Open(context.Background(), false)
+    database, release, err := s.Open(context.Background(), false)
     if os.IsNotExist(err) {
         return out, nil
     }
     if err != nil {
         return out, stateError(err)
     }
+    defer release()
     var data []byte
     err = database.QueryRow("SELECT observation FROM runs WHERE project_id=? AND id=?", projectID, id).Scan(&data)
     if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
@@ -333,10 +341,11 @@ func (s *Store) RunObservation(projectID, id string) (task.RunObservation, error
 
 // SaveRunObservation merges independent success/failure observations atomically.
 func (s *Store) SaveRunObservation(ctx context.Context, projectID, id string, next task.RunObservation) error {
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return stateError(err)

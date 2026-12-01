@@ -143,5 +143,5 @@ func consoleModes(cmd *exec.Cmd) func() {
     }
 }
 
-func cancelTransfer(cmd *process, graceful bool) {}
-func cancelForeground(cmd *process)              {}
+func cancelTransfer(cmd *process, graceful bool) func() { return func() {} }
+func cancelForeground(cmd *process)                     {}

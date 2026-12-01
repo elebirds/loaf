@@ -9,6 +9,7 @@ import (
     "net/url"
     "os"
     "path/filepath"
+    "runtime"
     "sync"
     "time"
 
@@ -78,27 +79,36 @@ func (p *Pool) close() error {
 }
 
 // Open reuses the handle until the database changes or a writer is needed.
-func (p *Pool) Open(ctx context.Context, write bool) (*sql.DB, error) {
+// On Windows, callers release the handle immediately after each operation so
+// open SQLite files never block directory cleanup or concurrent file replacement.
+func (p *Pool) Open(ctx context.Context, write bool) (*sql.DB, func(), error) {
+    if runtime.GOOS == "windows" {
+        database, err := Open(ctx, p.Path, write)
+        if err != nil {
+            return nil, func() {}, err
+        }
+        return database, func() { _ = database.Close() }, nil
+    }
     p.mu.Lock()
     defer p.mu.Unlock()
     if p.conn != nil && (p.writable || !write) {
         if info, err := os.Stat(p.Path); err == nil && p.fileInfo != nil && os.SameFile(info, p.fileInfo) {
             var version int
             if p.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version) == nil && version == SchemaVersion {
-                return p.conn, nil
+                return p.conn, func() {}, nil
             }
         }
         _ = p.close()
     }
     database, err := Open(ctx, p.Path, write)
     if err != nil {
-        return nil, err
+        return nil, func() {}, err
     }
     _ = p.close()
     p.conn = database
     p.writable = write
     p.fileInfo, _ = os.Stat(p.Path)
-    return database, nil
+    return database, func() {}, nil
 }
 
 // Open opens an existing database read-only, or initializes the current schema

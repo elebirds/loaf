@@ -9,10 +9,11 @@ import (
 
 // SaveCloudRequest atomically persists one cloud request receipt.
 func (p *Pool) SaveCloudRequest(ctx context.Context, id, created string, data []byte) error {
-    database, err := p.Open(ctx, true)
+    database, release, err := p.Open(ctx, true)
     if err != nil {
         return err
     }
+    defer release()
     _, err = database.ExecContext(ctx, `INSERT INTO cloud_requests(id,created_at,data) VALUES(?,?,?)
         ON CONFLICT(id) DO UPDATE SET data=excluded.data`, id, created, data)
     return err
@@ -20,10 +21,11 @@ func (p *Pool) SaveCloudRequest(ctx context.Context, id, created string, data []
 
 // LoadCloudRequest reads one original request without creating storage.
 func (p *Pool) LoadCloudRequest(ctx context.Context, id string) ([]byte, error) {
-    database, err := p.Open(ctx, false)
+    database, release, err := p.Open(ctx, false)
     if err != nil {
         return nil, err
     }
+    defer release()
     var data []byte
     err = database.QueryRowContext(ctx, "SELECT data FROM cloud_requests WHERE id=?", id).Scan(&data)
     if errors.Is(err, sql.ErrNoRows) {
@@ -34,13 +36,14 @@ func (p *Pool) LoadCloudRequest(ctx context.Context, id string) ([]byte, error) 
 
 // ListCloudRequests returns the bounded request inventory in deterministic order.
 func (p *Pool) ListCloudRequests(ctx context.Context, limit int) ([][]byte, error) {
-    database, err := p.Open(ctx, false)
+    database, release, err := p.Open(ctx, false)
     if os.IsNotExist(err) {
         return [][]byte{}, nil
     }
     if err != nil {
         return nil, err
     }
+    defer release()
     rows, err := database.QueryContext(ctx, "SELECT data FROM cloud_requests ORDER BY created_at DESC,id LIMIT ?", limit)
     if err != nil {
         return nil, err
@@ -60,10 +63,11 @@ func (p *Pool) ListCloudRequests(ctx context.Context, limit int) ([][]byte, erro
 // PruneCloudRequests removes old settled receipts in the same transaction
 // that reads them. The caller classifies which receipts are eligible.
 func (p *Pool) PruneCloudRequests(ctx context.Context, threshold, target int, settled func([]byte) bool) error {
-    database, err := p.Open(ctx, true)
+    database, release, err := p.Open(ctx, true)
     if err != nil {
         return err
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return err

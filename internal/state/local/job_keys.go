@@ -39,13 +39,14 @@ func (s *Store) FindJob(ctx context.Context, projectID, key string) (task.RunRef
     if projectID == "" {
         return task.RunRef{}, nil
     }
-    database, err := s.Open(ctx, false)
+    database, release, err := s.Open(ctx, false)
     if os.IsNotExist(err) {
         return task.RunRef{}, nil
     }
     if err != nil {
         return task.RunRef{}, stateError(err)
     }
+    defer release()
     ref, err := findJob(ctx, database, projectID, key)
     return ref, stateError(err)
 }
@@ -59,10 +60,11 @@ func (s *Store) ClaimJob(ctx context.Context, key string, ref task.RunRef) (task
         return task.RunRef{}, fault.New("BAD_CONFIG", "run_state", nil)
     }
     ref.JobKey = key
-    database, err := s.Open(ctx, true)
+    database, release, err := s.Open(ctx, true)
     if err != nil {
         return task.RunRef{}, stateError(err)
     }
+    defer release()
     tx, err := database.BeginTx(ctx, nil)
     if err != nil {
         return task.RunRef{}, stateError(err)

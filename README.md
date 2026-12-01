@@ -45,17 +45,17 @@ return to the same task ID for status, logs, and outputs.
 x64 is a preview target. Have a Linux machine reachable via SSH—or an AutoDL
 account.
 
-Install the current `v1.0.0-rc.3` release candidate (once formal `v1.0.0` is
-published, omitting `LOAF_VERSION` installs the latest stable release):
+Install the latest release (currently `v0.2.0`; set `LOAF_VERSION` to pin an
+exact release tag):
 
 ```sh
 # macOS / Linux / WSL
-curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | LOAF_VERSION=v1.0.0-rc.3 sh
+curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 ```
 
 ```powershell
 # Native Windows (preview)
-$env:LOAF_VERSION = "v1.0.0-rc.3"; irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
 The installer verifies the download, replaces its installed package, and adds it

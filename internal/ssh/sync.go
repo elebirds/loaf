@@ -131,7 +131,7 @@ func (r Rsync) send(ctx context.Context, target config.Target, local, remote, st
     var diagnostic diagnosticTail
     cmd.Stdout, cmd.Stderr = &counter, &diagnostic
     // This group contains only this sender and its SSH transport, not any run.
-    cancelTransfer(cmd, false)
+    defer cancelTransfer(cmd, false)()
     err = cmd.Run()
     if ctx.Err() != nil {
         f := fault.Wrap("SYNC_CANCELED", "sync_canceled", ctx.Err())

@@ -936,3 +936,46 @@ func remoteFault(err error) error {
     f.Hint = "run_query_hint"
     return f
 }
+
+// CheckShutdown asks the original runner about its own boot, run and machine.
+func (s Service) CheckShutdown(ctx context.Context, ref task.RunRef, batch bool) error {
+    if ref.Cleanup != nil || s.Remote == nil {
+        return fault.New("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", nil)
+    }
+    req := request(ref, 0, 0)
+    req.Action = wire.ActionCheckShutdown
+    r, err := s.Remote.Control(ctx, ref.Connection, ref.Runner, req, batch)
+    if err != nil {
+        switch code := errorCode(err); code {
+        case "RUN_NOT_ELIGIBLE":
+            return fault.New(code, "cloud_run_ineligible", map[string]any{"ID": ref.ID})
+        case "RUN_BOOT_CHANGED":
+            return fault.New(code, "cloud_run_boot", nil)
+        case "MACHINE_NOT_IDLE":
+            return fault.New(code, "cloud_machine_busy", nil)
+        }
+    }
+    if err != nil || r == nil || r.Request.RunID != ref.ID || r.Request.ProjectID != ref.ProjectID || !wire.AutoStopEligible(r.Status, r.Reason) {
+        return fault.Wrap("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", err)
+    }
+    return nil
+}
+
+func (s *Service) CheckIdle(ctx context.Context, target config.Target, batch bool) error {
+    if s == nil || s.Runner == nil || s.Remote == nil {
+        return fault.New("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", nil)
+    }
+    bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+    defer cancel()
+    runner, err := s.Runner(bounded, target, "", batch)
+    if err == nil {
+        _, err = s.Remote.Control(bounded, target, runner, wire.Request{Action: wire.ActionCheckIdle, Version: wire.Version, FormatVersion: wire.FormatVersion}, batch)
+    }
+    if err != nil {
+        if errorCode(err) == "MACHINE_NOT_IDLE" {
+            return fault.New("MACHINE_NOT_IDLE", "cloud_machine_busy", nil)
+        }
+        return fault.Wrap("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", err)
+    }
+    return nil
+}

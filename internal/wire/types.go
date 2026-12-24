@@ -10,6 +10,10 @@ import (
 // FormatVersion is the current internal request and record format.
 const FormatVersion = 1
 
+// ActionCheckShutdown verifies a finished run and current machine activity without waking work.
+const ActionCheckShutdown = "check-shutdown"
+const ActionCheckIdle = "check-idle"
+
 // ActionCancelAutoStop disarms the remote shutdown authorized for one run.
 const ActionCancelAutoStop = "cancel-autostop"
 

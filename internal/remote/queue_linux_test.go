@@ -767,3 +767,53 @@ func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *t
     }
     signalCoordinator(directory)
 }
+
+func TestCheckShutdownRequiresEligibleRunSameBootAndIdleMachine(t *testing.T) {
+    t.Setenv("HOME", t.TempDir())
+    dir, r := supervisorFixture(t, wire.Request{})
+    req := r.Request
+    req.Action = wire.ActionCheckShutdown
+    _, err := Handle(req)
+    expectCode(t, err, "RUN_NOT_ELIGIBLE")
+    r.Status, r.BootID, r.CompletedAt = "succeeded", "old-boot", new(time.Now().UTC())
+    if err := seedRecord(dir, r); err != nil {
+        t.Fatal(err)
+    }
+    _, err = Handle(req)
+    expectCode(t, err, "RUN_BOOT_CHANGED")
+    r.BootID, err = readBootID()
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := seedRecord(dir, r); err != nil {
+        t.Fatal(err)
+    }
+    lock, err := lockMachineActivity(false)
+    if err != nil {
+        t.Fatal(err)
+    }
+    idle := wire.Request{Action: wire.ActionCheckIdle, Version: wire.Version, FormatVersion: wire.FormatVersion}
+    _, err = Handle(idle)
+    expectCode(t, err, "MACHINE_NOT_IDLE")
+    _, err = Handle(req)
+    lock.Close()
+    expectCode(t, err, "MACHINE_NOT_IDLE")
+    if _, err := Handle(idle); err != nil {
+        t.Fatal(err)
+    }
+    if saved, err := Handle(req); err != nil || saved.Status != "succeeded" {
+        t.Fatal(saved, err)
+    }
+    _, _, store := queueFixture(t)
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
+        t.Fatal(err)
+    }
+    q := queue.Request{FormatVersion: queue.Version, ID: "q_other", TargetID: store.TargetID, ProjectID: "another", RunID: "r_other", CreatedAt: time.Now().UTC()}
+    if _, err := store.Prepare(t.Context(), q, queue.Execution{Version: wire.Version, Root: "/another"}); err != nil {
+        t.Fatal(err)
+    }
+    _, err = Handle(req)
+    expectCode(t, err, "MACHINE_NOT_IDLE")
+    _, err = Handle(idle)
+    expectCode(t, err, "MACHINE_NOT_IDLE")
+}

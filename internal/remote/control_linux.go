@@ -126,6 +126,9 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     if req.Action == "version" {
         return nil, nil
     }
+    if req.Action == wire.ActionCheckIdle {
+        return nil, checkMachineIdle()
+    }
     root, err := resolveSafeRoot(req.Root)
     if err != nil {
         return nil, err
@@ -147,6 +150,8 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
         return status(dir)
     case "stop":
         return stop(req, dir)
+    case wire.ActionCheckShutdown:
+        return checkShutdown(dir)
     case wire.ActionCancelAutoStop:
         return nil, cancelAutoStop(dir)
     default:
@@ -221,7 +226,7 @@ func runPath(req wire.Request) (string, error) {
         return "", err
     }
     runs := filepath.Join(root, "runs")
-    if req.Action != "status" && req.Action != "stop" && req.Action != wire.ActionCancelAutoStop {
+    if req.Action != "status" && req.Action != "stop" && req.Action != wire.ActionCancelAutoStop && req.Action != wire.ActionCheckShutdown {
         if err := os.MkdirAll(runs, 0700); err != nil {
             return "", errors.New("WRITE_FAILED")
         }
@@ -578,4 +583,37 @@ func process(pid int) (processInfo, error) {
         return processInfo{}, errors.New("BAD_PROCESS")
     }
     return processInfo{fields[0], fields[19], group, session, owner.Uid}, nil
+}
+
+// checkShutdown is a read-only snapshot. It never signals work or starts a coordinator.
+func checkShutdown(dir string) (*wire.RunRecord, error) {
+    r, err := read(dir)
+    if err != nil {
+        return nil, err
+    }
+    if !wire.AutoStopEligible(r.Status, r.Reason) {
+        return nil, errors.New("RUN_NOT_ELIGIBLE")
+    }
+    boot, err := readBootID()
+    if err != nil || boot == "" || r.BootID != boot {
+        return nil, errors.New("RUN_BOOT_CHANGED")
+    }
+    if err := checkMachineIdle(); err != nil {
+        return nil, err
+    }
+    return r, nil
+}
+
+func checkMachineIdle() error {
+    lock, err := lockMachineActivity(true)
+    if err != nil {
+        return errors.New("MACHINE_NOT_IDLE")
+    }
+    defer lock.Close()
+    ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+    defer cancel()
+    if !queueIdleForAutoStop(ctx) {
+        return errors.New("MACHINE_NOT_IDLE")
+    }
+    return nil
 }

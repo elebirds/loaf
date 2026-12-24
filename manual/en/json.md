@@ -93,7 +93,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `run`, `status ID`, `stop [ID]`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
 | `stop ID1 ID2 …`, `stop --tag TAG` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
-| `inspect ID`, `inspect --job-key KEY`, `status ID --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination` |
+| `inspect ID`, `inspect --job-key KEY`, `status ID --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
 | `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook`, and per-field `provenance` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
@@ -116,7 +116,9 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `cloud list` | `account`, `product`, `instances[]` (each an instance object), `examined`, `complete` |
 | `cloud info` | One instance object |
 | `cloud requests [ID]` | `requests[]` or a single receipt |
-| `cloud start/stop/release/reconcile` | Saved resource identity and durable `receipt` |
+| `cloud start/stop/release/reconcile` | Instance reference or receipt fields, including `run_id` for power by run |
+| `cloud restart` | `instance`, `restart`, `status` and a submitted `request_id` |
+| `cloud resize` | `instance`, `disk` and `status`, with `request_id` when submitted |
 | `cloud account/login/logout/credentials` | Account/login result or connection info (`credentials` redacts passwords unless `--show-password`) |
 | `version`, `--version` | Build, format, platform, Go version, revision, and nullable `modified` state |
 
@@ -141,6 +143,28 @@ reports a workload outcome; exit 0 with `failed_fast: true` is valid.
   `status`; optional fields are `remote_base`, `clone_data_status`, `request`
   (receipt), `observation` (search result), `source_release` (receipt), and
   `ssh_key_authorized: true` when the default local public key is in place.
+
+Standard instances may include `start_mode`, `idle_gpus`, `total_gpus`,
+`data_disk_gb`, `paid_data_disk_gb`, `expandable_data_disk_gb` and
+`storage_daily_price`. Zero idle cards differs from unknown availability.
+`release_at` and `rent_deadline` are RFC 3339 timestamps. Check
+`release_estimated`, `release_soon` (within 3 days) and `retiring_soon`
+(within 7 days). A missing price does not imply free storage.
+
+For Standard instances, `shutdown_known: true` without `shutdown_at` means no timer is set. Missing `shutdown_known` means unknown. `shutdown_remaining_seconds` and `estimated_compute_cost` are optional. The estimate excludes storage.
+
+Timer edits via `cloud stop` return `operation: "schedule"` and `shutdown` with optional `previous_at`, `at` or `cancel`. A `run` preview or `acquire`/`start` plan uses `shutdown.after` or `shutdown.at` for intent. The live result's `shutdown` has a separate `status` and, when submitted, `request_id`. It is independent of `auto_stop`. `EARLIER_SHUTDOWN` preserves an existing earlier timer. An unverified timer can leave a direct run at `submission: "preparing"` without a launch attempt.
+
+`acquire` uses `plan.data_disk_gb` for the requested total. For `resize --restart` read the resize `status` separately from `restart.status` and `restart.request_id`. `restart.restart_hourly_price` gives the restart rate. Timers and restarts have their own receipts. Reconcile an unconfirmed step with its own ID via `cloud reconcile`. Avoid replaying the parent command.
+
+`resize` reports `disk.current_gb`, `target_gb`, `free_gb`, `max_increase_gb`,
+`storage_daily_price`, optional `current_storage_daily_price` and
+`restart_required`. `quoted` is read-only. `completed` confirms the configured
+capacity, including an already satisfied target. On `accepted` or `uncertain`,
+reconcile the request before another change. Watch for `PRICE_LIMIT_EXCEEDED`,
+`DISK_SIZE_UNAVAILABLE` and `INSTANCE_CHANGED`. Power by run can refuse
+shutdown with `RUN_NOT_ELIGIBLE`, `RUN_BOOT_CHANGED`, `MACHINE_NOT_IDLE`
+or `SHUTDOWN_UNVERIFIED`. Never fall back to stopping the alias automatically.
 
 ## Common error codes
 
@@ -196,7 +220,9 @@ Examples:
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `inspect`
   (preparing). Reclaimed runs omit data actions.
-- `cloud start` returning `NO_STOCK`: suggests `start_no_gpu`
+- Eligible finished cloud runs may suggest `stop_instance` with explicit confirmation.
+- Standard `cloud start` returning `NO_STOCK` suggests `wait_gpu` first.
+  Alias-based recovery also offers `start_no_gpu`
   (`["loaf","cloud","start","<id>","--no-gpu"]`) and, for bound cloud aliases,
   `clone_replace` (`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`).
 - `cloud acquire` readiness failure: suggests `resume_binding`
@@ -215,6 +241,9 @@ Default `--json` suppresses progress output. Pass `--progress=json --json` on
 `allocation_attempts`, `probe_attempts`, `elapsed_ms`, `next_check_at`,
 `failure_kind`, `failure_reason`, `code`). Always read the single **stdout**
 envelope for completion or error.
+
+`cloud start` reports `stage: "waiting_gpu"`, `required_gpus` and optional
+`idle_gpus` during stock waiting. `--wait` starts after acceptance.
 
 ## Consume NDJSON streams one line at a time
 

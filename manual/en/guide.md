@@ -111,6 +111,7 @@ Key flags on `loaf run`:
   `reason: "MAX_RUNTIME_EXCEEDED"` on expiry. Set a default in `[run] max_runtime`.
 - `--allow-large`: bypass the default 50 MiB/file and 200 MiB total sync
   guardrail for this invocation.
+- Use `--shutdown-after 6h` or `--shutdown-at 2030-01-02T23:00:00+08:00` to schedule whole-instance shutdown before a direct run on AutoDL Standard pay-as-you-go. The deadline can interrupt jobs and transfers. See [shutdown options](async.md).
 - `--auto-stop`: authorize machine shutdown after a direct run succeeds, fails,
   or hits `--max-runtime`. Queued runs reject this flag; use
   `queue enable --idle-shutdown` or `wait --auto-stop` instead. See

@@ -134,6 +134,25 @@ loaf clean <run-id> -y
   remote directory (`runs/<run-id>/`). Active runs are refused; `--force`
   reclaims dead/lost records even if the remote machine is unreachable.
 
+## Choosing a shutdown policy
+
+| Goal | Command or option | Trigger |
+| --- | --- | --- |
+| Limit one run | `run --max-runtime 5h45m` | Stop that workload after its runtime limit. The machine can stay on. |
+| Shut down on completion | `run --direct --auto-stop` | Check eligibility after success, failure or runtime timeout. |
+| Shut down a finished run's machine | `cloud stop --run RUN_ID -i` | Check its original instance and other Loaf activity now. |
+| Wait and retrieve results | `wait RUN_ID --pull --auto-stop` | Wait for eligible outcomes, required downloads and a queue check. |
+| Drain a queue | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | Shut down after the queue and machine stay idle. |
+| Set a hard deadline | `run --direct --shutdown-after 6h` | AutoDL shuts down the whole instance even during work or transfers. |
+
+On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `--wait` only limits local observation.
+
+```bash
+loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
+```
+
+Only direct AutoDL Standard pay-as-you-go runs support these deadline flags. Loaf sets and verifies the timer after sync and before launch. An unverified timer prevents launch. Once set, it can still fire if launch or pull fails or your client exits. To keep an earlier deadline, omit the timer flags. To change it, [edit the schedule](cloud.md). Queued runs reject both deadline flags.
+
 ## Single-run & wait auto-stop (`--auto-stop`)
 
 When shutdown is authorized, use `--auto-stop` on a direct run or on a cloud

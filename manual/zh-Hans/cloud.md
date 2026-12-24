@@ -182,6 +182,74 @@ loaf cloud acquire gpu --clone-from gpu --replace \
 - **支持大盘拷贝时长：** 克隆 `--ready-timeout` 上限放宽至 **`2h`**（指定 `--clone-from` 时默认 `30m`，新建实例默认 `5m`，超大盘可设 `1h`），清晰区分 `starting`、`copying`（带停滞检测）和 `connecting` 阶段；超时后可用 `loaf cloud bind gpu --request <request-id> --ready-timeout 1h` 续等。
 - 克隆后，账本没有未完成工作时，`queue list` 或 `queue enable` 可接管账本；否则在克隆机上用 `queue reset` 关闭旧机遗留的未完成请求，而不是重放它们。详见[队列说明](async.md)。
 
+### 等原机 GPU 开机
+
+```bash
+loaf cloud info gpu
+loaf cloud start gpu --wait-gpu 2h --wait 2m -i
+loaf cloud start --run RUN_ID --continuous --max-compute-hourly-price 3.00 --wait 2m -y --json
+```
+
+普通按量实例关机后，需要原宿主机同时空出所需的 GPU。`--wait-gpu` 最长等 24h，省略或传 `0s` 只尝试一次。也可以改用 `--continuous`，前台等到开机受理、取消或遇到错误。两种等卡方式均与 `--no-gpu` 互斥。`--wait` 单独控制受理后观察电源状态的时间，默认 0s，最长 30m。SSH 可用性另用 `loaf check --target gpu` 验证。
+
+等卡需要整机计算时价上限。用 `-i` 确认当前报价，或传 `--max-compute-hourly-price`。`-y` 需要明确传入上限或设置用户安全上限。Loaf 取较低的上限，在提交前核验实时报价，最终按 AutoDL 开机时的价格计费。等卡只操作原实例，按别名等卡时发现改绑会在提交前退出。平台提供原机余量时先查库存。只有平台明确拒绝且原因为缺卡时，才会再次请求开机。Ctrl+C 停止观察，已受理的开机继续生效。Loaf 不会自动克隆或启动训练。
+
+`--progress=json` 向 stderr 发送进度。`--webhook URL` 通知本次开机结果，事件为 `cloud.start.accepted`、`cloud.start.completed` 或 `cloud.start.failed`。等卡默认沿用用户通知设置，`--webhook ''` 禁用。观察失败时开机仍可能已受理，请查看回执。
+
+### 按原任务开关机
+
+```bash
+loaf cloud start --run RUN_ID -i
+loaf cloud stop --run RUN_ID --wait 2m -i
+```
+
+可用 `loaf inspect RUN_ID` 离线核对原实例和别名改绑情况。在当前项目指定一个任务 ID，沿用提交时绑定的账号、产品和实例，即使别名已改绑也如此。不要同时传别名、实例 ID、`--account` 或 `--product`。按任务关机会立即核实任务已成功、失败或达到运行时限，并检查同一次开机、同一 SSH 用户的其他 Loaf 活动与未完成队列。机器繁忙或无法确认时跳过关机，旧 runner 不支持检查时也会跳过。请另行确认手工启动的进程、其他用户的任务以及检查后新增的工作。关机会影响整台实例，不会自动下载文件。如需等待任务并先拉取成功产物，用 `loaf wait RUN_ID --pull --auto-stop`。
+
+### 设置、延长或取消平台定时关机
+
+普通按量实例可以在抢到新机、克隆或原机开机时加 `--shutdown-after 6h`。倒计时从 Loaf 观察到实例运行、准备设置定时起算。等卡时间不计入，之后的克隆复制、SSH 就绪和下载可能占用这段时间。要在固定时刻关机，用 `--shutdown-at 2030-01-02T23:00:00+08:00`。这些选项仅本次生效，抢机成功不会自动启动任务。直连任务也支持这两个参数，参见[如何选择关机方式](async.md)。
+
+```bash
+loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --continuous --shutdown-after 6h -i
+loaf cloud start gpu --wait-gpu 2h --shutdown-after 6h -i
+loaf cloud info gpu
+loaf cloud stop gpu --after 3h -i
+loaf cloud stop gpu --at 2030-01-02T23:00:00+08:00 -i
+loaf cloud stop gpu --extend 1h -i
+loaf cloud stop gpu --cancel-schedule -i
+```
+
+以上是独立示例。`cloud stop gpu` 不带定时参数会立即关机。修改运行中实例的计划时，`--after` 从现在重算，`--at` 设定时刻，`--extend` 在现有时间上顺延，`--cancel-schedule` 只取消平台定时。四选一，不与 `--run` 或 `--wait` 同用。相对时长按整分钟设置，新倒计时至少 2 分钟，向下取整至分钟。绝对时间用带时区且秒为 00 的 RFC3339，至少留 1 分钟。Loaf 会转换为北京时间。开机、抢机或提交任务时不会静默延后已有的更早定时。
+
+平台定时一旦确认，本地退出后仍有效。到点会关闭整台机器，不检查忙闲，也不等待任务或下载。取消平台定时不会撤销任务结束或队列空闲关机。`cloud list/info` 可查看截止时间、剩余时间和按当前时价估算的剩余算力费，存储另计。若开机或创建后定时设置失败，实例可能继续计费。请用返回的实例 ID 核对 `cloud info`，有未确认的定时请求时先用 `cloud reconcile REQUEST`。`cloud bind --request REQUEST` 仅继续绑定，不重设定时，也不要重复购买。
+
+### 新建或克隆时指定总容量
+
+```bash
+loaf cloud acquire gpu-copy --clone-from gpu --data-disk 300GB --max-storage-daily-price 2.00 -i
+```
+
+普通实例新建或克隆时，`--data-disk 300GB` 指数据盘总容量。目标主机自带 100 GB 时，按 200 GB 付费空间筛选、报价和下单。原有 `--expand-data-disk 200` 仍表示付费部分，二者互斥。目标总容量覆盖模板中的付费容量设置。克隆时目标总量和付费部分都要能容纳源盘，容量无法核实时不会下单。使用 `--continuous` 或 `--offer` 指定总容量时还需设置每日存储费上限。
+
+### 扩容已有普通按量实例的数据盘
+
+```bash
+loaf cloud resize gpu --data-disk 200GB --quote --json
+loaf cloud resize gpu --data-disk 200GB -i
+loaf cloud resize gpu --data-disk 200GB --max-storage-daily-price 1.20 -y --json
+```
+
+第一行只在线查价，确认后任选一种执行方式。`--data-disk` 指目标总容量，含免费额度和已购容量。已有 `acquire --expand-data-disk` 仍按付费扩容量输入。相同容量不重复提交，不支持缩容。非交互变更需要指定扩容后整块付费盘的每日费用上限（元）。Loaf 在提交前复核容量和报价。若仅返回 `accepted` 或结果不明，用 `loaf cloud reconcile REQUEST` 核实原请求。运行中扩盘需重启才能生效。默认只扩盘。可选择扩盘时加 `--restart`，或稍后单独重启。
+
+```bash
+loaf cloud resize gpu --data-disk 200GB --restart --wait 3m -i
+loaf cloud restart gpu --max-compute-hourly-price 3.00 --wait 3m -i
+```
+
+仅在平台确认运行中的实例已扩容后才重启。原机关机、容量相同或扩容未确认时不重启。普通按量实例使用平台原生重启，重启前核实最新时价并通过 SSH 检查 Loaf 活动和队列。请另行确认其他用户和外部程序。机器忙、检查失败或超出价格限制时保留已扩容量，避免再次扩盘。不会先关机再抢卡。`--wait` 默认 0s，最多 30m。`accepted` 仅表示受理，需看到重启过程后恢复运行或开机时间更新才能确认完成。
+
+关机后付费数据盘继续计费，当天按最高容量结算。`cloud list` 最多查询 25 块已关机付费盘的日费，缺失表示价格未知，可用 `cloud info` 单独核实。平台提供数据时，两条命令同时显示原机空闲卡数、付费容量与可扩空间。释放前 3 天、主机下架前 7 天会提示备份。若只有停机时间、创建时间和地区，则按普通实例控制台的保留规则标注预计释放时间，最终以平台为准。
+
 ### 无卡救数据（`--no-gpu`）、开关机与销毁实例
 
 ```bash
@@ -191,8 +259,8 @@ loaf cloud stop gpu --wait 2m -y               # 关闭整台实例（不同于 
 loaf cloud release gpu -y                      # 永久释放（销毁）实例
 ```
 
-- 当 `loaf cloud start <alias>` 遇 `NO_STOCK` 时，Loaf 自动返回两条结构化 `next_actions`：`loaf cloud start <alias> --no-gpu` 与 `loaf cloud acquire <alias> --clone-from <alias> --replace`。
-- `loaf cloud release <alias> -y` 永久销毁云实例；先结束活跃任务并拉回所需产物。Agent 执行 `acquire`、`start`、`stop`、`release` 前须获得用户明确授权，再同时传 `-y` 与 `--json`。Loaf 在变更前写入本地意图收据。
+- 当 `loaf cloud start <alias>` 遇 `NO_STOCK` 时，普通实例优先建议原机等卡。其他 `next_actions` 包括 `loaf cloud start <alias> --no-gpu` 与 `loaf cloud acquire <alias> --clone-from <alias> --replace`。
+- `loaf cloud release <alias> -y` 永久销毁云实例；先结束活跃任务并拉回所需产物。Agent 执行 `acquire`、`start`、`stop`、`resize`、`restart`、`release` 前须获得用户明确授权，再同时传 `-y` 与 `--json`。Loaf 在变更前写入本地意图收据。
 - 已获关机授权时，直连任务用 `run --auto-stop`；排队任务用 `queue enable --idle-shutdown <时长>` 或 `wait --auto-stop`，详见[关机与队列规则](async.md)。
 
 ## 监测、Pro 接口与不确定对账

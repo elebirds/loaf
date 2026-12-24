@@ -71,7 +71,13 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
 loaf machine ssh-config --write
 loaf ssh --target gpu
 
-# 次日开机无卡？无卡开机救数据，或原位克隆换卡并自动释放旧实例：
+# 继续使用原普通实例。带 -i 的操作会单独询问确认
+loaf cloud start gpu --wait-gpu 2h --wait 2m -i
+loaf cloud resize gpu --data-disk 200GB --quote
+loaf cloud resize gpu --data-disk 200GB --restart --wait 3m -i
+loaf cloud stop --run RUN_ID -i  # 核验已结束任务的原实例后关机
+
+# 缺卡时也可无卡救数据或克隆迁移。释放旧实例会永久删除它
 loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
@@ -79,6 +85,14 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
 loaf run --target gpu --queue -- python3 train.py
+```
+
+独占的普通按量实例可同时设置任务时限、结束关机和平台定时关机。平台到点会中断整台机器的工作，包括下载。详见[如何选择关机方式](manual/zh-Hans/async.md)。
+
+```bash
+loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
+loaf cloud info gpu
+loaf cloud stop gpu --extend 1h -i
 ```
 
 ### Coding Agent 单轮闭环

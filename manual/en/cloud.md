@@ -288,6 +288,114 @@ loaf cloud acquire gpu --clone-from gpu --replace \
   has no unfinished work. Use `queue reset` on the clone to close unfinished
   donor requests rather than running them again. See [queue rebinding](async.md).
 
+### Wait for GPUs on the original Standard host
+
+```bash
+loaf cloud info gpu
+loaf cloud start gpu --wait-gpu 2h --wait 2m -i
+loaf cloud start --run RUN_ID --continuous --max-compute-hourly-price 3.00 --wait 2m -y --json
+```
+
+A stopped pay-as-you-go instance needs enough free GPUs on its own host.
+`--wait-gpu` allows up to 24h before acceptance. Omit it or pass `0s` for a
+single attempt. Alternatively, `--continuous` keeps the foreground command
+running until acceptance, cancellation or an error. Neither combines with
+`--no-gpu`. The separate `--wait` window observes power after acceptance
+(default 0s, maximum 30m). Check SSH separately with `loaf check --target gpu`.
+
+GPU waiting requires a price cap. Use `-i` to confirm the current quote or
+provide `--max-compute-hourly-price` in CNY per whole instance. With `-y`,
+set the flag or a user safety ceiling. Loaf checks the latest price before
+submission and applies the lower cap. AutoDL sets the actual price on startup.
+The command stays on one instance, stops before submission if its alias moved,
+and never clones or launches a workload. It polls host availability when
+reported. Only a definite out-of-stock refusal allows another power request.
+Ctrl+C ends observation and leaves any accepted start in effect.
+
+Use `--progress=json` for stderr updates. `--webhook URL` reports
+`cloud.start.accepted`, `cloud.start.completed` or `cloud.start.failed`.
+Waits inherit the user notification default. Pass `--webhook ''` to disable.
+A failed observation can still have an accepted start. Check the receipt.
+
+### Power by original run
+
+```bash
+loaf cloud start --run RUN_ID -i
+loaf cloud stop --run RUN_ID --wait 2m -i
+```
+
+Use `loaf inspect RUN_ID` offline to check the original instance and see if
+the alias now points to another cloud instance.
+
+Both commands use the run's saved account, product and instance even after
+alias replacement. Use one ID in the current project and omit the target,
+`--account` and `--product`. Stop checks immediately for success, failure or
+a runtime limit, the same boot and no other Loaf activity or unfinished queue
+work for that SSH user. A busy machine or an unverifiable check (including an
+older runner without this check) prevents shutdown. Check external jobs and
+other users yourself. A new job could start after the check. Power-off affects
+the whole instance and does not pull files. To wait for completion and pull
+successful results first, use `loaf wait RUN_ID --pull --auto-stop`.
+
+### Set, extend or cancel provider shutdown
+
+On Standard pay-as-you-go instances, add `--shutdown-after 6h` to acquisition, cloning or power-on. The countdown starts when Loaf observes a running instance and prepares the timer. Stock waiting is excluded. Remaining copy, SSH setup and downloads can use part of that time. Use `--shutdown-at 2030-01-02T23:00:00+08:00` for a fixed deadline. These options apply to one invocation. Acquisition never launches a workload. Direct runs accept both options too. See [shutdown choices](async.md).
+
+```bash
+loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --continuous --shutdown-after 6h -i
+loaf cloud start gpu --wait-gpu 2h --shutdown-after 6h -i
+loaf cloud info gpu
+loaf cloud stop gpu --after 3h -i
+loaf cloud stop gpu --at 2030-01-02T23:00:00+08:00 -i
+loaf cloud stop gpu --extend 1h -i
+loaf cloud stop gpu --cancel-schedule -i
+```
+
+These are independent examples. Bare `cloud stop gpu` powers off now. For a running instance choose one edit. `--after` counts from now, `--at` replaces the time, `--extend` adds to the current deadline and `--cancel-schedule` removes only the provider timer. Omit `--run` and `--wait` when editing. Durations use whole minutes. A new countdown requires at least 2m and rounds down to the minute. Absolute RFC3339 timestamps require a zone, zero seconds and at least a minute of lead time. Loaf converts them to Beijing time. Acquisition, start and run refuse to postpone an earlier timer implicitly.
+
+A confirmed timer survives client exit. It shuts down the entire machine without checking for work or waiting for downloads. Canceling it leaves completion and idle shutdown policies in place. `cloud list/info` show the deadline, remaining time and estimated remaining compute cost at the current rate when available. Storage costs extra. A newly created or started instance can keep billing if setup fails. Check `cloud info` with its exact ID and reconcile any unconfirmed schedule request with `cloud reconcile REQUEST`. Resume binding with `cloud bind --request REQUEST` using the acquisition ID. Binding never arms another timer. Avoid another purchase.
+
+### Choose total disk capacity at creation or cloning
+
+```bash
+loaf cloud acquire gpu-copy --clone-from gpu --data-disk 300GB --max-storage-daily-price 2.00 -i
+```
+
+For Standard creation or cloning, `--data-disk 300GB` sets the total and overrides profile expansion. With 100 GB included, Loaf filters, quotes and orders 200 GB of paid space. Alternatively `--expand-data-disk 200` specifies the paid portion. Choose one flag. A clone must cover both source total and paid capacity. Unknown capacity cannot satisfy a requested total. Include a daily storage cap when combining a total with `--continuous` or `--offer`.
+
+### Expand an existing Standard pay-as-you-go data disk
+
+```bash
+loaf cloud resize gpu --data-disk 200GB --quote --json
+loaf cloud resize gpu --data-disk 200GB -i
+loaf cloud resize gpu --data-disk 200GB --max-storage-daily-price 1.20 -y --json
+```
+
+Choose one execution form after reviewing the live, read-only quote.
+`--data-disk` includes the free allowance and any earlier expansion. The
+existing `acquire --expand-data-disk` counts only the paid portion.
+The same size requires no change. Shrinking is unsupported. Noninteractive
+changes require the total daily cap in CNY. Loaf rechecks the quote and
+capacity before sending one change. For `accepted` or uncertain results,
+use `loaf cloud reconcile REQUEST` to check the original capacity request.
+A running instance needs a restart for the change to take effect. By default Loaf only resizes. Choose either a combined operation or a separate restart later.
+
+```bash
+loaf cloud resize gpu --data-disk 200GB --restart --wait 3m -i
+loaf cloud restart gpu --max-compute-hourly-price 3.00 --wait 3m -i
+```
+
+Combined restart requires a confirmed increase on a running instance. A stopped instance, unchanged size or pending expansion skips restart. Standard pay-as-you-go restart uses the native API after a fresh price check and an SSH check for Loaf activity and queue work. Check other users and external programs yourself. A busy machine, failed check or price above the limit leaves the confirmed expansion in place. Avoid repeating the resize. Loaf never powers off to compete for GPUs again. `--wait` defaults to 0s and allows up to 30m. `accepted` means the provider acknowledged the request. Completion requires a return to running after a transition or a newer boot time.
+
+Paid data disks keep accruing fees while stopped. AutoDL bills the day's
+peak capacity. `cloud list` checks daily quotes for up to 25 stopped paid
+disks. Missing prices are unknown. Use `cloud info` for one instance.
+Both commands show host GPU availability, paid capacity and available
+expansion when reported. Back up data before release or host retirement.
+Warnings appear within three and seven days respectively. Estimated release
+dates follow the Standard console retention rules when the needed dates and
+region are known. Check the provider for the authoritative deadline.
+
 ### Out-of-stock rescue (`--no-gpu`), power control, and release
 
 ```bash
@@ -298,11 +406,11 @@ loaf cloud release gpu -y                      # Permanently destroy instance
 ```
 
 - When `loaf cloud start <alias>` fails with `NO_STOCK`, Loaf returns
-  actionable `next_actions` for both `loaf cloud start <alias> --no-gpu` (to
+  a Standard same-host wait suggestion and recovery `next_actions` for `loaf cloud start <alias> --no-gpu` (to
   boot cheaply and pull data) and
   `loaf cloud acquire <alias> --clone-from <alias> --replace`.
 - `loaf cloud release <alias> -y` permanently destroys an instance. Finish
-  active work and pull needed outputs first. For `acquire`, `start`, `stop`,
+  active work and pull needed outputs first. For `acquire`, `start`, `stop`, `resize`, `restart`,
   and `release`, agents must obtain explicit user authorization, then pass
   both `-y` and `--json`. Loaf writes an intent receipt before the mutation.
 - When shutdown is authorized, use `run --auto-stop` for a direct run, or

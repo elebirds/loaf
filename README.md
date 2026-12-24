@@ -94,7 +94,13 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
 loaf machine ssh-config --write
 loaf ssh --target gpu
 
-# Out of stock on restart? Boot without GPU to rescue data, or clone & replace:
+# Manage an existing AutoDL Standard instance. Each -i asks for confirmation.
+loaf cloud start gpu --wait-gpu 2h --wait 2m -i
+loaf cloud resize gpu --data-disk 200GB --quote
+loaf cloud resize gpu --data-disk 200GB --restart --wait 3m -i
+loaf cloud stop --run RUN_ID -i  # Check a finished run's original instance
+
+# Other choices when out of stock. Releasing the source deletes it permanently.
 loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
@@ -102,6 +108,14 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
 loaf run --target gpu --queue -- python3 train.py
+```
+
+On a dedicated Standard pay-as-you-go instance, combine a run limit, shutdown on completion and an AutoDL deadline. The deadline can interrupt every job and download. See [shutdown options](manual/en/async.md).
+
+```bash
+loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
+loaf cloud info gpu
+loaf cloud stop gpu --extend 1h -i
 ```
 
 ### Coding Agent 1-turn loop

@@ -52,7 +52,7 @@
 | `run`、`status ID`、`stop [ID]`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
 | `stop ID1 ID2 …`、`stop --tag TAG` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
-| `inspect ID`、`inspect --job-key KEY`、`status ID --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination` |
+| `inspect ID`、`inspect --job-key KEY`、`status ID --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
 | `run --dry-run` | `run_mode`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` 及逐字段 `provenance` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
 | `machine add/use/remove` | 保存的别名、项目选择或删除结果 |
@@ -75,7 +75,9 @@
 | `cloud list` | `account`、`product`、`instances[]`（实例对象）、`examined`、`complete` |
 | `cloud info` | 单个实例对象 |
 | `cloud requests [ID]` | `requests[]` 或单条收据 |
-| `cloud start/stop/release/reconcile` | 保存的资源标识与持久 `receipt` |
+| `cloud start/stop/release/reconcile` | 实例标识或回执字段，按任务开关机时含 `run_id` |
+| `cloud restart` | `instance`、`restart`、`status`，提交时含 `request_id` |
+| `cloud resize` | `instance`、`disk`、`status`，提交时含 `request_id` |
 | `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏密码，除非 `--show-password`） |
 | `version`、`--version` | 构建、格式、平台、Go 版本、源码提交与可为空的 `modified` 状态 |
 
@@ -86,6 +88,16 @@
 - 搜索结果省略空的拒绝映射。同一报价可在 `rejected_summary` 的多种原因下计数。用 `matches` 读取符合条件的报价。
 - 实例对象包含 `instance`（`provider`、`product`、`account`、`id`）、`status`、`native_status`、`observed_at`；可选 `aliases`、`name`、`region`、`clone_data_status`、`gpu_model`（字符串）、`gpu_count`（整数）、`hourly_price`（如 `{"amount":"2.50","currency":"CNY"}`）、`pay_mode`（字符串）及无卡模式下的 `no_gpu: true`。GPU 和价格字段缺失并不表示零。
 - `CloudBinding` 包含 `target`、`instance`（同样的实例标识对象）与 `status`；可选 `remote_base`、`clone_data_status`、`request`（收据）、`observation`（搜索结果）、`source_release`（收据）。本机默认公钥就位时返回 `ssh_key_authorized: true`。
+
+普通实例可选 `start_mode`、`idle_gpus`、`total_gpus`、`data_disk_gb`、`paid_data_disk_gb`、`expandable_data_disk_gb` 和 `storage_daily_price`。空闲卡数为 0 与未知不同，缺价格不能视为免费。`release_at`、`rent_deadline` 使用 RFC 3339 时间戳。`release_estimated` 表示释放时间由保留规则估算，`release_soon` 和 `retiring_soon` 分别提示 3 天内释放和 7 天内下架。
+
+普通实例的 `shutdown_known: true` 表示已读取平台定时，若没有 `shutdown_at` 则未设置。可选的 `shutdown_remaining_seconds` 按秒计，`estimated_compute_cost` 只估算剩余算力费。缺失的 `shutdown_known` 表示状态未知。
+
+`cloud stop` 的定时编辑返回 `operation: "schedule"` 和 `shutdown`，可含 `previous_at`、`at` 或 `cancel`。`run`、`start` 和 `acquire` 的预览或计划用 `shutdown.after` 或 `shutdown.at` 表示意图。提交结果的 `shutdown` 另含定时操作的 `status`，已提交时带独立 `request_id`。它与 `auto_stop` 独立。`EARLIER_SHUTDOWN` 表示已保留更早的关机时间。无法核实定时时，直连任务可停留在 `submission: "preparing"`，未发送启动请求。
+
+`acquire` 的 `plan.data_disk_gb` 为目标总量。`resize --restart` 分别报告扩容和重启，先看扩容的 `status`，再看 `restart.status` 与 `restart.request_id`。`restart.restart_hourly_price` 为重启时价。定时和重启各有独立收据。对未确认操作使用对应请求 ID 执行 `cloud reconcile`，不要重复执行父命令。
+
+`resize` 的 `disk` 包含 `current_gb`、`target_gb`、`free_gb`、`max_increase_gb`、`storage_daily_price`、可选 `current_storage_daily_price` 和 `restart_required`。`quoted` 仅查价，`completed` 确认平台配置已达目标（含无需变更），`accepted` 或 `uncertain` 需核对原请求再操作。注意 `PRICE_LIMIT_EXCEEDED`、`DISK_SIZE_UNAVAILABLE` 和 `INSTANCE_CHANGED`。按任务关机遇到 `RUN_NOT_ELIGIBLE`、`RUN_BOOT_CHANGED`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED` 时不得自动改用别名关机。
 
 ## 常见错误码
 
@@ -111,7 +123,8 @@ loaf help run --json
 
 常见示例：
 - `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，准备中建议 `inspect`；已清理任务不建议数据操作。
-- `cloud start` 遇到 `NO_STOCK`：同时返回 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
+- 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
+- 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
 - `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。
 
 ## 不解析提示文字也能跟进云操作
@@ -119,6 +132,8 @@ loaf help run --json
 云响应可选增加 `context`（`operation`、`account`、`product`、`target`、`mode`、`stage`、`request_id`、`instance_id`）。
 
 默认 `--json` 不输出进度。在 `cloud acquire|start|stop|bind` 上加 `--progress=json --json` 可向 **stderr** 输出带版本的 NDJSON 进度事件（`schema_version: 1`、`type: "progress"`、`operation`、`stage` 以及 `request_id`、`instance`、`observation`、`plan`、`poll_count`、`allocation_attempts`、`probe_attempts`、`elapsed_ms`、`next_check_at`、`failure_kind`、`failure_reason`、`code`）。最终结果始终以 **stdout** 的单个封包为准。
+
+`cloud start` 等卡阶段的进度包含 `stage: "waiting_gpu"`、`required_gpus` 和可选 `idle_gpus`。`--wait` 从开机受理后开始计时。
 
 ## 逐行消费 NDJSON
 

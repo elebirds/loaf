@@ -73,6 +73,7 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 - `--wait <时长>` + `--pull [--into <目录>]`：等待最多指定时长（0s–24h），若以 `succeeded` 结束则自动拉回输出并在同一 JSON 中返回 `data.pull`。
 - `--max-runtime <时长>`：限制直连或排队任务的远端执行时长（默认 `0s`，不限；上限 `168h`）。与 `--wait` 不同，运行超限时 Supervisor 会停止任务，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。可用 `[run] max_runtime` 设置默认值。
 - `--allow-large`：本次放行默认 50 MiB／单文件与 200 MiB 总量同步护栏。
+- `--shutdown-after 6h` 或 `--shutdown-at 2030-01-02T23:00:00+08:00` 在直连任务启动前设置 AutoDL 普通按量实例的整机关机时间。到点即关机，可能中断任务与下载。详见[关机方式](async.md)。
 - `--auto-stop`：授权在直连任务成功、失败或达到 `--max-runtime` 后停机。队列任务拒绝此参数，请改用 `queue enable --idle-shutdown` 或 `wait --auto-stop`，详见[关机规则](async.md)。
 - `--webhook <url>`：单次覆盖 `[notify] webhook` 接收终态通知。
 - `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**及逐字段来源。

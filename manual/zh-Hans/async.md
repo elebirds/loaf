@@ -75,6 +75,25 @@ loaf clean <run-id> -y
 - `loaf stop <run-id>`：若任务尚未派发，则原子取消排队（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）；若已派发运行，则无缝转为向 Supervisor 发出停止请求终止进程组。
 - `loaf clean <run-id> -y`：对已取消或未启动的准备任务写入持久 `no_start_at` 围栏并删除准备副本，对已终态任务删除 `runs/<run-id>/`。运行中任务会被拒绝；传 `--force` 可清理机器已销毁／失联的僵死记录。
 
+## 如何选择关机方式
+
+| 目的 | 命令或参数 | 触发条件 |
+| --- | --- | --- |
+| 只限制任务时长 | `run --max-runtime 5h45m` | 从任务启动计时，到时终止任务，机器可继续运行 |
+| 任务结束就关机 | `run --direct --auto-stop` | 任务成功、失败或达到运行时限后，执行下文的关机检查 |
+| 忘记加自动关机 | `cloud stop --run RUN_ID -i` | 现在核验已结束任务的原机和其他 Loaf 活动 |
+| 等待并拉取结果 | `wait RUN_ID --pull --auto-stop` | 等待达到可关机终态、完成所需下载并检查队列 |
+| 多个任务排队 | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | 队列和机器连续空闲后关机 |
+| 限制整机开机时间 | `run --direct --shutdown-after 6h` | 平台到点强制关机，可能中断其他任务或下载 |
+
+独占机器可以给任务收尾留出约 15 分钟。若任务提前结束，`--auto-stop` 可提前关机。`--wait` 只控制本地等待时间。
+
+```bash
+loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
+```
+
+仅限 AutoDL 普通按量实例的直连任务。同步后、提交前，Loaf 会写入并核实平台定时。无法确认时不启动任务。定时确认后，即使提交失败、拉取失败或本地退出，它也可能生效。若已有更早的截止时间，省略任务的定时参数即可沿用，或[显式调整](cloud.md)。队列任务拒绝这两个定时参数。
+
 ## 单任务与等待自动关机（`--auto-stop`）
 
 获得关机授权后，可对直连任务或云端批量等待使用 `--auto-stop`。队列模式的 `run` 拒绝 `--auto-stop`，即使队列模式来自机器默认设置。队列用 `queue enable --idle-shutdown` 在空闲后自动停机，或用 `wait --auto-stop` 等待一批云端任务结束后停机。

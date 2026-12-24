@@ -65,6 +65,9 @@ func (s *Standard) cloneSource(ctx context.Context, ref cloud.Ref) (cloud.CloneS
     source = cloud.CloneSource{Instance: ref, Region: text(row, "region_sign"), Image: imageID,
         Vendor: strings.ToLower(text(image, "chip_corp")), Architecture: text(image, "cpu_arch"), CUDA: text(image, "cuda_version"),
         GPUModel: gpuModel, GPUCount: gpuCount, ExpandDataDiskGB: int(*expand >> 30)}
+    if free, _ := diskSizes(snapshot); free != nil && *free > 0 && *free <= math.MaxInt-source.ExpandDataDiskGB {
+        source.DataDiskGB = *free + source.ExpandDataDiskGB
+    }
     return source, row, snapshot, nil
 }
 
@@ -77,6 +80,9 @@ func (s *Standard) CloneSource(ctx context.Context, ref cloud.Ref) (cloud.CloneS
 // Clone revalidates the source and price, then submits exactly one system- and
 // data-disk clone. A response lost after this request is never replayed here.
 func (s *Standard) Clone(ctx context.Context, plan cloud.Plan, offer *cloud.Offer) (cloud.Ref, error) {
+    if !resolveDisk(&plan, offer) {
+        return cloud.Ref{}, &cloud.APIError{Code: "DISK_SIZE_UNAVAILABLE", BeforeMutation: true}
+    }
     source := plan.Clone
     if source == nil || offer == nil || !validID.MatchString(offer.ID) || offer.Region != source.Region ||
         source.Instance != s.ref(source.Instance.ID) || plan.Product != "standard" ||

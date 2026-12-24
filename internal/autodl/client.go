@@ -452,11 +452,11 @@ func (a *api) instance(o object) (cloud.Instance, error) {
     native := text(o, "status")
     status := "unknown"
     switch native {
-    case "running", "released":
+    case "running", "released", "restarting":
         status = native
     case "shutdown", "stopped":
         status = "stopped"
-    case "starting", "powering_on", "creating":
+    case "starting", "powering_on", "created", "creating", "pulling_in_creating", "pulled_in_creating":
         status = "starting"
     case "stopping", "powering_off", "shutting_down":
         status = "stopping"
@@ -468,6 +468,14 @@ func (a *api) instance(o object) (cloud.Instance, error) {
         PayMode:  text(o, "charge_type"), NoGPU: text(o, "start_mode") == "non_gpu",
         CloneDataStatus: cloneDataStatus(o), ObservedAt: time.Now().UTC(),
     }
+    if mode := text(o, "start_mode"); mode == "gpu" || mode == "non_gpu" {
+        result.StartMode = mode
+    }
+    if a.product == "standard" {
+        standardFields(o, &result)
+        result.ReleaseSoon = result.ReleaseAt != nil && result.ReleaseAt.Sub(result.ObservedAt) <= 72*time.Hour
+        result.RetiringSoon = result.RentDeadline != nil && result.RentDeadline.Sub(result.ObservedAt) <= 7*24*time.Hour
+    }
     if count := integer(o, "req_gpu_amount"); count != nil {
         result.GPUCount = *count
     }
@@ -476,6 +484,7 @@ func (a *api) instance(o object) (cloud.Instance, error) {
     if price := integer64(o, "payg_price"); price != nil && *price > 0 {
         result.HourlyPrice, _ = cloud.MilliCNY(*price, 1)
     }
+    result.EstimateUntilShutdown()
     return result, nil
 }
 
@@ -492,6 +501,10 @@ func (a *api) List(ctx context.Context, limit int) (cloud.Page, error) {
             return result, e
         }
         result.Instances = append(result.Instances, v)
+    }
+    if err == nil && a.product == "standard" {
+        a.storagePrices(ctx, items, result.Instances)
+        err = ctx.Err()
     }
     return result, err
 }
@@ -691,6 +704,9 @@ func (p *Pro) Create(ctx context.Context, plan cloud.Plan, _ *cloud.Offer) (clou
 }
 
 func (s *Standard) Create(ctx context.Context, plan cloud.Plan, offer *cloud.Offer) (cloud.Ref, error) {
+    if !resolveDisk(&plan, offer) {
+        return cloud.Ref{}, &cloud.APIError{Code: "DISK_SIZE_UNAVAILABLE", BeforeMutation: true}
+    }
     if offer == nil || !validID.MatchString(offer.ID) || plan.Requirements.GPUCount < 1 || plan.Requirements.GPUCount > 64 || plan.AutoDL.ExpandDataDiskGB < 0 || int64(plan.AutoDL.ExpandDataDiskGB) > math.MaxInt64>>30 || (plan.AutoDL.Image == "") == (plan.AutoDL.PrivateImageUUID == "") || plan.AutoDL.Image != "" && !validID.MatchString(plan.AutoDL.Image) || plan.AutoDL.PrivateImageUUID != "" && !validID.MatchString(plan.AutoDL.PrivateImageUUID) || plan.AutoDL.ExpandSystemDiskGB != 0 {
         return cloud.Ref{}, &cloud.APIError{Code: "BAD_REQUEST"}
     }
@@ -810,13 +826,19 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
             offer.CPUs = allocated(o, "cpu_per_gpu", offer.GPUCount, 1)
             offer.MemoryGiB = allocated(o, "mem_per_gpu", offer.GPUCount, 1<<30)
             offer.DiskGiB = allocated(o, "max_instance_disk_size", 1, 1<<30)
-            if plan.AutoDL.ExpandDataDiskGB > 0 {
+            candidate := plan
+            if plan.DataDiskGB > 0 {
+                offer.FreeDataDiskGB = diskGB(o, "max_instance_disk_size")
+                if !resolveDisk(&candidate, &offer) {
+                    offer.Available = new(false)
+                }
+            }
+            if extra := candidate.AutoDL.ExpandDataDiskGB; extra > 0 {
                 capacity := allocated(o, "max_data_disk_expand_size", 1, 1<<30)
-                if capacity == nil || *capacity < plan.AutoDL.ExpandDataDiskGB {
-                    no := false
-                    offer.Available = &no
+                if capacity == nil || *capacity < extra {
+                    offer.Available = new(false)
                 } else if offer.DiskGiB != nil {
-                    *offer.DiskGiB += plan.AutoDL.ExpandDataDiskGB
+                    *offer.DiskGiB += extra
                 }
             }
             idx := len(result.Offers)
@@ -932,7 +954,12 @@ func (s *Standard) quoteCandidates(ctx context.Context, plan cloud.Plan, offers 
                 if quoteCtx.Err() != nil {
                     return
                 }
-                compute, storage, err := s.quote(quoteCtx, plan, offers[cand.index].ID)
+                candidate := plan
+                if !resolveDisk(&candidate, &offers[cand.index]) {
+                    quoted[i].err = &cloud.APIError{Code: "DISK_SIZE_UNAVAILABLE"}
+                    return
+                }
+                compute, storage, err := s.quote(quoteCtx, candidate, offers[cand.index].ID)
                 quoted[i] = quoteResult{compute, storage, err}
                 if quoteAuthFailure(err) {
                     cancel(err)

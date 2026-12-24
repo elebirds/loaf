@@ -225,6 +225,13 @@ func (c *Resources) planAcquisition(ctx context.Context, in CloudAcquireInput, c
         out.name, out.account, out.source = source.Ref.Account, source.Settings, &source
         plan.Product = source.Ref.Product
     }
+    if in.DataDiskGB != 0 {
+        if in.Plan.Explicit.AutoDL.ExpandDataDiskGB != nil {
+            return out, fault.Invalid("--data-disk", "conflicting_arguments", "cloud_disk_conflict")
+        }
+        plan.AutoDL.ExpandDataDiskGB = 0
+    }
+    plan.DataDiskGB, plan.Shutdown = in.DataDiskGB, in.Shutdown
     applyOffer(&plan, in)
     out.plan, out.layers = plan, layers
     return out, nil
@@ -277,6 +284,7 @@ func (c *Resources) resolveClone(ctx context.Context, in CloudAcquireInput, loca
         return plan, err
     }
     plan.Product = local.plan.Product
+    plan.DataDiskGB, plan.Shutdown = in.DataDiskGB, in.Shutdown
     plan, err = cloud.PrepareClone(plan, source)
     applyOffer(&plan, in)
     return plan, err
@@ -421,6 +429,18 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         return result, fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
     }
     b := cloud.Binding{Ref: *r.Instance, Settings: a}
+    if plan.Shutdown != nil {
+        ready := local.readyTimeout
+        if ready == 0 && !in.ReadyTimeoutExplicit {
+            ready = 2 * time.Minute
+        }
+        scheduled, e := c.Cloud.Schedule(ctx, b, *plan.Shutdown, "", ready, nil)
+        r.Shutdown = scheduled.ShutdownSummary()
+        result.Acquisition.Receipt = r
+        if e != nil {
+            return result, e
+        }
+    }
     bound, err := c.bindCloud(ctx, in.Name, b, local.remoteBase, in.Replace, autoDetectRemote, local.readyTimeout, plan.Clone, emit)
     bound.Request = &r
     bound.Observation = observation

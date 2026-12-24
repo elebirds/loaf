@@ -21,8 +21,16 @@ type CloudPlanInput struct {
 
 // CloudApproval identifies the exact lifecycle operation requiring consent.
 type CloudApproval struct {
+    Shutdown                            *cloud.ShutdownPlan
+    Schedule                            *cloud.ShutdownResult
+    Restart                             *cloud.RestartResult
     Operation, InstanceID               string
     Account, Product, Target, RequestID string
+    RunID, CurrentInstanceID            string
+    Disk                                *cloud.DiskQuote
+    GPU                                 *cloud.Requirements
+    WaitGPU                             time.Duration
+    Continuous                          bool
     NoGPU, Replace, ReleaseSource       bool
     Plan                                *cloud.Plan
 }
@@ -39,11 +47,18 @@ type CloudInstanceInput struct {
 
 // CloudPowerInput requests one explicitly authorized instance operation.
 type CloudPowerInput struct {
-    Progress          func(cloud.Event) error
-    Select            CloudSelect
-    ID                string
-    Start, NoGPU, Yes bool
-    Wait              time.Duration
+    Shutdown              *cloud.ShutdownPlan
+    Progress              func(cloud.Event) error
+    Select                CloudSelect
+    ID                    string
+    RunID                 string
+    Policy                CallPolicy
+    WaitGPU               time.Duration
+    Continuous            bool
+    MaxComputeHourlyPrice *string
+    Webhook               *string
+    Start, NoGPU, Yes     bool
+    Wait                  time.Duration
 }
 
 // CloudReleaseInput requests one explicitly authorized instance deletion.
@@ -64,6 +79,8 @@ type CloudSearchInput struct {
 
 // CloudAcquireInput requests at most one resource and subsequent explicit binding.
 type CloudAcquireInput struct {
+    Shutdown             *cloud.ShutdownPlan
+    DataDiskGB           int
     OfferID              string
     DryRun               bool
     Select               CloudSelect

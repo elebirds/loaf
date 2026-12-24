@@ -58,7 +58,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     }
     if in.ID != "" {
         if in.Local {
-            detail, err := service.Inspect(project, in.ID)
+            detail, err := c.inspectLocal(project, in.ID)
             if err != nil {
                 return PSResult{}, err
             }
@@ -122,8 +122,16 @@ func (c *Projects) Inspect(ctx context.Context, id string) (execution.LocalDetai
     if err != nil {
         return execution.LocalDetails{}, err
     }
+    return c.inspectLocal(project, id)
+}
+
+func (c *Projects) inspectLocal(project config.Project, id string) (execution.LocalDetails, error) {
     service := execution.Service{Index: c.State, Observations: c.State}
-    return service.Inspect(project, id)
+    details, err := service.Inspect(project, id)
+    if current := c.Settings.Targets[details.Target].Cloud; current != nil && details.Instance != nil && current.Ref != *details.Instance {
+        details.CurrentInstance = new(current.Ref)
+    }
+    return details, err
 }
 
 // InspectJob resolves a caller key offline before reading the original locator.
@@ -139,8 +147,7 @@ func (c *Projects) InspectJob(ctx context.Context, key string) (execution.LocalD
     if ref.ID == "" {
         return execution.LocalDetails{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
     }
-    service := execution.Service{Index: c.State, Observations: c.State}
-    return service.Inspect(project, ref.ID)
+    return c.inspectLocal(project, ref.ID)
 }
 
 // WaitInput configures bounded waiting with optional auto-pull, cloud auto-stop, and webhook notification.

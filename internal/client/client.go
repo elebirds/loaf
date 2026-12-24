@@ -105,6 +105,7 @@ type Machines struct {
 
 // Resources owns cloud acquisition, binding and account authentication.
 type Resources struct {
+    Runs       *execution.Service
     Config     *config.Store
     Settings   config.Global
     Cloud      *cloud.Service
@@ -133,7 +134,7 @@ func New(d Dependencies, settings config.Global) *App {
         Queue:     d.Queue,
         Projects:  &Projects{Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Outputs: d.Outputs, Puller: d.Puller, Cloud: d.Cloud, LookupEnv: d.LookupEnv, CWD: d.CWD},
         Machines:  &Machines{Config: d.Config, State: d.State, Settings: settings, Checker: d.Checker, Runner: d.Runner, Operations: d.Operations, Trace: d.Trace, CWD: d.CWD},
-        Resources: &Resources{Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
+        Resources: &Resources{Runs: d.Runs, Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
     }
 }
 

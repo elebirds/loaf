@@ -35,6 +35,15 @@ func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (Clo
     }
     plan := local.plan
     out.Sources = c.resourceSources(local.layers, plan)
+    if plan.DataDiskGB > 0 {
+        out.Sources["data_disk_gb"] = "flags"
+        delete(out.Sources, "autodl.expand_data_disk_gb")
+        out.PendingChecks = append(out.PendingChecks, "free_data_disk_gb")
+    }
+    if plan.Shutdown != nil {
+        out.Sources["shutdown"] = "flags"
+        out.PendingChecks = append(out.PendingChecks, "shutdown")
+    }
     if local.source != nil {
         out.CloneSource = &local.source.Ref
         out.Inherited = []string{"regions", "autodl.image", "autodl.private_image_uuid"}

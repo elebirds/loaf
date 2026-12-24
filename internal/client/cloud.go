@@ -2,8 +2,6 @@ package client
 
 import (
     "context"
-    "errors"
-    "maps"
     "sort"
     "time"
 
@@ -102,6 +100,12 @@ func (c *Resources) cloudInfo(ctx context.Context, b cloud.Binding) (cloud.Insta
     if err != nil {
         return cloud.Instance{}, cloud.Failure(err)
     }
+    if details, ok := p.(interface {
+        Info(context.Context, cloud.Ref) (cloud.Instance, error)
+    }); ok {
+        result, e := details.Info(ctx, b.Ref)
+        return result, cloud.Failure(e)
+    }
     result, err := p.Get(ctx, b.Ref)
     return result, cloud.Failure(err)
 }
@@ -141,42 +145,6 @@ func approveCloud(ctx context.Context, yes bool, approve ApproveCloud, request C
         return fault.Invalid("--yes", "missing_argument", "cloud_confirm_required")
     }
     return approve(ctx, request)
-}
-
-// CloudPower confirms one mutation and retains uncertain outcomes for reconciliation.
-func (c *Resources) CloudPower(ctx context.Context, in CloudPowerInput, approve ApproveCloud) (PowerResult, error) {
-    b, err := c.binding(in.Select, in.ID)
-    result := PowerResult{Reference: b.Ref}
-    if err != nil {
-        return result, err
-    }
-    if in.Wait < 0 || in.Wait > 30*time.Minute || (in.NoGPU && !in.Start) {
-        return result, cloudConfigError()
-    }
-    op := "stop"
-    if in.Start {
-        op = "start"
-    }
-    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: op, InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID, NoGPU: in.NoGPU}); err != nil {
-        return result, err
-    }
-    r, err := c.Cloud.PowerWith(ctx, cloud.PowerInput{Binding: b, On: in.Start, NoGPU: in.NoGPU, Wait: in.Wait, Progress: in.Progress})
-    result.Receipt = &r
-    if err != nil && in.Start && !in.NoGPU {
-        var f *fault.Error
-        if errors.As(err, &f) && f.Code == "NO_STOCK" {
-            copied := *f
-            copied.Params = maps.Clone(f.Params)
-            if copied.Params == nil {
-                copied.Params = map[string]any{}
-            }
-            copied.Params["Target"] = in.ID
-            copied.Params["InstanceID"] = b.Ref.ID
-            copied.Hint = "cloud_start_no_stock_hint"
-            err = &copied
-        }
-    }
-    return result, err
 }
 
 // CloudRelease confirms and permanently deletes one cloud instance, retaining
@@ -312,4 +280,76 @@ func (c *Resources) RemoveCloudAccount(ctx context.Context, name string) (CloudA
     }
     c.Settings = settings
     return CloudAccounts{Accounts: settings.Cloud.Accounts, Default: settings.Cloud.DefaultAccount}, nil
+}
+
+type CloudResizeInput struct {
+    Restart               bool
+    Wait                  time.Duration
+    Policy                CallPolicy
+    MaxComputeHourlyPrice *string
+    Select                CloudSelect
+    ID                    string
+    DataDiskGB            int
+    MaxStorageDailyPrice  *string
+    Quote, Yes            bool
+}
+
+func (c *Resources) CloudResize(ctx context.Context, in CloudResizeInput, approve ApproveCloud) (cloud.Receipt, error) {
+    if in.DataDiskGB < 1 || in.ID == "" {
+        return cloud.Receipt{}, fault.Invalid("--data-disk", "invalid_value", "cloud_disk_size")
+    }
+    b, err := c.binding(in.Select, in.ID)
+    if err != nil {
+        return cloud.Receipt{}, err
+    }
+    var cap *cloud.Money
+    if in.MaxStorageDailyPrice != nil {
+        price, e := cloud.ParseMoney(*in.MaxStorageDailyPrice, "CNY")
+        if e != nil {
+            return cloud.Receipt{}, e
+        }
+        cap = &price
+    }
+    if !in.Quote {
+        if in.Yes && cap == nil {
+            return cloud.Receipt{}, fault.Invalid("--max-storage-daily-price", "missing_argument", "cloud_disk_cap")
+        }
+        if !in.Yes && approve == nil {
+            return cloud.Receipt{}, fault.Invalid("--yes", "missing_argument", "cloud_confirm_required")
+        }
+    }
+    if in.Wait < 0 || in.Wait > 30*time.Minute || in.Quote && in.Restart || !in.Restart && (in.Wait != 0 || in.MaxComputeHourlyPrice != nil) {
+        return cloud.Receipt{}, fault.Invalid("--restart", "conflicting_arguments", "cloud_restart_options")
+    }
+    if in.MaxComputeHourlyPrice != nil {
+        if _, err := cloud.ParseMoney(*in.MaxComputeHourlyPrice, "CNY"); err != nil {
+            return cloud.Receipt{}, err
+        }
+    }
+    var restart *cloud.RestartResult
+    r, err := c.Cloud.Resize(ctx, b, in.DataDiskGB, cap, in.Quote, func(q cloud.DiskQuote) error {
+        if in.Restart && q.RestartRequired {
+            price, e := c.restartQuote(ctx, b, in.MaxComputeHourlyPrice)
+            if e != nil {
+                return e
+            }
+            restart = &price
+        }
+        return approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "resize", InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID, Disk: &q, Restart: restart})
+    })
+    if err != nil || restart == nil {
+        return r, err
+    }
+    if r.Status != "completed" {
+        return r, fault.New("RESIZE_PENDING", "cloud_resize_pending", nil)
+    }
+    next, err := c.restart(ctx, b, *restart, in.Wait, in.Policy)
+    r.Restart = next.Restart
+    if r.Restart != nil {
+        r.Restart.RequestID, r.Restart.Status = next.ID, next.Status
+        if next.Status == "" {
+            r.Restart.Status = "failed"
+        }
+    }
+    return r, err
 }

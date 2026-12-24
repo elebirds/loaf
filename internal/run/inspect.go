@@ -12,15 +12,16 @@ import (
 // raw connection arguments, credential references, or execution environments.
 type LocalDetails struct {
     View
-    Source        string     `json:"source"`
-    ProjectID     string     `json:"project_id"`
-    ProjectRoot   string     `json:"project_root"`
-    AttemptedAt   *time.Time `json:"attempted_at,omitempty"`
-    Outputs       []string   `json:"outputs"`
-    ClientVersion string     `json:"client_version"`
-    Compatible    bool       `json:"compatible"`
-    Instance      *cloud.Ref `json:"instance,omitempty"`
-    Destination   string     `json:"destination,omitempty"`
+    Source          string     `json:"source"`
+    ProjectID       string     `json:"project_id"`
+    ProjectRoot     string     `json:"project_root"`
+    AttemptedAt     *time.Time `json:"attempted_at,omitempty"`
+    Outputs         []string   `json:"outputs"`
+    ClientVersion   string     `json:"client_version"`
+    Compatible      bool       `json:"compatible"`
+    Instance        *cloud.Ref `json:"instance,omitempty"`
+    CurrentInstance *cloud.Ref `json:"current_instance,omitempty"`
+    Destination     string     `json:"destination,omitempty"`
 }
 
 // Inspect works offline and across software versions without preparing a helper.

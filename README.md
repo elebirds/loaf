@@ -45,8 +45,8 @@ return to the same task ID for status, logs, and outputs.
 x64 is a preview target. Have a Linux machine reachable via SSH—or an AutoDL
 account.
 
-Install the latest release (currently `v0.2.0`; set `LOAF_VERSION` to pin an
-exact release tag):
+The current development target is `v0.2.1`. The installer selects the latest
+published release. Set `LOAF_VERSION` to pin a specific release tag.
 
 ```sh
 # macOS / Linux / WSL

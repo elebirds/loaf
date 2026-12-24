@@ -15,6 +15,7 @@ import (
     "strings"
     "sync"
     "testing"
+    "time"
 
     "github.com/elebirds/loaf/internal/autodl"
     commands "github.com/elebirds/loaf/internal/cli"
@@ -68,6 +69,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[outputs]\npaths = ['outputs']\n")
             sourceFile(t, project, "experiment.sh", "set -eu\ntest -z \"${LOAF_FIXTURE_TOKEN-}\"\ntest ! -d config/loaf\ntest ! -d state/loaf\nmkdir outputs\nprintf collected > outputs/result.txt\necho experiment-done\nexit 7\n")
             created, cloned, powerOff, restarted := 0, 0, 0, 0
+            var deadline *time.Time
             customDisk := scenario.name == "standard-main" || scenario.name == "clone-main"
             observedIDs := []string{}
             factory := autodl.Factory{LookupEnv: func(name string) (string, bool) {
@@ -182,6 +184,16 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                     if developer {
                         result = map[string]any{"status": "running", "ssh_command": "ssh -p " + f.port + " researcher@127.0.0.1", "root_password": "loaf-fixture-password", "jupyter_token": "never-public"}
                     }
+                case strings.HasSuffix(r.URL.Path, "/timed/shutdown"):
+                    var body map[string]string
+                    if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["instance_uuid"] != "instance-fixture" || deadline != nil {
+                        t.Fatal("invalid run deadline request", body)
+                    }
+                    at, err := time.ParseInLocation("2006-01-02 15:04", body["shutdown_at"], time.FixedZone("CST", 8*3600))
+                    if err != nil || time.Until(at) < 118*time.Minute || time.Until(at) > 2*time.Hour {
+                        t.Fatal(at, err)
+                    }
+                    deadline = &at
                 case strings.HasSuffix(r.URL.Path, "/restart"):
                     var body map[string]string
                     if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["instance_uuid"] != "instance-fixture" {
@@ -197,6 +209,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 default:
                     row := map[string]any{"uuid": "instance-fixture", "status": "running", "ssh_command": "ssh -p " + f.port + " researcher@127.0.0.1", "root_password": "loaf-fixture-password"}
                     row["charge_type"] = "payg"
+                    row["timed_shutdown_at"] = map[string]any{"Valid": deadline != nil, "Time": deadline}
                     rows := []any{row}
                     if cloning {
                         row["region_sign"] = "west-D"
@@ -310,11 +323,18 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             // Flags must precede --; the experiment argv must be preserved literally.
             var out, diagnostic bytes.Buffer
             o.Out, o.Err = &out, &diagnostic
-            code := execute([]string{"run", "--json", "--", "/bin/sh", "experiment.sh"})
+            runArgs := []string{"run", "--json"}
+            if scenario.name == "standard-main" {
+                runArgs = append(runArgs, "--shutdown-after", "2h")
+            }
+            code := execute(append(runArgs, "--", "/bin/sh", "experiment.sh"))
             if code != 0 || json.Unmarshal(out.Bytes(), &started) != nil || started.Data.Status != "failed" || started.Data.ExitCode == nil || *started.Data.ExitCode != 7 {
                 t.Fatal(code, out.String(), diagnostic.String())
             }
             if scenario.name == "standard-main" {
+                if deadline == nil || started.Data.Shutdown == nil || !deadline.Equal(*started.Data.Shutdown.At) {
+                    t.Fatal(out.String())
+                }
                 invoke("cloud", "restart", "gpu", "-y")
                 if restarted != 1 || powerOff != 0 {
                     t.Fatal(restarted, powerOff)

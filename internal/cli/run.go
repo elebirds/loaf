@@ -90,6 +90,9 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
     if v.Pull != nil {
         printPull(out, *v.Pull, l, true)
     }
+    if v.Shutdown != nil {
+        fmt.Fprintln(out, timerResult(l, *v.Shutdown))
+    }
     if v.AutoStop != nil {
         printAutoStop(out, *v.AutoStop, l)
     }

@@ -2,6 +2,7 @@ package cli
 
 import (
     "context"
+    "encoding/json"
     "strings"
     "testing"
     "time"
@@ -75,6 +76,45 @@ func TestTimerEditsNeverPowerOff(t *testing.T) {
         }
         if i == 2 && !p.at.Equal(at.Add(time.Hour)) || i >= 3 && p.at != nil {
             t.Fatal(p.at)
+        }
+    }
+}
+
+func TestScheduledRunArmsAfterSyncAndBeforeLaunch(t *testing.T) {
+    for _, lost := range []bool{true, false} {
+        o, p, remote := timedCloud(t)
+        p.lost = lost
+        args := []string{"run", "--target", "gpu", "--direct", "--max-runtime", "1h", "--auto-stop", "--shutdown-after", "2h", "--json", "--", "python", "--shutdown-after", "literal"}
+        preview := append([]string{"run", "--dry-run"}, args[1:]...)
+        code, out, stderr := run(t, o, preview...)
+        if code != 0 || stderr != "" || !strings.Contains(out, `"shutdown":{"after":"2h0m0s"}`) || p.schedules != 0 || remote.req.Action != "" {
+            t.Fatal(code, out, stderr)
+        }
+        code, out, stderr = run(t, o, args...)
+        if stderr != "" || !json.Valid([]byte(out)) || p.schedules != 1 || p.stops != 0 || !strings.Contains(out, `"shutdown":`) {
+            t.Fatal(code, out, stderr, p.schedules)
+        }
+        if lost {
+            if code != 3 || !strings.Contains(out, `"submission":"preparing"`) || remote.req.Action != "" {
+                t.Fatal(code, out, remote.req)
+            }
+        } else if code != 0 || remote.req.Action != "launch" || remote.req.MaxRuntimeMillis != 3600000 || !remote.req.AutoStop || len(remote.req.Args) != 3 || remote.req.Args[2] != "literal" {
+            t.Fatal(code, out, remote.req)
+        }
+    }
+}
+
+func TestRunTimerRejectsQueueAndStatic(t *testing.T) {
+    o, p, remote := timedCloud(t)
+    for _, args := range [][]string{{"run", "--target", "gpu", "--queue"}, {"run", "--target", "lab"}} {
+        if args[2] == "lab" {
+            if code, out, _ := run(t, o, "machine", "add", "lab", "--ssh", "lab", "--json"); code != 0 {
+                t.Fatal(out)
+            }
+        }
+        code, out, stderr := run(t, o, append(args, "--shutdown-after", "2h", "--json", "--", "echo")...)
+        if code != 2 || p.schedules != 0 || remote.req.Action != "" {
+            t.Fatal(code, out, stderr)
         }
     }
 }

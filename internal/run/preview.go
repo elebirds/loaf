@@ -1,6 +1,7 @@
 package run
 
 import (
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
@@ -9,6 +10,7 @@ import (
 // RunPreview explains a local plan, not a submission or frozen source snapshot.
 // It deliberately omits endpoint/authentication data and environment values.
 type RunPreview struct {
+    Shutdown          *cloud.ShutdownPlan `json:"shutdown,omitempty"`
     DryRun            bool                `json:"dry_run"`
     Root              string              `json:"root"`
     Target            string              `json:"target"`

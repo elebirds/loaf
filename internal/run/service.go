@@ -9,6 +9,7 @@ import (
     "time"
     "unicode/utf8"
 
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/queue"
@@ -63,6 +64,7 @@ type Service struct {
 
 // SubmitInput freezes one project's explicit execution inputs.
 type SubmitInput struct {
+    BeforeLaunch             func(context.Context, task.RunRef) error
     Claim                    func(context.Context, task.RunRef) (task.RunRef, error)
     Project                  config.Project
     File                     config.ProjectFile
@@ -95,38 +97,39 @@ type AutoStopResult struct {
 
 // View exposes operational results without leaking private request environments.
 type View struct {
-    ID               string              `json:"run_id"`
-    Version          string              `json:"version"`
-    JobKey           string              `json:"job_key,omitempty"`
-    Name             string              `json:"name,omitempty"`
-    Tags             []string            `json:"tags,omitempty"`
-    Target           string              `json:"target"`
-    RemoteDir        string              `json:"remote_dir"`
-    Status           string              `json:"status"`
-    Submission       string              `json:"submission,omitempty"`
-    QueueRequestID   string              `json:"queue_request_id,omitempty"`
-    Queue            *queue.Request      `json:"queue,omitempty"`
-    Phase            string              `json:"phase,omitempty"`
-    CreatedAt        time.Time           `json:"created_at"`
-    CompletedAt      *time.Time          `json:"completed_at,omitempty"`
-    DurationMillis   *int64              `json:"duration_millis,omitempty"`
-    ExitCode         *int                `json:"exit_code"`
-    Signal           string              `json:"signal,omitempty"`
-    Reason           string              `json:"reason,omitempty"`
-    QueryError       string              `json:"query_error,omitempty"`
-    StateError       string              `json:"state_error,omitempty"`
-    Log              *wire.LogChunk      `json:"log,omitempty"`
-    LogTail          string              `json:"log_tail,omitempty"`
-    Pull             *sources.PullResult `json:"pull,omitempty"`
-    AutoStop         *AutoStopResult     `json:"auto_stop,omitempty"`
-    StopGraceMillis  *int64              `json:"stop_grace_millis,omitempty"`
-    CleanedAt        *time.Time          `json:"cleaned_at,omitempty"`
-    CleanupPending   bool                `json:"cleanup_pending,omitempty"`
-    LastObservation  *task.ObservedRun   `json:"last_observation,omitempty"`
-    LastQueryFailure *task.QueryFailure  `json:"last_query_failure,omitempty"`
-    ObservedAt       time.Time           `json:"observed_at,omitzero"`
-    QueryInterrupted bool                `json:"query_interrupted,omitempty"`
-    Ref              task.RunRef         `json:"-"`
+    Shutdown         *cloud.ShutdownResult `json:"shutdown,omitempty"`
+    ID               string                `json:"run_id"`
+    Version          string                `json:"version"`
+    JobKey           string                `json:"job_key,omitempty"`
+    Name             string                `json:"name,omitempty"`
+    Tags             []string              `json:"tags,omitempty"`
+    Target           string                `json:"target"`
+    RemoteDir        string                `json:"remote_dir"`
+    Status           string                `json:"status"`
+    Submission       string                `json:"submission,omitempty"`
+    QueueRequestID   string                `json:"queue_request_id,omitempty"`
+    Queue            *queue.Request        `json:"queue,omitempty"`
+    Phase            string                `json:"phase,omitempty"`
+    CreatedAt        time.Time             `json:"created_at"`
+    CompletedAt      *time.Time            `json:"completed_at,omitempty"`
+    DurationMillis   *int64                `json:"duration_millis,omitempty"`
+    ExitCode         *int                  `json:"exit_code"`
+    Signal           string                `json:"signal,omitempty"`
+    Reason           string                `json:"reason,omitempty"`
+    QueryError       string                `json:"query_error,omitempty"`
+    StateError       string                `json:"state_error,omitempty"`
+    Log              *wire.LogChunk        `json:"log,omitempty"`
+    LogTail          string                `json:"log_tail,omitempty"`
+    Pull             *sources.PullResult   `json:"pull,omitempty"`
+    AutoStop         *AutoStopResult       `json:"auto_stop,omitempty"`
+    StopGraceMillis  *int64                `json:"stop_grace_millis,omitempty"`
+    CleanedAt        *time.Time            `json:"cleaned_at,omitempty"`
+    CleanupPending   bool                  `json:"cleanup_pending,omitempty"`
+    LastObservation  *task.ObservedRun     `json:"last_observation,omitempty"`
+    LastQueryFailure *task.QueryFailure    `json:"last_query_failure,omitempty"`
+    ObservedAt       time.Time             `json:"observed_at,omitzero"`
+    QueryInterrupted bool                  `json:"query_interrupted,omitempty"`
+    Ref              task.RunRef           `json:"-"`
 }
 
 func (v View) QueueState() string {
@@ -338,6 +341,11 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             err = &copy
         }
         return view(ref, nil), err
+    }
+    if in.BeforeLaunch != nil {
+        if err := in.BeforeLaunch(ctx, ref); err != nil {
+            return view(ref, nil), err
+        }
     }
     now := time.Now().UTC()
     ref.AttemptedAt = &now

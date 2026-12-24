@@ -20,6 +20,7 @@ import (
 
 // RunInput retains explicit overrides separately from configuration defaults.
 type RunInput struct {
+    Shutdown   *cloud.ShutdownPlan
     Target     *string
     Wait       *string
     MaxRuntime *string
@@ -201,6 +202,14 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     } else if in.Direct != nil && *in.Direct {
         p.mode = config.RunDirect
     }
+    if in.Shutdown != nil {
+        if p.mode == config.RunQueue || p.machine.Cloud == nil {
+            return p, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
+        }
+        if err := in.Shutdown.Validate(p.machine.Cloud.Ref.Product, false); err != nil {
+            return p, err
+        }
+    }
     if in.AutoStop && p.mode == config.RunQueue {
         return p, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
     }
@@ -267,7 +276,19 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
             return c.State.ClaimJob(ctx, *in.JobKey, ref)
         }
     }
+    var shutdown *cloud.ShutdownResult
+    if in.Shutdown != nil {
+        if c.Cloud == nil {
+            return RunResult{}, cloudConfigError()
+        }
+        submit.BeforeLaunch = func(ctx context.Context, ref task.RunRef) error {
+            r, e := c.Cloud.Schedule(ctx, *ref.Connection.Cloud, *in.Shutdown, ref.ID, 0, nil)
+            shutdown = r.ShutdownSummary()
+            return e
+        }
+    }
     submitted, err := c.Runs.Submit(ctx, submit, func(stage string) { progress(feedback.Progress, Progress{Stage: "run_" + stage}) })
+    submitted.Shutdown = shutdown
     result := RunResult{}
     if submitted.ID != "" {
         result.Run = &submitted
@@ -315,6 +336,7 @@ func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, p run
         observed, err = service.Follow(ctx, ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
         observed.Log = nil // The sink already consumed the log.
     }
+    observed.Shutdown = result.Run.Shutdown
     result.Run = &observed
     if err != nil {
         return result, err
@@ -473,7 +495,11 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     if remote == "" && p.project.ID != "" {
         remote = path.Join(p.machine.RemoteBase, p.project.ID)
     }
+    if in.Shutdown != nil {
+        provenance["shutdown"] = []string{"flag"}
+    }
     return execution.RunPreview{
+        Shutdown:          in.Shutdown,
         DryRun:            true,
         Root:              p.root,
         Target:            p.target,

@@ -11,7 +11,12 @@ import (
 func (c *invocation) runInput() (client.RunInput, error) {
     v := c.grammar.Run
     args, err := commandArgs(v.Argv, false)
+    shutdown, e := shutdownPlan(v.ShutdownAfter, v.ShutdownAt, nil, nil)
+    if e != nil {
+        return client.RunInput{}, e
+    }
     return client.RunInput{
+        Shutdown:   shutdown,
         Target:     c.grammar.Target,
         Wait:       v.Wait,
         MaxRuntime: v.MaxRuntime,

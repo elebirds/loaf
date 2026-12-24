@@ -108,22 +108,24 @@ type uploadCommand struct {
 }
 
 type runCommand struct {
-    DryRun     bool     `help:"flag_run_dry"`
-    Name       string   `help:"flag_run_name"`
-    Tag        []string `sep:"none" help:"flag_run_tag"`
-    JobKey     *string  `help:"flag_job_key"`
-    Env        []string `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
-    Queue      *bool    `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
-    Direct     *bool    `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
-    Wait       *string  `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
-    MaxRuntime *string  `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
-    Pull       bool     `help:"flag_run_pull" ux-group:"common"`
-    Into       *string  `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
-    Checksum   *bool    `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
-    AllowLarge *bool    `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
-    AutoStop   bool     `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
-    Webhook    *string  `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
-    Argv       []string `arg:"" optional:"" passthrough:"partial" sep:"none"`
+    ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
+    ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
+    DryRun        bool           `help:"flag_run_dry"`
+    Name          string         `help:"flag_run_name"`
+    Tag           []string       `sep:"none" help:"flag_run_tag"`
+    JobKey        *string        `help:"flag_job_key"`
+    Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
+    Queue         *bool          `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
+    Direct        *bool          `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
+    Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
+    MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
+    Pull          bool           `help:"flag_run_pull" ux-group:"common"`
+    Into          *string        `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
+    Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
+    AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
+    AutoStop      bool           `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
+    Webhook       *string        `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
+    Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
 
 type psCommand struct {

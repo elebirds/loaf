@@ -145,7 +145,7 @@ inside WSL2.
 
 ### Build from source
 
-Requires Go 1.27.4, Git, OpenSSH, and rsync (the Go version is pinned in
+Requires Go 1.27.5, Git, OpenSSH, and rsync (the Go version is pinned in
 `mise.toml`). The repository is a single Go module (`go.mod`).
 
 ```bash

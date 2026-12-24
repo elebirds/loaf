@@ -89,7 +89,7 @@ CMD 使用 `set "LOAF_MSYS2_ROOT=C:\msys64"`。未设置时，Loaf 从 PATH 定�
 
 ### 从源码构建
 
-需要 Go 1.27.4、Git、OpenSSH 与 rsync（Go 版本固定在 `mise.toml` 中）。仓库为单 Go 模块（`go.mod`）。
+需要 Go 1.27.5、Git、OpenSSH 与 rsync（Go 版本固定在 `mise.toml` 中）。仓库为单 Go 模块（`go.mod`）。
 
 ```bash
 bash scripts/build.sh

@@ -328,7 +328,7 @@ func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
         t.Fatal(code, out, stderr, provider.startNoGPU)
     }
 
-    // cloud start NO_STOCK suggests --no-gpu and --clone-from --replace
+    // Prefer waiting on the original host before suggesting a no-GPU boot or a clone.
     provider.startNoGPU = false
     provider.startErr = &cloud.APIError{Code: "NO_STOCK"}
     code, out, stderr = run(t, o, "cloud", "start", "gpu", "-y", "--json")
@@ -338,6 +338,10 @@ func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
     }
     if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &stockEnv) != nil || stockEnv.Error == nil || stockEnv.Error.Code != "NO_STOCK" || len(stockEnv.NextActions) < 2 {
         t.Fatal(code, out, stderr, stockEnv)
+    }
+    first := stockEnv.NextActions[0]
+    if first.Kind != "wait_gpu" || !first.RequiresConfirmation || !slices.Contains(first.Command, "--wait-gpu") || slices.Contains(first.Command, "-y") {
+        t.Fatal(first)
     }
     if !strings.Contains(out, "--no-gpu") || !strings.Contains(out, "--clone-from") || !strings.Contains(out, "--replace") {
         t.Fatal("missing NO_STOCK recovery actions", out)

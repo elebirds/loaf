@@ -44,7 +44,19 @@ func (c *invocation) acquireInput() (client.CloudAcquireInput, error) {
     } else if v.CloneFrom != nil {
         readyTimeout = client.DefaultCloneReadyTimeout
     }
+    shutdown, e := shutdownPlan(v.ShutdownAfter, v.ShutdownAt, nil, nil)
+    if e != nil {
+        return client.CloudAcquireInput{}, e
+    }
+    var disk int
+    if v.DataDisk != nil {
+        disk, e = dataDiskSize(*v.DataDisk)
+        if e != nil {
+            return client.CloudAcquireInput{}, e
+        }
+    }
     return client.CloudAcquireInput{
+        Shutdown: shutdown, DataDiskGB: disk,
         Select:               client.CloudSelect{Account: g.Account, Product: g.Product},
         Plan:                 plan,
         Name:                 v.Name,

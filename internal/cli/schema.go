@@ -226,7 +226,9 @@ type cloudCommand struct {
     Info            cloudInstanceCommand `cmd:"" group:"cloud_lifecycle" help:"cloud_info_short" example:"loaf cloud info instance-id"`
     Credentials     credentialsCommand   `cmd:"" group:"cloud_advanced" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
     Start           cloudStartCommand    `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id"`
-    Stop            powerCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
+    Restart         cloudRestartCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_restart_short" example:"loaf cloud restart gpu --wait 3m -i"`
+    Stop            cloudStopCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
+    Resize          cloudResizeCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_resize_short" example:"loaf cloud resize gpu --data-disk 200GB --quote"`
     Release         cloudReleaseCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
     Search          searchCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
     Watch           searchOptions        `cmd:"" group:"cloud_advanced" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
@@ -250,16 +252,49 @@ type credentialsCommand struct {
     ShowPassword bool   `help:"cloud_flag_password"`
 }
 
+type cloudStopCommand struct {
+    powerCommand   `embed:""`
+    After          *time.Duration `help:"cloud_flag_after" value-type:"duration" conflicts-with:"--at --extend --cancel-schedule --run --wait"`
+    At             *string        `help:"cloud_flag_at" conflicts-with:"--after --extend --cancel-schedule --run --wait"`
+    Extend         *time.Duration `help:"cloud_flag_extend" value-type:"duration" conflicts-with:"--at --after --cancel-schedule --run --wait"`
+    CancelSchedule *bool          `help:"cloud_flag_cancel_schedule" conflicts-with:"--at --after --extend --run --wait"`
+}
+
+type cloudRestartCommand struct {
+    ID                    string        `arg:"" help:"cloud_instance_arg" value-type:"instance-id"`
+    MaxComputeHourlyPrice *string       `help:"cloud_flag_max_compute_hourly_price" value-type:"decimal"`
+    Wait                  time.Duration `help:"cloud_flag_restart_wait" value-type:"duration"`
+    Yes                   bool          `short:"y" help:"cloud_flag_yes"`
+}
+
+type cloudResizeCommand struct {
+    Restart               bool           `help:"cloud_flag_restart" conflicts-with:"--quote"`
+    Wait                  *time.Duration `help:"cloud_flag_restart_wait" value-type:"duration" requires:"--restart"`
+    MaxComputeHourlyPrice *string        `help:"cloud_flag_max_compute_hourly_price" value-type:"decimal" requires:"--restart"`
+    ID                    string         `arg:"" help:"cloud_instance_arg" value-type:"instance-id"`
+    DataDisk              string         `required:"" help:"cloud_flag_data_disk"`
+    Quote                 bool           `help:"cloud_flag_disk_quote"`
+    MaxStorageDailyPrice  *string        `help:"cloud_flag_storage_cap" value-type:"decimal"`
+    Yes                   bool           `short:"y" help:"cloud_flag_yes"`
+}
+
 type powerCommand struct {
-    ID       string        `arg:"" help:"cloud_instance_arg" value-type:"instance-id"`
-    Yes      bool          `short:"y" help:"cloud_flag_yes"`
-    Wait     time.Duration `help:"cloud_flag_power_wait" value-type:"duration"`
-    Progress string        `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress"`
+    Run      *string        `help:"cloud_flag_run" value-type:"run-id"`
+    ID       string         `arg:"" optional:"" help:"cloud_instance_arg" value-type:"instance-id"`
+    Yes      bool           `short:"y" help:"cloud_flag_yes"`
+    Wait     *time.Duration `help:"cloud_flag_power_wait" value-type:"duration"`
+    Progress string         `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress"`
 }
 
 type cloudStartCommand struct {
-    powerCommand `embed:""`
-    NoGPU        bool `name:"no-gpu" help:"cloud_flag_no_gpu"`
+    ShutdownAfter         *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
+    ShutdownAt            *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
+    powerCommand          `embed:""`
+    WaitGPU               *time.Duration `name:"wait-gpu" help:"cloud_flag_wait_gpu" value-type:"duration" conflicts-with:"--continuous --no-gpu"`
+    Continuous            bool           `help:"cloud_flag_start_continuous" conflicts-with:"--wait-gpu --no-gpu"`
+    MaxComputeHourlyPrice *string        `help:"cloud_flag_max_compute_hourly_price" value-type:"decimal"`
+    Webhook               *string        `help:"cloud_flag_start_webhook"`
+    NoGPU                 bool           `name:"no-gpu" help:"cloud_flag_no_gpu"`
 }
 
 type cloudReleaseCommand struct {
@@ -303,11 +338,14 @@ type searchCommand struct {
 }
 
 type acquireCommand struct {
-    Continuous    *bool  `help:"cloud_flag_continuous" config:"resources.continuous" conflicts-with:"--wait --offer" ux-group:"common"`
-    Offer         string `help:"cloud_flag_offer" conflicts-with:"--continuous --wait" ux-group:"common"`
-    DryRun        bool   `help:"cloud_flag_acquire_preview" ux-group:"common"`
-    Progress      string `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress" ux-group:"advanced"`
-    Name          string `arg:"" optional:"" help:"name_arg" value-type:"name"`
+    DataDisk      *string        `help:"cloud_flag_data_disk" conflicts-with:"--expand-data-disk" ux-group:"environment"`
+    ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
+    ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
+    Continuous    *bool          `help:"cloud_flag_continuous" config:"resources.continuous" conflicts-with:"--wait --offer" ux-group:"common"`
+    Offer         string         `help:"cloud_flag_offer" conflicts-with:"--continuous --wait" ux-group:"common"`
+    DryRun        bool           `help:"cloud_flag_acquire_preview" ux-group:"common"`
+    Progress      string         `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress" ux-group:"advanced"`
+    Name          string         `arg:"" optional:"" help:"name_arg" value-type:"name"`
     ResourceFlags `embed:""`
     Limit         int            `default:"100" help:"cloud_flag_limit" ux-group:"advanced"`
     CloneFrom     *string        `help:"cloud_flag_clone_from" ux-group:"environment"`

@@ -766,10 +766,10 @@ other = "Inspect an instance without exposing secrets"
 other = "Fetch current SSH connection details; redact passwords by default"
 
 [cloud_start_short]
-other = "Start an existing whole instance after explicit approval"
+other = "Start an instance by alias, ID or original run, optionally waiting for GPUs"
 
 [cloud_stop_short]
-other = "Stop a whole instance, not just a Loaf experiment"
+other = "Stop now, edit a shutdown schedule, or stop a finished run's original instance"
 
 [cloud_search_short]
 other = "Read inventory once and filter/rank matching offers"
@@ -1179,7 +1179,7 @@ other = "Clone mode inherits the source image; do not pass image/spec/CUDA/syste
 other = "Cloning must stay in the source instance's region. Remove conflicting region settings (or save a private image in the console and launch in another region with --private-image); the source itself cannot be the destination."
 
 [cloud_clone_disk]
-other = "The destination data-disk expansion must be at least the source expansion. Omit the setting to inherit the source size."
+other = "Check the source disk with cloud info. The destination must cover the source total and paid capacity. Omit --data-disk to inherit the paid capacity."
 
 [cloud_clone_unsupported]
 other = "Cloning is supported only for ordinary AutoDL instances with session credentials. No paid request was sent."
@@ -2610,7 +2610,7 @@ other = "Exclude large data or checkpoints in loaf.toml [sync].exclude, or pass 
 [cloud_clone_stalled]
 other = "Cloning data disk copy stalled before completing."
 [cloud_start_no_stock_hint]
-other = "No GPU stock available for {{.Target}}. Use `loaf cloud start {{.Target}} --no-gpu` to access data or `loaf cloud acquire {{.Target}} --clone-from {{.Target}} --replace` to migrate."
+other = "No GPU stock for {{.Target}}. For Standard, use --wait-gpu to wait on the same host. Review the suggested commands."
 [cloud_clone_no_stock_hint]
 other = "No matching GPU stock is available in the source region for cloning. Retry with --continuous, or save a private image in the AutoDL console and acquire in another region with --private-image."
 [cloud_ui_label_pool]
@@ -2658,3 +2658,273 @@ other = "Remote prerequisites are not satisfied."
 
 [cloud_failure_runner]
 other = "The remote runner is unavailable or mismatched."
+
+[cloud_resize_short]
+other = "Quote or expand a Standard instance's data disk to a total capacity"
+
+[cloud_flag_run]
+other = "Select the original cloud instance of this run in the current project"
+
+[cloud_flag_wait_gpu]
+other = "Wait up to 24h for GPUs on this Standard host before starting (0s tries once)"
+
+[cloud_flag_start_continuous]
+other = "Wait in the foreground for this host's GPUs until accepted or canceled"
+
+[cloud_flag_start_webhook]
+other = "Notify on the foreground start result, or pass an empty value to disable"
+
+[cloud_flag_data_disk]
+other = "Target total data disk size including free space, e.g. 200GB"
+
+[cloud_flag_disk_quote]
+other = "Read the live expansion quote without ordering"
+
+[cloud_gpu_wait_flags]
+other = "Choose --wait-gpu 0s..24h or --continuous. GPU waiting and price caps cannot use --no-gpu."
+
+[cloud_start_cap]
+other = "Set --max-compute-hourly-price in CNY or a user safety ceiling before unattended GPU waiting."
+
+[cloud_start_spec]
+other = "GPU waiting needs a Standard pay-as-you-go instance with a verified GPU model and count."
+
+[cloud_gpu_mode]
+other = "Cannot confirm GPU mode. Check cloud info before continuing. No automatic restart."
+
+[cloud_instance_changed]
+other = "The instance binding, specification or quote changed. Review it before proceeding."
+
+[cloud_instance_released]
+other = "The instance has been released. Power controls are unavailable."
+
+[cloud_instance_not_found]
+other = "Instance not found for this account and product. Check the instance ID."
+
+[cloud_power_state]
+other = "This power state does not allow the requested change. Check cloud info."
+
+[cloud_run_selection]
+other = "Provide one instance or --run RUN_ID. A run uses its saved account and product."
+
+[cloud_run_static]
+other = "This run has no cloud instance binding."
+
+[cloud_shutdown_unverified]
+other = "The original runner could not verify shutdown safety. Check its version and connection."
+
+[cloud_run_ineligible]
+other = "Run {{.ID}} has no eligible outcome. If still running, use loaf wait {{.ID}} --auto-stop to wait for it."
+
+[cloud_run_boot]
+other = "The original boot cannot be verified. Check the current instance before shutting it down."
+
+[cloud_machine_busy]
+other = "Loaf work or a transfer is active, or the queue could not be verified idle. Shutdown skipped."
+
+[cloud_run_origin]
+other = "Run {{.ID}} · original instance {{.Value}}"
+
+[cloud_run_rebound]
+other = "{{.Target}} now points to {{.Value}}. Run-based power commands use the original instance."
+
+[cloud_run_scope]
+other = "Stopping affects the entire instance. Check work outside Loaf first."
+
+[run_next_stop_instance]
+other = "To shut down the original instance after checking other work, use {{.Value}}"
+
+[cloud_gpu_approval]
+other = "{{.Spec}} · GPU wait {{.Duration}} · check up to {{.Price}} CNY/h before submission"
+
+[cloud_ui_stage_waiting_gpu]
+other = "Waiting for GPUs on the original host"
+
+[cloud_wait_read]
+other = "Stock query failed, retrying read"
+
+[cloud_gpu_stock]
+other = "{{.Count}} idle, {{.Value}} required"
+
+[cloud_gpu_elapsed]
+other = "Waited {{.Elapsed}} · next check in {{.Next}}"
+
+[cloud_host_idle]
+other = "Host GPUs idle {{.Value}}"
+
+[cloud_disk_total]
+other = "Data disk {{.Value}} GB"
+
+[cloud_disk_available]
+other = "Can add {{.Value}} GB"
+
+[cloud_disk_unknown]
+other = "price unavailable"
+
+[cloud_disk_paid]
+other = "Paid disk {{.Count}} GB · {{.Price}}"
+
+[cloud_disk_billing]
+other = "Disk charges continue while stopped"
+
+[cloud_release_date]
+other = "Release {{.Value}}"
+
+[cloud_release_estimate]
+other = "Estimated release {{.Value}}"
+
+[cloud_rent_deadline]
+other = "Host retirement {{.Value}}"
+
+[cloud_deadline_warn]
+other = "{{.Value}} · back up data now"
+
+[cloud_disk_size]
+other = "Specify a positive total size in whole GB, e.g. --data-disk 200GB."
+
+[cloud_disk_range]
+other = "Cannot shrink or exceed available data disk space. Check cloud info."
+
+[cloud_disk_price]
+other = "The total daily disk price exceeds the approved cap."
+
+[cloud_disk_cap]
+other = "Provide --max-storage-daily-price in CNY with --yes. Use --quote to check the price."
+
+[cloud_ui_approve_resize]
+other = "Expand the data disk of this instance"
+
+[cloud_disk_summary]
+other = "Data disk {{.From}} → {{.To}} GB · {{.Free}} GB free tier · {{.Paid}} GB paid after expansion · up to {{.Max}} GB available to add · {{.Price}} CNY/day"
+
+[cloud_disk_notice]
+other = "Paid storage is billed on the day's peak capacity even when stopped."
+
+[cloud_disk_restart]
+other = "A running instance needs a restart. Use --restart with resize or cloud restart after expansion."
+
+[cloud_resize_quoted]
+other = "Live data disk quote · no change submitted"
+
+[cloud_resize_completed]
+other = "Target data disk capacity confirmed"
+
+[cloud_resize_accepted]
+other = "Expansion accepted. Verify the capacity with cloud reconcile before expanding again."
+
+[cloud_resize_not_applied]
+other = "Expansion marked as not applied"
+
+[cloud_start_expensive]
+other = "Start price {{.Price}} CNY/h exceeds the {{.Limit}} CNY/h limit. No start submitted."
+
+[flag_shutdown_after]
+other = "Shut down the whole Standard instance after this duration, even during work (whole minutes, minimum 2m)."
+
+[flag_shutdown_at]
+other = "Shut down the entire instance at an RFC 3339 time with offset and zero seconds."
+
+[cloud_flag_after]
+other = "Schedule power-off from now in whole minutes (minimum 2m)."
+
+[cloud_flag_at]
+other = "Set a hard power-off time, e.g. 2030-01-02T23:00:00+08:00."
+
+[cloud_flag_extend]
+other = "Add whole minutes to the existing scheduled time."
+
+[cloud_flag_cancel_schedule]
+other = "Cancel the provider timer and leave the instance running."
+
+[cloud_timer_standard]
+other = "Scheduled shutdown requires a Standard pay-as-you-go instance."
+
+[cloud_timer_options]
+other = "Choose one shutdown time or edit. Scheduled stop requires an instance and excludes --run and --wait."
+
+[cloud_timer_time]
+other = "Use whole minutes (at least 2m for a new delay) or an RFC 3339 time with offset, zero seconds and at least one minute remaining."
+
+[cloud_timer_unknown]
+other = "Cannot verify a running pay-as-you-go instance and its current shutdown schedule. Check cloud info."
+
+[cloud_timer_missing]
+other = "No future shutdown to extend. Set one with --after or --at."
+
+[cloud_timer_earlier]
+other = "An earlier shutdown exists at {{.Value}}. Edit it explicitly with cloud stop --extend or --at."
+
+[cloud_timer_unconfirmed]
+other = "The timer was accepted but could not be verified. Check cloud info and reconcile the schedule request."
+
+[run_timer_direct]
+other = "A hard shutdown requires a direct cloud run. For queued work use queue enable --idle-shutdown."
+
+[cloud_flag_restart]
+other = "Restart a running instance once the provider confirms expansion. May interrupt other work."
+
+[cloud_restart_short]
+other = "Restart a running Standard instance after checking Loaf activity"
+
+[cloud_flag_restart_wait]
+other = "Observe the restart transition for up to 30m. Default 0s returns after acceptance."
+
+[cloud_restart_options]
+other = "Use --restart for --wait or a restart price cap. Quoting cannot restart an instance."
+
+[cloud_disk_conflict]
+other = "Choose a total --data-disk or paid --expand-data-disk, not both."
+
+[cloud_resize_pending]
+other = "Expansion accepted. Restart skipped until capacity is confirmed. Reconcile first."
+
+[cloud_ui_approve_restart]
+other = "Restart this instance?"
+
+[cloud_ui_approve_schedule]
+other = "Change the provider shutdown timer?"
+
+[cloud_restart_price]
+other = "Restart rate {{.Price}} CNY/h. A restart interrupts the whole instance. Check non-Loaf work."
+
+[cloud_restart_result]
+other = "Instance restart · {{.Value}}"
+
+[cloud_schedule_result]
+other = "Provider shutdown timer · {{.Value}}"
+
+[cloud_timer_after]
+other = "Whole-instance shutdown after {{.Value}}, even if jobs are running."
+
+[cloud_timer_at]
+other = "Whole-instance shutdown at {{.Value}}, even if jobs are running."
+
+[cloud_timer_previous]
+other = "Previous shutdown {{.Value}}"
+
+[cloud_timer_cancel]
+other = "Cancel scheduled shutdown"
+
+[cloud_timer_disabled]
+other = "No scheduled shutdown"
+
+[cloud_timer_warning]
+other = "Shutdown NOT verified. The instance may keep billing. Check cloud info before continuing."
+
+[cloud_timer_left]
+other = "Remaining {{.Value}}"
+
+[cloud_timer_cost]
+other = "Estimated remaining compute {{.Price}} CNY"
+
+[cloud_timer_label]
+other = "Shutdown {{.Value}}"
+
+[cloud_restart_partial]
+other = "Disk expansion confirmed. Restart did not complete."
+
+[cloud_status_not_applied]
+other = "Not applied"
+
+[cloud_status_failed]
+other = "Failed"

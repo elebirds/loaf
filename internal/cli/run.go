@@ -8,6 +8,7 @@ import (
 
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
@@ -134,6 +135,14 @@ func runNextActions(v execution.View) ([]nextAction, error) {
     if v.ID == "" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
         return nil, nil
     }
+    var shutdown []nextAction
+    if v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
+        next, err := newNextAction("stop_instance", []string{"loaf", "cloud", "stop", "--run", v.ID}, true)
+        if err != nil {
+            return nil, err
+        }
+        shutdown = append(shutdown, next)
+    }
     kind, argv := "status", []string{"loaf", "status", v.ID}
     if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
         kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
@@ -143,7 +152,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
         kind = "query"
     } else if v.Status == "succeeded" {
         if v.Pull != nil && len(v.Pull.MissingPaths) == 0 {
-            return nil, nil
+            return shutdown, nil
         }
         kind, argv = "pull", []string{"loaf", "pull", v.ID}
     } else if v.Status == "failed" || v.Status == "stopped" || v.Status == "lost" {
@@ -161,7 +170,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
         }
         actions = append(actions, follow)
     }
-    return actions, nil
+    return append(actions, shutdown...), nil
 }
 
 func existingRunNextActions(id string) ([]nextAction, error) {

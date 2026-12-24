@@ -17,6 +17,9 @@ func printLocalDetails(out io.Writer, v execution.LocalDetails, l *i18n.Localize
     fmt.Fprintln(out, l.Text("inspect_version", map[string]any{"Version": v.Version, "Client": v.ClientVersion}))
     if v.Instance != nil {
         fmt.Fprintln(out, l.Text("inspect_instance", map[string]any{"Provider": v.Instance.Provider, "Product": v.Instance.Product, "Account": v.Instance.Account, "ID": v.Instance.ID}))
+        if current := v.CurrentInstance; current != nil {
+            fmt.Fprintln(out, l.Text("cloud_run_rebound", map[string]any{"Target": v.Target, "Value": current.Account + "/" + current.Product + "/" + current.ID}))
+        }
     } else {
         fmt.Fprintln(out, l.Text("inspect_destination", map[string]any{"Destination": v.Destination}))
     }

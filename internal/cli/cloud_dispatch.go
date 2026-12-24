@@ -7,12 +7,51 @@ import (
     "io"
     "strconv"
     "strings"
+    "time"
 
     "github.com/elebirds/loaf/internal/cli/prompt"
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/fault"
 )
+
+func dataDiskSize(raw string) (int, error) {
+    value, ok := strings.CutSuffix(raw, "GB")
+    size, err := strconv.Atoi(value)
+    if !ok || err != nil || size <= 0 || strings.HasPrefix(value, "+") || int64(size) > 1<<33-1 {
+        return 0, fault.Invalid("--data-disk", "invalid_value", "cloud_disk_size")
+    }
+    return size, nil
+}
+
+func shutdownPlan(after *time.Duration, at *string, extend *time.Duration, cancel *bool) (*cloud.ShutdownPlan, error) {
+    if after == nil && at == nil && extend == nil && cancel == nil {
+        return nil, nil
+    }
+    p := &cloud.ShutdownPlan{}
+    if after != nil {
+        p.After = after.String()
+    }
+    if extend != nil {
+        p.Extend = extend.String()
+    }
+    if at != nil {
+        when, err := time.Parse(time.RFC3339, *at)
+        // time.Parse also accepts +24:00, which cannot be encoded in JSON.
+        _, offset := when.Zone()
+        if err != nil || offset <= -24*3600 || offset >= 24*3600 || when.Format(time.RFC3339) != *at && when.Format("2006-01-02T15:04:05-07:00") != *at {
+            return nil, fault.Invalid("shutdown", "invalid_value", "cloud_timer_time")
+        }
+        p.At = &when
+    }
+    if cancel != nil {
+        if !*cancel {
+            return nil, fault.Invalid("--cancel-schedule", "invalid_value", "cloud_timer_options")
+        }
+        p.Cancel = true
+    }
+    return p, p.Validate("standard", true)
+}
 
 func cloudInstanceID(id string) (string, error) {
     if id == "" {
@@ -113,22 +152,74 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         return complete(r.CloudInfo(ctx, client.CloudInstanceInput{Select: selectInput, ID: id}))
     case "cloud credentials":
         return complete(r.CloudCredentials(ctx, client.CloudInstanceInput{Select: selectInput, ID: g.Credentials.ID, ShowPassword: g.Credentials.ShowPassword}))
-    case "cloud start", "cloud stop":
-        v := g.Stop
-        noGPU := false
-        if path == "cloud start" {
-            v = g.Start.powerCommand
-            noGPU = g.Start.NoGPU
+    case "cloud restart":
+        v := g.Restart
+        result, e := r.CloudRestart(ctx, client.CloudPowerInput{ID: v.ID, Select: selectInput, Yes: v.Yes, Wait: v.Wait, Policy: c.policy, MaxComputeHourlyPrice: v.MaxComputeHourlyPrice}, approval)
+        if result.Instance == nil {
+            return nil, e
         }
-        id, e := cloudInstanceID(v.ID)
+        return result, e
+    case "cloud resize":
+        v := g.Resize
+        size, e := dataDiskSize(v.DataDisk)
         if e != nil {
             return nil, e
+        }
+        var wait time.Duration
+        if v.Wait != nil {
+            wait = *v.Wait
+        }
+        if v.Wait != nil && !v.Restart {
+            return nil, fault.Invalid("--wait", "conflicting_arguments", "cloud_restart_options")
+        }
+        result, e := r.CloudResize(ctx, client.CloudResizeInput{Select: selectInput, Restart: v.Restart, Wait: wait, Policy: c.policy, MaxComputeHourlyPrice: v.MaxComputeHourlyPrice, ID: v.ID, DataDiskGB: size, Quote: v.Quote, Yes: v.Yes, MaxStorageDailyPrice: v.MaxStorageDailyPrice}, approval)
+        if result.Instance == nil {
+            return nil, e
+        }
+        return result, e
+    case "cloud start", "cloud stop":
+        v := g.Stop.powerCommand
+        input := client.CloudPowerInput{Select: selectInput, Policy: c.policy, Start: path == "cloud start"}
+        if input.Start {
+            input.Shutdown, err = shutdownPlan(g.Start.ShutdownAfter, g.Start.ShutdownAt, nil, nil)
+            v = g.Start.powerCommand
+            input.NoGPU, input.Continuous, input.MaxComputeHourlyPrice, input.Webhook = g.Start.NoGPU, g.Start.Continuous, g.Start.MaxComputeHourlyPrice, g.Start.Webhook
+            if g.Start.WaitGPU != nil {
+                if input.Continuous || input.NoGPU {
+                    return nil, fault.Invalid("--wait-gpu", "conflicting_arguments", "cloud_gpu_wait_flags")
+                }
+                input.WaitGPU = *g.Start.WaitGPU
+            }
+        } else {
+            input.Shutdown, err = shutdownPlan(g.Stop.After, g.Stop.At, g.Stop.Extend, g.Stop.CancelSchedule)
+        }
+        if err != nil {
+            return nil, err
+        }
+        if !input.Start && input.Shutdown != nil && (v.Run != nil || v.Wait != nil) {
+            return nil, fault.Invalid("shutdown", "conflicting_arguments", "cloud_timer_options")
+        }
+        if v.Run != nil && (*v.Run == "" || v.ID != "") {
+            return nil, fault.Invalid("--run", "conflicting_arguments", "cloud_run_selection")
+        }
+        if v.Run == nil && v.ID == "" {
+            return nil, fault.Invalid("instance/--run", "missing_argument", "cloud_run_selection")
         }
         if !v.Yes && c.ui && !c.options.Interactive {
             return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
         }
         feedback := &cloudFeedback{call: c, mode: v.Progress}
-        result, err := r.CloudPower(ctx, client.CloudPowerInput{Select: selectInput, ID: id, Start: path == "cloud start", NoGPU: noGPU, Yes: v.Yes, Wait: v.Wait, Progress: feedback.emit}, approval)
+        input.ID, input.Yes, input.Progress = v.ID, v.Yes, feedback.emit
+        if v.Wait != nil {
+            input.Wait = *v.Wait
+        }
+        var result client.PowerResult
+        if v.Run != nil {
+            input.RunID = *v.Run
+            result, err = c.app.Projects.PowerForRun(ctx, r, input, approval)
+        } else {
+            result, err = r.CloudPower(ctx, input, approval)
+        }
         if result.Receipt != nil && (result.Receipt.ID != "" || result.Receipt.Instance != nil) {
             return *result.Receipt, err
         }
@@ -227,6 +318,38 @@ func (c *invocation) approveCloud(ctx context.Context, approval client.CloudAppr
     }
     if approval.InstanceID != "" {
         lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_instance"), approval.InstanceID))
+    }
+    if approval.RunID != "" {
+        lines = append(lines, l.Text("cloud_run_origin", map[string]any{"ID": approval.RunID, "Value": approval.InstanceID}))
+        if approval.CurrentInstanceID != "" {
+            lines = append(lines, l.Text("cloud_run_rebound", map[string]any{"Target": target, "Value": approval.CurrentInstanceID}))
+        }
+        if approval.Operation == "stop" {
+            lines = append(lines, l.Text("cloud_run_scope"))
+        }
+    }
+    if spec := approval.GPU; spec != nil {
+        duration := approval.WaitGPU.String()
+        if approval.Continuous {
+            duration = l.Text("cloud_ui_wait_continuous")
+        }
+        lines = append(lines, l.Text("cloud_gpu_approval", map[string]any{"Spec": cloudGPUSpec(l, safeToken(spec.GPUModels[0]), spec.GPUCount), "Price": spec.MaxComputeHourlyPrice.Amount, "Duration": duration}))
+    }
+    if approval.Disk != nil {
+        disk := *approval.Disk
+        if approval.Restart != nil {
+            disk.RestartRequired = false
+        }
+        lines = append(lines, diskSummary(l, disk))
+    }
+    if approval.Restart != nil {
+        lines = append(lines, restartSummary(l, *approval.Restart))
+    }
+    if approval.Shutdown != nil {
+        lines = append(lines, timerPlan(l, approval.Shutdown))
+    }
+    if approval.Schedule != nil {
+        lines = append(lines, timerChange(l, *approval.Schedule))
     }
     if approval.RequestID != "" {
         lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_request"), approval.RequestID))

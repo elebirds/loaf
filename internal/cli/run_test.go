@@ -14,6 +14,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/i18n"
@@ -21,6 +22,20 @@ import (
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestFinishedCloudRunSuggestsConfirmedShutdownByID(t *testing.T) {
+    v := execution.View{ID: "r_000000000000000000000001", Status: "succeeded", Target: "gpu"}
+    v.Ref.Connection.Cloud = &cloud.Binding{}
+    actions, err := runNextActions(v)
+    if err != nil || len(actions) != 2 || actions[0].Kind != "pull" || actions[1].Kind != "stop_instance" || !actions[1].RequiresConfirmation ||
+        !slices.Equal(actions[1].Command, []string{"loaf", "cloud", "stop", "--run", v.ID}) {
+        t.Fatal(actions, err)
+    }
+    v.Status = "stopped"
+    if actions, err := runNextActions(v); err != nil || len(actions) != 1 || actions[0].Kind != "logs" {
+        t.Fatal(actions, err)
+    }
+}
 
 func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
     now := time.Now()

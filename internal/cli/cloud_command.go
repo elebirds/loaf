@@ -102,7 +102,17 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
         }
     }
     add("--region", cloudCSV(r.Regions), "", explicit("regions", e.Regions != nil))
-    add("--expand-data-disk", strconv.Itoa(plan.AutoDL.ExpandDataDiskGB), "0", explicit("autodl.expand_data_disk_gb", e.AutoDL.ExpandDataDiskGB != nil))
+    if plan.DataDiskGB > 0 {
+        add("--data-disk", strconv.Itoa(plan.DataDiskGB)+"GB", "", true)
+    } else {
+        add("--expand-data-disk", strconv.Itoa(plan.AutoDL.ExpandDataDiskGB), "0", explicit("autodl.expand_data_disk_gb", e.AutoDL.ExpandDataDiskGB != nil))
+    }
+    if timer := plan.Shutdown; timer != nil {
+        add("--shutdown-after", timer.After, "", false)
+        if timer.At != nil {
+            add("--shutdown-at", timer.At.Format(time.RFC3339), "", true)
+        }
+    }
     if in.CloneFrom != nil {
         add("--clone-from", *in.CloneFrom, "", true)
     } else {

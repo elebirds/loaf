@@ -21,6 +21,7 @@ type cloudFeedback struct {
     call      *invocation
     mode      string
     lastStage string
+    lastStock string
     lastPoll  int
     lastLine  time.Time
 }
@@ -44,7 +45,18 @@ func (f *cloudFeedback) emit(e cloud.Event) error {
             stage = "retrying"
         }
     }
+    if stage == "waiting_gpu" {
+        stock := e.Code
+        if e.IdleGPUs != nil {
+            stock += strconv.Itoa(*e.IdleGPUs)
+        }
+        if f.lastStage == stage && f.lastStock == stock && e.At.Sub(f.lastLine) < time.Minute {
+            return nil
+        }
+        f.lastStock = stock
+    }
     if mode == "json" {
+        f.lastStage, f.lastLine = stage, e.At
         return json.NewEncoder(c.output.err).Encode(struct {
             SchemaVersion int    `json:"schema_version"`
             Type          string `json:"type"`
@@ -68,7 +80,18 @@ func (f *cloudFeedback) emit(e cloud.Event) error {
     } else if e.RequestID != "" {
         parts = append(parts, e.RequestID)
     }
-    if e.PollCount > 0 {
+    if stage == "waiting_gpu" {
+        if e.Code == "READ_RETRY" {
+            parts = append(parts, l.Text("cloud_wait_read"))
+        } else if e.IdleGPUs != nil && *e.IdleGPUs < e.RequiredGPUs {
+            parts = append(parts, l.Text("cloud_gpu_stock", map[string]any{"Count": *e.IdleGPUs, "Value": e.RequiredGPUs}))
+        } else {
+            parts = append(parts, l.Text("cloud_no_stock"))
+        }
+        if e.NextCheckAt != nil {
+            parts = append(parts, l.Text("cloud_gpu_elapsed", map[string]any{"Elapsed": (time.Duration(e.ElapsedMS) * time.Millisecond).Round(time.Second), "Next": e.NextCheckAt.Sub(e.At).Round(time.Second)}))
+        }
+    } else if e.PollCount > 0 {
         parts = append(parts, l.Text("cloud_ui_poll", map[string]any{"Count": e.PollCount, "Value": e.Attempts}))
     }
     if e.ProbeAttempts > 0 {
@@ -152,7 +175,12 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
     if image != "" {
         add("image", image)
     }
-    if p.AutoDL.ExpandDataDiskGB > 0 {
+    if p.Shutdown != nil {
+        lines = append(lines, timerPlan(l, p.Shutdown))
+    }
+    if p.DataDiskGB > 0 {
+        add("disk", l.Text("cloud_disk_total", map[string]any{"Value": p.DataDiskGB}))
+    } else if p.AutoDL.ExpandDataDiskGB > 0 {
         add("disk", l.Text("cloud_ui_data_disk", map[string]any{"Count": p.AutoDL.ExpandDataDiskGB}))
     }
     if p.AutoDL.ExpandSystemDiskGB > 0 {
@@ -171,7 +199,7 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
 // finishCloud renders concise human results for mutating cloud lifecycle calls.
 func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     switch p.command {
-    case "cloud acquire", "cloud bind", "cloud start", "cloud stop", "cloud release", "cloud reconcile":
+    case "cloud acquire", "cloud bind", "cloud start", "cloud stop", "cloud release", "cloud reconcile", "cloud resize", "cloud restart":
     default:
         return false, nil
     }
@@ -257,6 +285,37 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     }
     title, body := "", ""
     switch {
+    case receipt != nil && (operation == "restart" || operation == "schedule"):
+        title = l.Text("cloud_"+operation+"_result", map[string]any{"Value": l.TextOrFallback("cloud_status_"+receipt.Status, receipt.Status)})
+        if e != nil {
+            title = e.Message
+        }
+        if p.cloudDeclined {
+            title = l.Text("cloud_ui_cancelled")
+        }
+    case receipt != nil && operation == "acquire" && receipt.Shutdown != nil && receipt.Shutdown.Status != "completed" && e != nil:
+        title = e.Message
+        body = l.Text("cloud_ui_billing_active")
+    case receipt != nil && operation == "resize":
+        if e != nil {
+            title = e.Message
+        } else {
+            title = l.TextOrFallback("cloud_resize_"+receipt.Status, receipt.Status)
+        }
+        if receipt.Disk != nil {
+            disk := *receipt.Disk
+            if receipt.Restart != nil {
+                disk.RestartRequired = false
+                if e != nil {
+                    title = l.Text("cloud_restart_partial") + " " + e.Message
+                }
+            }
+            body = diskSummary(l, disk)
+        }
+        if p.cloudDeclined {
+            title = l.Text("cloud_ui_cancelled")
+            body = l.Text("cloud_ui_not_sent")
+        }
     case ready:
         title = l.Text("cloud_ui_result_ready", map[string]any{"Target": target})
         if e != nil {
@@ -265,6 +324,14 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         }
     case receipt != nil && (operation == "start" || operation == "stop" || operation == "release"):
         state := receipt.Status
+        if state == "no_stock" && e != nil {
+            title = e.Message
+            break
+        }
+        if state == "" && e != nil {
+            title = e.Message
+            break
+        }
         if state != "completed" && state != "accepted" && state != "rejected" {
             state = "unconfirmed"
         }
@@ -321,11 +388,29 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     }
     if ref != nil {
         fmt.Fprintf(&b, "  %s: %s\n", l.Text("cloud_ui_label_instance"), ref.ID)
-    } else if receipt != nil && receipt.ID != "" {
+    }
+    if receipt != nil && receipt.RunID != "" && ref != nil {
+        fmt.Fprintln(&b, l.Text("cloud_run_origin", map[string]any{"ID": receipt.RunID, "Value": ref.ID}))
+    }
+    if receipt != nil && receipt.ID != "" && (ref == nil || e != nil || operation == "resize" || operation == "schedule" || operation == "restart") {
         fmt.Fprintf(&b, "  %s: %s\n", l.Text("cloud_ui_label_request"), receipt.ID)
     }
     if body != "" {
         fmt.Fprintln(&b, body)
+    }
+    if receipt != nil && !p.cloudDeclined {
+        if receipt.Shutdown != nil {
+            timer := *receipt.Shutdown
+            if operation == "schedule" {
+                timer.Status = receipt.Status
+            }
+            fmt.Fprintln(&b, timerResult(l, timer))
+        } else if receipt.Plan.Shutdown != nil && (receipt.Status == "accepted" || receipt.Status == "uncertain" || receipt.Status == "created") {
+            fmt.Fprintln(&b, l.Text("cloud_timer_warning"))
+        }
+        if next := receipt.Restart; next != nil && operation == "resize" {
+            fmt.Fprintln(&b, l.Text("cloud_restart_result", map[string]any{"Value": l.TextOrFallback("cloud_status_"+next.Status, next.Status)}), next.RequestID)
+        }
     }
     if sshKeyAuthorized {
         fmt.Fprintln(&b, l.Text("cloud_ssh_key_authorized"))
@@ -456,6 +541,58 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if payMode := safeToken(r.PayMode); payMode != "" {
             parts = append(parts, l.Text("cloud_instance_pay_mode", map[string]any{"Mode": payMode}))
         }
+        if r.IdleGPUs != nil {
+            count := strconv.Itoa(*r.IdleGPUs)
+            if r.TotalGPUs != nil {
+                count += "/" + strconv.Itoa(*r.TotalGPUs)
+            }
+            parts = append(parts, l.Text("cloud_host_idle", map[string]any{"Value": count}))
+        }
+        if r.DataDiskGB != nil {
+            parts = append(parts, l.Text("cloud_disk_total", map[string]any{"Value": *r.DataDiskGB}))
+        }
+        if r.ExpandableGB != nil {
+            parts = append(parts, l.Text("cloud_disk_available", map[string]any{"Value": *r.ExpandableGB}))
+        }
+        if r.PaidDataDiskGB != nil && *r.PaidDataDiskGB > 0 {
+            price := l.Text("cloud_disk_unknown")
+            if r.StorageDailyPrice != nil {
+                price = r.StorageDailyPrice.Amount + " CNY/d"
+            }
+            parts = append(parts, l.Text("cloud_disk_paid", map[string]any{"Count": *r.PaidDataDiskGB, "Price": price}))
+            if r.Status == "stopped" && r.PayMode == "payg" {
+                parts = append(parts, l.Text("cloud_disk_billing"))
+            }
+        }
+        for _, item := range []struct {
+            date  *time.Time
+            label string
+            soon  bool
+        }{{r.ReleaseAt, "cloud_release_date", r.ReleaseSoon}, {r.RentDeadline, "cloud_rent_deadline", r.RetiringSoon}} {
+            if item.date == nil {
+                continue
+            }
+            label := item.label
+            if label == "cloud_release_date" && r.ReleaseEstimated {
+                label = "cloud_release_estimate"
+            }
+            day := l.Text(label, map[string]any{"Value": item.date.Format(time.RFC3339)})
+            if item.soon {
+                day = l.Text("cloud_deadline_warn", map[string]any{"Value": day})
+            }
+            parts = append(parts, day)
+        }
+        if r.ShutdownAt != nil {
+            parts = append(parts, l.Text("cloud_timer_label", map[string]any{"Value": r.ShutdownAt.Format(time.RFC3339)}))
+            if left := r.ShutdownRemainingSeconds; left != nil && *left <= int64((1<<63-1)/time.Second) {
+                parts = append(parts, l.Text("cloud_timer_left", map[string]any{"Value": (time.Duration(*left) * time.Second).String()}))
+            }
+            if cost := r.EstimatedComputeCost; cost != nil {
+                parts = append(parts, l.Text("cloud_timer_cost", map[string]any{"Price": cost.Amount}))
+            }
+        } else if r.ShutdownKnown && r.Status == "running" {
+            parts = append(parts, l.Text("cloud_timer_disabled"))
+        }
         if r.NoGPU {
             parts = append(parts, l.Text("cloud_instance_no_gpu"))
         }
@@ -475,6 +612,15 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
             fmt.Fprintln(out, *r.Password)
         }
     case cloud.Receipt:
+        if r.Shutdown != nil {
+            fmt.Fprintln(out, timerChange(l, *r.Shutdown))
+        }
+        if r.Restart != nil {
+            fmt.Fprintln(out, restartSummary(l, *r.Restart))
+        }
+        if r.Disk != nil {
+            fmt.Fprintln(out, diskSummary(l, *r.Disk))
+        }
         if r.ID != "" {
             fmt.Fprintf(out, "%s  %s  %s\n", r.ID, r.Operation, l.TextOrFallback("cloud_status_"+r.Status, r.Status))
         }
@@ -550,7 +696,12 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if r.AutoDL.ExpandSystemDiskGB > 0 {
             fmt.Fprintln(out, "--expand-system-disk", r.AutoDL.ExpandSystemDiskGB)
         }
-        if r.AutoDL.ExpandDataDiskGB > 0 {
+        if r.Shutdown != nil {
+            fmt.Fprintln(out, timerPlan(l, r.Shutdown))
+        }
+        if r.DataDiskGB > 0 {
+            fmt.Fprintf(out, "--data-disk %dGB\n", r.DataDiskGB)
+        } else if r.AutoDL.ExpandDataDiskGB > 0 {
             fmt.Fprintln(out, "--expand-data-disk", r.AutoDL.ExpandDataDiskGB)
         }
         fmt.Fprintln(out, l.Text("cloud_billing_warning"))
@@ -592,4 +743,62 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         return false
     }
     return true
+}
+
+func diskSummary(l *i18n.Localizer, q cloud.DiskQuote) string {
+    price := q.DailyPrice.Amount
+    if q.CurrentPrice != nil {
+        price = q.CurrentPrice.Amount + " → " + price
+    }
+    lines := []string{l.Text("cloud_disk_summary", map[string]any{"From": q.CurrentGB, "To": q.TargetGB, "Free": q.FreeGB, "Paid": q.TargetGB - q.FreeGB, "Price": price, "Max": q.MaxIncreaseGB}), l.Text("cloud_disk_notice")}
+    if q.RestartRequired {
+        lines = append(lines, l.Text("cloud_disk_restart"))
+    }
+    return strings.Join(lines, "\n")
+}
+
+func timerPlan(l *i18n.Localizer, p *cloud.ShutdownPlan) string {
+    if p.At != nil {
+        return l.Text("cloud_timer_at", map[string]any{"Value": p.At.Format(time.RFC3339)})
+    }
+    return l.Text("cloud_timer_after", map[string]any{"Value": p.After})
+}
+
+func timerChange(l *i18n.Localizer, r cloud.ShutdownResult) string {
+    var parts []string
+    if r.Previous != nil {
+        parts = append(parts, l.Text("cloud_timer_previous", map[string]any{"Value": r.Previous.Format(time.RFC3339)}))
+    }
+    if r.At != nil {
+        parts = append(parts, l.Text("cloud_timer_at", map[string]any{"Value": r.At.Format(time.RFC3339)}))
+    }
+    if r.Cancel {
+        parts = append(parts, l.Text("cloud_timer_cancel"))
+    }
+    return strings.Join(parts, " · ")
+}
+
+func timerResult(l *i18n.Localizer, r cloud.ShutdownResult) string {
+    text := l.Text("cloud_timer_warning")
+    if r.Status == "completed" {
+        text = timerChange(l, r)
+        if r.Cancel {
+            text = l.Text("cloud_timer_disabled")
+        }
+    }
+    if r.Status == "not_applied" {
+        text = l.Text("cloud_status_not_applied")
+    }
+    if r.RequestID != "" {
+        text += " · " + r.RequestID
+    }
+    return text
+}
+
+func restartSummary(l *i18n.Localizer, r cloud.RestartResult) string {
+    price := r.Price.Amount
+    if r.CurrentPrice != nil {
+        price = r.CurrentPrice.Amount + " → " + price
+    }
+    return l.Text("cloud_restart_price", map[string]any{"Price": price})
 }

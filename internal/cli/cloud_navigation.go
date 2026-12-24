@@ -120,8 +120,50 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
             action("acquire_with_plan", true, argv[1:]...)
         }
     }
+    withDeadline := func(args []string) []string {
+        if after := c.grammar.Cloud.Start.ShutdownAfter; after != nil {
+            args = append(args, "--shutdown-after", after.String())
+        }
+        if at := c.grammar.Cloud.Start.ShutdownAt; at != nil {
+            args = append(args, "--shutdown-at", *at)
+        }
+        return args
+    }
+    if path == "cloud start" && f != nil && f.Code == "NO_STOCK" && !c.grammar.Cloud.Start.NoGPU && context.Product == "standard" {
+        args := []string{"cloud", "start"}
+        if run := c.grammar.Cloud.Start.Run; run != nil {
+            args = append(args, "--run", *run)
+        } else {
+            args = append(args, c.grammar.Cloud.Start.ID, "--account", context.Account, "--product", context.Product)
+        }
+        args = append(args, "--wait-gpu", "30m", "--wait", "2m")
+        if cap := c.grammar.Cloud.Start.MaxComputeHourlyPrice; cap != nil {
+            args = append(args, "--max-compute-hourly-price", *cap)
+        }
+        action("wait_gpu", true, withDeadline(args)...)
+    }
+    if path == "cloud stop" && f != nil && f.Code == "RUN_NOT_ELIGIBLE" && c.grammar.Cloud.Stop.Run != nil {
+        action("observe_run", false, "status", *c.grammar.Cloud.Stop.Run)
+    }
+    if receipt != nil && err != nil {
+        if receipt.Shutdown != nil && receipt.Shutdown.Status != "completed" && receipt.Instance != nil && receipt.Operation != "schedule" {
+            action("observe_instance", false, "cloud", "info", context.InstanceID, "--account", context.Account, "--product", context.Product)
+        }
+        if timer := receipt.Shutdown; timer != nil && timer.RequestID != "" && timer.Status != "completed" && timer.Status != "rejected" {
+            action("reconcile_schedule", false, "cloud", "reconcile", timer.RequestID)
+        }
+        if restart := receipt.Restart; restart != nil && restart.RequestID != "" && restart.Status != "rejected" {
+            action("reconcile_restart", false, "cloud", "reconcile", restart.RequestID)
+        }
+        if (receipt.Operation == "schedule" || receipt.Operation == "restart") && receipt.ID != "" && (receipt.Status == "accepted" || receipt.Status == "uncertain" || receipt.Status == "intent") {
+            action("reconcile_"+receipt.Operation, false, "cloud", "reconcile", receipt.ID)
+            return constructionErr
+        }
+    }
     if context.Stage == "ready" && context.Target != "" {
         action("select_machine", false, "machine", "use", context.Target)
+    } else if receipt != nil && receipt.Operation == "resize" && receipt.ID != "" && (receipt.Status == "accepted" || receipt.Status == "uncertain" || receipt.Status == "intent") {
+        action("reconcile_resize", false, "cloud", "reconcile", receipt.ID)
     } else if context.RequestID != "" && err != nil {
         if receipt != nil && receipt.Operation == "acquire" && receipt.Instance != nil && (receipt.Status == "created" || receipt.Status == "ready") {
             args := []string{"cloud", "bind", "--request", context.RequestID}
@@ -132,7 +174,7 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         } else {
             action("inspect_request", false, "cloud", "requests", context.RequestID)
         }
-    } else if context.InstanceID != "" && context.Stage != "released" {
+    } else if context.InstanceID != "" && context.Stage != "released" && (f == nil || f.Code != "INSTANCE_RELEASED" && f.Code != "INSTANCE_NOT_FOUND") {
         args := []string{"cloud", "info", context.InstanceID, "--account", context.Account, "--product", context.Product}
         action("observe_instance", false, args...)
     }
@@ -146,9 +188,9 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
             if context.Product != "" {
                 noGPUArgs = append(noGPUArgs, "--product", context.Product)
             }
-            action("start_no_gpu", true, noGPUArgs...)
+            action("start_no_gpu", true, withDeadline(noGPUArgs)...)
             if t, ok := c.app.Resources.Settings.Targets[id]; ok && t.Cloud != nil {
-                action("clone_replace", true, "cloud", "acquire", id, "--clone-from", id, "--replace")
+                action("clone_replace", true, withDeadline([]string{"cloud", "acquire", id, "--clone-from", id, "--replace"})...)
             }
         }
     }

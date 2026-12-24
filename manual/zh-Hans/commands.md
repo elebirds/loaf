@@ -67,8 +67,10 @@
 | `loaf cloud login` | `loaf cloud login main` | 通过 AutoDL 主账号或子账号密码登录 |
 | `loaf cloud list` | `loaf cloud list` | 分页查看此账号的实例 |
 | `loaf cloud info` | `loaf cloud info instance-id` | 查看实例信息，不暴露凭据 |
-| `loaf cloud start` | `loaf cloud start instance-id` | 明确授权后启动整个已有实例 |
-| `loaf cloud stop` | `loaf cloud stop instance-id` | 关闭整个实例，而不只是 Loaf 实验 |
+| `loaf cloud start` | `loaf cloud start instance-id` | 按别名、实例 ID 或原任务开机，可等待原机 GPU |
+| `loaf cloud restart` | `loaf cloud restart gpu --wait 3m -i` | 检查 Loaf 活动后重启运行中的普通实例 |
+| `loaf cloud stop` | `loaf cloud stop instance-id` | 立即关机、管理定时关机，或按已结束任务核验原实例后关机 |
+| `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | 查询普通实例数据盘报价或扩至指定总容量 |
 | `loaf cloud release` | `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
 | `loaf cloud search` | `loaf cloud search` | 只读查询一次库存并筛选排序 |
 | `loaf cloud acquire` | `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |

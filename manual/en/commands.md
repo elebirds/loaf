@@ -67,8 +67,10 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf cloud login` | `loaf cloud login main` | Log in with an AutoDL main or subaccount password |
 | `loaf cloud list` | `loaf cloud list` | List this account’s instances with bounded pagination |
 | `loaf cloud info` | `loaf cloud info instance-id` | Inspect an instance without exposing secrets |
-| `loaf cloud start` | `loaf cloud start instance-id` | Start an existing whole instance after explicit approval |
-| `loaf cloud stop` | `loaf cloud stop instance-id` | Stop a whole instance, not just a Loaf experiment |
+| `loaf cloud start` | `loaf cloud start instance-id` | Start an instance by alias, ID or original run, optionally waiting for GPUs |
+| `loaf cloud restart` | `loaf cloud restart gpu --wait 3m -i` | Restart a running Standard instance after checking Loaf activity |
+| `loaf cloud stop` | `loaf cloud stop instance-id` | Stop now, edit a shutdown schedule, or stop a finished run's original instance |
+| `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | Quote or expand a Standard instance's data disk to a total capacity |
 | `loaf cloud release` | `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
 | `loaf cloud search` | `loaf cloud search` | Read inventory once and filter/rank matching offers |
 | `loaf cloud acquire` | `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |

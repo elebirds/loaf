@@ -67,7 +67,8 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             project := t.TempDir()
             sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[outputs]\npaths = ['outputs']\n")
             sourceFile(t, project, "experiment.sh", "set -eu\ntest -z \"${LOAF_FIXTURE_TOKEN-}\"\ntest ! -d config/loaf\ntest ! -d state/loaf\nmkdir outputs\nprintf collected > outputs/result.txt\necho experiment-done\nexit 7\n")
-            created, cloned, powerOff := 0, 0, 0
+            created, cloned, powerOff, restarted := 0, 0, 0, 0
+            customDisk := scenario.name == "standard-main" || scenario.name == "clone-main"
             observedIDs := []string{}
             factory := autodl.Factory{LookupEnv: func(name string) (string, bool) {
                 if name != "LOAF_FIXTURE_TOKEN" {
@@ -111,6 +112,12 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 case strings.HasSuffix(r.URL.Path, "/machine_pro/gpu_spec_config"):
                     result = []any{map[string]any{"id": 21, "cpu_num_from": 8, "memory_size_from": 32 << 30}}
                 case strings.HasSuffix(r.URL.Path, "/order/price/preview/pro"), strings.HasSuffix(r.URL.Path, "/order/price/preview"):
+                    if customDisk {
+                        var body map[string]any
+                        if json.NewDecoder(r.Body).Decode(&body) != nil || body["expand_data_disk"] != float64(200<<30) {
+                            t.Fatal("preview must charge only for paid space", body)
+                        }
+                    }
                     compute, disk := "instance", "data_disk"
                     if product == "pro" {
                         compute, disk = "instance_pro", "system_disk"
@@ -128,13 +135,12 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                         }},
                     }}
                 case strings.HasSuffix(r.URL.Path, "/user/machine/list"):
-                    machine := map[string]any{"machine_id": "machine-fixture", "gpu_name": "fixture-GPU", "gpu_idle_num": 1, "payg_price": 1000, "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30}
+                    machine := map[string]any{"machine_id": "machine-fixture", "gpu_name": "fixture-GPU", "gpu_idle_num": 1, "payg_price": 1000, "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30, "max_data_disk_expand_size": 500 << 30}
                     if cloning {
                         machine["chip_corp"] = "nvidia"
                         machine["cpu_arch"] = "x86"
                         machine["highest_cuda_version"] = "13.2"
                         machine["region_sign"] = "west-D"
-                        machine["max_data_disk_expand_size"] = 500 << 30
                     }
                     result = map[string]any{"list": []any{machine}}
                 case strings.HasSuffix(r.URL.Path, "/clone/payg"):
@@ -142,7 +148,11 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                         Source string         `json:"instance_uuid"`
                         Info   map[string]any `json:"instance_info"`
                     }
-                    if !cloning || json.NewDecoder(r.Body).Decode(&body) != nil || body.Source != "source-fixture" || body.Info["copy_data_disk_after_clone"] != true || body.Info["expand_data_disk"] != float64(150<<30) {
+                    want := float64(150 << 30)
+                    if customDisk {
+                        want = float64(200 << 30)
+                    }
+                    if !cloning || json.NewDecoder(r.Body).Decode(&body) != nil || body.Source != "source-fixture" || body.Info["copy_data_disk_after_clone"] != true || body.Info["expand_data_disk"] != want {
                         t.Fatal("invalid system/data clone request")
                     }
                     created++
@@ -152,6 +162,12 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                     if cloning {
                         t.Fatal("clone fell back to ordinary creation")
                     }
+                    if customDisk {
+                        var body map[string]map[string]any
+                        if json.NewDecoder(r.Body).Decode(&body) != nil || body["instance_info"]["expand_data_disk"] != float64(200<<30) || body["price_info"]["expand_data_disk"] != float64(200<<30) {
+                            t.Fatal("create and quote differ", body)
+                        }
+                    }
                     created++
                     result = "instance-fixture"
                 case strings.HasSuffix(r.URL.Path, "/status"):
@@ -159,17 +175,28 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                     result = "running"
                 case strings.HasSuffix(r.URL.Path, "/snapshot"):
                     observedIDs = append(observedIDs, r.URL.Query().Get("instance_uuid"))
-                    result = map[string]any{"image": map[string]string{"image_type": "public"}}
+                    result = map[string]any{"payg_price": 1000, "image": map[string]string{"image_type": "public"}}
                     if cloning {
-                        result = map[string]any{"image": map[string]string{"image_type": "public", "image_name": "source-image", "chip_corp": "nvidia", "cpu_arch": "x86", "cuda_version": "12.8"}}
+                        result = map[string]any{"machine_info_snapshot": map[string]any{"max_instance_disk_size": 50 << 30}, "image": map[string]string{"image_type": "public", "image_name": "source-image", "chip_corp": "nvidia", "cpu_arch": "x86", "cuda_version": "12.8"}}
                     }
                     if developer {
                         result = map[string]any{"status": "running", "ssh_command": "ssh -p " + f.port + " researcher@127.0.0.1", "root_password": "loaf-fixture-password", "jupyter_token": "never-public"}
                     }
+                case strings.HasSuffix(r.URL.Path, "/restart"):
+                    var body map[string]string
+                    if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["instance_uuid"] != "instance-fixture" {
+                        t.Fatal(body)
+                    }
+                    restarted++
                 case strings.HasSuffix(r.URL.Path, "/power_off"):
+                    var body map[string]string
+                    if json.NewDecoder(r.Body).Decode(&body) != nil || body["instance_uuid"] != "instance-fixture" {
+                        t.Fatal("power off used replacement alias", body)
+                    }
                     powerOff++
                 default:
                     row := map[string]any{"uuid": "instance-fixture", "status": "running", "ssh_command": "ssh -p " + f.port + " researcher@127.0.0.1", "root_password": "loaf-fixture-password"}
+                    row["charge_type"] = "payg"
                     rows := []any{row}
                     if cloning {
                         row["region_sign"] = "west-D"
@@ -265,6 +292,9 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                     acquire = append(acquire, "--gpu-spec-id", "21", "--max-compute-hourly-price", "3.00")
                 }
             }
+            if customDisk {
+                acquire = append(acquire, "--data-disk", "300GB", "--max-storage-daily-price", "2.00")
+            }
             invoke(acquire...)
             if created != 1 || cloning && cloned != 1 {
                 t.Fatal(created)
@@ -284,6 +314,12 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             if code != 0 || json.Unmarshal(out.Bytes(), &started) != nil || started.Data.Status != "failed" || started.Data.ExitCode == nil || *started.Data.ExitCode != 7 {
                 t.Fatal(code, out.String(), diagnostic.String())
             }
+            if scenario.name == "standard-main" {
+                invoke("cloud", "restart", "gpu", "-y")
+                if restarted != 1 || powerOff != 0 {
+                    t.Fatal(restarted, powerOff)
+                }
+            }
             // Replace the alias after submission; saved run operations must still
             // refresh the original instance ID, not the new alias's resource.
             cfg, err := store.Load()
@@ -298,6 +334,11 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 t.Fatal(err)
             }
             observedIDs = nil
+            var details struct{ Data execution.LocalDetails }
+            raw := invoke("inspect", started.Data.ID)
+            if json.Unmarshal(raw, &details) != nil || details.Data.Instance == nil || details.Data.Instance.ID != "instance-fixture" || details.Data.CurrentInstance == nil || details.Data.CurrentInstance.ID != "another-instance" || len(observedIDs) != 0 {
+                t.Fatal("offline inspection did not distinguish the original and current instances", string(raw))
+            }
             invoke("logs", started.Data.ID)
             var pulled struct{ Data sources.PullResult }
             if err := json.Unmarshal(invoke("pull", started.Data.ID), &pulled); err != nil {
@@ -328,7 +369,17 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 t.Fatal(records, err)
             }
             invoke("cloud", "credentials", "instance-fixture")
-            invoke("cloud", "stop", "instance-fixture", "--yes")
+            if scenario.name == "standard-main" || scenario.name == "pro-main" {
+                for _, op := range []string{"start", "stop"} {
+                    var response struct{ Data cloud.Receipt }
+                    raw := invoke("cloud", op, "--run", started.Data.ID, "--yes")
+                    if json.Unmarshal(raw, &response) != nil || response.Data.RunID != started.Data.ID || response.Data.Instance == nil || response.Data.Instance.ID != "instance-fixture" {
+                        t.Fatal("run power lost original instance", string(raw))
+                    }
+                }
+            } else {
+                invoke("cloud", "stop", "instance-fixture", "--yes")
+            }
             if powerOff != 1 || created != 1 {
                 t.Fatal(powerOff, created)
             }

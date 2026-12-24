@@ -766,10 +766,10 @@ other = "查看实例信息，不暴露凭据"
 other = "获取当前 SSH 连接信息，默认隐藏密码"
 
 [cloud_start_short]
-other = "明确授权后启动整个已有实例"
+other = "按别名、实例 ID 或原任务开机，可等待原机 GPU"
 
 [cloud_stop_short]
-other = "关闭整个实例，而不只是 Loaf 实验"
+other = "立即关机、管理定时关机，或按已结束任务核验原实例后关机"
 
 [cloud_search_short]
 other = "只读查询一次库存并筛选排序"
@@ -1179,7 +1179,7 @@ other = "克隆模式继承源实例镜像，不接受镜像、规格、CUDA、�
 other = "克隆仅允许在源实例所在区进行。请移除冲突的地区配置（如需跨区迁移，可在控制台保存私有镜像后使用 --private-image 跨区开卡）；目标不能是源实例本身。"
 
 [cloud_clone_disk]
-other = "目标数据盘扩容量不能小于源实例。省略该配置可继承源盘大小。"
+other = "请用 cloud info 核对源盘。目标总容量和付费容量均不得小于源盘，省略 --data-disk 可继承付费容量。"
 
 [cloud_clone_unsupported]
 other = "克隆仅支持使用会话凭据的 AutoDL 普通实例，未发送付费请求。"
@@ -2610,7 +2610,7 @@ other = "请在 loaf.toml 的 [sync].exclude 中排除大文件，或本次显�
 [cloud_clone_stalled]
 other = "克隆数据盘拷贝长时间停滞未完成。"
 [cloud_start_no_stock_hint]
-other = "{{.Target}} 当前无可用 GPU 库存。可使用 `loaf cloud start {{.Target}} --no-gpu` 无卡开机救数据，或使用 `loaf cloud acquire {{.Target}} --clone-from {{.Target}} --replace` 克隆迁移。"
+other = "{{.Target}} 当前缺卡。普通实例可用 --wait-gpu 等原机，其他选择见建议命令。"
 [cloud_clone_no_stock_hint]
 other = "源实例所在区当前无可用匹配 GPU 供克隆。可使用 --continuous 持续蹲守，或在 AutoDL 控制台保存私有镜像后使用 --private-image 跨区开卡。"
 [cloud_ui_label_pool]
@@ -2658,3 +2658,273 @@ other = "远端先决条件未满足。"
 
 [cloud_failure_runner]
 other = "远端 Runner 不可用或版本不匹配。"
+
+[cloud_resize_short]
+other = "查询普通实例数据盘报价或扩至指定总容量"
+
+[cloud_flag_run]
+other = "按当前项目中的任务 ID 选择提交时绑定的云实例"
+
+[cloud_flag_wait_gpu]
+other = "等待普通实例原宿主机空出 GPU，最长 24h，0s 仅尝试一次"
+
+[cloud_flag_start_continuous]
+other = "在前台持续等原机 GPU，直至开机受理或取消"
+
+[cloud_flag_start_webhook]
+other = "前台开机结果通知地址，空值禁用"
+
+[cloud_flag_data_disk]
+other = "数据盘目标总容量，含免费额度，例如 200GB"
+
+[cloud_flag_disk_quote]
+other = "在线查询扩容报价，不提交变更"
+
+[cloud_gpu_wait_flags]
+other = "使用 --wait-gpu 0s 至 24h 或 --continuous。等卡和限价均不能与 --no-gpu 同用。"
+
+[cloud_start_cap]
+other = "无人值守等卡前请设置 --max-compute-hourly-price 或用户级计算价格上限。"
+
+[cloud_start_spec]
+other = "等卡需要能核实型号与卡数的普通按量实例。"
+
+[cloud_gpu_mode]
+other = "无法确认有卡运行。请先用 cloud info 核实，Loaf 不会自动重启。"
+
+[cloud_instance_changed]
+other = "实例绑定、规格或报价已变化，请重新核对。"
+
+[cloud_instance_released]
+other = "实例已释放，无法再开关机。"
+
+[cloud_instance_not_found]
+other = "该账号和产品下未找到实例，请核对实例 ID。"
+
+[cloud_power_state]
+other = "当前电源状态不允许此次操作，请用 cloud info 核实。"
+
+[cloud_run_selection]
+other = "请指定一个实例或 --run 任务ID，按任务操作时沿用原账号和产品。"
+
+[cloud_run_static]
+other = "该任务未绑定云实例。"
+
+[cloud_shutdown_unverified]
+other = "原 runner 无法核验关机条件，请检查版本和连接。"
+
+[cloud_run_ineligible]
+other = "任务 {{.ID}} 未达到关机条件。如仍在运行，可用 loaf wait {{.ID}} --auto-stop 等待。"
+
+[cloud_run_boot]
+other = "无法确认实例仍处于任务运行时的同一次开机，请核实当前实例。"
+
+[cloud_machine_busy]
+other = "仍有 Loaf 工作、传输或无法核实队列空闲，已跳过关机。"
+
+[cloud_run_origin]
+other = "任务 {{.ID}} · 原实例 {{.Value}}"
+
+[cloud_run_rebound]
+other = "{{.Target}} 目前指向 {{.Value}}，按任务开关机仍针对原实例。"
+
+[cloud_run_scope]
+other = "关机会影响整台实例，请先检查 Loaf 之外的工作。"
+
+[run_next_stop_instance]
+other = "确认无其他工作后，可关闭任务原实例 {{.Value}}"
+
+[cloud_gpu_approval]
+other = "{{.Spec}} · 等卡 {{.Duration}} · 提交前核验整机时价不超过 {{.Price}} 元"
+
+[cloud_ui_stage_waiting_gpu]
+other = "正在等原机 GPU"
+
+[cloud_wait_read]
+other = "库存查询失败，稍后重查"
+
+[cloud_gpu_stock]
+other = "空闲 {{.Count}} 张，需要 {{.Value}} 张"
+
+[cloud_gpu_elapsed]
+other = "已等 {{.Elapsed}} · {{.Next}} 后重查"
+
+[cloud_host_idle]
+other = "原机空闲 GPU {{.Value}}"
+
+[cloud_disk_total]
+other = "数据盘 {{.Value}} GB"
+
+[cloud_disk_available]
+other = "可扩 {{.Value}} GB"
+
+[cloud_disk_unknown]
+other = "日费未知"
+
+[cloud_disk_paid]
+other = "付费盘 {{.Count}} GB · {{.Price}}"
+
+[cloud_disk_billing]
+other = "关机仍计盘费"
+
+[cloud_release_date]
+other = "释放时间 {{.Value}}"
+
+[cloud_release_estimate]
+other = "预计释放 {{.Value}}"
+
+[cloud_rent_deadline]
+other = "主机下架 {{.Value}}"
+
+[cloud_deadline_warn]
+other = "{{.Value}} · 请尽快备份"
+
+[cloud_disk_size]
+other = "请指定整数 GB 的目标总容量，例如 --data-disk 200GB。"
+
+[cloud_disk_range]
+other = "不能缩容或超过可扩容量，请用 cloud info 核实。"
+
+[cloud_disk_price]
+other = "扩容后数据盘总日费超过授权上限。"
+
+[cloud_disk_cap]
+other = "使用 --yes 时需提供 --max-storage-daily-price 日费上限，可先用 --quote 查价。"
+
+[cloud_ui_approve_resize]
+other = "扩容该实例的数据盘"
+
+[cloud_disk_summary]
+other = "数据盘 {{.From}} → {{.To}} GB · 免费 {{.Free}} GB · 扩后付费 {{.Paid}} GB · 当前可扩 {{.Max}} GB · {{.Price}} 元/日"
+
+[cloud_disk_notice]
+other = "付费数据盘按当日最高容量计费，关机后仍收费。"
+
+[cloud_disk_restart]
+other = "运行中扩盘需重启才能生效。可在扩容时加 --restart，或扩容后用 cloud restart。"
+
+[cloud_resize_quoted]
+other = "数据盘实时报价 · 未提交变更"
+
+[cloud_resize_completed]
+other = "已确认数据盘目标容量"
+
+[cloud_resize_accepted]
+other = "扩容已受理，请用 cloud reconcile 核实容量后再扩容。"
+
+[cloud_resize_not_applied]
+other = "扩容已核对为未生效"
+
+[cloud_start_expensive]
+other = "开机时价 {{.Price}} 元超过每小时 {{.Limit}} 元的上限，未提交开机。"
+
+[flag_shutdown_after]
+other = "指定时长后关闭整台普通按量实例，即使任务仍在运行（整分钟，至少 2m）。"
+
+[flag_shutdown_at]
+other = "按带时区的 RFC 3339 时间关闭整台实例，秒须为 00。"
+
+[cloud_flag_after]
+other = "从现在起延时关机，按整分钟设置，最短 2m。"
+
+[cloud_flag_at]
+other = "指定整机关机时间，如 2030-01-02T23:00:00+08:00。"
+
+[cloud_flag_extend]
+other = "在原定关机时间上延长指定时长（整分钟）。"
+
+[cloud_flag_cancel_schedule]
+other = "取消平台定时关机，保持实例运行。"
+
+[cloud_timer_standard]
+other = "定时关机需要普通按量实例。"
+
+[cloud_timer_options]
+other = "只能选一种定时方式。修改计划请指定实例，不能与 --run 或 --wait 同用。"
+
+[cloud_timer_time]
+other = "请用整分钟（新倒计时至少 2m）或带时区、秒为 00 的 RFC 3339 时间，距关机至少需 1 分钟。"
+
+[cloud_timer_unknown]
+other = "无法核实按量实例正在运行或当前定时关机状态，请查看 cloud info。"
+
+[cloud_timer_missing]
+other = "没有可延长的定时关机计划，请先用 --after 或 --at 设置。"
+
+[cloud_timer_earlier]
+other = "已有更早的关机时间 {{.Value}}。请用 cloud stop --extend 或 --at 显式调整。"
+
+[cloud_timer_unconfirmed]
+other = "定时请求已受理，尚未核实。请用 cloud info 查看并核对定时请求。"
+
+[run_timer_direct]
+other = "整机定时关机仅适用于直连云任务。队列请用 queue enable --idle-shutdown。"
+
+[cloud_flag_restart]
+other = "平台确认扩容后重启运行中的实例，可能中断其他工作。"
+
+[cloud_restart_short]
+other = "检查 Loaf 活动后重启运行中的普通实例"
+
+[cloud_flag_restart_wait]
+other = "观察重启状态变化，最长 30m。默认 0s，受理后即返回。"
+
+[cloud_restart_options]
+other = "--wait 或重启时价上限须与 --restart 同用。查价时不能重启。"
+
+[cloud_disk_conflict]
+other = "--data-disk 总容量与 --expand-data-disk 付费容量只能选一个。"
+
+[cloud_resize_pending]
+other = "扩容已受理，容量尚未确认，未重启。请先核对扩容请求。"
+
+[cloud_ui_approve_restart]
+other = "确认重启这台实例？"
+
+[cloud_ui_approve_schedule]
+other = "确认修改平台定时关机计划？"
+
+[cloud_restart_price]
+other = "重启时价 {{.Price}} 元/小时。重启会中断整台实例，请先检查 Loaf 之外的工作。"
+
+[cloud_restart_result]
+other = "实例重启 · {{.Value}}"
+
+[cloud_schedule_result]
+other = "平台定时关机 · {{.Value}}"
+
+[cloud_timer_after]
+other = "{{.Value}} 后关闭整台实例，即使任务仍在运行。"
+
+[cloud_timer_at]
+other = "{{.Value}} 关闭整台实例，即使任务仍在运行。"
+
+[cloud_timer_previous]
+other = "原定关机 {{.Value}}"
+
+[cloud_timer_cancel]
+other = "取消定时关机"
+
+[cloud_timer_disabled]
+other = "未设定时关机"
+
+[cloud_timer_warning]
+other = "定时关机未确认，实例可能继续计费。请先用 cloud info 核实。"
+
+[cloud_timer_left]
+other = "剩余 {{.Value}}"
+
+[cloud_timer_cost]
+other = "预计剩余计算费 {{.Price}} 元"
+
+[cloud_timer_label]
+other = "定时关机 {{.Value}}"
+
+[cloud_restart_partial]
+other = "已确认扩盘，重启尚未完成。"
+
+[cloud_status_not_applied]
+other = "已核实未生效"
+
+[cloud_status_failed]
+other = "失败"

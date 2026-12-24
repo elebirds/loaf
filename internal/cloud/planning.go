@@ -31,6 +31,12 @@ func ValidateAcquisitionWindow(p Plan) error {
 }
 
 func validateAcquisitionPlan(p Plan, mode string, ordinaryCreate bool) error {
+    if err := p.Shutdown.Validate(p.Product, false); err != nil {
+        return err
+    }
+    if p.DataDiskGB < 0 || int64(p.DataDiskGB) > 1<<33-1 || p.DataDiskGB > 0 && p.Product != "standard" {
+        return fault.Invalid("--data-disk", "invalid_value", "cloud_disk_size")
+    }
     if !ValidProduct(p.Product) || len(p.OfferID) > 512 || strings.ContainsAny(p.OfferID, "\x00\r\n\t") {
         return invalid()
     }
@@ -50,7 +56,7 @@ func validateAcquisitionPlan(p Plan, mode string, ordinaryCreate bool) error {
     if (p.Continuous || p.OfferID != "") && !p.HasComputeBudget() {
         add("--max-compute-hourly-price", "missing_argument", "cloud_budget_required")
     }
-    if (p.Continuous || p.OfferID != "") && (p.AutoDL.ExpandDataDiskGB > 0 || p.AutoDL.ExpandSystemDiskGB > 0) && p.Requirements.MaxStorageDailyPrice == nil {
+    if (p.Continuous || p.OfferID != "") && (p.DataDiskGB > 0 || p.AutoDL.ExpandDataDiskGB > 0 || p.AutoDL.ExpandSystemDiskGB > 0) && p.Requirements.MaxStorageDailyPrice == nil {
         add("--max-storage-daily-price", "missing_argument", "cloud_storage_budget_required")
     }
     if ordinaryCreate {

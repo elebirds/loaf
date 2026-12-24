@@ -11,6 +11,8 @@ import (
 
 // Event is human progress or a machine-readable monitoring change.
 type Event struct {
+    IdleGPUs      *int          `json:"idle_gpus,omitempty"`
+    RequiredGPUs  int           `json:"required_gpus,omitempty"`
     ProbeAttempts int           `json:"probe_attempts,omitempty"`
     FailureKind   string        `json:"failure_kind,omitempty"`
     FailureReason string        `json:"failure_reason,omitempty"`
@@ -151,7 +153,7 @@ type AcquireInput struct {
 // Acquire preserves the request ID on all outcomes. A lost create response is
 // never retried; later invocations require explicit receipt reconciliation.
 func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event) error) (Receipt, error) {
-    if in.Plan.Continuous || in.Plan.OfferID != "" {
+    if in.Plan.Continuous || in.Plan.OfferID != "" || in.Plan.DataDiskGB != 0 || in.Plan.Shutdown != nil {
         if err := ValidateAcquisition(in.Plan, in.Settings.Credential.Mode); err != nil {
             return Receipt{}, err
         }
@@ -184,6 +186,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         p, err := s.Open(ctx, in.Account, in.Settings, in.Plan.Product)
         if err != nil {
             return err
+        }
+        if _, ok := p.(ShutdownScheduler); in.Plan.Shutdown != nil && !ok {
+            return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
         }
         inventory, hasInventory := p.(Inventory)
         clone, canClone := p.(Cloner)
@@ -244,6 +249,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         polls := 0
         scan := inventoryScan{provider: inventory, offset: in.Plan.InventoryOffset}
         for {
+            if err := in.Plan.Shutdown.Validate(in.Plan.Product, false); err != nil {
+                return err
+            }
             if err := window.Err(); err != nil {
                 return fault.Wrap("NO_MATCH", "cloud_no_match", err)
             }
@@ -301,7 +309,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 // Another alias can poll while this request waits for stock.
                 // Serialize only the paid attempt and its durable outcome.
                 if err := s.Receipts.Lock(window, "allocate-"+in.Account, func() error {
-                    if err := s.Receipts.pending(in.Account, ""); err != nil {
+                    if err := s.Receipts.pending(in.Account, "", "acquire"); err != nil {
                         return err
                     }
                     if in.CheckTarget != nil {
@@ -310,6 +318,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                         }
                     }
                     if err := window.Err(); err != nil {
+                        return err
+                    }
+                    if err := in.Plan.Shutdown.Validate(in.Plan.Product, false); err != nil {
                         return err
                     }
                     result.Attempts++
@@ -433,134 +444,12 @@ func validateCreate(p Plan, mode string) error {
     return nil
 }
 
-// PowerInput requests one explicitly authorized instance power mutation.
-type PowerInput struct {
-    Binding  Binding
-    On       bool
-    NoGPU    bool
-    Wait     time.Duration
-    Progress func(Event) error
-}
-
-// PowerWith submits one power mutation (including optional no-GPU start) and
-// observes the same resource. Accepted is not completed.
-func (s *Service) PowerWith(ctx context.Context, in PowerInput) (Receipt, error) {
-    b, on, wait := in.Binding, in.On, in.Wait
-    if in.NoGPU && !on {
-        return Receipt{}, invalid()
-    }
-    var result Receipt
-    notify := func(stage string) error {
-        if in.Progress == nil {
-            return nil
-        }
-        return emitEvent(in.Progress, Event{Type: stage, RequestID: result.ID, Instance: &b.Ref})
-    }
-    err := s.Receipts.Lock(ctx, "power-"+b.Ref.Account+"-"+b.Ref.ID, func() error {
-        if err := s.Receipts.pending(b.Ref.Account, b.Ref.ID); err != nil {
-            return err
-        }
-        p, err := s.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
-        if err != nil {
-            return err
-        }
-        var optStarter OptionStarter
-        if on && in.NoGPU {
-            var ok bool
-            optStarter, ok = p.(OptionStarter)
-            if !ok {
-                return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
-            }
-        }
-        operation, want := "stop", "stopped"
-        if on {
-            operation, want = "start", "running"
-        }
-        current, err := p.Get(ctx, b.Ref)
-        if err != nil {
-            return err
-        }
-        if current.Status == want {
-            result = Receipt{Status: "completed", Instance: &b.Ref}
-            return nil
-        }
-        now := time.Now().UTC()
-        result, err = s.Receipts.New(Receipt{Operation: operation, Account: b.Ref.Account, Settings: b.Settings, CreatedAt: now, Deadline: now.Add(wait), Status: "intent", Attempts: 1, Instance: &b.Ref})
-        if err != nil {
-            return err
-        }
-        if err := s.Receipts.Save(result); err != nil {
-            return err
-        }
-        if on {
-            if in.NoGPU {
-                err = optStarter.StartWithOptions(ctx, b.Ref, StartOptions{NoGPU: true})
-            } else {
-                err = p.Start(ctx, b.Ref)
-            }
-        } else {
-            err = p.Stop(ctx, b.Ref)
-        }
-        if err != nil {
-            result.Status = "uncertain"
-            var api *APIError
-            if errors.As(err, &api) && !api.Unconfirmed {
-                result.Status = "rejected"
-                if api.NoStock {
-                    result.Status = "no_stock"
-                }
-            }
-            saveErr := s.Receipts.Save(result)
-            if result.Status == "uncertain" {
-                if saveErr != nil {
-                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
-                }
-                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
-            }
-            if saveErr != nil {
-                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
-            }
-            return err
-        }
-        result.Status = "accepted"
-        if err := s.Receipts.Save(result); err != nil {
-            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
-        }
-        if wait == 0 {
-            return nil
-        }
-        window, cancel := context.WithDeadline(ctx, result.Deadline)
-        defer cancel()
-        for {
-            stage := "stopping"
-            if on {
-                stage = "starting"
-            }
-            if err := notify(stage); err != nil {
-                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
-            }
-            current, err := p.Get(window, b.Ref)
-            if err != nil {
-                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
-            }
-            if current.Status == want {
-                result.Status = "completed"
-                return s.Receipts.Save(result)
-            }
-            if err := s.pause(window, 10*time.Second); err != nil {
-                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
-            }
-        }
-    })
-    return result, Failure(err)
-}
-
 // Release permanently deletes an instance after recording a write-ahead intent.
 // An ambiguous response is never replayed; reconcile verifies whether the instance is gone.
 func (s *Service) Release(ctx context.Context, b Binding) (Receipt, error) {
     var result Receipt
     err := s.Receipts.Lock(ctx, "power-"+b.Ref.Account+"-"+b.Ref.ID, func() error {
-        if err := s.Receipts.pending(b.Ref.Account, b.Ref.ID); err != nil {
+        if err := s.Receipts.pending(b.Ref.Account, b.Ref.ID, "release"); err != nil {
             return err
         }
         p, err := s.Open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
@@ -686,6 +575,47 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
             r.Instance = ref
             if r.Operation == "acquire" {
                 r.Status = "created"
+            } else if r.Operation == "schedule" {
+                if observed.Ref != *ref || !observed.ShutdownKnown {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+                switch {
+                case !noInstance && sameTime(observed.ShutdownAt, r.Shutdown.At):
+                    r.Status = "completed"
+                case noInstance && sameTime(observed.ShutdownAt, r.Shutdown.Previous):
+                    r.Status = "not_applied"
+                default:
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+            } else if r.Operation == "restart" {
+                if observed.Ref != *ref {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+                if !r.Restart.Transition && (observed.Status == "restarting" || observed.Status == "starting") {
+                    r.Restart.Transition = true
+                    if err := s.Receipts.Save(r); err != nil {
+                        return err
+                    }
+                }
+                if observed.Status != "running" {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+                if r.Restart.completed(observed) && !noInstance {
+                    r.Status = "completed"
+                } else if noInstance && !r.Restart.completed(observed) && r.Status != "accepted" {
+                    r.Status = "not_applied"
+                } else {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+            } else if r.Operation == "resize" {
+                switch {
+                case !noInstance && r.diskAt(observed, r.Disk.TargetGB):
+                    r.Status = "completed"
+                case noInstance && r.Status != "accepted" && r.diskAt(observed, r.Disk.CurrentGB):
+                    r.Status = "not_applied"
+                default:
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
             } else if r.Operation == "release" {
                 if noInstance && (observed.Status == "running" || observed.Status == "stopped") {
                     r.Status = "not_applied"
@@ -703,7 +633,7 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
                     }
                     r.Status = "not_applied"
                 } else {
-                    if observed.Status != want {
+                    if observed.Status != want || r.Operation == "start" && r.Plan.Requirements.GPUCount > 0 && !gpuRunning(observed, r.Plan.Requirements) {
                         return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
                     }
                     r.Status = "completed"

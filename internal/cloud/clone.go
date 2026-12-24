@@ -17,6 +17,12 @@ func PrepareClone(plan Plan, source CloneSource) (Plan, error) {
     if plan.Product != source.Instance.Product || len(r.Regions) > 0 && (len(r.Regions) != 1 || r.Regions[0] != source.Region) {
         return plan, fault.New("BAD_CONFIG", "cloud_clone_region", nil)
     }
+    if plan.DataDiskGB > 0 {
+        if source.DataDiskGB == 0 || plan.DataDiskGB < source.DataDiskGB {
+            return plan, fault.New("BAD_CONFIG", "cloud_clone_disk", nil)
+        }
+        plan.AutoDL.ExpandDataDiskGB = source.ExpandDataDiskGB
+    }
     if plan.AutoDL.ExpandDataDiskGB < source.ExpandDataDiskGB {
         return plan, fault.New("BAD_CONFIG", "cloud_clone_disk", nil)
     }
@@ -43,7 +49,7 @@ func (s CloneSource) validate() error {
 
 func validateClone(plan Plan, account string) error {
     source := plan.Clone
-    if source == nil || source.validate() != nil || source.Instance.Account != account ||
+    if source == nil || plan.DataDiskGB > 0 && (source.DataDiskGB == 0 || plan.DataDiskGB < source.DataDiskGB) || source.validate() != nil || source.Instance.Account != account ||
         plan.Product != source.Instance.Product || len(plan.Requirements.Regions) != 1 || plan.Requirements.Regions[0] != source.Region ||
         !strings.EqualFold(plan.Requirements.GPUVendor, source.Vendor) || plan.AutoDL.ExpandDataDiskGB < source.ExpandDataDiskGB ||
         plan.AutoDL != (ImageOptions{ExpandDataDiskGB: plan.AutoDL.ExpandDataDiskGB}) {

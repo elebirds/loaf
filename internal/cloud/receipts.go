@@ -22,23 +22,27 @@ import (
 // Receipt is a minimal write-ahead intent and current result. It contains no
 // token/password, raw API responses, training state machine, or event history.
 type Receipt struct {
-    FormatVersion      int       `json:"format_version"`
-    ID                 string    `json:"request_id"`
-    Operation          string    `json:"operation"`
-    Account            string    `json:"account"`
-    Settings           Account   `json:"account_settings"`
-    Target             string    `json:"target,omitempty"`
-    RemoteBase         string    `json:"remote_base,omitempty"`
-    RemoteBaseExplicit bool      `json:"remote_base_explicit,omitempty"`
-    Replace            bool      `json:"replace,omitempty"`
-    Plan               Plan      `json:"plan"`
-    AllowUnquoted      bool      `json:"allow_unquoted"`
-    CreatedAt          time.Time `json:"created_at"`
-    Deadline           time.Time `json:"deadline"`
-    Attempts           int       `json:"attempts"`
-    Status             string    `json:"status"`
-    Instance           *Ref      `json:"instance,omitempty"`
-    Offer              *Offer    `json:"offer,omitempty"`
+    FormatVersion      int             `json:"format_version"`
+    ID                 string          `json:"request_id"`
+    Shutdown           *ShutdownResult `json:"shutdown,omitempty"`
+    Restart            *RestartResult  `json:"restart,omitempty"`
+    Disk               *DiskQuote      `json:"disk,omitempty"`
+    RunID              string          `json:"run_id,omitempty"`
+    Operation          string          `json:"operation"`
+    Account            string          `json:"account"`
+    Settings           Account         `json:"account_settings"`
+    Target             string          `json:"target,omitempty"`
+    RemoteBase         string          `json:"remote_base,omitempty"`
+    RemoteBaseExplicit bool            `json:"remote_base_explicit,omitempty"`
+    Replace            bool            `json:"replace,omitempty"`
+    Plan               Plan            `json:"plan"`
+    AllowUnquoted      bool            `json:"allow_unquoted"`
+    CreatedAt          time.Time       `json:"created_at"`
+    Deadline           time.Time       `json:"deadline"`
+    Attempts           int             `json:"attempts"`
+    Status             string          `json:"status"`
+    Instance           *Ref            `json:"instance,omitempty"`
+    Offer              *Offer          `json:"offer,omitempty"`
 }
 
 type receiptStore interface {
@@ -77,7 +81,7 @@ func (r Receipt) validate() error {
     if r.FormatVersion != 1 || !receiptID.MatchString(r.ID) || !localName.MatchString(r.Account) || r.Settings.Validate() != nil || r.CreatedAt.IsZero() || (!r.Plan.Continuous && r.Deadline.Before(r.CreatedAt)) || (r.Plan.Continuous && (r.Operation != "acquire" || !r.Deadline.IsZero())) || r.Attempts < 0 {
         return invalid()
     }
-    if r.Operation != "acquire" && r.Operation != "start" && r.Operation != "stop" && r.Operation != "release" {
+    if r.Operation != "acquire" && r.Operation != "start" && r.Operation != "stop" && r.Operation != "release" && r.Operation != "resize" && r.Operation != "schedule" && r.Operation != "restart" {
         return invalid()
     }
     switch r.Status {
@@ -94,6 +98,21 @@ func (r Receipt) validate() error {
     }
     if !ValidProduct(product) || r.Instance != nil && (r.Instance.ID == "" || r.Instance.Account != r.Account || r.Instance.Product != product || r.Instance.Provider != r.Settings.Provider) {
         return invalid()
+    }
+    if r.Operation == "schedule" && (r.Shutdown == nil || (r.Shutdown.At == nil) != r.Shutdown.Cancel) || r.Operation == "restart" && r.Restart == nil {
+        return invalid()
+    }
+    if (r.Operation == "resize") != (r.Disk != nil) {
+        return invalid()
+    }
+    if r.Disk != nil {
+        cap := r.Plan.Requirements.MaxStorageDailyPrice
+        if r.Disk.Instance != *r.Instance || r.Disk.validate() != nil || r.Disk.TargetGB <= r.Disk.CurrentGB || cap == nil {
+            return invalid()
+        }
+        if _, err := ParseMoney(cap.Amount, cap.Currency); err != nil || Less(*cap, r.Disk.DailyPrice) {
+            return invalid()
+        }
     }
     if r.Plan.Clone != nil && (r.Operation != "acquire" || validateClone(r.Plan, r.Account) != nil || r.Instance != nil && *r.Instance == r.Plan.Clone.Instance) {
         return invalid()
@@ -237,10 +256,14 @@ func (s Receipts) pendingTarget(target string) error {
     })
 }
 
-func (s Receipts) pending(account, instance string) error {
+func (s Receipts) pending(account, instance, operation string) error {
     return s.checkPending(func(r Receipt) bool {
+        // A pending timer must never prevent an explicit immediate power-off.
+        if r.Operation == "schedule" && operation != "schedule" || r.Operation == "restart" && operation == "stop" {
+            return false
+        }
         relevant := r.Operation == "acquire" && instance == "" || instance != "" && r.Operation != "acquire" && r.Instance != nil && r.Instance.ID == instance
-        return relevant && r.Account == account && (r.Status == "intent" || r.Status == "uncertain")
+        return relevant && r.Account == account && (r.Status == "intent" || r.Status == "uncertain" || (operation == "resize" || operation == "schedule") && r.Operation == operation && r.Status == "accepted")
     })
 }
 

@@ -60,19 +60,36 @@ type Binding struct {
 
 // Instance is a public, deliberately allowlisted observation.
 type Instance struct {
-    Aliases         []string  `json:"aliases,omitempty"`
-    Ref             Ref       `json:"instance"`
-    Name            string    `json:"name,omitempty"`
-    Status          string    `json:"status"`
-    NativeStatus    string    `json:"native_status"`
-    Region          string    `json:"region,omitempty"`
-    GPUModel        string    `json:"gpu_model,omitempty"`
-    GPUCount        int       `json:"gpu_count,omitempty"`
-    HourlyPrice     *Money    `json:"hourly_price,omitempty"`
-    PayMode         string    `json:"pay_mode,omitempty"`
-    NoGPU           bool      `json:"no_gpu,omitempty"`
-    CloneDataStatus string    `json:"clone_data_status,omitempty"`
-    ObservedAt      time.Time `json:"observed_at"`
+    Aliases                  []string   `json:"aliases,omitempty"`
+    Ref                      Ref        `json:"instance"`
+    Name                     string     `json:"name,omitempty"`
+    Status                   string     `json:"status"`
+    NativeStatus             string     `json:"native_status"`
+    Region                   string     `json:"region,omitempty"`
+    GPUModel                 string     `json:"gpu_model,omitempty"`
+    GPUCount                 int        `json:"gpu_count,omitempty"`
+    HourlyPrice              *Money     `json:"hourly_price,omitempty"`
+    PayMode                  string     `json:"pay_mode,omitempty"`
+    IdleGPUs                 *int       `json:"idle_gpus,omitempty"`
+    TotalGPUs                *int       `json:"total_gpus,omitempty"`
+    StartMode                string     `json:"start_mode,omitempty"`
+    PaidDataDiskGB           *int       `json:"paid_data_disk_gb,omitempty"`
+    DataDiskGB               *int       `json:"data_disk_gb,omitempty"`
+    ExpandableGB             *int       `json:"expandable_data_disk_gb,omitempty"`
+    StorageDailyPrice        *Money     `json:"storage_daily_price,omitempty"`
+    ShutdownKnown            bool       `json:"shutdown_known,omitempty"`
+    ShutdownAt               *time.Time `json:"shutdown_at,omitempty"`
+    ShutdownRemainingSeconds *int64     `json:"shutdown_remaining_seconds,omitempty"`
+    EstimatedComputeCost     *Money     `json:"estimated_compute_cost,omitempty"`
+    StartedAt                *time.Time `json:"started_at,omitempty"`
+    ReleaseAt                *time.Time `json:"release_at,omitempty"`
+    ReleaseSoon              bool       `json:"release_soon,omitempty"`
+    RetiringSoon             bool       `json:"retiring_soon,omitempty"`
+    ReleaseEstimated         bool       `json:"release_estimated,omitempty"`
+    RentDeadline             *time.Time `json:"rent_deadline,omitempty"`
+    NoGPU                    bool       `json:"no_gpu,omitempty"`
+    CloneDataStatus          string     `json:"clone_data_status,omitempty"`
+    ObservedAt               time.Time  `json:"observed_at"`
 }
 
 // Connection holds transient authentication material. JSON serialization always
@@ -142,6 +159,7 @@ type CloneSource struct {
     CUDA             string `json:"cuda,omitempty"`
     GPUModel         string `json:"gpu_model,omitempty"`
     GPUCount         int    `json:"gpu_count,omitempty"`
+    DataDiskGB       int    `json:"data_disk_gb,omitempty"`
     ExpandDataDiskGB int    `json:"expand_data_disk_gb"`
 }
 
@@ -158,6 +176,7 @@ type Offer struct {
     GPUMemoryGiB       *int      `json:"gpu_memory_gib,omitempty"`
     CPUs               *int      `json:"cpus,omitempty"`
     MemoryGiB          *int      `json:"memory_gib,omitempty"`
+    FreeDataDiskGB     *int      `json:"free_data_disk_gb,omitempty"`
     DiskGiB            *int      `json:"disk_gib,omitempty"`
     Region             string    `json:"region,omitempty"`
     Available          *bool     `json:"available,omitempty"`
@@ -227,6 +246,10 @@ func Failure(err error) error {
             if !api.Unconfirmed {
                 code, message = "NO_STOCK", "cloud_no_stock"
             }
+        case "INSTANCE_NOT_FOUND":
+            code, message = api.Code, "cloud_instance_not_found"
+        case "DISK_SIZE_UNAVAILABLE":
+            code, message = api.Code, "cloud_disk_range"
         case "PRICE_UNVERIFIABLE":
             code, message = "PRICE_UNVERIFIABLE", "cloud_price_unverifiable"
         case "OFFER_CHANGED":

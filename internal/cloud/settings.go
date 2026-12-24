@@ -100,16 +100,18 @@ type ImageCompatibility struct {
 // Plan is frozen before monitoring or authorizing a purchase.
 type Plan struct {
     // InventoryOffset is an ephemeral candidate location, not durable intent.
-    InventoryOffset int          `json:"-"`
-    QuoteLimit      int          `json:"-"` // Quote budget for a single search; zero uses the default.
-    Continuous      bool         `json:"continuous,omitempty"`
-    OfferID         string       `json:"offer_id,omitempty"`
-    Product         string       `json:"product"`
-    Requirements    Requirements `json:"requirements"`
-    AutoDL          ImageOptions `json:"autodl"`
-    WaitTimeout     string       `json:"wait_timeout"`
-    PollInterval    string       `json:"poll_interval"`
-    Clone           *CloneSource `json:"clone,omitempty"`
+    DataDiskGB      int           `json:"data_disk_gb,omitempty"`
+    Shutdown        *ShutdownPlan `json:"shutdown,omitempty"`
+    InventoryOffset int           `json:"-"`
+    QuoteLimit      int           `json:"-"` // Quote budget for a single search; zero uses the default.
+    Continuous      bool          `json:"continuous,omitempty"`
+    OfferID         string        `json:"offer_id,omitempty"`
+    Product         string        `json:"product"`
+    Requirements    Requirements  `json:"requirements"`
+    AutoDL          ImageOptions  `json:"autodl"`
+    WaitTimeout     string        `json:"wait_timeout"`
+    PollInterval    string        `json:"poll_interval"`
+    Clone           *CloneSource  `json:"clone,omitempty"`
 }
 
 // ParsePool parses ordered priority tiers such as "RTX 4090<=2.6" or "RTX 4090D".

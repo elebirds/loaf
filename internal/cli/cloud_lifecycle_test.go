@@ -47,14 +47,14 @@ func TestCloudProfilesOfflineSaveRemoveAndExplicitValues(t *testing.T) {
         t.Fatal("offline profile accessed provider")
         return nil, nil
     }
-    args := []string{"cloud", "profile", "save", "empty", "--gpu-model=", "--region=", "--min-cpus=0", "--expand-data-disk=0", "--continuous=false", "--wait=0s", "--json"}
+    args := []string{"cloud", "profile", "save", "empty", "--gpu-model=", "--region=", "--min-cpus=0", "--expand-data-disk=0", "--wait=0s", "--json"}
     code, out, stderr := run(t, o, args...)
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
     settings, e := o.Config.Load()
     p := settings.Resources["empty"]
-    if e != nil || p.GPUModels == nil || len(p.GPUModels) != 0 || p.Regions == nil || *p.MinCPUs != 0 || p.Continuous == nil || *p.Continuous || *p.AutoDL.ExpandDataDiskGB != 0 {
+    if e != nil || p.GPUModels == nil || len(p.GPUModels) != 0 || p.Regions == nil || *p.MinCPUs != 0 || p.WaitTimeout == nil || *p.WaitTimeout != "0s" || *p.AutoDL.ExpandDataDiskGB != 0 {
         t.Fatal(p, e)
     }
     code, out, _ = run(t, o, "cloud", "profile", "remove", "empty", "--json")
@@ -73,8 +73,8 @@ func TestCloudProfilesOfflineSaveRemoveAndExplicitValues(t *testing.T) {
 
 func TestCloudEquivalentArgvRoundTrips(t *testing.T) {
     for _, extra := range [][]string{
-        {"--continuous=false", "--wait=0s", "--region=", "--gpu-model=", "--gpu-count=1", "--min-cpus=0", "--expand-data-disk=0", "--pool="},
-        {"--continuous", "--gpu-model=RTX 4090", "--region=west", "--poll-interval=10s"},
+        {"--wait=0s", "--region=", "--gpu-model=", "--gpu-count=1", "--min-cpus=0", "--expand-data-disk=0", "--pool="},
+        {"--wait=forever", "--gpu-model=RTX 4090", "--region=west", "--poll-interval=10s"},
         {"--offer=" + encodeOfferSelection("wanted", 150)},
         {"--min-gpu-memory=16GiB", "--limit=40", "--poll-interval=2s", "--ready-timeout=0s"},
         {"--remote-dir=" + client.DefaultRemoteBase},
@@ -96,9 +96,6 @@ func TestCloudEquivalentArgvRoundTrips(t *testing.T) {
         }
         argv := first.NextActions[0].Command
         for _, want := range extra {
-            if want == "--continuous" {
-                want += "=true"
-            }
             if !slices.Contains(argv, want) {
                 t.Fatalf("copied plan lost explicit override %q: %q", want, argv)
             }
@@ -146,7 +143,7 @@ func TestCloudEquivalentCommandOmitsUnspecifiedDefaults(t *testing.T) {
 func TestCloudEquivalentCommandFreezesProfileOverridesOfDefaults(t *testing.T) {
     o, _ := uxFixture(t)
     for name, profile := range map[string]cloud.Profile{
-        "default": {GPUCount: new(2), WaitTimeout: new("10s")},
+        "default": {GPUCount: new(2), WaitTimeout: new("forever")},
         "once":    {GPUCount: new(1), WaitTimeout: new("0s")},
     } {
         if err := o.Config.SaveCloudProfile(t.Context(), name, profile, false); err != nil {
@@ -239,7 +236,7 @@ func TestCloudLocalSemanticIssuesAreCollectedTogether(t *testing.T) {
         t.Fatal("invalid local input accessed provider")
         return nil, nil
     }
-    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--continuous", "--json")
+    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--wait=forever", "--json")
     if code != 2 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
@@ -367,7 +364,7 @@ func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
 
     // cloud acquire --pool --replace --dry-run round-trips cleanly
     o.Interactive = false
-    code, out, stderr = run(t, o, "cloud", "acquire", "gpu", "--pool", "RTX 4090<=2.6,RTX 4090D<=2.2", "--image", "base-1", "--replace", "--continuous", "--dry-run", "--json")
+    code, out, stderr = run(t, o, "cloud", "acquire", "gpu", "--pool", "RTX 4090<=2.6,RTX 4090D<=2.2", "--image", "base-1", "--replace", "--wait=forever", "--dry-run", "--json")
     var poolEnv struct {
         OK          bool                `json:"ok"`
         Data        client.CloudPreview `json:"data"`

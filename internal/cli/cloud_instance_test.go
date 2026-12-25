@@ -43,7 +43,10 @@ func TestCloudInstanceCLI(t *testing.T) {
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return p, nil }
     for _, args := range [][]string{
         {"start", "a", "--wait-gpu", "0s", "--continuous", "-y"},
-        {"start", "a", "--continuous", "--no-gpu", "-y"},
+        {"start", "a", "--wait-gpu", "forever", "--no-gpu", "-y"},
+        {"start", "a", "--wait-gpu=forever", "-y"},
+        {"start", "a", "--wait-gpu=-1ns", "--max-compute-hourly-price=3", "-y"},
+        {"start", "a", "--wait-gpu=", "--max-compute-hourly-price=3", "-y"},
         {"start", "a", "--wait-gpu", "1h", "-y"},
         {"start", "a", "--wait-gpu", "25h", "-y"},
         {"start", "a", "--run", "r_1", "-y"},
@@ -88,7 +91,7 @@ func TestCloudInstanceCLI(t *testing.T) {
         }
         return nil
     }
-    code, out, stderr = run(t, o, "cloud", "start", "a", "--continuous", "--wait", "2m", "--max-compute-hourly-price", "2.5", "--progress=json", "--webhook", server.URL, "-y", "--json")
+    code, out, stderr = run(t, o, "cloud", "start", "a", "--wait-gpu", "forever", "--wait", "2m", "--max-compute-hourly-price", "2.5", "--progress=json", "--webhook", server.URL, "-y", "--json")
     if code != 0 || p.starts != 1 || !json.Valid([]byte(out)) || !strings.Contains(out, `"status":"completed"`) || !strings.Contains(stderr, `"stage":"waiting_gpu"`) || !strings.Contains(stderr, `"idle_gpus":0`) || strings.Contains(out, server.URL) {
         t.Fatal(code, out, stderr)
     }

@@ -942,8 +942,11 @@ other = "Set --watch to a positive duration up to 24h, e.g. 10m."
 [cloud_poll_requires_watch]
 other = "Use --poll-interval with --watch, or omit it to read inventory once."
 
+[cloud_stock_wait_invalid]
+other = "Set --wait or wait_timeout to a duration from 0s to 24h, or use forever."
+
 [cloud_flag_wait]
-other = "Wait for stock before ordering (0s–24h, 0s tries once)"
+other = "Wait for stock before ordering. Use 0s for one attempt, up to 24h for a deadline, or forever to wait until success or cancellation. AutoDL requires a price cap for forever."
 
 [cloud_flag_poll_interval]
 other = "Minimum query interval (1s–10m); backoff may increase it"
@@ -1721,6 +1724,9 @@ other = "integer"
 [type_bool]
 other = "boolean"
 
+[type_duration-or-forever]
+other = "duration|forever"
+
 [type_duration]
 other = "duration"
 
@@ -1982,9 +1988,6 @@ other = "Filter directory names or identifiers."
 [cloud_flag_image_kind]
 other = "Image source: base, private or community (capability required)."
 
-[cloud_flag_continuous]
-other = "Keep acquiring in the foreground until success or cancellation; needs a price cap."
-
 [cloud_flag_storage_cap]
 other = "Maximum daily storage price in CNY, separate from compute."
 
@@ -1998,10 +2001,7 @@ other = "Validate local requirements without credentials, network, IDs or writes
 other = "Progress on stderr: auto, plain, json (NDJSON), or none."
 
 [cloud_offer_wait]
-other = "A fixed offer cannot use continuous or positive waiting."
-
-[cloud_continuous_wait]
-other = "Choose either --continuous or an explicit --wait."
+other = "A fixed offer can only be tried once. Omit --wait."
 
 [cloud_budget_required]
 other = "Set a valid whole-instance hourly compute price cap in CNY."
@@ -2035,9 +2035,6 @@ other = "Choose an account"
 
 [cloud_wizard_account_name]
 other = "Local account name"
-
-[cloud_wait_continuous]
-other = "Until success or manual cancellation"
 
 [cloud_image_private]
 other = "My private images"
@@ -2538,7 +2535,7 @@ other = "Save these conditions as a reusable profile? [y/N] "
 [cloud_wait_mode_30m]
 other = "Wait up to 30m for stock"
 [cloud_wait_mode_continuous]
-other = "Continuous sniping until matched (--continuous)"
+other = "Continuous sniping until matched (--wait forever)"
 [cloud_wait_mode_once]
 other = "Check current stock once (--wait=0s)"
 [flag_allow_large]
@@ -2640,7 +2637,7 @@ other = "Cloning data disk copy stalled before completing."
 [cloud_start_no_stock_hint]
 other = "No GPU stock for {{.Target}}. For Standard, use --wait-gpu to wait on the same host. Review the suggested commands."
 [cloud_clone_no_stock_hint]
-other = "No matching GPU stock is available in the source region for cloning. Retry with --continuous, or save a private image in the AutoDL console and acquire in another region with --private-image."
+other = "No matching GPU stock is available in the source region for cloning. Retry with --wait forever, or save a private image in the AutoDL console and acquire in another region with --private-image."
 [cloud_ui_label_pool]
 other = "Priority pool"
 [cloud_ui_no_gpu_notice]
@@ -2694,10 +2691,7 @@ other = "Quote or expand a Standard instance's data disk to a total capacity"
 other = "Select the original cloud instance of this run in the current project"
 
 [cloud_flag_wait_gpu]
-other = "Wait up to 24h for GPUs on this Standard host before starting (0s tries once)"
-
-[cloud_flag_start_continuous]
-other = "Wait in the foreground for this host's GPUs until accepted or canceled"
+other = "Wait for GPUs on this Standard host. Use 0s for one attempt, up to 24h for a deadline, or forever to wait until accepted or canceled."
 
 [cloud_flag_start_webhook]
 other = "Notify on the foreground start result, or pass an empty value to disable"
@@ -2709,7 +2703,7 @@ other = "Target total data disk size including free space, e.g. 200GB"
 other = "Read the live expansion quote without ordering"
 
 [cloud_gpu_wait_flags]
-other = "Choose --wait-gpu 0s..24h or --continuous. GPU waiting and price caps cannot use --no-gpu."
+other = "Set --wait-gpu to 0s–24h or forever. GPU waiting and price caps cannot use --no-gpu."
 
 [cloud_start_cap]
 other = "Set --max-compute-hourly-price in CNY or a user safety ceiling before unattended GPU waiting."

@@ -29,7 +29,6 @@ func (c *invocation) acquireInput() (client.CloudAcquireInput, error) {
         return client.CloudAcquireInput{}, fault.Invalid("--offer", "invalid_value", "cloud_config")
     }
     plan.InventoryOffset = offset
-    plan.Explicit.Continuous = v.Continuous
     remoteBase := client.DefaultRemoteBase
     remoteExplicit := false
     if v.RemoteDir != nil {
@@ -366,21 +365,16 @@ func (c *invocation) acquireStepCompute(ctx context.Context, in *client.CloudAcq
         }
         in.Plan.Explicit.MaxComputeHourlyPrice = cloudPointer(strings.TrimSpace(raw))
     }
-    if in.Plan.Explicit.Continuous == nil && in.Plan.Explicit.WaitTimeout == nil && in.OfferID == "" {
+    if in.Plan.Explicit.WaitTimeout == nil && in.OfferID == "" && preview.Sources["wait_timeout"] == "builtin" {
         waitMode, err := c.input.Select(ctx, l.Text("cloud_step_wait"), "", []prompt.Choice{
             {Label: l.Text("cloud_wait_mode_30m"), Value: "30m"},
-            {Label: l.Text("cloud_wait_mode_continuous"), Value: "continuous"},
+            {Label: l.Text("cloud_wait_mode_continuous"), Value: cloud.WaitForever},
             {Label: l.Text("cloud_wait_mode_once"), Value: "0s"},
         }, "30m")
         if err != nil {
             return err
         }
-        if waitMode == "continuous" {
-            in.Plan.Explicit.Continuous = cloudPointer(true)
-        } else {
-            in.Plan.Explicit.Continuous = cloudPointer(false)
-            in.Plan.Explicit.WaitTimeout = cloudPointer(waitMode)
-        }
+        in.Plan.Explicit.WaitTimeout = cloudPointer(waitMode)
     }
     return nil
 }

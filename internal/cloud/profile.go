@@ -14,7 +14,7 @@ func ProfileFromPlan(p Plan) Profile {
             pool = append(pool, tier.GPUModel)
         }
     }
-    out := Profile{GPUVendor: profilePointer(r.GPUVendor), GPUModels: append([]string{}, r.GPUModels...), Pool: pool, GPUCount: profilePointer(r.GPUCount), MinGPUMemoryGiB: profilePointer(r.MinGPUMemoryGiB), MinCPUs: profilePointer(r.MinCPUs), MinMemoryGiB: profilePointer(r.MinMemoryGiB), MinDiskGiB: profilePointer(r.MinDiskGiB), Regions: append([]string{}, r.Regions...), WaitTimeout: profilePointer(p.WaitTimeout), PollInterval: profilePointer(p.PollInterval), Continuous: profilePointer(p.Continuous)}
+    out := Profile{GPUVendor: profilePointer(r.GPUVendor), GPUModels: append([]string{}, r.GPUModels...), Pool: pool, GPUCount: profilePointer(r.GPUCount), MinGPUMemoryGiB: profilePointer(r.MinGPUMemoryGiB), MinCPUs: profilePointer(r.MinCPUs), MinMemoryGiB: profilePointer(r.MinMemoryGiB), MinDiskGiB: profilePointer(r.MinDiskGiB), Regions: append([]string{}, r.Regions...), WaitTimeout: profilePointer(p.WaitTimeout), PollInterval: profilePointer(p.PollInterval)}
     if p.Product != "" {
         out.Product = profilePointer(p.Product)
     }

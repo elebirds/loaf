@@ -601,7 +601,7 @@ func TestContinuousPollJitterAndNoRescan(t *testing.T) {
     // Verify continuous sniping does 1 search per attempt (no redundant rescan) and retries on NoStock & OFFER_CHANGED.
     p := &fakeStock{fakeProvider: &fakeProvider{}}
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = true
+    in.Plan.WaitTimeout = WaitForever
     in.Plan.PollInterval = "1s"
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3.00", Currency: "CNY"}
     waits := 0
@@ -733,7 +733,6 @@ func TestReleaseWriteAheadReceiptAndReconcile(t *testing.T) {
 func TestFiniteWaitAcquireRetriesBeforeMutationFailures(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}}
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = false
     in.Plan.WaitTimeout = "1m"
     in.Plan.PollInterval = "1s"
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3.00", Currency: "CNY"}

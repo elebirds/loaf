@@ -108,10 +108,7 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     if in.OfferID != "" {
         add("--offer", encodeOfferSelection(in.OfferID, in.Plan.InventoryOffset), "", false)
     } else {
-        add("--continuous", strconv.FormatBool(plan.Continuous), "false", explicit("continuous", e.Continuous != nil))
-        if !plan.Continuous {
-            add("--wait", plan.WaitTimeout, waitDefault, explicit("wait_timeout", e.WaitTimeout != nil))
-        }
+        add("--wait", plan.WaitTimeout, waitDefault, explicit("wait_timeout", e.WaitTimeout != nil))
     }
     add("--region", cloudCSV(r.Regions), "", explicit("regions", e.Regions != nil))
     if plan.DataDiskGB > 0 {

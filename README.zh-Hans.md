@@ -67,7 +67,7 @@ loaf cloud search --gpu-model 'RTX 4090'
 loaf cloud acquire -i
 # 或直接按优先级池抢卡（可用 `loaf cloud catalog region` 查询区域 ID）：
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
-  --region west-B,beijing-D --image IMAGE_ID --continuous -y
+  --region west-B,beijing-D --image IMAGE_ID --wait forever -y
 
 # 导出 ~/.ssh/config.d/loaf，供 VS Code Remote、Cursor 与原生 `ssh gpu` 直连
 loaf machine ssh-config --write

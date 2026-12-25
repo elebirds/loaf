@@ -163,6 +163,9 @@ func (c *Resources) planAcquisition(ctx context.Context, in CloudAcquireInput, c
     if err := ctx.Err(); err != nil {
         return out, err
     }
+    if in.OfferID != "" && in.Plan.Explicit.WaitTimeout != nil {
+        return out, fault.Invalid("--offer", "conflicting_arguments", "cloud_offer_wait")
+    }
     if in.ReleaseSource && in.CloneFrom == nil {
         return out, fault.Invalid("--release-source", "conflicting_arguments", "cloud_clone_options")
     }
@@ -182,9 +185,6 @@ func (c *Resources) planAcquisition(ctx context.Context, in CloudAcquireInput, c
     }
     if !config.ValidName(in.Name) || !config.ValidRemotePath(out.remoteBase) || out.readyTimeout < 0 || out.readyTimeout > maxReady || in.Limit < 1 || in.Limit > 1000 {
         return out, cloudConfigError()
-    }
-    if in.Plan.Explicit.Continuous != nil && *in.Plan.Explicit.Continuous && in.Plan.Explicit.WaitTimeout != nil {
-        return out, fault.Invalid("--continuous", "conflicting_arguments", "cloud_continuous_wait")
     }
     if checkTarget != nil {
         if err := checkTarget(); err != nil {
@@ -315,16 +315,11 @@ func (c *Resources) resolveClone(ctx context.Context, in CloudAcquireInput, loca
     return plan, err
 }
 
-// A fixed candidate ignores inherited monitoring preferences, never explicit flags.
+// A fixed offer always overrides inherited waiting preferences.
 func applyOffer(plan *cloud.Plan, in CloudAcquireInput) {
     plan.OfferID = in.OfferID
     if in.OfferID != "" {
-        if in.Plan.Explicit.WaitTimeout == nil {
-            plan.WaitTimeout = "0s"
-        }
-        if in.Plan.Explicit.Continuous == nil {
-            plan.Continuous = false
-        }
+        plan.WaitTimeout = "0s"
     }
 }
 
@@ -391,7 +386,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
     if err = cloud.ValidateAcquisition(plan, a.Credential.Mode); err != nil {
         return result, err
     }
-    if a.Provider == "autodl" && (plan.Continuous || plan.OfferID != "") && plan.Clone == nil {
+    if a.Provider == "autodl" && (plan.WaitTimeout == cloud.WaitForever || plan.OfferID != "") && plan.Clone == nil {
         if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, true, true); err != nil {
             return result, err
         }

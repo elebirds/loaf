@@ -285,11 +285,10 @@ type cloudStartCommand struct {
     ShutdownAfter         *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt            *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
     powerCommand          `embed:""`
-    WaitGPU               *time.Duration `name:"wait-gpu" help:"cloud_flag_wait_gpu" value-type:"duration" conflicts-with:"--continuous --no-gpu"`
-    Continuous            bool           `help:"cloud_flag_start_continuous" conflicts-with:"--wait-gpu --no-gpu"`
-    MaxComputeHourlyPrice *string        `help:"cloud_flag_max_compute_hourly_price" value-type:"decimal"`
-    Webhook               *string        `help:"cloud_flag_start_webhook"`
-    NoGPU                 bool           `name:"no-gpu" help:"cloud_flag_no_gpu"`
+    WaitGPU               *string `name:"wait-gpu" help:"cloud_flag_wait_gpu" value-type:"duration-or-forever" conflicts-with:"--no-gpu"`
+    MaxComputeHourlyPrice *string `help:"cloud_flag_max_compute_hourly_price" value-type:"decimal"`
+    Webhook               *string `help:"cloud_flag_start_webhook"`
+    NoGPU                 bool    `name:"no-gpu" help:"cloud_flag_no_gpu"`
 }
 
 type cloudReleaseCommand struct {
@@ -336,7 +335,7 @@ type searchCommand struct {
 
 type ResourceFlags struct {
     inventoryFlags `embed:""`
-    Wait           *string  `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration" ux-group:"advanced"`
+    Wait           *string  `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration-or-forever" ux-group:"common"`
     PollInterval   *string  `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" ux-group:"advanced"`
     GPUSpec        *string  `name:"gpu-spec" help:"cloud_flag_gpu_spec" config:"resources.autodl.gpu_spec_uuid" ux-group:"advanced"`
     CUDAFrom       *int     `name:"cuda-from" help:"cloud_flag_cuda_from" config:"resources.autodl.cuda_from" ux-group:"advanced"`
@@ -349,8 +348,7 @@ type acquireCommand struct {
     DataDisk      *string        `help:"cloud_flag_data_disk" conflicts-with:"--expand-data-disk" ux-group:"environment"`
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
-    Continuous    *bool          `help:"cloud_flag_continuous" config:"resources.continuous" conflicts-with:"--wait --offer" ux-group:"common"`
-    Offer         string         `help:"cloud_flag_offer" conflicts-with:"--continuous --wait" ux-group:"common"`
+    Offer         string         `help:"cloud_flag_offer" conflicts-with:"--wait" ux-group:"common"`
     DryRun        bool           `help:"cloud_flag_acquire_preview" ux-group:"common"`
     Progress      string         `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress" ux-group:"advanced"`
     Name          string         `arg:"" optional:"" help:"name_arg" value-type:"name"`
@@ -416,8 +414,7 @@ type profileCommand struct {
 type profileSaveCommand struct {
     Name          string `arg:"" help:"name_arg" value-type:"name"`
     ResourceFlags `embed:""`
-    Continuous    *bool `help:"cloud_flag_continuous"`
-    Replace       bool  `help:"flag_replace"`
+    Replace       bool `help:"flag_replace"`
 }
 
 type profileRemoveCommand struct {

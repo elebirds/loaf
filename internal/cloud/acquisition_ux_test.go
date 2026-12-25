@@ -11,7 +11,7 @@ import (
 func TestContinuousAcquisitionSurvivesReadBackoffAndCreatesOnce(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}}
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = true
+    in.Plan.WaitTimeout = WaitForever
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "2.50", Currency: "CNY"}
     waits := 0
     s.Wait = func(context.Context, time.Duration) error { waits++; return nil }
@@ -30,7 +30,7 @@ func TestContinuousAcquisitionSurvivesReadBackoffAndCreatesOnce(t *testing.T) {
         t.Fatal(result, err, p.creates, waits)
     }
     saved, err := s.Receipts.Load(result.ID)
-    if err != nil || !saved.Plan.Continuous || !saved.Deadline.IsZero() {
+    if err != nil || saved.Plan.WaitTimeout != WaitForever || !saved.Deadline.IsZero() {
         t.Fatal(saved, err)
     }
     polls, attempts := 0, 0
@@ -67,7 +67,9 @@ func TestContinuousRequoteReadFailureResumesOnlyBeforeMutation(t *testing.T) {
     for _, continuous := range []bool{false, true} {
         p := &fakeStock{fakeProvider: &fakeProvider{}}
         s, in := serviceFixture(t, p)
-        in.Plan.Continuous = continuous
+        if continuous {
+            in.Plan.WaitTimeout = WaitForever
+        }
         in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3.00", Currency: "CNY"}
         waits := 0
         s.Wait = func(context.Context, time.Duration) error { waits++; return nil }
@@ -128,7 +130,7 @@ func TestPinnedOfferNeverSubstitutesCheapestOrDisappearedHost(t *testing.T) {
 func TestContinuousCancellationAndUnknownMutationRetainOriginalIdentity(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}}
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = true
+    in.Plan.WaitTimeout = WaitForever
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3.00", Currency: "CNY"}
     p.create = func() (Ref, error) { return Ref{}, context.Canceled }
     result, err := s.Acquire(context.Background(), in, nil)
@@ -141,7 +143,7 @@ func TestContinuousCancellationAndUnknownMutationRetainOriginalIdentity(t *testi
     }
     p2 := &fakeStock{fakeProvider: &fakeProvider{}, search: func(int) (InventoryPage, error) { return InventoryPage{Offers: []Offer{}, Complete: true}, nil }}
     s2, in2 := serviceFixture(t, p2)
-    in2.Plan.Continuous = true
+    in2.Plan.WaitTimeout = WaitForever
     in2.Plan.Requirements.MaxComputeHourlyPrice = in.Plan.Requirements.MaxComputeHourlyPrice
     ctx, cancel := context.WithCancel(context.Background())
     s2.Wait = func(context.Context, time.Duration) error { cancel(); return ctx.Err() }
@@ -152,7 +154,7 @@ func TestContinuousCancellationAndUnknownMutationRetainOriginalIdentity(t *testi
 }
 
 func TestNewAcquisitionSafetyAndStorageConditions(t *testing.T) {
-    p := Plan{Product: "standard", WaitTimeout: "0s", Continuous: true, Requirements: Requirements{GPUCount: 1}, AutoDL: ImageOptions{Image: "image"}}
+    p := Plan{Product: "standard", WaitTimeout: WaitForever, Requirements: Requirements{GPUCount: 1}, AutoDL: ImageOptions{Image: "image"}}
     if ValidateAcquisition(p, "session") == nil {
         t.Fatal("continuous mode without cap")
     }
@@ -174,7 +176,7 @@ func TestNewAcquisitionSafetyAndStorageConditions(t *testing.T) {
 func TestContinuousInventoryWaitDoesNotBlockDifferentInstancePower(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}, search: func(int) (InventoryPage, error) { return InventoryPage{Offers: []Offer{}, Complete: true}, nil }}
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = true
+    in.Plan.WaitTimeout = WaitForever
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "2.00", Currency: "CNY"}
     waiting := make(chan struct{})
     s.Wait = func(ctx context.Context, _ time.Duration) error { close(waiting); <-ctx.Done(); return ctx.Err() }

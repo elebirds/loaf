@@ -173,13 +173,7 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
         if p.Colab.MinCCUBalance != nil {
             add("min_ccu", fmt.Sprintf("%.2f CCU", *p.Colab.MinCCUBalance))
         }
-        waiting := p.WaitTimeout
-        if p.Continuous {
-            waiting = l.Text("cloud_ui_wait_continuous")
-        } else if waiting == "0s" {
-            waiting = l.Text("cloud_ui_wait_once")
-        }
-        add("wait", waiting)
+        add("wait", stockWaitLabel(l, p.WaitTimeout))
         add("poll", p.PollInterval)
         return lines
     }
@@ -232,14 +226,19 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
     if p.AutoDL.ExpandSystemDiskGB > 0 {
         add("disk", l.Text("cloud_ui_system_disk", map[string]any{"Count": p.AutoDL.ExpandSystemDiskGB}))
     }
-    waiting := p.WaitTimeout
-    if p.Continuous {
-        waiting = l.Text("cloud_ui_wait_continuous")
-    } else if waiting == "0s" {
-        waiting = l.Text("cloud_ui_wait_once")
-    }
-    add("wait", waiting)
+    add("wait", stockWaitLabel(l, p.WaitTimeout))
     return lines
+}
+
+func stockWaitLabel(l *i18n.Localizer, wait string) string {
+    switch wait {
+    case cloud.WaitForever:
+        return l.Text("cloud_ui_wait_continuous")
+    case "0s":
+        return l.Text("cloud_ui_wait_once")
+    default:
+        return wait
+    }
 }
 
 // finishCloud renders concise human results for mutating cloud lifecycle calls.
@@ -742,11 +741,7 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if req.MaxComputeHourlyPrice != nil {
             price = req.MaxComputeHourlyPrice.Amount + " " + req.MaxComputeHourlyPrice.Currency
         }
-        wait := r.WaitTimeout
-        if r.Continuous {
-            wait = l.Text("cloud_wait_continuous")
-        }
-        fmt.Fprintln(out, l.Text("cloud_plan_summary", map[string]any{"Count": req.GPUCount, "Value": price, "Mode": wait}))
+        fmt.Fprintln(out, l.Text("cloud_plan_summary", map[string]any{"Count": req.GPUCount, "Value": price, "Mode": stockWaitLabel(l, r.WaitTimeout)}))
         if r.OfferID != "" {
             fmt.Fprintln(out, l.Text("cloud_plan_offer", map[string]any{"ID": r.OfferID}))
         }

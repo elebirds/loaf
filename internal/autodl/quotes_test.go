@@ -240,7 +240,7 @@ func TestAutoDLContinuousAcquireQuotesNextBatchAfterStaleOrOverBudgetOffers(t *t
         return context.Canceled
     }}
     plan, err := cloud.Resolve(cloud.Ceiling{}, cloud.Profile{
-        Continuous:            new(true),
+        WaitTimeout:           new(cloud.WaitForever),
         MaxComputeHourlyPrice: new("2.00"),
         MaxStorageDailyPrice:  new("0.50"),
         AutoDL:                cloud.AutoDLProfile{Image: new("image")},

@@ -148,8 +148,8 @@ func TestCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
         }
         return parseTestArgv(t, read[1:]).grammar
     }
-    p := roundTrip([]string{"loaf", "cloud", "profile", "save", "empty", "--region=", "--gpu-model=", "--min-cpus=0", "--continuous=false", "--wait=0s"}).Cloud.Profile.Save
-    if !p.Region.Present || p.Region.Values == nil || len(p.Region.Values) != 0 || !p.GPUModel.Present || p.Continuous == nil || *p.Continuous || p.MinCPUs == nil || *p.MinCPUs != 0 || p.Wait == nil || *p.Wait != "0s" {
+    p := roundTrip([]string{"loaf", "cloud", "profile", "save", "empty", "--region=", "--gpu-model=", "--min-cpus=0", "--wait=0s"}).Cloud.Profile.Save
+    if !p.Region.Present || p.Region.Values == nil || len(p.Region.Values) != 0 || !p.GPUModel.Present || p.MinCPUs == nil || *p.MinCPUs != 0 || p.Wait == nil || *p.Wait != "0s" {
         t.Fatal("empty/false/zero became omitted", p)
     }
     run := roundTrip([]string{"loaf", "run", "--wait=0s", "--max-runtime=0s", "--checksum=false", "--", "python3", "a b.py", "", "--json", "--rate", "-1"}).Run
@@ -208,7 +208,7 @@ func TestGeneratedNextActionsRoundTrip(t *testing.T) {
 
     o, provider := uxFixture(t)
     code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--dry-run", "--json", "--yes",
-        "--image=base-1", "--pool=RTX 4090<=2.90,RTX 4090D<=2.00", "--region=", "--continuous=false", "--webhook=")
+        "--image=base-1", "--pool=RTX 4090<=2.90,RTX 4090D<=2.00", "--region=", "--wait=0s", "--webhook=")
     var result struct {
         NextActions []nextAction `json:"next_actions"`
     }

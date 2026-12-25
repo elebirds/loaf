@@ -29,7 +29,7 @@ func TestPagedAcquisitionRotatesAndCreatesWithoutRescan(t *testing.T) {
         return InventoryPage{Examined: 1, ScanOffset: 100, Offers: []Offer{{ID: "later-host", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "2", Currency: "CNY"}}}}
     }
     s, in := serviceFixture(t, p)
-    in.Plan.Continuous = true
+    in.Plan.WaitTimeout = WaitForever
     in.Plan.Requirements.MaxComputeHourlyPrice = &Money{Amount: "3", Currency: "CNY"}
     s.Wait = func(context.Context, time.Duration) error { return nil }
     receipt, err := s.Acquire(context.Background(), in, nil)

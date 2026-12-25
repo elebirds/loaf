@@ -26,7 +26,7 @@ loaf cloud acquire -i
 启用 `-i` 后，Loaf 依次运行 4 步轻量化行内交互（命令行参数或 `--profile` 已填项自动跳过）：
 
 1. **模式：** 新建空白实例，或从已有云机器别名克隆（若已指定 `--clone-from` 或尚无云别名则跳过）。
-2. **算力与预算：** 选择 GPU 型号／卡数、地区（按数据中心分组）、每小时算力上限和等待策略（`--continuous` 或有限 `--wait`）。克隆时可保留源机 GPU 规格，或改选卡型、卡数、有序价格池；源机地区和镜像保持不变。
+2. **算力与预算：** 选择 GPU 型号／卡数、地区（按数据中心分组）、每小时算力上限和等卡时长（`--wait`）。克隆时可保留源机 GPU 规格，或改选卡型、卡数、有序价格池；源机地区和镜像保持不变。
 3. **环境与别名：** 选择基础镜像或私有镜像（克隆模式自动跳过），确定目标别名，并按需确认 `--replace`／`--release-source`。
 4. **复核与确认：** 展示生效条件并在 stderr 打印等价单行 CLI 命令，可选一键保存为个人资源模板，经明确确认后最多下单 1 台实例。
 
@@ -65,7 +65,7 @@ loaf cloud acquire gpu \
   --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
   --region northwest,neimeng \
   --image IMAGE_UUID \
-  --continuous --webhook https://hooks.example/loaf -y
+  --wait forever --webhook https://hooks.example/loaf -y
 
 # 固定 `cloud search` 返回的候选（绝不静默替换成其他机器）：
 loaf cloud acquire gpu --offer OFFER_ID \
@@ -81,8 +81,8 @@ loaf cloud acquire gpu --offer OFFER_ID \
 - **有界并发核价（标准实例）：** 单次 `cloud search` 最多为 25 个候选核价，并发上限为 5。列表价略超预算的卡型，如果按最高 15% 会员／学生折扣估算能进入预算，仍可入围；最终以实时核价为准，不放宽实际预算上限。
 - **扫到即下单：** 写入本地写前 `intent` 收据并对胜出候选执行一次精准下单前核价后立即下单，省去冗余的整页二次重扫。
 - **不同别名并发查库存：** 分别获授权的租用命令即使使用同一账号，也可以同时轮询。每个别名同一时间只能有一个租用流程；同账号的下单尝试串行，竞争时可能返回 `CLOUD_BUSY`。每条命令最多租一台实例。
-- **高频抖动轮询：** `poll_interval` 默认 **`2s`**（支持最低 `1s`、最高 `10m`），带随机抖动并在 429/5xx 时指数退避。`--continuous` 持续等待至成功或取消，`--wait` 最长 24h，`--wait 0s` 仅尝试一次。
-- **401 会话静默续期：** 通宵 `--continuous` 抢卡遇到会话过期且已存登录 SHA-1 摘要时，自动静默换新 Token 并更新本地凭据库（遇 `AUTH_CHALLENGE_REQUIRED` 立即显式报错，绝不死循环）。
+- **高频抖动轮询：** `poll_interval` 默认 **`2s`**（支持最低 `1s`、最高 `10m`），带随机抖动并在 429/5xx 时指数退避。`--wait 0s` 仅尝试一次，指定时长最多等 24h，`--wait forever` 持续等待至成功、取消或遇到错误。AutoDL 持续抢卡须设价格上限。指定 `--offer` 只尝试一次。
+- **401 会话静默续期：** 通宵 `--wait forever` 抢卡遇到会话过期且已存登录 SHA-1 摘要时，自动静默换新 Token 并更新本地凭据库（遇 `AUTH_CHALLENGE_REQUIRED` 立即显式报错，绝不死循环）。
 
 `cloud acquire --webhook URL` 由前台命令发送结果通知：成功为 `cloud.acquire.ready`，失败为 `cloud.acquire.failed`，有错误码时附带原因。省略时沿用用户 `[notify]` 配置，传 `--webhook ''` 可单次关闭。投递结果不改变租用结果，也不会启动任务。参见 [Webhook 规则](async.md)。
 
@@ -159,6 +159,8 @@ image = "your-image-uuid"
 
 优先级为 **命令行参数 → 项目模板 → 用户模板 → 默认值**，逐字段独立继承；列表项（`--gpu-model`、`--pool`、`--region`）整体替换低优先级列表。资源模板不设置 `currency`。预算使用人民币十进制字符串表示**整机每小时算力价**，扩容存储单独使用 `--max-storage-daily-price`。
 
+`wait_timeout` 与 `cloud acquire --wait` 的取值相同。即使模板设了 `wait_timeout = "forever"`，本次传 `--wait 10m` 也最多只等十分钟。新建默认只尝试一次，克隆默认等 30 分钟。
+
 在 `~/.config/loaf/config.toml` 中可设置个人安全上限，项目配置与命令行均无法突破：
 
 ```toml
@@ -189,10 +191,10 @@ loaf cloud acquire gpu --clone-from gpu --replace \
 ```bash
 loaf cloud info gpu
 loaf cloud start gpu --wait-gpu 2h --wait 2m -i
-loaf cloud start --run RUN_ID --continuous --max-compute-hourly-price 3.00 --wait 2m -y --json
+loaf cloud start --run RUN_ID --wait-gpu forever --max-compute-hourly-price 3.00 --wait 2m -y --json
 ```
 
-普通按量实例关机后，需要原宿主机同时空出所需的 GPU。`--wait-gpu` 最长等 24h，省略或传 `0s` 只尝试一次。也可以改用 `--continuous`，前台等到开机受理、取消或遇到错误。两种等卡方式均与 `--no-gpu` 互斥。`--wait` 单独控制受理后观察电源状态的时间，默认 0s，最长 30m。SSH 可用性另用 `loaf check --target gpu` 验证。
+普通按量实例关机后，需要原宿主机同时空出所需的 GPU。`--wait-gpu` 控制受理前等卡的时间。省略或传 `0s` 只尝试一次，指定时长最多等 24h，传 `forever` 则在前台等到开机受理、取消或遇到错误。`--wait-gpu` 与 `--no-gpu` 互斥。`--wait` 单独控制受理后观察电源状态的时间，默认 0s，最长 30m。SSH 可用性另用 `loaf check --target gpu` 验证。
 
 等卡需要整机计算时价上限。用 `-i` 确认当前报价，或传 `--max-compute-hourly-price`。`-y` 需要明确传入上限或设置用户安全上限。Loaf 取较低的上限，在提交前核验实时报价，最终按 AutoDL 开机时的价格计费。等卡只操作原实例，按别名等卡时发现改绑会在提交前退出。平台提供原机余量时先查库存。只有平台明确拒绝且原因为缺卡时，才会再次请求开机。Ctrl+C 停止观察，已受理的开机继续生效。Loaf 不会自动克隆或启动训练。
 
@@ -212,7 +214,7 @@ loaf cloud stop --run RUN_ID --wait 2m -i
 普通按量实例可以在抢到新机、克隆或原机开机时加 `--shutdown-after 6h`。倒计时从 Loaf 观察到实例运行、准备设置定时起算。等卡时间不计入，之后的克隆复制、SSH 就绪和下载可能占用这段时间。要在固定时刻关机，用 `--shutdown-at 2030-01-02T23:00:00+08:00`。这些选项仅本次生效，抢机成功不会自动启动任务。直连任务也支持这两个参数，参见[如何选择关机方式](async.md)。
 
 ```bash
-loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --continuous --shutdown-after 6h -i
+loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --wait forever --shutdown-after 6h -i
 loaf cloud start gpu --wait-gpu 2h --shutdown-after 6h -i
 loaf cloud info gpu
 loaf cloud stop gpu --after 3h -i
@@ -231,7 +233,7 @@ loaf cloud stop gpu --cancel-schedule -i
 loaf cloud acquire gpu-copy --clone-from gpu --data-disk 300GB --max-storage-daily-price 2.00 -i
 ```
 
-普通实例新建或克隆时，`--data-disk 300GB` 指数据盘总容量。目标主机自带 100 GB 时，按 200 GB 付费空间筛选、报价和下单。原有 `--expand-data-disk 200` 仍表示付费部分，二者互斥。目标总容量覆盖模板中的付费容量设置。克隆时目标总量和付费部分都要能容纳源盘，容量无法核实时不会下单。使用 `--continuous` 或 `--offer` 指定总容量时还需设置每日存储费上限。
+普通实例新建或克隆时，`--data-disk 300GB` 指数据盘总容量。目标主机自带 100 GB 时，按 200 GB 付费空间筛选、报价和下单。原有 `--expand-data-disk 200` 仍表示付费部分，二者互斥。目标总容量覆盖模板中的付费容量设置。克隆时目标总量和付费部分都要能容纳源盘，容量无法核实时不会下单。使用 `--wait forever` 或 `--offer` 指定总容量时还需设置每日存储费上限。
 
 ### 扩容已有普通按量实例的数据盘
 

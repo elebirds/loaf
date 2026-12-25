@@ -80,7 +80,7 @@ func (s Receipts) store() (receiptStore, func()) {
 }
 
 func (r Receipt) validate() error {
-    if r.FormatVersion != 1 || !receiptID.MatchString(r.ID) || !localName.MatchString(r.Account) || r.Settings.Validate() != nil || r.CreatedAt.IsZero() || (!r.Plan.Continuous && r.Deadline.Before(r.CreatedAt)) || (r.Plan.Continuous && (r.Operation != "acquire" || !r.Deadline.IsZero())) || r.Attempts < 0 {
+    if r.FormatVersion != 1 || !receiptID.MatchString(r.ID) || !localName.MatchString(r.Account) || r.Settings.Validate() != nil || r.CreatedAt.IsZero() || (r.Plan.WaitTimeout != WaitForever && r.Deadline.Before(r.CreatedAt)) || (r.Plan.WaitTimeout == WaitForever && (r.Operation != "acquire" || !r.Deadline.IsZero())) || r.Attempts < 0 {
         return invalid()
     }
     if r.Operation != "acquire" && r.Operation != "start" && r.Operation != "stop" && r.Operation != "release" && r.Operation != "resize" && r.Operation != "schedule" && r.Operation != "restart" {

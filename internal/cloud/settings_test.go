@@ -126,10 +126,10 @@ func TestPoolResolutionPriorityAndSafetyCeiling(t *testing.T) {
 
     // Continuous mode accepts a fully-capped pool without a separate global max price.
     cont, err := Resolve(Ceiling{}, Profile{
-        Product:    ptr("standard"),
-        Continuous: ptr(true),
-        Pool:       []string{"RTX 4090<=2.6", "RTX 4090D<=2.2"},
-        AutoDL:     AutoDLProfile{Image: ptr("base-img")},
+        Product:     ptr("standard"),
+        WaitTimeout: ptr(WaitForever),
+        Pool:        []string{"RTX 4090<=2.6", "RTX 4090D<=2.2"},
+        AutoDL:      AutoDLProfile{Image: ptr("base-img")},
     })
     if err != nil {
         t.Fatal(err)
@@ -139,10 +139,10 @@ func TestPoolResolutionPriorityAndSafetyCeiling(t *testing.T) {
     }
     // Uncapped tier in pool still requires global MaxComputeHourlyPrice in continuous mode.
     uncapped, err := Resolve(Ceiling{}, Profile{
-        Product:    ptr("standard"),
-        Continuous: ptr(true),
-        Pool:       []string{"RTX 4090", "RTX 4090D<=2.2"},
-        AutoDL:     AutoDLProfile{Image: ptr("base-img")},
+        Product:     ptr("standard"),
+        WaitTimeout: ptr(WaitForever),
+        Pool:        []string{"RTX 4090", "RTX 4090D<=2.2"},
+        AutoDL:      AutoDLProfile{Image: ptr("base-img")},
     })
     if err != nil {
         t.Fatal(err)

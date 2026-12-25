@@ -942,8 +942,11 @@ other = "--watch 需要大于零且不超过 24h 的时长，例如 10m。"
 [cloud_poll_requires_watch]
 other = "请将 --poll-interval 与 --watch 一起使用。只查一次库存时请省略轮询间隔。"
 
+[cloud_stock_wait_invalid]
+other = "--wait 或 wait_timeout 可设为 0s 到 24h 之间的时长，或设为 forever。"
+
 [cloud_flag_wait]
-other = "租用时等卡的时长（0s–24h，0s 只尝试一次）"
+other = "租用时等卡。0s 只尝试一次，限时最长 24h，forever 等到成功或取消。AutoDL 持续等卡须设价格上限。"
 
 [cloud_flag_poll_interval]
 other = "最小查询间隔（1s–10m），退避可能增大间隔"
@@ -1721,6 +1724,9 @@ other = "整数"
 [type_bool]
 other = "布尔值"
 
+[type_duration-or-forever]
+other = "时长|forever"
+
 [type_duration]
 other = "时长"
 
@@ -1982,9 +1988,6 @@ other = "筛选目录名称或标识。"
 [cloud_flag_image_kind]
 other = "镜像来源：base、private 或 community，需适配器支持。"
 
-[cloud_flag_continuous]
-other = "前台持续抢卡，直到成功或取消；须设置价格上限。"
-
 [cloud_flag_storage_cap]
 other = "每日存储费用上限，单位 CNY，与计算费用分开。"
 
@@ -1998,10 +2001,7 @@ other = "本地预览条件，不读取凭据、不联网、不分配 ID 或写�
 other = "stderr 进度：auto、plain、json（NDJSON）或 none。"
 
 [cloud_offer_wait]
-other = "固定候选不能同时启用持续或正时长等待。"
-
-[cloud_continuous_wait]
-other = "请在 --continuous 与显式 --wait 之间选择一种。"
+other = "固定候选只能尝试一次，请省略 --wait。"
 
 [cloud_budget_required]
 other = "请设置有效的整实例每小时计算价格上限，单位 CNY。"
@@ -2035,9 +2035,6 @@ other = "选择账号"
 
 [cloud_wizard_account_name]
 other = "本地账号名称"
-
-[cloud_wait_continuous]
-other = "直到成功或手动停止"
 
 [cloud_image_private]
 other = "我的私有镜像"
@@ -2538,7 +2535,7 @@ other = "是否将本次条件保存为可复用配置？[y/N] "
 [cloud_wait_mode_30m]
 other = "等待有卡（最多 30 分钟）"
 [cloud_wait_mode_continuous]
-other = "持续高频抢卡直到命中（--continuous）"
+other = "持续高频抢卡直到命中（--wait forever）"
 [cloud_wait_mode_once]
 other = "仅检查当前库存一次（--wait=0s）"
 [flag_allow_large]
@@ -2640,7 +2637,7 @@ other = "克隆数据盘拷贝长时间停滞未完成。"
 [cloud_start_no_stock_hint]
 other = "{{.Target}} 当前缺卡。普通实例可用 --wait-gpu 等原机，其他选择见建议命令。"
 [cloud_clone_no_stock_hint]
-other = "源实例所在区当前无可用匹配 GPU 供克隆。可使用 --continuous 持续蹲守，或在 AutoDL 控制台保存私有镜像后使用 --private-image 跨区开卡。"
+other = "源实例所在区当前无可用匹配 GPU 供克隆。可使用 --wait forever 持续蹲守，或在 AutoDL 控制台保存私有镜像后使用 --private-image 跨区开卡。"
 [cloud_ui_label_pool]
 other = "优先级池"
 [cloud_ui_no_gpu_notice]
@@ -2694,10 +2691,7 @@ other = "查询普通实例数据盘报价或扩至指定总容量"
 other = "按当前项目中的任务 ID 选择提交时绑定的云实例"
 
 [cloud_flag_wait_gpu]
-other = "等待普通实例原宿主机空出 GPU，最长 24h，0s 仅尝试一次"
-
-[cloud_flag_start_continuous]
-other = "在前台持续等原机 GPU，直至开机受理或取消"
+other = "等普通实例原宿主机空出 GPU。0s 只尝试一次，限时最长 24h，forever 等到开机受理或取消。"
 
 [cloud_flag_start_webhook]
 other = "前台开机结果通知地址，空值禁用"
@@ -2709,7 +2703,7 @@ other = "数据盘目标总容量，含免费额度，例如 200GB"
 other = "在线查询扩容报价，不提交变更"
 
 [cloud_gpu_wait_flags]
-other = "使用 --wait-gpu 0s 至 24h 或 --continuous。等卡和限价均不能与 --no-gpu 同用。"
+other = "--wait-gpu 可设为 0s 至 24h 或 forever。等卡和限价均不能与 --no-gpu 同用。"
 
 [cloud_start_cap]
 other = "无人值守等卡前请设置 --max-compute-hourly-price 或用户级计算价格上限。"

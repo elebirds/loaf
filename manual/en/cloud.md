@@ -40,9 +40,8 @@ steps already supplied by flags or a `--profile`):
 1. **Mode:** Create a blank instance or clone an existing saved cloud machine
    (skipped if `--clone-from` is set or no cloud aliases exist yet).
 2. **Compute & budget:** Search GPU models, card count, regions (grouped by
-   data center), hourly compute price cap, and waiting mode (`--continuous` or
-   finite `--wait`). When cloning, keep the inherited GPU spec or change the
-   model, card count, or ordered price pool. The source region and image stay fixed.
+   data center), hourly compute price cap, and how long to wait for stock (`--wait`).
+   When cloning, keep the inherited GPU spec or change the model, card count, or ordered price pool. The source region and image stay fixed.
 3. **Environment & alias:** Pick a base or private image (skipped in clone
    mode), choose the target alias, and optionally confirm `--replace` /
    `--release-source`.
@@ -95,7 +94,7 @@ loaf cloud acquire gpu \
   --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
   --region northwest,neimeng \
   --image IMAGE_UUID \
-  --continuous --webhook https://hooks.example/loaf -y
+  --wait forever --webhook https://hooks.example/loaf -y
 
 # Pin an exact offer returned by `cloud search` (never substitutes another host):
 loaf cloud acquire gpu --offer OFFER_ID \
@@ -130,10 +129,11 @@ How acquisition works:
   a competing attempt can return `CLOUD_BUSY`. Each command may buy one instance.
 - **High-frequency jittered polling:** `poll_interval` defaults to **`2s`**
   (configurable down to `1s`, up to `10m`) with jitter and automatic backoff on
-  429/5xx responses. `--continuous` waits until matched or canceled; `--wait`
-  caps finite waiting up to `24h`; `--wait 0s` tries once.
+  429/5xx responses. `--wait 0s` tries once. Set a duration up to 24h or
+  use `--wait forever` to keep trying until success, cancellation or error.
+  Indefinite AutoDL acquisition requires a price cap. A fixed `--offer` tries once.
 - **Silent 401 session renewal:** When an AutoDL web session expires during
-  overnight `--continuous` sniping and a login digest is saved, Loaf silently
+  overnight `--wait forever` sniping and a login digest is saved, Loaf silently
   reauthenticates and updates the local credential store (failing immediately on
   `AUTH_CHALLENGE_REQUIRED` without looping).
 
@@ -252,6 +252,10 @@ replace lower-priority lists completely. Resource profiles omit `currency`. Budg
 **whole instance's hourly compute fee**; paid disk expansion uses a separate
 `--max-storage-daily-price`.
 
+`wait_timeout` accepts the same values as `cloud acquire --wait`. For example,
+`--wait 10m` overrides `wait_timeout = "forever"` for one call. New instances
+default to one attempt and clones default to 30 minutes.
+
 Set a user-only safety ceiling in `~/.config/loaf/config.toml` that neither
 project `loaf.toml` nor CLI flags can raise:
 
@@ -299,15 +303,15 @@ loaf cloud acquire gpu --clone-from gpu --replace \
 ```bash
 loaf cloud info gpu
 loaf cloud start gpu --wait-gpu 2h --wait 2m -i
-loaf cloud start --run RUN_ID --continuous --max-compute-hourly-price 3.00 --wait 2m -y --json
+loaf cloud start --run RUN_ID --wait-gpu forever --max-compute-hourly-price 3.00 --wait 2m -y --json
 ```
 
 A stopped pay-as-you-go instance needs enough free GPUs on its own host.
-`--wait-gpu` allows up to 24h before acceptance. Omit it or pass `0s` for a
-single attempt. Alternatively, `--continuous` keeps the foreground command
-running until acceptance, cancellation or an error. Neither combines with
-`--no-gpu`. The separate `--wait` window observes power after acceptance
-(default 0s, maximum 30m). Check SSH separately with `loaf check --target gpu`.
+Use `--wait-gpu` to set how long to wait for stock before acceptance. Omit it
+or pass `0s` for a single attempt, set a duration up to 24h, or pass `forever`
+to wait in the foreground until acceptance, cancellation or an error.
+`--wait-gpu` conflicts with `--no-gpu`. The separate `--wait` window observes
+power after acceptance (default 0s, maximum 30m). Check SSH separately with `loaf check --target gpu`.
 
 GPU waiting requires a price cap. Use `-i` to confirm the current quote or
 provide `--max-compute-hourly-price` in CNY per whole instance. With `-y`,
@@ -348,7 +352,7 @@ successful results first, use `loaf wait RUN_ID --pull --auto-stop`.
 On Standard pay-as-you-go instances, add `--shutdown-after 6h` to acquisition, cloning or power-on. The countdown starts when Loaf observes a running instance and prepares the timer. Stock waiting is excluded. Remaining copy, SSH setup and downloads can use part of that time. Use `--shutdown-at 2030-01-02T23:00:00+08:00` for a fixed deadline. These options apply to one invocation. Acquisition never launches a workload. Direct runs accept both options too. See [shutdown choices](async.md).
 
 ```bash
-loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --continuous --shutdown-after 6h -i
+loaf cloud acquire gpu --image IMAGE_ID --max-compute-hourly-price 3.00 --wait forever --shutdown-after 6h -i
 loaf cloud start gpu --wait-gpu 2h --shutdown-after 6h -i
 loaf cloud info gpu
 loaf cloud stop gpu --after 3h -i
@@ -367,7 +371,7 @@ A confirmed timer survives client exit. It shuts down the entire machine without
 loaf cloud acquire gpu-copy --clone-from gpu --data-disk 300GB --max-storage-daily-price 2.00 -i
 ```
 
-For Standard creation or cloning, `--data-disk 300GB` sets the total and overrides profile expansion. With 100 GB included, Loaf filters, quotes and orders 200 GB of paid space. Alternatively `--expand-data-disk 200` specifies the paid portion. Choose one flag. A clone must cover both source total and paid capacity. Unknown capacity cannot satisfy a requested total. Include a daily storage cap when combining a total with `--continuous` or `--offer`.
+For Standard creation or cloning, `--data-disk 300GB` sets the total and overrides profile expansion. With 100 GB included, Loaf filters, quotes and orders 200 GB of paid space. Alternatively `--expand-data-disk 200` specifies the paid portion. Choose one flag. A clone must cover both source total and paid capacity. Unknown capacity cannot satisfy a requested total. Include a daily storage cap when combining a total with `--wait forever` or `--offer`.
 
 ### Expand an existing Standard pay-as-you-go data disk
 

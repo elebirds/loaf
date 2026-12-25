@@ -133,12 +133,15 @@ func TestCloudUXPreviewIsOfflineAndReportsSourcesAndMissingFields(t *testing.T) 
 
 func TestCloudUXPinnedAgentAndRequestOnlyRecovery(t *testing.T) {
     o, p := uxFixture(t)
+    if err := o.Config.SaveCloudProfile(t.Context(), "default", cloud.Profile{WaitTimeout: new("forever")}, false); err != nil {
+        t.Fatal(err)
+    }
     code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--offer", "wanted", "--image", "base-1", "--max-compute-hourly-price", "2.50", "--yes", "--json")
     var result struct {
         Context cloudContext
         Data    client.CloudBinding
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || p.picked != "wanted" || p.creates != 1 || result.Context.Mode != "select" || result.Context.RequestID == "" {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || p.picked != "wanted" || p.creates != 1 || result.Data.Request == nil || result.Data.Request.Plan.WaitTimeout != "0s" || result.Context.Mode != "select" || result.Context.RequestID == "" {
         t.Fatal(code, out, stderr, p.picked)
     }
     code, out, stderr = run(t, o, "cloud", "bind", "--request", result.Context.RequestID, "--json")
@@ -147,11 +150,34 @@ func TestCloudUXPinnedAgentAndRequestOnlyRecovery(t *testing.T) {
     }
 }
 
+func TestCloudAcquireExplicitWaitBoundsIndefiniteProfile(t *testing.T) {
+    o, p := uxFixture(t)
+    if err := o.Config.SaveCloudProfile(t.Context(), "overnight", cloud.Profile{WaitTimeout: new("forever")}, false); err != nil {
+        t.Fatal(err)
+    }
+    p.emptyPolls = 1
+    var deadline time.Time
+    o.Cloud.Wait = func(ctx context.Context, _ time.Duration) error {
+        deadline, _ = ctx.Deadline()
+        return nil
+    }
+    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--profile", "overnight", "--wait", "10m",
+        "--image", "base-1", "--max-compute-hourly-price", "2.50", "-y", "--json")
+    var result struct{ Data client.CloudBinding }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.Request == nil || p.creates != 1 {
+        t.Fatal(code, out, stderr)
+    }
+    r := result.Data.Request
+    if r.Plan.WaitTimeout != "10m" || !r.Deadline.Equal(deadline) || r.Deadline.Sub(r.CreatedAt) != 10*time.Minute || strings.Contains(out, `"continuous":`) {
+        t.Fatal(deadline, out)
+    }
+}
+
 func TestCloudUXContinuousAgentProgressKeepsOneStdoutResult(t *testing.T) {
     o, p := uxFixture(t)
     p.emptyPolls = 3
     o.Cloud.Wait = func(context.Context, time.Duration) error { return nil }
-    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--image", "base-1", "--gpu-model", "RTX 4090", "--max-compute-hourly-price", "2.50", "--continuous", "--progress=json", "--yes", "--json")
+    code, out, stderr := run(t, o, "cloud", "acquire", "gpu", "--image", "base-1", "--gpu-model", "RTX 4090", "--max-compute-hourly-price", "2.50", "--wait", "forever", "--progress=json", "--yes", "--json")
     if code != 0 || len(strings.Split(strings.TrimSpace(out), "\n")) != 1 || p.creates != 1 || strings.Contains(out+stderr, "\x1b") {
         t.Fatal(code, out, stderr)
     }
@@ -299,9 +325,12 @@ func TestCloudInteractiveCloneCanChangeModelsCountOrPool(t *testing.T) {
 func TestCloudUXExplicitConflictsAndHelpRelationships(t *testing.T) {
     o, p := uxFixture(t)
     for _, args := range [][]string{
+        {"--wait=-1ns", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
+        {"--wait=25h", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
         {"--continuous", "--wait", "1m", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
-        {"--offer", "wanted", "--continuous", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
-        {"--continuous", "--image", "base-1"},
+        {"--offer", "wanted", "--wait=0s", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
+        {"--offer", "wanted", "--wait=forever", "--image", "base-1", "--max-compute-hourly-price", "2.00"},
+        {"--wait=forever", "--image", "base-1"},
     } {
         code, out, stderr := run(t, o, append(append([]string{"cloud", "acquire", "gpu"}, args...), "--yes", "--json")...)
         if code != 2 || p.creates != 0 || stderr != "" {

@@ -167,7 +167,11 @@ type AcquireInput struct {
 // Acquire preserves the request ID on all outcomes. A lost create response is
 // never retried; later invocations require explicit receipt reconciliation.
 func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event) error) (Receipt, error) {
-    if in.Plan.Continuous || in.Plan.OfferID != "" || in.Plan.DataDiskGB != 0 || in.Plan.Shutdown != nil {
+    wait, err := ParseStockWait(in.Plan.WaitTimeout)
+    if err != nil {
+        return Receipt{}, err
+    }
+    if wait == UntilCanceled || in.Plan.OfferID != "" || in.Plan.DataDiskGB != 0 || in.Plan.Shutdown != nil {
         if err := ValidateAcquisition(in.Plan, in.Settings.Credential.Mode); err != nil {
             return Receipt{}, err
         }
@@ -188,7 +192,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
     }
     var result Receipt
     // The alias lives in the user config, not in an account namespace.
-    err := s.Receipts.Lock(ctx, "target-"+in.Target, func() error {
+    err = s.Receipts.Lock(ctx, "target-"+in.Target, func() error {
         if in.CheckTarget != nil {
             if err := in.CheckTarget(); err != nil {
                 return err
@@ -236,7 +240,6 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 return err
             }
         }
-        wait, _ := time.ParseDuration(in.Plan.WaitTimeout)
         interval, _ := time.ParseDuration(in.Plan.PollInterval)
         maxBackoff := 5 * time.Minute
         if policy, ok := p.(PollingPolicy); ok {
@@ -252,7 +255,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         }
         now := time.Now().UTC()
         deadline := now.Add(wait)
-        if in.Plan.Continuous {
+        if wait == UntilCanceled {
             deadline = time.Time{}
         }
         result, err = s.Receipts.New(Receipt{Operation: "acquire", Account: in.Account, Settings: in.Settings, Target: in.Target, RemoteBase: in.RemoteBase, RemoteBaseExplicit: in.RemoteBaseExplicit, Replace: in.Replace, Plan: in.Plan, AllowUnquoted: in.AllowUnquoted, CreatedAt: now, Deadline: deadline, Status: "not_created"})
@@ -270,7 +273,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         // Even a zero monitoring window permits one bounded API attempt.
         window := ctx
         cancel := func() {}
-        if wait > 0 && !in.Plan.Continuous {
+        if wait > 0 {
             window, cancel = context.WithDeadline(ctx, result.Deadline)
         }
         defer cancel()
@@ -329,7 +332,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     return readErr
                 }
                 failures++
-                if failures >= 5 && !in.Plan.Continuous {
+                if failures >= 5 && wait != UntilCanceled {
                     return readErr
                 }
             } else {
@@ -487,7 +490,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     }
                     var api *APIError
                     if errors.As(err, &api) && !api.Unconfirmed {
-                        hasWindow := in.Plan.Continuous || (wait > 0 && window.Err() == nil)
+                        hasWindow := wait != 0 && window.Err() == nil
                         retryRead := hasWindow && api.BeforeMutation && (api.Transient || (in.Plan.OfferID == "" && api.Code == "OFFER_CHANGED"))
                         result.Status = "rejected"
                         if retryRead {
@@ -521,13 +524,13 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     return emitEvent(emit, Event{Type: "created", RequestID: result.ID, Instance: result.Instance, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds()})
                 }
             }
-            if wait == 0 && !in.Plan.Continuous {
+            if wait == 0 {
                 if isDirect && readErr != nil {
                     return readErr
                 }
                 return fault.New("NO_MATCH", "cloud_no_match", nil)
             }
-            delay := pollDelayCapped(interval, failures, readErr, in.Plan.Continuous, maxBackoff)
+            delay := pollDelayCapped(interval, failures, readErr, wait == UntilCanceled, maxBackoff)
             next := time.Now().Add(delay).UTC()
             code := ""
             if readErr != nil {

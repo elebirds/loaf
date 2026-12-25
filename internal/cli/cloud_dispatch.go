@@ -82,7 +82,6 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         if e != nil {
             return nil, e
         }
-        plan.Explicit.Continuous = v.Continuous
         row, e := r.SaveResolvedCloudProfile(ctx, v.Name, plan, selectInput, v.Replace)
         return cloudProfilesResult{Profiles: []client.CloudProfile{row}}, e
     case "cloud profile remove":
@@ -204,12 +203,16 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         if input.Start {
             input.Shutdown, err = shutdownPlan(g.Start.ShutdownAfter, g.Start.ShutdownAt, nil, nil)
             v = g.Start.powerCommand
-            input.NoGPU, input.Continuous, input.MaxComputeHourlyPrice, input.Webhook = g.Start.NoGPU, g.Start.Continuous, g.Start.MaxComputeHourlyPrice, g.Start.Webhook
+            input.NoGPU, input.MaxComputeHourlyPrice, input.Webhook = g.Start.NoGPU, g.Start.MaxComputeHourlyPrice, g.Start.Webhook
             if g.Start.WaitGPU != nil {
-                if input.Continuous || input.NoGPU {
+                if input.NoGPU {
                     return nil, fault.Invalid("--wait-gpu", "conflicting_arguments", "cloud_gpu_wait_flags")
                 }
-                input.WaitGPU = *g.Start.WaitGPU
+                wait, e := cloud.ParseStockWait(*g.Start.WaitGPU)
+                if e != nil {
+                    return nil, fault.Invalid("--wait-gpu", "invalid_value", "cloud_gpu_wait_flags")
+                }
+                input.WaitGPU = wait
             }
         } else {
             input.Shutdown, err = shutdownPlan(g.Stop.After, g.Stop.At, g.Stop.Extend, g.Stop.CancelSchedule)
@@ -371,7 +374,7 @@ func (c *invocation) approveCloud(ctx context.Context, approval client.CloudAppr
     }
     if spec := approval.GPU; spec != nil {
         duration := approval.WaitGPU.String()
-        if approval.Continuous {
+        if approval.WaitGPU == cloud.UntilCanceled {
             duration = l.Text("cloud_ui_wait_continuous")
         }
         lines = append(lines, l.Text("cloud_gpu_approval", map[string]any{"Spec": cloudGPUSpec(l, safeToken(spec.GPUModels[0]), spec.GPUCount), "Price": spec.MaxComputeHourlyPrice.Amount, "Duration": duration}))

@@ -23,8 +23,8 @@ func TestCloudConveniencePreferencesNeverRedirectFrozenBindings(t *testing.T) {
     if err := s.UseCloudAccount(ctx, "main", &pro); err != nil {
         t.Fatal(err)
     }
-    zero, no, cap := 0, false, "0"
-    p := cloud.Profile{GPUModels: []string{}, Regions: []string{}, Continuous: &no, MinCPUs: &zero, MaxStorageDailyPrice: &cap}
+    zero, cap := 0, "0"
+    p := cloud.Profile{GPUModels: []string{}, Regions: []string{}, WaitTimeout: new("0s"), MinCPUs: &zero, MaxStorageDailyPrice: &cap}
     if err := s.SaveCloudProfile(ctx, "gpu", p, false); err != nil {
         t.Fatal(err)
     }

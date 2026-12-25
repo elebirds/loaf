@@ -100,6 +100,8 @@
 
 `cloud stop` 的定时编辑返回 `operation: "schedule"` 和 `shutdown`，可含 `previous_at`、`at` 或 `cancel`。`run`、`start` 和 `acquire` 的预览或计划用 `shutdown.after` 或 `shutdown.at` 表示意图。提交结果的 `shutdown` 另含定时操作的 `status`，已提交时带独立 `request_id`。它与 `auto_stop` 独立。`EARLIER_SHUTDOWN` 表示已保留更早的关机时间。无法核实定时时，直连任务可停留在 `submission: "preparing"`，未发送启动请求。
 
+`cloud acquire` 用 `plan.wait_timeout` 表示等卡时长。`"0s"` 只尝试一次，正时长表示限时等待，`"forever"` 表示不设等卡截止时间。平台报错仍可能结束命令。
+
 `acquire` 的 `plan.data_disk_gb` 为目标总量。`resize --restart` 分别报告扩容和重启，先看扩容的 `status`，再看 `restart.status` 与 `restart.request_id`。`restart.restart_hourly_price` 为重启时价。定时和重启各有独立收据。对未确认操作使用对应请求 ID 执行 `cloud reconcile`，不要重复执行父命令。
 
 `resize` 的 `disk` 包含 `current_gb`、`target_gb`、`free_gb`、`max_increase_gb`、`storage_daily_price`、可选 `current_storage_daily_price` 和 `restart_required`。`quoted` 仅查价，`completed` 确认平台配置已达目标（含无需变更），`accepted` 或 `uncertain` 需核对原请求再操作。注意 `PRICE_LIMIT_EXCEEDED`、`DISK_SIZE_UNAVAILABLE` 和 `INSTANCE_CHANGED`。按任务关机遇到 `RUN_NOT_ELIGIBLE`、`RUN_BOOT_CHANGED`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED` 时不得自动改用别名关机。

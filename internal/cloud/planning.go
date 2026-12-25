@@ -102,13 +102,13 @@ func validateAcquisitionPlan(p Plan, mode string, ordinaryCreate bool) error {
         }
         failure.Issues = append(failure.Issues, fault.Issue{Argument: argument, Reason: reason})
     }
-    if p.OfferID != "" && (p.Continuous || p.WaitTimeout != "0s") {
+    if p.OfferID != "" && p.WaitTimeout != "0s" {
         add("--offer", "conflicting_arguments", "cloud_offer_wait")
     }
-    if (p.Continuous || p.OfferID != "") && !p.HasComputeBudget() {
+    if (p.WaitTimeout == WaitForever || p.OfferID != "") && !p.HasComputeBudget() {
         add("--max-compute-hourly-price", "missing_argument", "cloud_budget_required")
     }
-    if (p.Continuous || p.OfferID != "") && (p.DataDiskGB > 0 || p.AutoDL.ExpandDataDiskGB > 0 || p.AutoDL.ExpandSystemDiskGB > 0) && p.Requirements.MaxStorageDailyPrice == nil {
+    if (p.WaitTimeout == WaitForever || p.OfferID != "") && (p.DataDiskGB > 0 || p.AutoDL.ExpandDataDiskGB > 0 || p.AutoDL.ExpandSystemDiskGB > 0) && p.Requirements.MaxStorageDailyPrice == nil {
         add("--max-storage-daily-price", "missing_argument", "cloud_storage_budget_required")
     }
     if ordinaryCreate {

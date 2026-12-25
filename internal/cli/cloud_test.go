@@ -86,7 +86,7 @@ func TestCloudJSONConsentAndRedaction(t *testing.T) {
 func TestCloudAcquireProDeveloperContinuousRejectsUnverifiablePriceNotCatalog(t *testing.T) {
     o, p := cloudFixture(t)
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec",
-        "--cuda-from", "118", "--max-compute-hourly-price", "2.50", "--continuous", "--allow-unquoted", "--yes", "--json")
+        "--cuda-from", "118", "--max-compute-hourly-price", "2.50", "--wait", "forever", "--allow-unquoted", "--yes", "--json")
     if code != 1 || diagnostic != "" || !strings.Contains(out, `"code":"PRICE_UNVERIFIABLE"`) || p.creates != 0 {
         t.Fatal(code, out, diagnostic, p.creates)
     }
@@ -163,7 +163,7 @@ min_memory_gib = 64
 gpu_models = ['one', 'two']
 regions = ['west']
 max_compute_hourly_price = '2.5'
-wait_timeout = '30m'
+wait_timeout = 'forever'
 [resources.train.autodl]
 image = 'fixture-image'
 `), 0600); err != nil {

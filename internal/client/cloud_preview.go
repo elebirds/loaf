@@ -63,12 +63,7 @@ func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (Clo
     }
     out.Plan = plan
     if in.OfferID != "" {
-        if in.Plan.Explicit.WaitTimeout == nil {
-            out.Sources["wait_timeout"] = "fixed offer"
-        }
-        if in.Plan.Explicit.Continuous == nil {
-            out.Sources["continuous"] = "fixed offer"
-        }
+        out.Sources["wait_timeout"] = "fixed offer"
     }
     if in.Select.Product != nil {
         out.Sources["product"] = "flag --product"

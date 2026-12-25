@@ -20,7 +20,6 @@ type PowerInput struct {
     Wait       time.Duration
     RunID      string
     WaitGPU    time.Duration
-    Continuous bool
     GPU        Requirements
     BeforeSend func(context.Context) error
     Progress   func(Event) error
@@ -72,12 +71,12 @@ func (s *Service) applyInstance(r *Receipt, observeFor time.Duration, send func(
 // when the provider accepts a start, even if observing completion later fails.
 func (s *Service) PowerWith(ctx context.Context, in PowerInput) (Receipt, error) {
     b := in.Binding
-    waiting := in.WaitGPU > 0 || in.Continuous
+    waiting := in.WaitGPU != 0
     priced := waiting || in.GPU.MaxComputeHourlyPrice != nil
     if in.Wait < 0 || in.Wait > 30*time.Minute || !in.On && (in.NoGPU || in.RunID != "" && in.BeforeSend == nil) {
         return Receipt{}, invalid()
     }
-    if in.WaitGPU < 0 || in.WaitGPU > 24*time.Hour || in.WaitGPU > 0 && in.Continuous ||
+    if in.WaitGPU < 0 && in.WaitGPU != UntilCanceled || in.WaitGPU > 24*time.Hour ||
         priced && (!in.On || in.NoGPU || in.GPU.MaxComputeHourlyPrice == nil || in.GPU.GPUCount < 1 || len(in.GPU.GPUModels) != 1) {
         return Receipt{}, invalid()
     }
@@ -116,7 +115,7 @@ func (s *Service) PowerWith(ctx context.Context, in PowerInput) (Receipt, error)
 // deadline bounds reads and the decision to send, never the accepted launch.
 func (s *Service) submitPower(ctx context.Context, p Provider, in PowerInput, result *Receipt, want, changing string) error {
     b := in.Binding
-    waiting := in.WaitGPU > 0 || in.Continuous
+    waiting := in.WaitGPU != 0
     priced := in.GPU.MaxComputeHourlyPrice != nil
     send := func() error { return p.Stop(ctx, b.Ref) }
     if in.On {

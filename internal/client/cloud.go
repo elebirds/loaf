@@ -209,7 +209,6 @@ func (c *Resources) CloudRelease(ctx context.Context, in CloudReleaseInput, appr
 // CloudSearch observes inventory without inheriting authorization to wait for a purchase.
 func (c *Resources) CloudSearch(ctx context.Context, in CloudSearchInput, emit func(cloud.Event) error) (cloud.SearchResult, error) {
     in.Plan.Explicit.WaitTimeout = new(in.Watch.String())
-    in.Plan.Explicit.Continuous = new(false)
     p, plan, err := c.searchProvider(ctx, in)
     if err != nil {
         return cloud.SearchResult{}, err

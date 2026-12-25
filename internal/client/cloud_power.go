@@ -58,12 +58,12 @@ func (c *Resources) power(ctx context.Context, in CloudPowerInput, b cloud.Bindi
     if b.Ref.Provider == "colab" {
         return result, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_operation_unsupported", nil)
     }
-    waiting := in.WaitGPU > 0 || in.Continuous
+    waiting := in.WaitGPU != 0
     priced := waiting || in.MaxComputeHourlyPrice != nil
     if c.Cloud == nil || in.Wait < 0 || in.Wait > 30*time.Minute || in.NoGPU && !in.Start {
         return result, cloudConfigError()
     }
-    if in.WaitGPU < 0 || in.WaitGPU > 24*time.Hour || in.WaitGPU > 0 && in.Continuous || priced && (!in.Start || in.NoGPU) {
+    if in.WaitGPU < 0 && in.WaitGPU != cloud.UntilCanceled || in.WaitGPU > 24*time.Hour || priced && (!in.Start || in.NoGPU) {
         return result, fault.Invalid("--wait-gpu", "invalid_value", "cloud_gpu_wait_flags")
     }
     op := "stop"
@@ -86,8 +86,8 @@ func (c *Resources) power(ctx context.Context, in CloudPowerInput, b cloud.Bindi
         result.Receipt = &r
         return result, e
     }
-    consent := CloudApproval{Shutdown: in.Shutdown, Operation: op, InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID, RunID: in.RunID, NoGPU: in.NoGPU, WaitGPU: in.WaitGPU, Continuous: in.Continuous}
-    power := cloud.PowerInput{Shutdown: in.Shutdown, Binding: b, On: in.Start, NoGPU: in.NoGPU, RunID: in.RunID, Wait: in.Wait, WaitGPU: in.WaitGPU, Continuous: in.Continuous, Progress: in.Progress, BeforeSend: check}
+    consent := CloudApproval{Shutdown: in.Shutdown, Operation: op, InstanceID: b.Ref.ID, Account: b.Ref.Account, Product: b.Ref.Product, Target: in.ID, RunID: in.RunID, NoGPU: in.NoGPU, WaitGPU: in.WaitGPU}
+    power := cloud.PowerInput{Shutdown: in.Shutdown, Binding: b, On: in.Start, NoGPU: in.NoGPU, RunID: in.RunID, Wait: in.Wait, WaitGPU: in.WaitGPU, Progress: in.Progress, BeforeSend: check}
     if alias := c.Settings.Targets[in.ID].Cloud; alias != nil {
         if in.RunID != "" && alias.Ref != b.Ref {
             consent.CurrentInstanceID = alias.Ref.ID

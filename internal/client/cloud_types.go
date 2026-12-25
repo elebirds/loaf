@@ -30,7 +30,6 @@ type CloudApproval struct {
     Disk                                *cloud.DiskQuote
     GPU                                 *cloud.Requirements
     WaitGPU                             time.Duration
-    Continuous                          bool
     NoGPU, Replace, ReleaseSource       bool
     ReleaseOnExit                       bool
     KeepAliveDuration                   time.Duration
@@ -57,7 +56,6 @@ type CloudPowerInput struct {
     RunID                 string
     Policy                CallPolicy
     WaitGPU               time.Duration
-    Continuous            bool
     MaxComputeHourlyPrice *string
     Webhook               *string
     Start, NoGPU, Yes     bool

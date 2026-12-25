@@ -33,7 +33,6 @@ type PoolTier struct {
 
 // Profile stores optional per-field overrides; nil and explicit zero differ.
 type Profile struct {
-    Continuous            *bool         `toml:"continuous,omitempty"`
     MaxStorageDailyPrice  *string       `toml:"max_storage_daily_price,omitempty"`
     Product               *string       `toml:"product,omitempty"`
     GPUVendor             *string       `toml:"gpu_vendor,omitempty"`
@@ -119,7 +118,6 @@ type Plan struct {
     Shutdown        *ShutdownPlan `json:"shutdown,omitempty"`
     InventoryOffset int           `json:"-"`
     QuoteLimit      int           `json:"-"` // Quote budget for a single search; zero uses the default.
-    Continuous      bool          `json:"continuous,omitempty"`
     OfferID         string        `json:"offer_id,omitempty"`
     Product         string        `json:"product"`
     Requirements    Requirements  `json:"requirements"`
@@ -335,6 +333,22 @@ func validCCU(v float64) bool {
     return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1e9
 }
 
+// WaitForever is the only public spelling for a stock wait without a deadline.
+// Negative durations are rejected before conversion to the internal sentinel.
+const WaitForever = "forever"
+const UntilCanceled time.Duration = -1
+
+func ParseStockWait(value string) (time.Duration, error) {
+    if value == WaitForever {
+        return UntilCanceled, nil
+    }
+    d, err := time.ParseDuration(value)
+    if err != nil || d < 0 || d > 24*time.Hour {
+        return 0, invalid()
+    }
+    return d, nil
+}
+
 // Resolve overlays each scalar independently and replaces entire allowlists.
 func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     r := Requirements{GPUCount: 1}
@@ -345,9 +359,6 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     for _, v := range layers {
         if len(v.GPUModels) > 0 && len(v.Pool) > 0 {
             return p, invalid()
-        }
-        if v.Continuous != nil {
-            p.Continuous = *v.Continuous
         }
         if v.MaxStorageDailyPrice != nil {
             if *v.MaxStorageDailyPrice == "" {
@@ -511,9 +522,8 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     if ProviderForProduct(p.Product) == "colab" && !pollExplicit {
         p.PollInterval = "60s"
     }
-    wait, err := time.ParseDuration(p.WaitTimeout)
-    if err != nil || wait < 0 || wait > 24*time.Hour {
-        return p, invalid()
+    if _, err := ParseStockWait(p.WaitTimeout); err != nil {
+        return p, fault.Invalid("--wait", "invalid_value", "cloud_stock_wait_invalid")
     }
     poll, err := time.ParseDuration(p.PollInterval)
     if err != nil || poll < time.Second || poll > 10*time.Minute {

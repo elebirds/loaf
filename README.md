@@ -90,7 +90,7 @@ loaf cloud search --gpu-model 'RTX 4090'
 loaf cloud acquire -i
 # Or direct multi-tier snipe (inspect region IDs via `loaf cloud catalog region`):
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' \
-  --region west-B,beijing-D --image IMAGE_ID --continuous -y
+  --region west-B,beijing-D --image IMAGE_ID --wait forever -y
 
 # Export ~/.ssh/config.d/loaf for VS Code Remote, Cursor, and native `ssh gpu`
 loaf machine ssh-config --write

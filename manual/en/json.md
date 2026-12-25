@@ -172,6 +172,10 @@ For Standard instances, `shutdown_known: true` without `shutdown_at` means no ti
 
 Timer edits via `cloud stop` return `operation: "schedule"` and `shutdown` with optional `previous_at`, `at` or `cancel`. A `run` preview or `acquire`/`start` plan uses `shutdown.after` or `shutdown.at` for intent. The live result's `shutdown` has a separate `status` and, when submitted, `request_id`. It is independent of `auto_stop`. `EARLIER_SHUTDOWN` preserves an existing earlier timer. An unverified timer can leave a direct run at `submission: "preparing"` without a launch attempt.
 
+`cloud acquire` reports a single `plan.wait_timeout` for stock polling.
+`"0s"` means one attempt, a positive duration sets a deadline, and
+`"forever"` means no stock deadline. A provider error can still end the command.
+
 `acquire` uses `plan.data_disk_gb` for the requested total. For `resize --restart` read the resize `status` separately from `restart.status` and `restart.request_id`. `restart.restart_hourly_price` gives the restart rate. Timers and restarts have their own receipts. Reconcile an unconfirmed step with its own ID via `cloud reconcile`. Avoid replaying the parent command.
 
 `resize` reports `disk.current_gb`, `target_gb`, `free_gb`, `max_increase_gb`,

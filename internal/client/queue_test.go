@@ -281,8 +281,9 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
     if len(checker.targets) != 0 {
         t.Fatalf("invalid capacity reached SSH: %v", checker.targets)
     }
-    if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, IdleShutdown: new(time.Duration(0))}); err != nil {
-        t.Fatal(err)
+    enabled, err := q.Enable(ctx, QueueEnableInput{Slots: 1, IdleShutdown: new(time.Duration(0))})
+    if err != nil || enabled.Target != "lab" || enabled.RunMode != config.RunDirect || q.Projects.Settings.RunMode("lab") != config.RunDirect {
+        t.Fatal(enabled, err)
     }
     cmd := remote.enabled
     if cmd == nil || cmd.GPUsPerSlot != nil || cmd.ClearWebhook || cmd.IdleShutdownMillis == nil || *cmd.IdleShutdownMillis != 0 {
@@ -293,8 +294,10 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
         t.Error("explicit webhook clear looked up the old bearer")
         return "", false
     }
-    if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2), Webhook: new("  ")}); err != nil {
-        t.Fatal(err)
+    q.Projects.Settings.RunModes = map[string]config.RunMode{"lab": config.RunQueue}
+    enabled, err = q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2), Webhook: new("  ")})
+    if err != nil || enabled.RunMode != config.RunQueue {
+        t.Fatal(enabled, err)
     }
     cmd = remote.enabled
     if cmd == nil || !cmd.ClearWebhook || cmd.WebhookURL != "" || cmd.WebhookBearer != "" || cmd.IdleShutdownMillis != nil ||

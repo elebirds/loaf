@@ -11,7 +11,10 @@ Direct `loaf run` needs neither a queue nor a webhook.
 
 ## Enable a GPU-aware FIFO queue
 
-Enable the queue once on the target machine:
+Enable the queue once on the target machine. If the local alias still
+defaults to direct runs, Loaf suggests `loaf machine set ALIAS --run-mode queue`.
+That separate command changes the default for every local project using the
+alias. You can also choose `run --queue` for a single submission.
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1

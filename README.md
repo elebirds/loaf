@@ -107,7 +107,7 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 # Dedicated instance. Pull results, then request shutdown if Loaf is idle.
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
 
-# Shared instance. Use a single authorized idle timer across projects.
+# Shared instance. Enabling leaves the local alias unchanged. Use --queue per run.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
 loaf run --target gpu --queue -- python3 train.py
 ```

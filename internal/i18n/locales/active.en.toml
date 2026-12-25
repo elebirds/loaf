@@ -1859,6 +1859,9 @@ other = "dispatch enabled"
 [queue_paused]
 other = "dispatch paused"
 
+[queue_next_set_default]
+other = "Runs still default to direct execution. To queue by default for all projects using this alias, run {{.Value}}"
+
 [queue_empty]
 other = "No requests in this queue page."
 

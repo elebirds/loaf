@@ -123,6 +123,7 @@ loaf help run --json
 可选 `next_actions[]` 条目包含 `kind`、`command`（以 `loaf` 开头的 argv 数组）和 `requires_confirmation`。请直接把 `command` 当作 argv 执行，不要按空格拆分展示文本；附加 `--json` 等 Loaf 选项时放在 `--` 之前。建议永不包含凭据、私有环境变量或 `--yes`，且 `requires_confirmation: false` 不代表自动授予付费或破坏性操作权限。
 
 常见示例：
+- 若本地别名默认直跑，成功的 `queue enable` 会建议 `set_queue_default`，并标记 `requires_confirmation: true`。执行建议会影响本地所有使用该别名的项目。
 - `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，准备中建议 `inspect`；已清理任务不建议数据操作。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
 - 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。

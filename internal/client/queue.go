@@ -20,7 +20,7 @@ import (
 
 // QueueService owns target-scoped queue configuration and listing.
 type QueueService interface {
-    Enable(context.Context, QueueEnableInput) (queue.Result, error)
+    Enable(context.Context, QueueEnableInput) (QueueEnableResult, error)
     List(context.Context, QueueListInput) (queue.Result, error)
     SetPaused(context.Context, QueuePauseInput) (queue.Result, error)
     Reset(context.Context, QueueResetInput) (queue.Result, error)
@@ -35,6 +35,13 @@ type QueueEnableInput struct {
     IdleShutdown *time.Duration
     Webhook      *string
     Policy       CallPolicy
+}
+
+// QueueEnableResult pairs the remote queue with the local alias preference.
+// Enabling a queue never changes how the alias submits new runs.
+type QueueEnableResult struct {
+    queue.Result
+    RunModeResult
 }
 
 // QueueListInput lists active/recent queued requests on one target.
@@ -224,28 +231,28 @@ func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch boo
     return nil
 }
 
-func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result, error) {
+func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableResult, error) {
     if in.Slots < 1 || in.Slots > 64 {
         f := fault.Invalid("--slots", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_INVALID_SLOTS"}
-        return queue.Result{}, f
+        return QueueEnableResult{}, f
     }
     if in.GPUsPerSlot != nil && (*in.GPUsPerSlot < 1 || *in.GPUsPerSlot > 16) {
         f := fault.Invalid("--gpus-per-slot", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
-        return queue.Result{}, f
+        return QueueEnableResult{}, f
     }
     if in.IdleShutdown != nil && (*in.IdleShutdown < 0 || *in.IdleShutdown > 24*time.Hour) {
         f := fault.Invalid("--idle-shutdown", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
-        return queue.Result{}, f
+        return QueueEnableResult{}, f
     }
     if err := q.services(); err != nil {
-        return queue.Result{}, err
+        return QueueEnableResult{}, err
     }
     name, machine, directory, file, err := q.target(ctx, in.Target)
     if err != nil {
-        return queue.Result{}, err
+        return QueueEnableResult{}, err
     }
     cmd := queue.Command{
         Action:      "enable",
@@ -258,7 +265,7 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
     } else {
         webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, file.Notify, in.Webhook, q.Projects.LookupEnv)
         if err != nil {
-            return queue.Result{}, err
+            return QueueEnableResult{}, err
         }
         cmd.WebhookURL = webhookCfg.URL
         cmd.WebhookBearer = webhookCfg.BearerToken
@@ -270,10 +277,14 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
     }
     report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
     if err != nil {
-        return queue.Result{}, err
+        return QueueEnableResult{}, err
     }
     ref := task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
-    return q.call(ctx, ref, cmd, in.Policy.Batch)
+    result, err := q.call(ctx, ref, cmd, in.Policy.Batch)
+    return QueueEnableResult{
+        Result:        result,
+        RunModeResult: RunModeResult{Target: name, RunMode: q.Projects.Settings.RunMode(name)},
+    }, err
 }
 
 func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in QueueSubmitInput, emit ProgressFunc) (result QueueSubmitResult, err error) {

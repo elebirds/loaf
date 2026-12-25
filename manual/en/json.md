@@ -224,6 +224,9 @@ and `requires_confirmation: false` does not grant authorization for paid or
 destructive actions.
 
 Examples:
+- When the local alias defaults to direct runs, a successful `queue enable`
+  suggests `set_queue_default` with `requires_confirmation: true`. The command
+  changes the default for all local projects using that alias.
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `inspect`
   (preparing). Reclaimed runs omit data actions.

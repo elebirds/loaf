@@ -9,7 +9,7 @@
 
 ## 启用 GPU 感知的 FIFO 队列
 
-在目标机器上启用一次队列：
+在目标机器上启用一次队列。若本地别名仍默认直跑，Loaf 会提示 `loaf machine set ALIAS --run-mode queue`。执行这条命令才会改变本地所有使用该别名的项目的默认提交方式。仅本次排队可用 `run --queue`。
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1

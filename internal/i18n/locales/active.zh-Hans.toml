@@ -1859,6 +1859,9 @@ other = "允许派发"
 [queue_paused]
 other = "派发已暂停"
 
+[queue_next_set_default]
+other = "该别名仍默认直跑。要让使用它的所有项目默认排队，请执行 {{.Value}}"
+
 [queue_empty]
 other = "本页没有队列请求。"
 

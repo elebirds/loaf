@@ -20,7 +20,6 @@ type pullSelection struct {
 type pullPlan struct {
     policy      config.PullPolicy
     selections  []pullSelection
-    batch       *PullBatch
     concurrency int
 }
 
@@ -40,18 +39,15 @@ func (c *Projects) pullCompleted(ctx context.Context, project config.Project, po
     result, err := c.executePull(ctx, plan, in.Policy.Batch, emit)
     if result.Single != nil {
         runs[0].Pull = result.Single
-    } else if result.Batch.Completed+result.Batch.Failed > 0 {
-        // Batch rows retain selection order even when transfers finish out of order.
-        for i := range result.Batch.Runs {
-            row := &result.Batch.Runs[i]
-            if f, ok := row.Error.(*fault.Error); ok && f.Code == "NOT_EXAMINED" {
-                continue
-            }
-            runs[i].Pull = &row.Result
+        return err
+    }
+    // Batch rows retain selection order even when transfers finish out of order.
+    for i := range result.Batch.Runs {
+        row := &result.Batch.Runs[i]
+        if f, ok := row.Error.(*fault.Error); ok && f.Code == "NOT_EXAMINED" {
+            continue
         }
-        if len(runs) == 1 {
-            return result.Batch.Runs[0].Error
-        }
+        runs[i].Pull = &row.Result
     }
     return err
 }
@@ -70,68 +66,47 @@ func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error)
 
 // planDownloads validates every selection and destination before writing files.
 func (c *Projects) planDownloads(project config.Project, policy config.PullPolicy, in PullInput) (pullPlan, error) {
-    multi, concurrency := len(in.IDs) > 1 || in.Into != nil, 1
+    concurrency := 1
     if in.Concurrency != nil {
         concurrency = *in.Concurrency
-    }
-    if (multi && (len(in.IDs) == 0 || in.To != nil)) || (in.Into != nil && *in.Into == "") ||
-        (!multi && in.Concurrency != nil) || concurrency < 1 || concurrency > 4 || (concurrency > 1 && !in.Policy.Batch) {
-        return pullPlan{}, fault.Invalid("--into/--to/--concurrency", "conflicting_arguments", "pull_batch_flags")
+        if len(in.IDs) < 2 || concurrency < 1 || concurrency > 4 || (concurrency > 1 && !in.Policy.Batch) {
+            return pullPlan{}, fault.Invalid("--concurrency", "conflicting_arguments", "pull_batch_flags")
+        }
     }
     if c.Runs == nil || c.Puller == nil {
         return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    if in.To != nil && *in.To == "" {
-        return pullPlan{}, fault.New("BAD_CONFIG", "pull_destination", nil)
-    }
-    var err error
     var refs []task.RunRef
-    if multi {
-        refs, err = c.Runs.SelectAttempts(project.ID, in.IDs)
+    var err error
+    if len(in.IDs) == 0 {
+        var latest task.RunRef
+        latest, err = c.Runs.Select(project.ID, "")
+        refs = []task.RunRef{latest}
     } else {
-        id := ""
-        if len(in.IDs) > 0 {
-            id = in.IDs[0]
-        }
-        var ref task.RunRef
-        ref, err = c.Runs.Select(project.ID, id)
-        refs = []task.RunRef{ref}
+        refs, err = c.Runs.SelectAttempts(project.ID, in.IDs)
     }
     if err != nil {
         return pullPlan{}, err
     }
-    result := pullPlan{policy: policy, concurrency: concurrency, selections: make([]pullSelection, 0, len(refs))}
-    var parent string
-    if multi {
-        result.batch = &PullBatch{}
-        parent, err = sources.Destination(project.Root, c.CWD, value(in.Into), "", policy)
-        if err != nil {
-            return result, err
-        }
-        result.batch.Runs = make([]PullRow, len(refs))
-        result.batch.Selected = len(refs)
+    parent, err := sources.DownloadParent(project.Root, c.CWD, in.Into, policy)
+    if err != nil {
+        return pullPlan{}, err
     }
-    for i, ref := range refs {
+    plan := pullPlan{policy: policy, concurrency: concurrency, selections: make([]pullSelection, 0, len(refs))}
+    for _, ref := range refs {
         selected := ref.Outputs
         if in.Paths != nil {
             selected = in.Paths
         }
         paths, err := sources.OutputPaths(selected)
         if err != nil {
-            return result, err
+            return pullPlan{}, err
         }
-        to := value(in.To)
-        if parent != "" {
-            to = filepath.Join(parent, ref.ID)
-        }
-        destination, err := sources.Destination(project.Root, c.CWD, to, ref.ID, policy)
+        destination, err := sources.Destination(project.Root, filepath.Join(parent, ref.ID))
         if err != nil {
-            return result, err
+            return pullPlan{}, err
         }
-        result.selections = append(result.selections, pullSelection{ref: ref, destination: destination, paths: paths})
-        if multi {
-            result.batch.Runs[i].Result = sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Policy: policy, Paths: paths, DownloadedPaths: []string{}, MissingPaths: []string{}}
-        }
+        plan.selections = append(plan.selections, pullSelection{ref: ref, destination: destination, paths: paths})
     }
-    return result, nil
+    return plan, nil
 }

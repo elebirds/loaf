@@ -169,15 +169,16 @@ loaf stop --tag sweep --json
 ```bash
 loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
-loaf pull <run-id> --path outputs --path checkpoints --to ./export
+loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
-- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。用 `[pull] base_dir` 或 `--into DIR` 更改下载根目录，适用于 `pull`、`run --pull` 和 `wait --pull`。单任务用 `pull ID --to DIR` 时直接写入 `DIR`，不追加任务 ID。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。`[pull] base_dir` 的相对路径以项目根目录为准，`--into DIR` 的相对路径以当前目录为准。`pull`、`run --pull` 和 `wait --pull` 都将每个任务写入各自的 `DIR/<run-id>`。
+- `pull --into DIR` 下载当前项目最近一次任务。单任务读 `data.destination`，多个 ID 读 `data.runs[].result.destination`。只有多个 ID 才可指定 `--concurrency`。
 - 每条命令只读一次下载偏好。等待期间修改 `loaf.toml`，下次调用才生效。下载前仍会检查目标路径安全性。
 - **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
-- 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径返回 `OUTPUT_MISSING`（退出码 1），同时保留已下载成功的路径。
+- 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径时，单任务返回 `OUTPUT_MISSING`，批量下载返回 `PULL_PARTIAL` 并在对应行说明错误。两者都以 1 退出，保留已下载成功的路径。
 
 ## 回收任务数据（`clean`）
 

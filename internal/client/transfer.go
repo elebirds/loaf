@@ -211,7 +211,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
 type PullInput struct {
     IDs         []string
     Paths       []string
-    To, Into    *string
+    Into        *string
     Checksum    *bool
     Concurrency *int
     Policy      CallPolicy
@@ -229,7 +229,7 @@ type PullBatch struct {
     Selected, Completed, Failed, Unexamined int
 }
 
-// PullResult distinguishes exact single destination from isolated batch destinations.
+// PullResult reports one download directly or a batch in selection order.
 type PullResult struct {
     Single *sources.PullResult
     Batch  *PullBatch
@@ -239,15 +239,15 @@ type PullResult struct {
 func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (PullResult, error) {
     plan, err := c.planPull(ctx, in)
     if err != nil {
-        return PullResult{Batch: plan.batch}, err
+        return PullResult{}, err
     }
     return c.executePull(ctx, plan, in.Policy.Batch, emit)
 }
 
 func (c *Projects) executePull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) (PullResult, error) {
-    if plan.batch != nil {
-        err := c.batchPull(ctx, plan, batch, emit)
-        return PullResult{Batch: plan.batch}, err
+    if len(plan.selections) > 1 {
+        result, err := c.batchPull(ctx, plan, batch, emit)
+        return PullResult{Batch: result}, err
     }
     selected := plan.selections[0]
     progress(emit, Progress{Stage: "pull", Target: selected.ref.Target, RunID: selected.ref.ID})
@@ -255,8 +255,8 @@ func (c *Projects) executePull(ctx context.Context, plan pullPlan, batch bool, e
     return PullResult{Single: &pulled}, err
 }
 
-func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) error {
-    result := plan.batch
+func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) (*PullBatch, error) {
+    result := &PullBatch{Selected: len(plan.selections), Runs: make([]PullRow, len(plan.selections))}
     examined := make([]bool, len(plan.selections))
     jobs := make(chan int)
     var workers sync.WaitGroup
@@ -285,6 +285,11 @@ func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emi
     for i, row := range result.Runs {
         if !examined[i] {
             result.Unexamined++
+            item := plan.selections[i]
+            result.Runs[i].Result = sources.PullResult{
+                RunID: item.ref.ID, Target: item.ref.Target, Destination: item.destination,
+                Policy: plan.policy, Paths: item.paths, DownloadedPaths: []string{}, MissingPaths: []string{},
+            }
             result.Runs[i].Error = fault.New("NOT_EXAMINED", "pull_not_examined", nil)
         } else if row.Error != nil {
             result.Failed++
@@ -293,7 +298,7 @@ func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emi
         }
     }
     if result.Failed > 0 || result.Unexamined > 0 {
-        return fault.New("PULL_PARTIAL", "pull_batch_partial", nil)
+        return result, fault.New("PULL_PARTIAL", "pull_batch_partial", nil)
     }
-    return nil
+    return result, nil
 }

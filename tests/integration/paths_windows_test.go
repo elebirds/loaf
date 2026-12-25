@@ -28,7 +28,7 @@ func TestWindowsOutputNamespaceAndCrossVolume(t *testing.T) {
     before := f.remoteRecord(started.RemoteDir, started.ID)
     for _, name := range []string{"outputs/case", "outputs/reserved", "outputs/invalid", "outputs/trailing."} {
         destination := filepath.Join(t.TempDir(), "uncreated")
-        code, out := cli(t, project, "pull", started.ID, "--path", name, "--to", destination, "--json")
+        code, out := cli(t, project, "pull", started.ID, "--path", name, "--into", destination, "--json")
         if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
             t.Fatal(name, code, string(out))
         }
@@ -37,19 +37,22 @@ func TestWindowsOutputNamespaceAndCrossVolume(t *testing.T) {
         }
     }
     collision := t.TempDir()
-    sourceFile(t, collision, "Outputs/good/中文 space.txt", "keep")
-    code, out := cli(t, project, "pull", started.ID, "--path", "outputs/good", "--to", collision, "--json")
+    sourceFile(t, filepath.Join(collision, started.ID), "Outputs/good/中文 space.txt", "keep")
+    code, out := cli(t, project, "pull", started.ID, "--path", "outputs/good", "--into", collision, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal(code, string(out))
     }
-    if data, err := os.ReadFile(filepath.Join(collision, "Outputs/good/中文 space.txt")); err != nil || string(data) != "keep" {
+    if data, err := os.ReadFile(filepath.Join(collision, started.ID, "Outputs/good/中文 space.txt")); err != nil || string(data) != "keep" {
         t.Fatal("collision overwrote local file", err)
     }
     outside, destination := t.TempDir(), t.TempDir()
-    junction := filepath.Join(destination, "outputs")
+    if err := os.Mkdir(filepath.Join(destination, started.ID), 0700); err != nil {
+        t.Fatal(err)
+    }
+    junction := filepath.Join(destination, started.ID, "outputs")
     command(t, "cmd.exe", "/c", "mklink", "/J", junction, outside)
     t.Cleanup(func() { _ = os.Remove(junction) })
-    code, out = cli(t, project, "pull", started.ID, "--path", "outputs/good", "--to", destination, "--json")
+    code, out = cli(t, project, "pull", started.ID, "--path", "outputs/good", "--into", destination, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal("junction accepted", code, string(out))
     }
@@ -81,7 +84,7 @@ func TestWindowsOutputNamespaceAndCrossVolume(t *testing.T) {
             }
         })
         destination = filepath.Join(destination, "跨盘 space")
-        result := pullCLI(t, project, 0, started.ID, "--path", "outputs/good", "--to", destination, "--json")
+        result := pullCLI(t, project, 0, started.ID, "--path", "outputs/good", "--into", destination, "--json")
         if data, err := os.ReadFile(filepath.Join(result.Destination, "outputs/good/中文 space.txt")); err != nil || string(data) != "good" {
             t.Fatal("cross-volume download", err)
         }

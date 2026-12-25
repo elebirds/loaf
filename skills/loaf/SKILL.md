@@ -6,7 +6,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 # Loaf execution
 
 - Use `--json`, not `-i`. Keep Loaf flags before `--`; everything after it is literal workload argv. Discover options with `loaf help COMMAND --json`.
-- For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. Standalone `pull ID` uses `data.destination`. Both `pull ID1 ID2` and `pull ID --into DIR` use `data.runs[].result.destination`.
+- For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. For standalone `pull`, read `data.destination` for one run and `data.runs[].result.destination` for multiple IDs. This also applies with `--into DIR`.
 - On `JOB_KEY_EXISTS`, use `error.existing_run_id`. For exit 3 or `submission: "uncertain"`, check the original run with `loaf status ID --json`. If you only have the key, use `loaf status --job-key KEY --json` in the same project. Add `--local` for saved facts only. Do not resubmit.
 
 ## Submit and retrieve work

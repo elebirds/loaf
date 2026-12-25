@@ -111,17 +111,18 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     }
     // The fixture's separate 1 MiB tmpfs creates real ENOSPC without filling a
     // host disk. The previous completed file must survive the failed update.
-    f.shell(`set -eu; dd if=/dev/urandom of="$1/runs/$2/work/outputs/result.txt" bs=1048576 count=2 2>/dev/null; mkdir -p /tmp/loaf-full/result/outputs; printf previous >/tmp/loaf-full/result/outputs/result.txt`, ran.Data.RemoteDir, ran.Data.ID)
-    failure := f.shell(`set -eu; cd /tmp/linux-project; if XDG_CONFIG_HOME=/tmp/linux-config XDG_STATE_HOME=/tmp/linux-state /tmp/linux-client/loaf pull "$1" --to /tmp/loaf-full/result --json >/tmp/disk-full.json; then exit 1; else test "$?" -eq 1; fi; test "$(cat /tmp/loaf-full/result/outputs/result.txt)" = previous; cat /tmp/disk-full.json`, ran.Data.ID)
+    f.shell(`set -eu; dd if=/dev/urandom of="$1/runs/$2/work/outputs/result.txt" bs=1048576 count=2 2>/dev/null; mkdir -p /tmp/loaf-full/result/"$2"/outputs; printf previous >/tmp/loaf-full/result/"$2"/outputs/result.txt`, ran.Data.RemoteDir, ran.Data.ID)
+    failure := f.shell(`set -eu; cd /tmp/linux-project; if XDG_CONFIG_HOME=/tmp/linux-config XDG_STATE_HOME=/tmp/linux-state /tmp/linux-client/loaf pull "$1" --into /tmp/loaf-full/result --json >/tmp/disk-full.json; then exit 1; else test "$?" -eq 1; fi; test "$(cat /tmp/loaf-full/result/"$1"/outputs/result.txt)" = previous; cat /tmp/disk-full.json`, ran.Data.ID)
     if !strings.Contains(failure, `"code":"PULL_FAILED"`) || !strings.Contains(failure, "No space left on device") {
         t.Fatal("disk-full error not retained", failure)
     }
     // Retry to another destination without restarting the failed experiment.
-    out = invoke("pull", ran.Data.ID, "--to", "/tmp/linux-retry", "--json")
-    if !json.Valid(out) {
+    out = invoke("pull", ran.Data.ID, "--into", "/tmp/linux-retry", "--json")
+    var retry struct{ Data struct{ Destination string } }
+    if json.Unmarshal(out, &retry) != nil || retry.Data.Destination != "/tmp/linux-retry/"+failed.ID {
         t.Fatal(string(out))
     }
-    f.shell(`test "$(wc -c </tmp/linux-retry/outputs/result.txt)" -eq 2097152`)
+    f.shell(`test "$(wc -c <"$1/outputs/result.txt")" -eq 2097152`, retry.Data.Destination)
     out = invoke("run", "--json", "--", "/bin/sh", "-c", `trap '' TERM; echo ready >ready; while :; do sleep .05; done`)
     if err := json.Unmarshal(out, &ran); err != nil {
         t.Fatal(err)
@@ -149,7 +150,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     if json.Unmarshal(out, &ran) != nil || ran.Data.Status != "failed" || ran.Data.ExitCode == nil || *ran.Data.ExitCode != 7 || ran.Data.CleanedAt == nil || ran.Data.CleanupPending {
         t.Fatal(string(out))
     }
-    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(wc -c </tmp/linux-retry/outputs/result.txt)" -eq 2097152`, failed.RemoteDir, failed.ID, stopped.ID)
+    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(wc -c <"$4/outputs/result.txt")" -eq 2097152`, failed.RemoteDir, failed.ID, stopped.ID, retry.Data.Destination)
     invoke("machine", "remove", "self", "--json")
     out = invoke("status", stopped.ID, "--json")
     // Decode into a fresh view: omitted cleanup fields must not leak from the

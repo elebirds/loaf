@@ -543,7 +543,7 @@ other = "输出下载已取消，远端实验不受影响。"
 other = "无法写入本地结果目录。"
 
 [pull_busy]
-other = "另一次下载正在写入同一目的地，请等待其完成或用 --to 选择其他目录。"
+other = "另一次下载正在写入同一目的地，请等待其完成或用 --into 选择其他根目录。"
 
 [sync_reason_results]
 other = "本地已下载的结果"
@@ -553,9 +553,6 @@ other = "下载一个或多个任务的输出。"
 
 [flag_pull_path]
 other = "工作目录内的字面相对输出路径，可重复指定以覆盖已保存的选择。"
-
-[flag_pull_to]
-other = "单个任务的精确目标目录，相对路径以当前目录为基准。"
 
 [flag_pull_checksum]
 other = "对同大小文件使用校验和而非修改时间判断变化，会增加磁盘读取。"
@@ -1449,13 +1446,13 @@ other = "已列出 {{.Count}} 个条目；已检查根目录 {{.Matched}}/{{.Tot
 other = "列表达到深度或条目上限，未访问部分的内容未知。"
 
 [flag_pull_into]
-other = "指定下载根目录，每个任务写入自己的 ID 子目录。"
+other = "下载到 DIR/<任务 ID>。相对路径以当前目录为基准。"
 
 [flag_pull_concurrency]
 other = "批量下载并发度（1–4）；交互认证保持串行。"
 
 [pull_batch_flags]
-other = "--to 仅用于单个任务。--into 需要显式任务 ID 和非空目录。批量下载并发度为 1–4，交互认证时只能用 1。"
+other = "--concurrency 仅用于多个任务，并发度为 1–4，交互认证时只能用 1。"
 
 [pull_batch_partial]
 other = "部分所选下载失败或未执行；已完成的目标仍可使用。"

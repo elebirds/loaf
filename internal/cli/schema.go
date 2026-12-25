@@ -169,7 +169,6 @@ type waitCommand struct {
 type pullCommand struct {
     IDs         []string `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Path        []string `sep:"none" help:"flag_pull_path" value-type:"path"`
-    To          *string  `help:"flag_pull_to" value-type:"path"`
     Checksum    *bool    `help:"flag_pull_checksum" builtin-default:"false" config:"pull.checksum" ux-group:"advanced"`
     Into        *string  `help:"flag_pull_into" value-type:"path"`
     Concurrency *int     `help:"flag_pull_concurrency" ux-group:"advanced"`

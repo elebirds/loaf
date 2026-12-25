@@ -169,16 +169,20 @@ func TestOutputPathsAreLiteralAndValidated(t *testing.T) {
 func TestLocalDownloadBoundariesAndDirectoryLock(t *testing.T) {
     project := canonicalTemp(t)
     policy := config.PullPolicy{BaseDir: "collected"}
-    destination, err := Destination(project, filepath.Join(project, "src"), "", "run", policy)
+    parent, err := DownloadParent(project, filepath.Join(project, "src"), nil, policy)
+    if err != nil {
+        t.Fatal(err)
+    }
+    destination, err := Destination(project, filepath.Join(parent, "run"))
     if err != nil || destination != filepath.Join(project, "collected", "run") {
         t.Fatal(destination, err)
     }
-    exact, err := Destination(project, filepath.Join(project, "src"), "../export", "run", policy)
-    if err != nil || exact != filepath.Join(project, "export") {
-        t.Fatal(exact, err)
+    override, err := DownloadParent(project, filepath.Join(project, "src"), new("../export"), policy)
+    if err != nil || override != filepath.Join(project, "export") {
+        t.Fatal(override, err)
     }
     for _, dir := range []string{"/", project, filepath.Dir(project)} {
-        if _, err := Destination(project, project, dir, "run", policy); err == nil {
+        if _, err := DownloadParent(project, project, &dir, policy); err == nil {
             t.Fatal("accepted dangerous destination", dir)
         }
     }
@@ -200,7 +204,7 @@ func TestLocalDownloadBoundariesAndDirectoryLock(t *testing.T) {
             t.Fatal("accepted escaping destination link", paths)
         }
     }
-    if _, err := Destination(project, project, filepath.Join(destination, "outputs"), "run", policy); err == nil {
+    if _, err := Destination(project, filepath.Join(destination, "outputs")); err == nil {
         t.Fatal("accepted symlink destination root")
     }
 }

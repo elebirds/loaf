@@ -61,8 +61,8 @@
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
 | `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
 | `outputs` | 冻结输出根、条目列表、缺失根与有界覆盖计数 |
-| `pull` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
-| `pull ID --into DIR`、`pull ID1 ID2 …` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
+| `pull [ID] [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
+| `pull ID1 ID2 … [--into DIR]` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。多目标使用 `checks[]` 和计数。 |
 | `wait` | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；因确认失败而提前返回时有 `failed_fast: true`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |

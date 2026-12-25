@@ -64,7 +64,7 @@ func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) 
     return c, refs, puller
 }
 
-func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
+func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
     plan, err := c.planPull(t.Context(), PullInput{IDs: []string{refs[0].ID}})
     if err != nil {
@@ -83,10 +83,10 @@ func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
         name  string
         input PullInput
     }{
-        {"exact relative", PullInput{IDs: []string{refs[0].ID}, To: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
+        {"latest with parent", PullInput{Into: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
         {"batch defaults", PullInput{IDs: []string{refs[0].ID, refs[1].ID}}},
         {"batch isolation", PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("../comparison")}},
-        {"single batch", PullInput{IDs: []string{refs[0].ID}, Into: new("../comparison")}},
+        {"single with parent", PullInput{IDs: []string{refs[0].ID}, Into: new("../comparison")}},
     } {
         t.Run(test.name, func(t *testing.T) {
             plan, err := c.planPull(t.Context(), test.input)
@@ -97,15 +97,20 @@ func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
             if err != nil {
                 t.Fatal(result, err)
             }
+            single := len(test.input.IDs) <= 1
+            if (result.Single != nil) != single || (result.Batch != nil) == single {
+                t.Fatal("result shape does not match run count", result)
+            }
+            parent := filepath.Join(filepath.Dir(c.CWD), "project-results")
+            if test.input.Into != nil {
+                parent = filepath.Join(c.CWD, *test.input.Into)
+            }
             start := len(puller.refs) - len(plan.selections)
             for i, row := range plan.selections {
                 if row.destination != puller.destinations[start+i] || puller.refs[start+i].Connection.Destination != "original" {
                     t.Fatal(row, puller)
                 }
-                if test.input.To == nil && filepath.Base(row.destination) != row.ref.ID {
-                    t.Fatal(row)
-                }
-                if test.input.Into == nil && test.input.To == nil && filepath.Base(filepath.Dir(row.destination)) != "project-results" {
+                if row.destination != filepath.Join(parent, row.ref.ID) {
                     t.Fatal(row)
                 }
             }
@@ -261,15 +266,15 @@ func TestPullPlanPreservesExplicitDestinationOverride(t *testing.T) {
     if err := os.WriteFile(filepath.Join(filepath.Dir(c.CWD), "loaf.toml"), []byte("[pull]\nbase_dir='.'\n"), 0600); err != nil {
         t.Fatal(err)
     }
-    in := PullInput{IDs: []string{refs[0].ID}, To: new("exports")}
+    in := PullInput{IDs: []string{refs[0].ID}, Into: new("exports")}
     p, err := c.planPull(t.Context(), in)
-    if err != nil || p.selections[0].destination != filepath.Join(c.CWD, "exports") {
+    if err != nil || p.selections[0].destination != filepath.Join(c.CWD, "exports", refs[0].ID) {
         t.Fatal(p, err)
     }
     if _, err := c.Pull(context.Background(), in, nil); err != nil {
         t.Fatal(err)
     }
-    in.To = nil
+    in.Into = nil
     if _, err := c.planPull(t.Context(), in); err == nil {
         t.Fatal("unsafe default accepted")
     }
@@ -278,12 +283,11 @@ func TestPullPlanPreservesExplicitDestinationOverride(t *testing.T) {
 func TestPullPlanRejectsInvalidInputsWithoutTransfer(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
     for _, in := range []PullInput{
-        {IDs: []string{refs[0].ID, refs[1].ID}, To: new("shared")},
         {IDs: []string{refs[0].ID, refs[1].ID}, Into: new("")},
-        {IDs: []string{refs[0].ID}, To: new("")},
+        {IDs: []string{refs[0].ID}, Into: new("")},
         {IDs: []string{refs[0].ID}, Paths: []string{"../escape"}},
         {IDs: []string{refs[0].ID}, Paths: []string{}},
-        {IDs: []string{refs[0].ID}, To: new(filepath.Dir(c.CWD))},
+        {IDs: []string{refs[0].ID}, Into: new(filepath.Dir(c.CWD))},
         {IDs: []string{refs[0].ID}, Into: new("exports"), Concurrency: new(2)},
     } {
         if _, err := c.planPull(t.Context(), in); err == nil {
@@ -318,8 +322,8 @@ func TestUXFBatchProgressNamesEachAttemptAndCancellationCoverage(t *testing.T) {
     if len(result.Batch.Runs) != len(refs) {
         t.Fatal(result.Batch.Runs)
     }
-    for _, row := range result.Batch.Runs {
-        if testFaultCode(row.Error) != "NOT_EXAMINED" {
+    for i, row := range result.Batch.Runs {
+        if testFaultCode(row.Error) != "NOT_EXAMINED" || row.Result.RunID != refs[i].ID || filepath.Base(row.Result.Destination) != refs[i].ID {
             t.Fatalf("unexamined row must have its own error: %+v", row)
         }
     }
@@ -332,15 +336,16 @@ func testFaultCode(err error) string {
     return ""
 }
 
-func TestUXFBatchValidationRetainsExistingErrorData(t *testing.T) {
+func TestInvalidBatchDoesNotReportDownloads(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
-    result, err := c.Pull(context.Background(), PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("comparison"), Paths: []string{"../escape"}}, nil)
-    if err == nil || result.Batch == nil || result.Batch.Selected != 2 || len(result.Batch.Runs) != 2 || len(puller.refs) != 0 {
-        t.Fatal("batch selection failure lost its existing data", result, err)
-    }
-    root := filepath.VolumeName(c.CWD) + string(filepath.Separator)
-    result, err = c.Pull(context.Background(), PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: &root}, nil)
-    if err == nil || result.Batch == nil || result.Batch.Selected != 0 || len(result.Batch.Runs) != 0 {
-        t.Fatal("early destination failure changed its batch data", result, err)
+    ids := []string{refs[0].ID, refs[1].ID}
+    for _, in := range []PullInput{
+        {IDs: ids, Into: new("comparison"), Paths: []string{"../escape"}},
+        {IDs: ids, Into: new(filepath.VolumeName(c.CWD) + string(filepath.Separator))},
+    } {
+        result, err := c.Pull(t.Context(), in, nil)
+        if err == nil || result.Batch != nil || result.Single != nil || len(puller.refs) != 0 {
+            t.Fatal("invalid selection reported or started downloads", result, err)
+        }
     }
 }

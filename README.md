@@ -135,7 +135,7 @@ loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
 If the wait expires, continue with `loaf wait RUN_ID --pull --json`.
-To retrieve several runs later, `loaf pull ID1 ID2` gives each its own directory.
+Use `loaf pull ID1 ID2` to retrieve several runs later. Add `--into DIR` to download one or more runs to `DIR/<run-id>`.
 If you submitted with a job key and only have that key, use
 `loaf status --job-key KEY --json` to get the original ID and status together.
 Failed and `lost` runs include up to 60 lines in `data.log_tail`. See

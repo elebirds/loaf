@@ -88,7 +88,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     case "pull":
         v := g.Pull
         result, err := c.app.Projects.Pull(ctx, client.PullInput{
-            IDs: v.IDs, Paths: v.Path, To: v.To, Into: v.Into,
+            IDs: v.IDs, Paths: v.Path, Into: v.Into,
             Checksum: v.Checksum, Concurrency: v.Concurrency, Policy: c.policy,
         }, c.progress)
         if result.Single != nil {

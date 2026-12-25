@@ -164,20 +164,27 @@ func validOutputSelection(paths []string, selected wire.OutputSelection) bool {
     return len(seen) == len(paths)
 }
 
-// Destination resolves an explicit --to against cwd; defaults append the run ID
-// under the project-relative configured base. Existing outer parents are
-// canonicalized (including macOS /tmp), but the destination itself is not a link.
-func Destination(project, cwd, to, id string, policy config.PullPolicy) (string, error) {
-    destination := to
-    if destination == "" {
+// DownloadParent resolves a command override from cwd or a configured base from the project.
+func DownloadParent(project, cwd string, into *string, policy config.PullPolicy) (string, error) {
+    if into == nil {
         base, err := config.PullBase(project, policy)
         if err != nil {
             return "", err
         }
-        destination = filepath.Join(base, id)
-    } else if !filepath.IsAbs(destination) {
-        destination = filepath.Join(cwd, destination)
+        return Destination(project, base)
     }
+    if *into == "" {
+        return "", fault.Invalid("--into", "invalid_value", "pull_destination")
+    }
+    parent := *into
+    if !filepath.IsAbs(parent) {
+        parent = filepath.Join(cwd, parent)
+    }
+    return Destination(project, parent)
+}
+
+// Destination canonicalizes outer parents without following a link at the destination itself.
+func Destination(project, destination string) (string, error) {
     if strings.ContainsAny(destination, "\x00\r\n") {
         return "", fault.New("BAD_CONFIG", "pull_destination", nil)
     }

@@ -272,16 +272,19 @@ each run's outcome separately. For each selected run:
 ```bash
 loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
-loaf pull <run-id> --path outputs --path checkpoints --to ./export
+loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
 - Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
   One or more runs go to `loaf-results/<run-id>` under the project by default.
-  Configure `[pull] base_dir` or use `--into DIR` to change the parent on
-  `pull`, `run --pull` and `wait --pull`. Only `pull ID --to DIR` writes
-  directly into `DIR` without adding the ID.
+  Set `[pull] base_dir` relative to the project or pass `--into DIR` relative to
+  the current directory. On `pull`, `run --pull` and `wait --pull`, each run
+  gets its own `DIR/<run-id>` directory.
+- `pull --into DIR` selects the latest run in the project. For one run, read
+  `data.destination`. For multiple IDs, read `data.runs[].result.destination`.
+  Only multiple IDs accept `--concurrency`.
 - Each command reads its download preferences once. Editing `loaf.toml`
   during a wait affects the next command. Loaf checks destination safety
   immediately before transfer.
@@ -290,8 +293,9 @@ loaf pull r_A r_B --into ./comparison --concurrency 2 --json
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside
   `runs/<run-id>/work`. Escaping links and special files are rejected.
 - Default change detection compares size and mtime (`--checksum` is opt-in).
-  Missing selections return `OUTPUT_MISSING` (exit 1) while preserving any
-  available downloaded paths.
+  A missing path returns `OUTPUT_MISSING` for one run. A partial batch returns
+  `PULL_PARTIAL` with errors on individual rows. Both exit 1 and retain the
+  paths that downloaded successfully.
 
 ## Reclaim task data (`clean`)
 

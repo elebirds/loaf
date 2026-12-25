@@ -152,20 +152,21 @@ func TestPublicPullWorkflow(t *testing.T) {
         t.Fatal(moved)
     }
     for _, language := range []string{"en", "zh-Hans"} {
-        exact := filepath.Join(project, "export "+language)
-        result := pullCLI(t, project, 0, started.ID, "--lang", language, "--path", "checkpoints/model.bin", "--to", exact, "--json")
-        canonical, _ := filepath.EvalSymlinks(exact)
+        parent := filepath.Join(project, "export "+language)
+        result := pullCLI(t, project, 0, started.ID, "--lang", language, "--path", "checkpoints/model.bin", "--into", parent, "--json")
+        destination := filepath.Join(parent, started.ID)
+        canonical, _ := filepath.EvalSymlinks(destination)
         if result.Destination != canonical || !result.Policy.Checksum || !reflect.DeepEqual(result.Paths, []string{"checkpoints/model.bin"}) {
             t.Fatal(result)
         }
-        if data, err := os.ReadFile(filepath.Join(exact, "checkpoints/model.bin")); err != nil || string(data) != "weights" {
+        if data, err := os.ReadFile(filepath.Join(destination, "checkpoints/model.bin")); err != nil || string(data) != "weights" {
             t.Fatal(string(data), err)
         }
-        if _, err := os.Stat(filepath.Join(exact, "outputs")); !errors.Is(err, os.ErrNotExist) {
+        if _, err := os.Stat(filepath.Join(destination, "outputs")); !errors.Is(err, os.ErrNotExist) {
             t.Fatal("downloaded an unselected output", err)
         }
     }
-    literal := pullCLI(t, project, 0, "--path", literalName, "--to", "literal-export", "--json")
+    literal := pullCLI(t, project, 0, "--path", literalName, "--into", "literal-export", "--json")
     if data, err := os.ReadFile(filepath.Join(literal.Destination, literalName)); err != nil || string(data) != "literal" {
         t.Fatal("interpreted a literal output path", string(data), err)
     }
@@ -180,13 +181,13 @@ func TestPublicPullWorkflow(t *testing.T) {
         t.Fatal(missing)
     }
     allMissing := filepath.Join(project, "all-missing")
-    pullCLI(t, project, 1, "--path", "missing", "--to", allMissing, "--json")
+    pullCLI(t, project, 1, "--path", "missing", "--into", allMissing, "--json")
     if _, err := os.Stat(allMissing); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("all-missing download created a destination", err)
     }
     f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, started.RemoteDir, started.ID)
     unsafe := filepath.Join(project, "unsafe")
-    code, out := cli(t, project, "pull", "--path", "outputs", "--to", unsafe, "--json")
+    code, out := cli(t, project, "pull", "--path", "outputs", "--into", unsafe, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal(code, string(out))
     }
@@ -202,18 +203,18 @@ func TestPublicPullWorkflow(t *testing.T) {
     f.shell(`chmod 700 "$1/runs/$2/work/outputs/unreadable"; rmdir "$1/runs/$2/work/outputs/unreadable"`, started.RemoteDir, started.ID)
     outside := t.TempDir()
     local := filepath.Join(project, "linked-destination")
-    if err := os.Mkdir(local, 0700); err != nil {
+    if err := os.MkdirAll(filepath.Join(local, started.ID), 0700); err != nil {
         t.Fatal(err)
     }
     if nativeSymlinks(t) {
-        if err := os.Symlink(outside, filepath.Join(local, "outputs")); err != nil {
+        if err := os.Symlink(outside, filepath.Join(local, started.ID, "outputs")); err != nil {
             t.Fatal(err)
         }
     } else {
-        command(t, "cmd.exe", "/c", "mklink", "/J", filepath.Join(local, "outputs"), outside)
+        command(t, "cmd.exe", "/c", "mklink", "/J", filepath.Join(local, started.ID, "outputs"), outside)
     }
 
-    code, out = cli(t, project, "pull", "--path", "outputs", "--to", local, "--json")
+    code, out = cli(t, project, "pull", "--path", "outputs", "--into", local, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal(code, string(out))
     }
@@ -470,17 +471,18 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         t.Fatalf("partial depth-limited inventory: exit=%d %s", code, out)
     }
 
-    exact := filepath.Join(project, "exact export")
-    sourceFile(t, exact, "keep.txt", "local extra")
-    one := pullCLI(t, project, 1, first.ID, "--path", "outputs/模型 [1]*?,.txt", "--path", "missing", "--to", exact, "--checksum=false", "--json")
-    canonical, _ := filepath.EvalSymlinks(exact)
+    parent := filepath.Join(project, "single export")
+    destination := filepath.Join(parent, first.ID)
+    sourceFile(t, destination, "keep.txt", "local extra")
+    one := pullCLI(t, project, 1, first.ID, "--path", "outputs/模型 [1]*?,.txt", "--path", "missing", "--into", parent, "--checksum=false", "--json")
+    canonical, _ := filepath.EvalSymlinks(destination)
     if one.Destination != canonical || one.Policy.Checksum || len(one.DownloadedPaths) != 1 || len(one.MissingPaths) != 1 || one.ChangedFiles == nil {
         t.Fatal(one)
     }
-    if data, err := os.ReadFile(filepath.Join(exact, "outputs/模型 [1]*?,.txt")); err != nil || string(data) != "first" {
+    if data, err := os.ReadFile(filepath.Join(destination, "outputs/模型 [1]*?,.txt")); err != nil || string(data) != "first" {
         t.Fatal(string(data), err)
     }
-    if data, err := os.ReadFile(filepath.Join(exact, "keep.txt")); err != nil || string(data) != "local extra" {
+    if data, err := os.ReadFile(filepath.Join(destination, "keep.txt")); err != nil || string(data) != "local extra" {
         t.Fatal(string(data), err)
     }
     into := filepath.Join(project, "batch export")

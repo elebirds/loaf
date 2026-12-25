@@ -70,13 +70,19 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
         if code != 0 || stderr != "" || !strings.Contains(out, "--checksum") || !strings.Contains(out, "--path") || strings.Contains(out, "--target") {
             t.Fatal(code, out, stderr)
         }
-        code, out, stderr = run(t, o, "--lang", lang, "pull", puller.ref.ID, "--path", "custom,comma", "--path", "中文 space", "--to", "export", "--checksum", "--json")
-        if code != 0 || stderr != "" || !puller.policy.Checksum || !reflect.DeepEqual(puller.paths, []string{"custom,comma", "中文 space"}) || filepath.Base(puller.destination) != "export" {
+        code, out, stderr = run(t, o, "--lang", lang, "pull", puller.ref.ID, "--path", "custom,comma", "--path", "中文 space", "--into", "export", "--checksum", "--json")
+        if code != 0 || stderr != "" || !puller.policy.Checksum || !reflect.DeepEqual(puller.paths, []string{"custom,comma", "中文 space"}) || puller.destination != filepath.Join(projectRoot, "export", puller.ref.ID) {
             t.Fatal(code, out, stderr, puller)
         }
+        var response struct {
+            Data sources.PullResult
+        }
+        if json.Unmarshal([]byte(out), &response) != nil || response.Data.Destination != puller.destination || response.Data.RunID != puller.ref.ID || strings.Contains(out, `"runs":`) {
+            t.Fatal(out)
+        }
         puller.missing = true
-        code, out, stderr = run(t, o, "--lang", lang, "pull", "--json")
-        if code != 1 || stderr != "" || !strings.Contains(out, `"code":"OUTPUT_MISSING"`) || !strings.Contains(out, `"missing_paths":["checkpoints"]`) {
+        code, out, stderr = run(t, o, "--lang", lang, "pull", "--into", "export", "--json")
+        if code != 1 || stderr != "" || strings.Contains(out, `"runs":`) || !strings.Contains(out, `"code":"OUTPUT_MISSING"`) || !strings.Contains(out, `"missing_paths":["checkpoints"]`) {
             t.Fatal(code, out, stderr)
         }
         code, out, stderr = run(t, o, "--lang", lang, "pull")
@@ -86,7 +92,7 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
         puller.missing = false
     }
     before := puller.calls
-    for _, args := range [][]string{{"pull", "one", "two", "--to", "shared"}, {"pull", "--target", "lab"}, {"pull", "--checksum=bad"}, {"pull", "--to="}, {"pull", "--path", ".."}, {"pull", "--path", "."}, {"pull", "--path="}} {
+    for _, args := range [][]string{{"pull", "--target", "lab"}, {"pull", "--checksum=bad"}, {"pull", "--into="}, {"pull", "--path", ".."}, {"pull", "--path", "."}, {"pull", "--path="}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) || puller.calls != before {
             t.Fatal(args, code, out, stderr)
@@ -95,7 +101,7 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
 }
 
 func TestPullStringArgumentsDoNotBecomeGlobalOptions(t *testing.T) {
-    for _, args := range [][]string{{"pull", "--path", "--json"}, {"pull", "--to", "--lang=fr"}} {
+    for _, args := range [][]string{{"pull", "--path", "--json"}, {"pull", "--into", "--lang=fr"}} {
         parser, err := newParser(&grammar{})
         if err != nil {
             t.Fatal(err)
@@ -155,7 +161,11 @@ func TestBatchPullIsolatesDestinationsAndRetainsPartialResults(t *testing.T) {
             t.Fatal(destinations)
         }
     }
-    for _, args := range [][]string{{"pull", refs[0].ID, refs[1].ID, "--into", "x", "--to", "y"}, {"pull", refs[0].ID, "--concurrency", "2"}, {"pull", "--into", "x"}, {"pull", refs[0].ID, refs[0].ID, "--into", "x"}} {
+    for _, args := range [][]string{
+        {"pull", refs[0].ID, "--concurrency", "2"},
+        {"pull", refs[0].ID, "--into", "x", "--concurrency", "1"},
+        {"pull", refs[0].ID, refs[0].ID, "--into", "x"},
+    } {
         code, out, stderr = run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" {
             t.Fatal(code, out, stderr)

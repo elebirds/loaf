@@ -104,7 +104,7 @@
 
 - **输入／配置（退出码 2）：** `BAD_CONFIG`（附带 `reason`、`argument`、`help_command`，可选 `location` 与 `issues[]`）。
 - **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（`error.existing_run_id` 是原任务 ID，`data` 返回原任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`CHECK_PARTIAL`、`EXEC_FAILED`。
-- **跳过批量云端关机（退出码 1）：** `QUEUE_NOT_IDLE` 或 `QUEUE_STATUS_UNAVAILABLE`。查看 `data.auto_stops[]`（`status: "skipped"`），返回的任务与拉取结果仍可使用。
+- **跳过云端自动关机（退出码 1）。** 原因可为 `QUEUE_NOT_IDLE`、`QUEUE_STATUS_UNAVAILABLE`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`。`run` 查看 `data.auto_stop`，`wait` 查看 `data.auto_stops[]`。`status` 为 `skipped` 时，`error` 说明原因，任务和拉取结果仍可使用。
 - **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLOUD_ACCOUNT_RESTRICTED`、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`、`CLOUD_PRECONDITION_FAILED`、`CLOUD_QUOTA_PROJECT_DENIED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
 - **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。请先查询或对账原 ID，不要自动重放。被待处理云收据阻塞时，可用 `error.blocking_request_id` 查找该收据。
 

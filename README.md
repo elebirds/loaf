@@ -104,8 +104,10 @@ loaf cloud stop --run RUN_ID -i  # Check a finished run's original instance
 loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
-# Pull outputs then stop the cloud instance via AutoDL API, or run an overnight queue:
+# Dedicated instance. Pull results, then request shutdown if Loaf is idle.
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+
+# Shared instance. Use a single authorized idle timer across projects.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
 loaf run --target gpu --queue -- python3 train.py
 ```

@@ -214,7 +214,7 @@ func (c *Resources) restartQuote(ctx context.Context, b cloud.Binding, limit *st
 
 func (c *Resources) restart(ctx context.Context, b cloud.Binding, q cloud.RestartResult, wait time.Duration, policy CallPolicy) (cloud.Receipt, error) {
     return c.Cloud.Restart(ctx, b, q, wait, func(ctx context.Context) error {
-        return c.Runs.CheckIdle(ctx, config.Target{Cloud: &b, RemoteBase: DefaultRemoteBase}, policy.Batch)
+        return c.Runs.CheckIdle(ctx, config.Target{Cloud: &b, RemoteBase: DefaultRemoteBase}, "", policy.Batch)
     })
 }
 

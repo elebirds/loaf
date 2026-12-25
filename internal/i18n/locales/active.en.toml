@@ -2516,7 +2516,7 @@ other = "Allow source transfers exceeding the default size guard."
 [flag_auto_stop]
 other = "Stop the machine after a direct run succeeds or fails. On cloud targets with --wait, try cloud power-off first, with remote shutdown as a fallback."
 [flag_wait_auto_stop]
-other = "Stop the cloud instance after all waited runs and requested pulls finish, if no queue work is pending or active."
+other = "Stop the original cloud instance after the selected runs and pulls finish if Loaf can verify the machine is idle."
 [wait_auto_stop_cloud_only]
 other = "--auto-stop on wait requires at least one cloud-managed target."
 [wait_auto_stop_queue_busy]

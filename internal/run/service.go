@@ -969,13 +969,18 @@ func (s Service) CheckShutdown(ctx context.Context, ref task.RunRef, batch bool)
     return nil
 }
 
-func (s *Service) CheckIdle(ctx context.Context, target config.Target, batch bool) error {
-    if s == nil || s.Runner == nil || s.Remote == nil {
+// CheckIdle uses a run's saved helper when available. A standalone machine
+// operation (such as restart) has no run and must prepare its own helper.
+func (s *Service) CheckIdle(ctx context.Context, target config.Target, runner string, batch bool) error {
+    if s == nil || s.Remote == nil || (runner == "" && s.Runner == nil) {
         return fault.New("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", nil)
     }
     bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
     defer cancel()
-    runner, err := s.Runner(bounded, target, "", batch)
+    var err error
+    if runner == "" {
+        runner, err = s.Runner(bounded, target, "", batch)
+    }
     if err == nil {
         _, err = s.Remote.Control(bounded, target, runner, wire.Request{Action: wire.ActionCheckIdle, Version: wire.Version, FormatVersion: wire.FormatVersion}, batch)
     }

@@ -141,7 +141,7 @@ loaf clean <run-id> -y
 | Limit one run | `run --max-runtime 5h45m` | Stop that workload after its runtime limit. The machine can stay on. |
 | Shut down on completion | `run --direct --auto-stop` | Check eligibility after success, failure or runtime timeout. |
 | Shut down a finished run's machine | `cloud stop --run RUN_ID -i` | Check its original instance and other Loaf activity now. |
-| Wait and retrieve results | `wait RUN_ID --pull --auto-stop` | Wait for eligible outcomes, required downloads and a queue check. |
+| Wait and retrieve results | `wait RUN_ID --pull --auto-stop` | Wait for eligible outcomes, required downloads and an idle machine. |
 | Drain a queue | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | Shut down after the queue and machine stay idle. |
 | Set a hard deadline | `run --direct --shutdown-after 6h` | AutoDL shuts down the whole instance even during work or transfers. |
 
@@ -172,21 +172,22 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
 - **Eligible outcomes:** A run must have succeeded, failed, or stopped for
   `MAX_RUNTIME_EXCEEDED`. User stops, canceled admissions and lost runs
   do not qualify.
-- **Direct cloud `run --wait --auto-stop`:** After an eligible outcome and
-  any successful requested pull, Loaf uses local credentials to call the
-  provider's `power_off` API if the machine queue is idle. To cover an expired
-  wait or disconnect, the Supervisor keeps a 60s remote fallback after saving
-  the outcome and sending any terminal webhook; it waits for active pulls to
-  drain and checks machine activity before shutting down. If a foreground
-  pull fails, Loaf skips provider shutdown and attempts to cancel the remote
-  fallback. If it cannot reach the runner, that cancellation is unconfirmed.
-- **`wait --auto-stop`:** When every selected run has an eligible outcome
-  and requested pulls succeed, Loaf checks each frozen cloud target's queue.
-  It skips provider shutdown if the queue has reserved
-  or queued work (`QUEUE_NOT_IDLE`) or cannot be confirmed idle
-  (`QUEUE_STATUS_UNAVAILABLE`). Both report `auto_stops[].status: "skipped"`
-  with the reason in `error`. An absent queue does not block shutdown.
-  Fail-fast, canceled or expired waits do not initiate shutdown.
+- **Foreground cloud shutdown.** Both `run --wait --auto-stop` and
+  `wait --auto-stop` require eligible results and successful requested pulls.
+  Loaf skips instances with queued or reserved work (`QUEUE_NOT_IDLE`) or an
+  unreadable queue (`QUEUE_STATUS_UNAVAILABLE`). Even without a queue, just
+  before requesting power-off it checks the original machine for unfinished
+  admissions, direct runs and transfers. A busy machine or an inconclusive
+  check skips the request (`MACHINE_NOT_IDLE` or `SHUTDOWN_UNVERIFIED`).
+  The check cannot protect unrelated SSH processes or work starting after
+  the check. Prefer one authorized queue idle timer on shared machines.
+- **Direct cloud runs.** The Supervisor keeps a 60s fallback after saving
+  the outcome and sending any terminal webhook, then waits for active pulls
+  and checks machine activity. If a pull fails or Loaf skips the cloud
+  request, the client tries to disarm the fallback. A disconnect can prevent
+  confirmation of cancellation.
+- **Batch waits.** `wait` checks each original instance separately. Early
+  failure with `--fail-fast`, cancellation or timeout skips shutdown.
 - **Detached direct runs and idle queues:** A direct run without `--wait` uses
   remote `shutdown` after completion, any terminal webhook, and a short pull
   grace period. An idle queue uses the Coordinator's configured timer and

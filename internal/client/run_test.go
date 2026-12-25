@@ -424,10 +424,14 @@ type launchCapture struct {
     target    config.Target
     runner    string
     cancelErr error
+    checkIdle func(context.Context, config.Target, string) error
 }
 
 func (r *launchCapture) Control(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
     r.request, r.target, r.runner = req, target, runner
+    if req.Action == wire.ActionCheckIdle && r.checkIdle != nil {
+        return nil, r.checkIdle(ctx, target, runner)
+    }
     if req.Action == wire.ActionCancelAutoStop && r.cancelErr != nil {
         return nil, r.cancelErr
     }
@@ -536,17 +540,77 @@ func TestRunAutoStopSkipsBusyQueueAndDisarmsFallback(t *testing.T) {
     }
 }
 
+func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
+    for _, mode := range []string{"run", "wait"} {
+        t.Run(mode, func(t *testing.T) {
+            ctx := t.Context()
+            provider := &cloudProviderFixture{}
+            remote := &launchCapture{Remote: testRunRemote("succeeded", "")}
+            a, binding := cloudRunFixture(t, provider, remote)
+            b, ledger, transfer, _, _ := queueClientFixture(t)
+            b.Projects.Settings.Targets["lab"] = config.Target{Cloud: &binding, RemoteBase: "/remote/projects"}
+            NewQueueService(a, ledger)
+            // The queue counters are both zero until B finishes syncing. The
+            // machine probe must also see its unfinished admission.
+            remote.checkIdle = func(ctx context.Context, target config.Target, runner string) error {
+                busy, err := ledger.store.HasUnfinished(ctx)
+                if err != nil || !busy || provider.getPolls == 0 || target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != "/remote/runner" {
+                    t.Fatalf("expected a final check on the original busy instance: busy=%v target=%+v runner=%s err=%v", busy, target, runner, err)
+                }
+                return &ssh.RemoteError{Code: "MACHINE_NOT_IDLE"}
+            }
+            checkStop := func() {
+                t.Helper()
+                input := RunInput{Target: new("gpu"), Args: []string{"true"}}
+                if mode == "run" {
+                    input.Wait, input.AutoStop = new("1m"), true
+                }
+                result, err := a.Run(ctx, input, RunFeedback{})
+                if result.Run == nil {
+                    t.Fatal(err)
+                }
+                stop := result.Run.AutoStop
+                if mode == "wait" {
+                    if err != nil {
+                        t.Fatal(err)
+                    }
+                    waited, waitErr := a.Wait(ctx, WaitInput{IDs: []string{result.Run.ID}, Timeout: time.Second, AutoStop: true}, nil)
+                    if waited.Completed != 1 || len(waited.AutoStops) != 1 {
+                        t.Fatal(waited, waitErr)
+                    }
+                    stop, err = &waited.AutoStops[0], waitErr
+                } else if result.Run.Status != "succeeded" || remote.request.Action != wire.ActionCancelAutoStop {
+                    t.Errorf("lost result or did not disarm fallback: %s %s", result.Run.Status, remote.request.Action)
+                }
+                if err == nil || stop == nil || stop.Status != "skipped" || stop.Error != "MACHINE_NOT_IDLE" || stop.RequestID != "" || len(provider.stopped) != 0 {
+                    t.Fatalf("shutdown during sync: %+v, calls=%v, err=%v", stop, provider.stopped, err)
+                }
+            }
+            transfer.onSync = checkStop
+            transfer.err = errors.New("sync interrupted")
+            result, err := submitQueuedForTest(ctx, b, RunInput{})
+            if !errors.Is(err, transfer.err) || result.Run == nil || result.Run.Submission != "preparing" {
+                t.Fatal(result, err)
+            }
+            checkStop() // The unfinished admission still blocks shutdown after the transfer exits.
+        })
+    }
+}
+
 func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
     for _, tc := range []struct {
         name             string
         queued, reserved int
         probeError       error
+        idleError        error
         wantCode         string
     }{
         {name: "pending", queued: 1, wantCode: "QUEUE_NOT_IDLE"},
         {name: "reserved", reserved: 1, wantCode: "QUEUE_NOT_IDLE"},
         {name: "idle"},
         {name: "not_enabled", probeError: &ssh.RemoteError{Code: "QUEUE_NOT_ENABLED"}},
+        {name: "direct_work_without_queue", probeError: &ssh.RemoteError{Code: "QUEUE_NOT_ENABLED"}, idleError: &ssh.RemoteError{Code: "MACHINE_NOT_IDLE"}, wantCode: "MACHINE_NOT_IDLE"},
+        {name: "machine_unreachable", idleError: errors.New("connection lost"), wantCode: "SHUTDOWN_UNVERIFIED"},
         {name: "read_failure", probeError: errors.New("connection lost"), wantCode: "QUEUE_STATUS_UNAVAILABLE"},
     } {
         t.Run(tc.name, func(t *testing.T) {
@@ -559,6 +623,14 @@ func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
             replacement := binding
             replacement.Ref.ID = "other-instance"
             projects.Settings.Targets["gpu"] = config.Target{Cloud: &replacement}
+            remote := &launchCapture{Remote: projects.Runs.Remote}
+            remote.checkIdle = func(_ context.Context, target config.Target, runner string) error {
+                if target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != result.Run.Ref.Runner {
+                    t.Fatal("machine idle check followed the replacement alias")
+                }
+                return tc.idleError
+            }
+            projects.Runs.Remote = remote
             probes := 0
             NewQueueService(projects, stopQueueProbe(func(target config.Target, runner string, req wire.Request) (queue.Result, error) {
                 probes++

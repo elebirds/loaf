@@ -204,8 +204,8 @@ func queueFault(code string, cause error) *fault.Error {
     return f
 }
 
-// autoStopBlocker checks the queue on the saved cloud binding, not the current
-// alias. A missing queue is safe; an unreadable queue is not known to be idle.
+// autoStopBlocker preserves queue-specific diagnostics on the saved binding.
+// Even an empty or absent queue still requires the final machine idle check.
 func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch bool) *fault.Error {
     result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
     var f *fault.Error

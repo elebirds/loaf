@@ -179,9 +179,10 @@ or `SHUTDOWN_UNVERIFIED`. Never fall back to stopping the alias automatically.
   `JOB_KEY_NOT_FOUND`,
   `OUTPUT_MISSING`, `RUN_CLEANED`, `RUN_NOT_FOUND`, `QUERY_PARTIAL`,
   `WAIT_TIMEOUT`, `CHECK_PARTIAL`, `EXEC_FAILED`.
-- **Cloud batch shutdown skipped (exit 1):** `QUEUE_NOT_IDLE` or
-  `QUEUE_STATUS_UNAVAILABLE`. Inspect `data.auto_stops[]`
-  (`status: "skipped"`), then use the returned run and pull results as usual.
+- **Skipped automatic cloud shutdown (exit 1).** `QUEUE_NOT_IDLE`,
+  `QUEUE_STATUS_UNAVAILABLE`, `MACHINE_NOT_IDLE` or `SHUTDOWN_UNVERIFIED`.
+  Inspect `data.auto_stop` for `run` or `data.auto_stops[]` for `wait`.
+  A `skipped` status retains the reason in `error` and preserves run and pull results.
 - **Cloud (exit 1):** `NO_STOCK`, `NO_MATCH`, `PRICE_UNVERIFIABLE`,
   `CLOUD_AUTH_REQUIRED`, `AUTH_CHALLENGE_REQUIRED`,
   `CLOUD_ACCOUNT_RESTRICTED`, `CLOUD_QUOTA_EXCEEDED`,

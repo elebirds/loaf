@@ -2516,7 +2516,7 @@ other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
 other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
 [flag_wait_auto_stop]
-other = "等待任务和指定的拉取操作完成后关机；仅在没有排队或活跃任务时调用云 API。"
+other = "等待所选任务和指定的拉取操作完成，确认 Loaf 在原云实例上空闲后再请求关机。"
 [wait_auto_stop_cloud_only]
 other = "wait --auto-stop 需要至少一个云托管目标。"
 [wait_auto_stop_queue_busy]

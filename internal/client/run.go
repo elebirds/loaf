@@ -387,15 +387,18 @@ func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch b
             }, blocked
         }
     }
-    return c.stopCloudInstance(ctx, ref.Target, binding)
-}
-
-func (c *Projects) stopCloudInstance(ctx context.Context, target string, binding cloud.Binding) (execution.AutoStopResult, error) {
+    // Queue counts omit preparations, direct runs and transfers. Check the
+    // original machine after the provider read, just before sending power-off.
     stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
     defer cancel()
-    receipt, err := c.Cloud.PowerWith(stopCtx, cloud.PowerInput{Binding: binding, On: false})
+    receipt, err := c.Cloud.PowerWith(stopCtx, cloud.PowerInput{
+        Binding: binding,
+        BeforeSend: func(ctx context.Context) error {
+            return c.Runs.CheckIdle(ctx, ref.Connection, ref.Runner, batch)
+        },
+    })
     res := execution.AutoStopResult{
-        Target:    target,
+        Target:    ref.Target,
         Instance:  binding.Ref.ID,
         Method:    "cloud_api",
         Status:    receipt.Status,
@@ -408,6 +411,9 @@ func (c *Projects) stopCloudInstance(ctx context.Context, target string, binding
         var f *fault.Error
         if errors.As(err, &f) && f.Code != "" {
             res.Error = f.Code
+            if f.Code == "MACHINE_NOT_IDLE" || f.Code == "SHUTDOWN_UNVERIFIED" {
+                res.Status = "skipped"
+            }
         } else {
             res.Error = "CLOUD_FAILED"
         }

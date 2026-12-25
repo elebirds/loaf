@@ -82,7 +82,7 @@ loaf clean <run-id> -y
 | 只限制任务时长 | `run --max-runtime 5h45m` | 从任务启动计时，到时终止任务，机器可继续运行 |
 | 任务结束就关机 | `run --direct --auto-stop` | 任务成功、失败或达到运行时限后，执行下文的关机检查 |
 | 忘记加自动关机 | `cloud stop --run RUN_ID -i` | 现在核验已结束任务的原机和其他 Loaf 活动 |
-| 等待并拉取结果 | `wait RUN_ID --pull --auto-stop` | 等待达到可关机终态、完成所需下载并检查队列 |
+| 等待并拉取结果 | `wait RUN_ID --pull --auto-stop` | 等待达到可关机终态、完成所需下载并检查整机的 Loaf 活动 |
 | 多个任务排队 | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | 队列和机器连续空闲后关机 |
 | 限制整机开机时间 | `run --direct --shutdown-after 6h` | 平台到点强制关机，可能中断其他任务或下载 |
 
@@ -108,8 +108,9 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
 ```
 
 - **可触发关机的结果：** 任务成功、失败，或因 `MAX_RUNTIME_EXCEEDED` 被停止。手动停止、取消排队和 `lost` 均不触发关机。
-- **云目标直连 `run --wait --auto-stop`：** 任务达到上述终态、所需产物拉取成功且队列为空闲时，本机使用本地凭据调用云厂商 `power_off` API。为应对等待超时或断线，Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动，再决定是否关机。前台拉取失败时，Loaf 不调用云 API，并尝试取消远端兜底；若无法连到 Runner，取消结果未确认。
-- **`wait --auto-stop`：** 所有任务达到可关机的终态且所需产物拉取成功后，Loaf 检查每台任务冻结绑定的云实例。如果仍有占位或排队请求（`QUEUE_NOT_IDLE`），或无法确认队列空闲（`QUEUE_STATUS_UNAVAILABLE`），就跳过关机。两种情况都返回 `auto_stops[].status: "skipped"`，原因在 `error` 字段。未启用队列不会阻止关机；提前返回（`--fail-fast`）、取消或超时均不发起关机。
+- **前台云关机。** `run --wait --auto-stop` 和 `wait --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有入队准备、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
+- **云目标直连任务。** Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动。前台拉取失败或跳过云关机时，客户端会尝试取消远端兜底。断线时可能无法确认取消结果。
+- **批量等待。** `wait` 分别检查每台原实例。因 `--fail-fast` 提前返回、取消或超时均不发起关机。
 - **离手直连任务与空闲队列：** 不带 `--wait` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
 
 ## 无状态 HTTP Webhook

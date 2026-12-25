@@ -81,8 +81,10 @@ loaf cloud stop --run RUN_ID -i  # 核验已结束任务的原实例后关机
 loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
-# 前台拉完产物后直接调用 AutoDL API 关机，或启用睡前多卡排队与空闲关机：
+# 独占实例。前台拉回产物，确认 Loaf 空闲后再请求关机。
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+
+# 共享实例。各项目共用一个经授权的空闲关机计时器。
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
 loaf run --target gpu --queue -- python3 train.py
 ```

@@ -164,37 +164,6 @@ case "$_loaf_dir" in
     /*) ;;
     *) _loaf_dir="$HOME/$_loaf_dir" ;;
 esac
-_loaf_prefix=
-_loaf_add_path() {
-    [ -n "$1" ] && [ -d "$1" ] || return 0
-    case ":$_loaf_prefix:${PATH:-}:" in
-        *":$1:"*) return 0 ;;
-    esac
-    if [ -n "$_loaf_prefix" ]; then
-        _loaf_prefix="$_loaf_prefix:$1"
-    else
-        _loaf_prefix=$1
-    fi
-}
-if [ -n "${HOME:-}" ]; then
-    _loaf_add_path "$HOME/.local/bin"
-fi
-_loaf_add_path /root/miniconda3/bin
-_loaf_add_path /opt/conda/bin
-if [ -n "${HOME:-}" ]; then
-    _loaf_add_path "$HOME/miniconda3/bin"
-    _loaf_add_path "$HOME/anaconda3/bin"
-fi
-_loaf_add_path /usr/local/cuda/bin
-if [ -n "$_loaf_prefix" ]; then
-    if [ -n "${PATH:-}" ]; then
-        PATH="$_loaf_prefix:$PATH"
-    else
-        PATH="$_loaf_prefix"
-    fi
-    export PATH
-fi
 CDPATH= cd -- "$_loaf_dir" || exit 1
-unset _loaf_dir _loaf_proj _loaf_prefix
-unset -f _loaf_add_path
+unset _loaf_dir
 exec "$@"`

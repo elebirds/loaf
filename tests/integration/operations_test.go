@@ -164,6 +164,17 @@ func TestForegroundExecWorkflow(t *testing.T) {
     if _, err := os.Stat(local.New(filepath.Join(project, "state", "loaf")).Path); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("machine operations created run/project state", err)
     }
+    // A user-local installation must not silently change just the foreground PATH.
+    f.shell(`mkdir -p "$HOME/.local/bin" "$HOME/miniconda3/bin"`)
+    foreground, err := operationCLI(t, project, "exec", "--target", "machine", "--", "printenv", "PATH").Output()
+    if err != nil {
+        t.Fatal(err)
+    }
+    background := runCLI(t, project, "run", "--target", "machine", "--wait", "--json", "--", "printenv", "PATH")
+    log := runCLI(t, project, "logs", background.ID, "--json").Log
+    if log == nil || log.Text != string(foreground) {
+        t.Fatalf("exec and run disagree on PATH: %q %+v", foreground, log)
+    }
 }
 
 type operationReady struct {

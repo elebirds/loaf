@@ -68,22 +68,17 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
     }
 }
 
-func TestExecCommandEnhancesPathWithoutClobberingUserEnv(t *testing.T) {
+func TestExecInheritsRemotePath(t *testing.T) {
     if runtime.GOOS == "windows" {
         t.Skip("executes the remote POSIX shell; covered on Linux and by SSH integration")
     }
     home := t.TempDir()
-    projVenv := filepath.Join(home, "proj '1'", "shared", ".venv", "bin")
-    localBin := filepath.Join(home, ".local", "bin")
-    condaBin := filepath.Join(home, "miniconda3", "bin")
-    existingCustom := filepath.Join(home, "custom-bin")
-    for _, dir := range []string{projVenv, localBin, condaBin, existingCustom} {
-        if err := os.MkdirAll(dir, 0700); err != nil {
+    for _, dir := range []string{".local/bin", "miniconda3/bin", "anaconda3/bin"} {
+        if err := os.MkdirAll(filepath.Join(home, dir), 0700); err != nil {
             t.Fatal(err)
         }
     }
-    // Pre-include condaBin in PATH to verify deduplication without reordering user PATH.
-    basePath := existingCustom + ":" + condaBin + ":/usr/bin:/bin"
+    basePath := "/custom/bin:/usr/bin:/bin"
     args := []string{"/bin/sh", "-c", `printf '%s|%s|%s|%s' "$PATH" "$directory" "${_loaf_dir-unset}" "${_loaf_proj-unset}"`}
     command, err := execCommand(args, "~")
     if err != nil {
@@ -95,47 +90,9 @@ func TestExecCommandEnhancesPathWithoutClobberingUserEnv(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    parts := strings.Split(string(out), "|")
-    if len(parts) != 4 {
-        t.Fatalf("unexpected output %q", string(out))
+    if string(out) != basePath+"|user-value|unset|unset" {
+        t.Fatalf("exec changed remote environment: %q", out)
     }
-    gotPath, userDir, loafDir, loafProj := parts[0], parts[1], parts[2], parts[3]
-    if userDir != "user-value" || loafDir != "unset" || loafProj != "unset" {
-        t.Fatalf("env clobbered or leaked: %q", parts)
-    }
-    entries := strings.Split(gotPath, ":")
-    idxVenv := indexOf(entries, projVenv)
-    idxLocal := indexOf(entries, localBin)
-    idxCustom := indexOf(entries, existingCustom)
-    idxConda := indexOf(entries, condaBin)
-    if idxVenv != -1 || idxLocal != 0 || idxCustom < 0 || idxConda < 0 || !(idxVenv < idxLocal && idxLocal < idxCustom && idxCustom < idxConda) {
-        t.Fatalf("unexpected PATH ordering: %v", entries)
-    }
-    if countOf(entries, condaBin) != 1 {
-        t.Fatalf("existing PATH dir duplicated: %v", entries)
-    }
-    if indexOf(entries, filepath.Join(home, "anaconda3", "bin")) != -1 {
-        t.Fatalf("non-existent dir added to PATH: %v", entries)
-    }
-}
-
-func indexOf(items []string, want string) int {
-    for i, item := range items {
-        if item == want {
-            return i
-        }
-    }
-    return -1
-}
-
-func countOf(items []string, want string) int {
-    n := 0
-    for _, item := range items {
-        if item == want {
-            n++
-        }
-    }
-    return n
 }
 
 func TestInteractiveCloudUsesAskpassWithoutLeakingSecret(t *testing.T) {

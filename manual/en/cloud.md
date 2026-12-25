@@ -453,3 +453,62 @@ authorized, use the **instance ID** from the receipt and its account/product
 the acquisition receipt as `released`. If it was removed outside Loaf,
 `loaf cloud reconcile REQUEST --json` verifies that the saved instance is gone
 and marks it `released`; an instance that still exists stays `created`.
+
+## Google Colab runtimes (dual backend: `api` and `tun`)
+
+Loaf supports Google Colab cloud compute management (including Google AI Pro/Ultra
+Compute Units) through two explicit backends without silently falling back between
+them:
+
+- **`api` (`colaboratory.googleapis.com/v1beta`, preferred when configured):**
+  Requires a GCP project with `colaboratory.googleapis.com` enabled and a
+  `--quota-project` (or `gcloud` ADC with a quota project). Uses standard REST
+  and long-running operations (`operation_id`) for deterministic `cloud reconcile`.
+- **`tun` (`colab.research.google.com/tun/m/*`, zero-GCP default):**
+  Works directly with a personal Google OAuth2 Desktop login (or an existing
+  local `google-colab-cli` login via `--from-colab-cli`) without setting up a
+  GCP project, and reads Compute Units balance, hourly burn rate, and eligible
+  GPU/TPU accelerators from `/tun/m/ccu-info` (enriching from `v1/user-info`
+  when available).
+
+```bash
+# Option A: Official v1beta API via gcloud ADC + quota project
+loaf cloud account add ultra-api --provider colab --auth adc --quota-project YOUR_GCP_PROJECT --default
+
+# Option B: Reuse an existing local google-colab-cli login (zero-GCP tun default)
+loaf cloud login ultra --provider colab --from-colab-cli --default
+
+# Option C: Zero-GCP OAuth2 Desktop login (uses tun by default, or add --quota-project for api)
+loaf cloud login ultra --provider colab --oauth-client-file /path/to/client_secret.json --default
+loaf cloud login ultra --provider colab --oauth-client-file /path/to/client_secret.json --no-browser
+
+# Discover eligible accelerators and preview safely offline
+loaf cloud catalog gpu --account ultra --json
+loaf cloud acquire colab-gpu --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --dry-run --json
+
+# Safe sniping with ordered fallback (minimum 30s poll interval, default 60s, backoff up to 10m)
+loaf cloud acquire colab-gpu --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --wait 30m -y
+
+# Inspect runtime, Jupyter kernel activity, and short-lived proxy token
+loaf cloud list --account ultra
+loaf cloud info colab-gpu
+loaf cloud credentials colab-gpu --show-token
+
+# Explicit time-bounded foreground keep-alive (no hidden background daemon)
+loaf cloud keepalive colab-gpu --for 30m
+loaf cloud keepalive colab-gpu --for 2h --release-on-exit -y
+
+# Permanently release when finished (Colab has no stop/preserve-disk mode)
+loaf cloud release colab-gpu -y
+```
+
+Key Colab safety rules:
+- **Anti-abuse protection:** Colab enforces a `30s` minimum polling interval
+  (default `60s`, exponential backoff up to `10m`, plus a `5m` cooldown after
+  repeated fast `503` rejections). `CLOUD_ACCOUNT_RESTRICTED` (`outcome=5`),
+  `CLOUD_QUOTA_EXCEEDED`, `CLOUD_TOO_MANY_INSTANCES` (`HTTP 412`),
+  `CLOUD_PRECONDITION_FAILED`, and `CLOUD_QUOTA_PROJECT_DENIED` stop immediately
+  without retrying.
+- **No SSH in Phase 1:** Colab targets bind via HTTPS Runtime Proxy readiness and
+  are excluded from `loaf machine ssh-config`. `cloud search`, `watch`, `start`,
+  `stop`, `restart`, `resize`, and `--clone-from` return `UNSUPPORTED_CAPABILITY`.

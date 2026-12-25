@@ -50,6 +50,15 @@ changes. See the public cloud guide and provider tests for exact request formats
   (`cloud bind --request`), not another rental or management menu.
 - Keep provider HTTP errors classified and private: bounded responses, normal TLS,
   no redirects to arbitrary token destinations, and no raw secret response bodies.
+- Google Colab supports two explicit products (`api` for `colaboratory.googleapis.com/v1beta`
+  with GCP `quota_project`, and `tun` for zero-GCP `/tun/m/*` + `v1/user-info`) with
+  `oauth2` or `adc` auth; never silently fall back between `api` and `tun`. Enforce a
+  `30s` minimum polling interval (default `60s`, backoff up to `10m`, fast-503 cooldown)
+  and halt immediately on `ACCOUNT_RESTRICTED` (`outcome=5`), `QUOTA_EXCEEDED`,
+  `TOO_MANY_INSTANCES` (`412`), `PRECONDITION_FAILED`, or `QUOTA_PROJECT_DENIED`.
+  Persist `v1beta` LRO `operation_id` on receipts for deterministic `reconcile`, bind
+  Colab aliases via proxy readiness without SSH export, and keep keep-alive foreground-only
+  and deadline-bounded.
 
 Use existing simulated provider and prompt tests for changed behavior. Real stock,
 account and billing checks need separate explicit authorization; fixture results

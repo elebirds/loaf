@@ -116,10 +116,11 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `cloud list` | `account`, `product`, `instances[]` (each an instance object), `examined`, `complete` |
 | `cloud info` | One instance object |
 | `cloud requests [ID]` | `requests[]` or a single receipt |
-| `cloud start/stop/release/reconcile` | Instance reference or receipt fields, including `run_id` for power by run |
+| `cloud start/stop/release/reconcile` | Instance reference or receipt fields, including `run_id` for power by run and optional `operation_id` for Colab `v1beta` LROs |
+| `cloud keepalive` | `instance`, `pings`, `elapsed_ms`, `reason`, optional `last` keep-alive result (with `kernels`), and optional `release_receipt` |
 | `cloud restart` | `instance`, `restart`, `status` and a submitted `request_id` |
 | `cloud resize` | `instance`, `disk` and `status`, with `request_id` when submitted |
-| `cloud account/login/logout/credentials` | Account/login result or connection info (`credentials` redacts passwords unless `--show-password`) |
+| `cloud account/login/logout/credentials` | Account/login result or connection info (`credentials` redacts SSH `password` or Colab `proxy_token` unless `--show-password` / `--show-token`) |
 | `version`, `--version` | Build, format, platform, Go version, revision, and nullable `modified` state |
 
 Lists preserve partial success. In `status`, `limit` bounds eligible entries
@@ -137,7 +138,9 @@ reports a workload outcome; exit 0 with `failed_fast: true` is valid.
   `status`, `native_status`, `observed_at`, and optional `aliases`, `name`,
   `region`, `clone_data_status`, `gpu_model` (string), `gpu_count` (integer),
   `hourly_price` (e.g. `{"amount":"2.50","currency":"CNY"}`), `pay_mode` (string),
-  and `no_gpu: true` when the provider reports maintenance boot. Missing GPU or
+  `no_gpu: true` when the provider reports maintenance boot, and Colab runtime
+  metadata (`accelerator_variant`, `machine_shape`, `proxy_url`,
+  `proxy_expires_at`, and `kernels` with `count`/`busy_count`/`connections`/`last_activity`). Missing GPU or
   billing fields are not zeros.
 - `CloudBinding` contains `target`, `instance` (same reference object), and
   `status`; optional fields are `remote_base`, `clone_data_status`, `request`
@@ -180,7 +183,10 @@ or `SHUTDOWN_UNVERIFIED`. Never fall back to stopping the alias automatically.
   `QUEUE_STATUS_UNAVAILABLE`. Inspect `data.auto_stops[]`
   (`status: "skipped"`), then use the returned run and pull results as usual.
 - **Cloud (exit 1):** `NO_STOCK`, `NO_MATCH`, `PRICE_UNVERIFIABLE`,
-  `CLOUD_AUTH_REQUIRED`, `AUTH_CHALLENGE_REQUIRED`, `CLONE_FAILED`,
+  `CLOUD_AUTH_REQUIRED`, `AUTH_CHALLENGE_REQUIRED`,
+  `CLOUD_ACCOUNT_RESTRICTED`, `CLOUD_QUOTA_EXCEEDED`,
+  `CLOUD_TOO_MANY_INSTANCES`, `CLOUD_PRECONDITION_FAILED`,
+  `CLOUD_QUOTA_PROJECT_DENIED`, `CLONE_FAILED`,
   `CLONE_SOURCE_NOT_STOPPED`, `UNSUPPORTED_CAPABILITY`.
 - **Unconfirmed mutations (exit 3):** `SUBMISSION_UNKNOWN`, `STOP_UNCONFIRMED`,
   `EXEC_UNCONFIRMED`, `CLEAN_UNCONFIRMED`, `CLOUD_UNCONFIRMED`,

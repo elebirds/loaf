@@ -283,3 +283,52 @@ loaf cloud reconcile <request-id> --no-instance -y --json
 付费、电源和释放请求前均会在本地 SQLite 写入收据。响应不明时返回 `CLOUD_UNCONFIRMED`（退出码 3）。未对账的下单请求会阻止同账号再次下单；未对账的电源或释放请求会阻止对该实例执行其他生命周期变更。若本次被已有收据阻塞，`error.blocking_request_id` 指出要查的原收据。在 AutoDL 控制台核实结果后，对原请求执行 `cloud reconcile`。
 
 收据处于 `created` 时，实例已创建但尚未绑定，同一个别名即便换账号也不能再次租用。要保留实例，用 `cloud bind --request REQUEST` 续连。若已获释放授权，请使用收据里的**实例 ID**及对应账号和产品；别名可能仍指向旧实例。确认释放后，租用收据会变为 `released`。若从 Loaf 之外删除了实例，执行 `loaf cloud reconcile REQUEST --json`，核实保存的实例确已消失后才标记为 `released`；仍存在则保持 `created`。
+
+## Google Colab 算力管理（双后端：`api` 与 `tun`）
+
+Loaf 支持通过两套显式后端管理 Google Colab 云计算资源（含 Google AI Pro/Ultra
+附带的计算点数），且**绝不静默跨后端回退下单**：
+
+- **`api`（`colaboratory.googleapis.com/v1beta`，配置了 GCP 项目时优先）：**
+  需要在 GCP 项目中启用 `colaboratory.googleapis.com` 并提供 `--quota-project`
+  （或使用自带 quota project 的 `gcloud` ADC）。支持官方 REST 与 LRO 异步操作
+  （`operation_id`），中断后可用 `cloud reconcile` 确定性核对。
+- **`tun`（`colab.research.google.com/tun/m/*`，零 GCP 配置默认）：**
+  无需配置 GCP 项目，可直接导入本地已登录的 `google-colab-cli` 凭据（`--from-colab-cli`）
+  或使用个人 Google OAuth2 Desktop 凭证直连，并通过 `/tun/m/ccu-info` 读取剩余
+  CCU 余额、每小时消耗速率与可用 GPU/TPU 列表（可用时补充 `v1/user-info`）。
+
+```bash
+# 方式 A：通过 gcloud ADC + GCP 项目使用官方 v1beta API
+loaf cloud account add ultra-api --provider colab --auth adc --quota-project YOUR_GCP_PROJECT --default
+
+# 方式 B：直接复用本地已登录的 google-colab-cli 凭据（零 GCP 默认走 tun）
+loaf cloud login ultra --provider colab --from-colab-cli --default
+
+# 方式 C：零 GCP 配置 OAuth2 登录（默认使用 tun；传入 --quota-project 则默认使用 api）
+loaf cloud login ultra --provider colab --oauth-client-file /path/to/client_secret.json --default
+loaf cloud login ultra --provider colab --oauth-client-file /path/to/client_secret.json --no-browser
+
+# 查看当前账号可用加速器并做离线预览
+loaf cloud catalog gpu --account ultra --json
+loaf cloud acquire colab-gpu --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --dry-run --json
+
+# 有序降级池安全抢卡（最小轮询 30s，默认 60s，退避上限 10m）
+loaf cloud acquire colab-gpu --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --wait 30m -y
+
+# 查看运行时列表、Jupyter 内核活跃状态与短期 Proxy Token
+loaf cloud list --account ultra
+loaf cloud info colab-gpu
+loaf cloud credentials colab-gpu --show-token
+
+# 显式限时前台保活（不起隐蔽后台常驻进程）
+loaf cloud keepalive colab-gpu --for 30m
+loaf cloud keepalive colab-gpu --for 2h --release-on-exit -y
+
+# 用完及时释放（Colab 无关机保盘模式）
+loaf cloud release colab-gpu -y
+```
+
+Colab 关键安全规则：
+- **防封控与熔断**：Colab 强制最小轮询间隔 `30s`（默认 `60s`，指数退避上限 `10m`，连续快速 `503` 触发 `5m` 冷却）。遇到 `CLOUD_ACCOUNT_RESTRICTED`（`outcome=5`）、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`（`HTTP 412`）、`CLOUD_PRECONDITION_FAILED` 或 `CLOUD_QUOTA_PROJECT_DENIED` 会立即熔断退出，绝不继续重试。
+- **第一阶段不含 SSH**：Colab 实例通过 HTTPS Runtime Proxy 就绪绑定，不导出到 `loaf machine ssh-config`；`search`/`watch`/`start`/`stop`/`restart`/`resize`/`--clone-from` 统一返回 `UNSUPPORTED_CAPABILITY`。

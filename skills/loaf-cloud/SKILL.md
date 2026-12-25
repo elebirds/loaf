@@ -1,6 +1,6 @@
 ---
 name: loaf-cloud
-description: Discover AutoDL GPU offers, manage explicitly authorized instance acquisition and lifecycle, and connect bound instances to native SSH.
+description: Discover AutoDL GPU offers or Google Colab runtimes, manage explicitly authorized instance acquisition and lifecycle, and connect bound AutoDL instances to native SSH.
 ---
 
 # Loaf AutoDL lifecycle
@@ -40,4 +40,12 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --dry
 - Bind a known instance with `loaf cloud bind gpu --instance INSTANCE --json`. `ssh_key_authorized: true` means the default local public key is installed; native SSH also needs its private key.
 - Export with `loaf machine ssh-config --write --json` for `ssh gpu` and IDEs. `loaf machine remove gpu --json` removes the alias and its exported block, not the instance.
 
-See the [AutoDL guide](../../manual/en/cloud.md) and [loaf](../loaf/SKILL.md) for running workloads.
+## Google Colab (`api` and `tun` backends)
+
+- Choose the backend explicitly (`api` for `colaboratory.googleapis.com/v1beta` with `--quota-project` / `adc`; `tun` for zero-GCP OAuth2 or `cloud login --provider colab --from-colab-cli`). Never silently switch backends during a mutation.
+- Discover eligible models with `loaf cloud catalog gpu --account ACCOUNT --json` and preview offline with `--dry-run --json`.
+- Enforce safe polling (`>= 30s`, default `60s`) and use ordered fallback pools (`--pool 'H100,G4,A100,L4'`, `--colab-high-mem`, optional `--min-ccu-balance`). Stop immediately on `CLOUD_ACCOUNT_RESTRICTED`, `CLOUD_QUOTA_EXCEEDED`, `CLOUD_TOO_MANY_INSTANCES`, `CLOUD_PRECONDITION_FAILED`, or `CLOUD_QUOTA_PROJECT_DENIED`.
+- Colab targets bind via HTTPS proxy readiness (no SSH yet). Reveal short-lived proxy tokens only when needed via `loaf cloud credentials ALIAS --show-token --json`.
+- Use explicit time-bounded `loaf cloud keepalive ALIAS --for 30m` when holding a runtime before handoff (add `--release-on-exit -y` only with destruction approval), and always `loaf cloud release ALIAS -y --json` when finished.
+
+See the [cloud guide](../../manual/en/cloud.md) and [loaf](../loaf/SKILL.md) for running workloads.

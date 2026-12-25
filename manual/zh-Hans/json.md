@@ -75,10 +75,11 @@
 | `cloud list` | `account`、`product`、`instances[]`（实例对象）、`examined`、`complete` |
 | `cloud info` | 单个实例对象 |
 | `cloud requests [ID]` | `requests[]` 或单条收据 |
-| `cloud start/stop/release/reconcile` | 实例标识或回执字段，按任务开关机时含 `run_id` |
+| `cloud start/stop/release/reconcile` | 实例标识或回执字段，按任务开关机时含 `run_id`，Colab `v1beta` 异步创建含可选 `operation_id` |
+| `cloud keepalive` | `instance`、`pings`、`elapsed_ms`、`reason`，可选 `last`（含 `kernels`）及可选 `release_receipt` |
 | `cloud restart` | `instance`、`restart`、`status`，提交时含 `request_id` |
 | `cloud resize` | `instance`、`disk`、`status`，提交时含 `request_id` |
-| `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏密码，除非 `--show-password`） |
+| `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏 SSH 密码或 Colab `proxy_token`，除非 `--show-password`／`--show-token`） |
 | `version`、`--version` | 构建、格式、平台、Go 版本、源码提交与可为空的 `modified` 状态 |
 
 列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`，上传预览省略所有传输字段。`wait --fail-fast` 保留完整选择集（含待定任务）；`failed_fast: true` 描述任务结果，命令本身可以退出 0。
@@ -86,7 +87,7 @@
 ### 云查询与绑定字段
 
 - 搜索结果省略空的拒绝映射。同一报价可在 `rejected_summary` 的多种原因下计数。用 `matches` 读取符合条件的报价。
-- 实例对象包含 `instance`（`provider`、`product`、`account`、`id`）、`status`、`native_status`、`observed_at`；可选 `aliases`、`name`、`region`、`clone_data_status`、`gpu_model`（字符串）、`gpu_count`（整数）、`hourly_price`（如 `{"amount":"2.50","currency":"CNY"}`）、`pay_mode`（字符串）及无卡模式下的 `no_gpu: true`。GPU 和价格字段缺失并不表示零。
+- 实例对象包含 `instance`（`provider`、`product`、`account`、`id`）、`status`、`native_status`、`observed_at`；可选 `aliases`、`name`、`region`、`clone_data_status`、`gpu_model`（字符串）、`gpu_count`（整数）、`hourly_price`（如 `{"amount":"2.50","currency":"CNY"}`）、`pay_mode`（字符串）、无卡模式下的 `no_gpu: true`，以及 Colab 专属字段（`accelerator_variant`、`machine_shape`、`proxy_url`、`proxy_expires_at` 与 `kernels`）。GPU 和价格字段缺失并不表示零。
 - `CloudBinding` 包含 `target`、`instance`（同样的实例标识对象）与 `status`；可选 `remote_base`、`clone_data_status`、`request`（收据）、`observation`（搜索结果）、`source_release`（收据）。本机默认公钥就位时返回 `ssh_key_authorized: true`。
 
 普通实例可选 `start_mode`、`idle_gpus`、`total_gpus`、`data_disk_gb`、`paid_data_disk_gb`、`expandable_data_disk_gb` 和 `storage_daily_price`。空闲卡数为 0 与未知不同，缺价格不能视为免费。`release_at`、`rent_deadline` 使用 RFC 3339 时间戳。`release_estimated` 表示释放时间由保留规则估算，`release_soon` 和 `retiring_soon` 分别提示 3 天内释放和 7 天内下架。
@@ -104,7 +105,7 @@
 - **输入／配置（退出码 2）：** `BAD_CONFIG`（附带 `reason`、`argument`、`help_command`，可选 `location` 与 `issues[]`）。
 - **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（`error.existing_run_id` 是原任务 ID，`data` 返回原任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`CHECK_PARTIAL`、`EXEC_FAILED`。
 - **跳过批量云端关机（退出码 1）：** `QUEUE_NOT_IDLE` 或 `QUEUE_STATUS_UNAVAILABLE`。查看 `data.auto_stops[]`（`status: "skipped"`），返回的任务与拉取结果仍可使用。
-- **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
+- **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLOUD_ACCOUNT_RESTRICTED`、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`、`CLOUD_PRECONDITION_FAILED`、`CLOUD_QUOTA_PROJECT_DENIED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
 - **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。请先查询或对账原 ID，不要自动重放。被待处理云收据阻塞时，可用 `error.blocking_request_id` 查找该收据。
 
 ## 读取参数元数据与错误位置

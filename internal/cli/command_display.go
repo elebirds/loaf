@@ -85,8 +85,6 @@ func (p *presenter) printNextActions() error {
         message := "cloud_next_action"
         if p.command == "run" || p.command == "status" {
             message = "run_next_" + a.Kind
-        } else if a.Kind == "set_queue_default" {
-            message = "queue_next_set_default"
         }
         if _, err := fmt.Fprintln(p.out, p.locale.TextOrFallback(message, display, map[string]any{"Value": display})); err != nil {
             return err

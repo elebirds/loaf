@@ -33,7 +33,7 @@ type invocation struct {
 func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     g, p := c.grammar, c.output
     switch path {
-    case "machine add", "machine use", "machine list", "machine show", "machine set", "machine remove", "machine ssh-config":
+    case "machine add", "machine use", "machine list", "machine show", "machine remove", "machine ssh-config":
         return c.machine(ctx, path)
     case "check":
         return c.check(ctx)

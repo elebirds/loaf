@@ -2,8 +2,6 @@ package client
 
 import (
     "context"
-    "crypto/rand"
-    "encoding/hex"
     "errors"
     "strings"
     "time"
@@ -19,9 +17,10 @@ import (
 
 // QueueService owns target-scoped queue configuration and listing.
 type QueueService interface {
-    Enable(context.Context, QueueEnableInput) (QueueEnableResult, error)
+    Enable(context.Context, QueueEnableInput) (queue.Result, error)
     List(context.Context, QueueListInput) (queue.Result, error)
     SetPaused(context.Context, QueuePauseInput) (queue.Result, error)
+    Disable(context.Context, *string, CallPolicy) (queue.Result, error)
     Reset(context.Context, QueueResetInput) (queue.Result, error)
 }
 
@@ -34,13 +33,6 @@ type QueueEnableInput struct {
     IdleShutdown *time.Duration
     Webhook      *string
     Policy       CallPolicy
-}
-
-// QueueEnableResult pairs the remote queue with the local alias preference.
-// Enabling a queue never changes how the alias submits new runs.
-type QueueEnableResult struct {
-    queue.Result
-    RunModeResult
 }
 
 // QueueListInput lists active/recent queued requests on one target.
@@ -92,10 +84,6 @@ func (q *Queues) services() error {
         return fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     return nil
-}
-
-func (q *Queues) prepareConnection(ctx context.Context, machine config.Target, directory string, batch bool) (ssh.Report, string, error) {
-    return q.Projects.Runs.Preflight(ctx, machine, directory, batch)
 }
 
 func queueHostBinding(machine config.Target) string {
@@ -193,28 +181,21 @@ func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch boo
     return nil
 }
 
-func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableResult, error) {
+func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result, error) {
     if in.Slots < 1 || in.Slots > 64 {
         f := fault.Invalid("--slots", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_INVALID_SLOTS"}
-        return QueueEnableResult{}, f
+        return queue.Result{}, f
     }
     if in.GPUsPerSlot != nil && (*in.GPUsPerSlot < 1 || *in.GPUsPerSlot > 16) {
         f := fault.Invalid("--gpus-per-slot", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
-        return QueueEnableResult{}, f
+        return queue.Result{}, f
     }
     if in.IdleShutdown != nil && (*in.IdleShutdown < 0 || *in.IdleShutdown > 24*time.Hour) {
         f := fault.Invalid("--idle-shutdown", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
-        return QueueEnableResult{}, f
-    }
-    if err := q.services(); err != nil {
-        return QueueEnableResult{}, err
-    }
-    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
-    if err != nil {
-        return QueueEnableResult{}, err
+        return queue.Result{}, f
     }
     cmd := queue.Command{
         Action:      "enable",
@@ -227,7 +208,7 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableRe
     } else {
         webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, in.Webhook, q.Projects.LookupEnv)
         if err != nil {
-            return QueueEnableResult{}, err
+            return queue.Result{}, err
         }
         cmd.WebhookURL = webhookCfg.URL
         cmd.WebhookBearer = webhookCfg.BearerToken
@@ -237,109 +218,61 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableRe
         ms := in.IdleShutdown.Milliseconds()
         cmd.IdleShutdownMillis = &ms
     }
-    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
-    if err != nil {
-        return QueueEnableResult{}, err
-    }
-    ref := task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
-    result, err := q.call(ctx, ref, cmd, in.Policy.Batch)
-    return QueueEnableResult{
-        Result:        result,
-        RunModeResult: RunModeResult{Target: name, RunMode: q.Projects.Settings.RunMode(name)},
-    }, err
+    return q.control(ctx, in.Target, in.Policy, cmd)
 }
 
-func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
-    progress(emit, Progress{Stage: "queue_checking", Target: p.target})
-    report, runner, err := q.prepareConnection(ctx, p.machine, p.remoteDir(), in.Policy.Batch)
+// QueueTarget returns an empty ID only when the remote confirms no queue.
+func (q *Queues) QueueTarget(ctx context.Context, ref task.RunRef, batch bool) (string, error) {
+    result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
+    var f *fault.Error
+    if errors.As(err, &f) && f.Code == "QUEUE_NOT_ENABLED" {
+        return "", nil
+    }
     if err != nil {
-        return execution.View{}, err
+        return "", err
     }
-    probe := task.RunRef{Target: p.target, Connection: p.machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}
-    status, err := q.call(ctx, probe, queue.Command{Action: "status"}, in.Policy.Batch)
-    if err != nil {
-        return execution.View{}, err
+    if result.Status == nil || result.Status.TargetID == "" {
+        return "", queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
     }
-    if status.Status == nil || status.Status.TargetID == "" {
-        return execution.View{}, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
-    }
-    var random [24]byte
-    if _, err = rand.Read(random[:]); err != nil {
-        return execution.View{}, err
-    }
-    now := time.Now().UTC()
-    ref := task.RunRef{
-        ID:             "r_" + hex.EncodeToString(random[12:]),
-        ProjectID:      p.project.ID,
-        Target:         p.target,
-        Connection:     p.machine,
-        RemoteDir:      report.RemoteDir,
-        Runner:         runner,
-        Version:        wire.Version,
-        Outputs:        p.execution.Outputs,
-        CreatedAt:      now,
-        Submission:     "preparing",
-        QueueRequestID: "q_" + hex.EncodeToString(random[:12]),
-        QueueTargetID:  status.Status.TargetID,
-        JobKey:         value(in.JobKey),
-        Name:           p.metadata.Name,
-        Tags:           p.metadata.Tags,
-    }
+    return result.Status.TargetID, nil
+}
+
+func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, in execution.SubmitInput) error {
     r := queueRequest(ref)
-    saved := execution.SavedView(ref)
-    if in.JobKey != nil {
-        existing, claimErr := q.Projects.State.ClaimJob(ctx, *in.JobKey, ref)
-        if claimErr != nil {
-            if existing.ID != "" {
-                saved = execution.SavedView(existing)
-            }
-            return saved, claimErr
-        }
-    } else if err = q.Projects.State.SaveRun(ctx, ref); err != nil {
-        return saved, err
-    }
-    if p.metadata.Name != "" || len(p.metadata.Tags) > 0 {
-        if err = q.Projects.State.SaveRunMetadata(ctx, p.project.ID, ref.ID, p.metadata); err != nil {
-            return saved, err
-        }
-    }
     private := queue.Execution{
         Version:                  wire.Version,
         Root:                     ref.RemoteDir,
         JobKey:                   ref.JobKey,
         Name:                     ref.Name,
         Target:                   ref.Target,
-        Args:                     p.execution.Args,
-        Setup:                    p.execution.Setup,
-        Env:                      p.execution.Env,
-        SharedDirs:               p.execution.SharedDirs,
-        Outputs:                  p.execution.Outputs,
-        MaxRuntimeMillis:         p.maxRuntimeMillis,
-        WebhookURL:               p.webhook.URL,
-        WebhookBearer:            p.webhook.BearerToken,
-        WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
+        Args:                     in.Execution.Args,
+        Setup:                    in.Execution.Setup,
+        Env:                      in.Execution.Env,
+        SharedDirs:               in.Execution.SharedDirs,
+        Outputs:                  in.Execution.Outputs,
+        MaxRuntimeMillis:         in.MaxRuntimeMillis,
+        WebhookURL:               in.WebhookURL,
+        WebhookBearer:            in.WebhookBearer,
+        WebhookAllowInsecureHTTP: in.WebhookAllowInsecureHTTP,
     }
-    _, err = q.call(ctx, ref, queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r, Execution: &private}, in.Policy.Batch)
-    if err != nil {
-        return saved, err
-    }
-    progress(emit, Progress{Stage: "queue_syncing", Target: p.target, RunID: ref.ID, Count: len(p.source.Files)})
-    saved, err = q.Projects.Runs.SyncRun(ctx, ref, p.source, in.Policy.Batch)
-    if err != nil {
-        return saved, err
-    }
-    if err = ctx.Err(); err != nil {
+    _, err := q.call(ctx, ref, queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r, Execution: &private}, in.Batch)
+    return err
+}
+
+func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (execution.View, error) {
+    saved := execution.SavedView(ref)
+    if err := ctx.Err(); err != nil {
         return saved, err
     }
     // The request can become visible once admission may have crossed SSH.
     // The Coordinator, not this client, records the eventual launch attempt.
     ref.Submission = "uncertain"
-    if err = q.Projects.State.SaveRun(ctx, ref); err != nil {
+    if err := q.Projects.State.SaveRun(ctx, ref); err != nil {
         saved.StateError = "WRITE_FAILED"
         return saved, err
     }
     saved = execution.SavedView(ref)
-    admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", ID: r.ID, TargetID: r.TargetID}, in.Policy.Batch)
+    admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID}, batch)
     saved.Queue = admitted.Request
     if err != nil {
         var rejected *fault.Error
@@ -475,46 +408,33 @@ func (q *Queues) List(ctx context.Context, in QueueListInput) (queue.Result, err
     if in.Limit < 1 || in.Limit > 1000 {
         return queue.Result{}, queueFailure("QUEUE_BAD_REQUEST", nil)
     }
-    if err := q.services(); err != nil {
-        return queue.Result{}, err
-    }
-    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
-    if err != nil {
-        return queue.Result{}, err
-    }
-    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
-    if err != nil {
-        return queue.Result{}, err
-    }
-    return q.call(ctx, task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, queue.Command{Action: "list", Limit: in.Limit}, in.Policy.Batch)
+    return q.control(ctx, in.Target, in.Policy, queue.Command{Action: "list", Limit: in.Limit})
 }
 
 func (q *Queues) SetPaused(ctx context.Context, in QueuePauseInput) (queue.Result, error) {
-    if err := q.services(); err != nil {
-        return queue.Result{}, err
-    }
-    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
-    if err != nil {
-        return queue.Result{}, err
-    }
-    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
-    if err != nil {
-        return queue.Result{}, err
-    }
-    return q.call(ctx, task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, queue.Command{Action: "pause", Paused: &in.Paused}, in.Policy.Batch)
+    return q.control(ctx, in.Target, in.Policy, queue.Command{Action: "pause", Paused: &in.Paused})
+}
+
+func (q *Queues) Disable(ctx context.Context, target *string, policy CallPolicy) (queue.Result, error) {
+    return q.control(ctx, target, policy, queue.Command{Action: "disable"})
 }
 
 func (q *Queues) Reset(ctx context.Context, in QueueResetInput) (queue.Result, error) {
+    return q.control(ctx, in.Target, in.Policy, queue.Command{Action: "reset"})
+}
+
+func (q *Queues) control(ctx context.Context, target *string, policy CallPolicy, cmd queue.Command) (queue.Result, error) {
     if err := q.services(); err != nil {
         return queue.Result{}, err
     }
-    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
+    p := q.Projects
+    name, m, err := machine(ctx, value(target), p.CWD, p.State, p.Settings)
     if err != nil {
         return queue.Result{}, err
     }
-    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
+    report, runner, err := p.Runs.Preflight(ctx, m, m.RemoteBase, policy.Batch)
     if err != nil {
         return queue.Result{}, err
     }
-    return q.call(ctx, task.RunRef{Target: name, Connection: machine, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, queue.Command{Action: "reset"}, in.Policy.Batch)
+    return q.call(ctx, task.RunRef{Target: name, Connection: m, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, cmd, policy.Batch)
 }

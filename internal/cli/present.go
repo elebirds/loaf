@@ -34,8 +34,6 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printTargets(out, r, l, false)
     case machineDetails:
         printTargets(out, r.TargetsResult, l, true)
-    case client.RunModeResult:
-        fmt.Fprintln(out, l.Text("machine_mode_saved", map[string]any{"Target": r.Target, "Mode": r.RunMode}))
     case client.SSHConfigResult:
         if r.Written {
             fmt.Fprintln(out, l.Text("machine_ssh_config_written", map[string]any{"Count": r.Targets, "Path": r.Path}))

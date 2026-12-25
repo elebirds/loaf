@@ -16,6 +16,7 @@ import (
     application "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/queue"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -27,8 +28,8 @@ func TestSingleSlotProjectHandoff(t *testing.T) {
     }
     f := newFixture(t)
     home := stopProject(t, f)
-    queueCLI(t, home, "enable", "--slots", "1", "--gpus", "0")
-    if code, out := cli(t, home, "machine", "set", "lab", "--run-mode", "queue", "--json"); code != 0 {
+    queueCLI(t, home, "enable", "--gpus", "0")
+    if code, out := cli(t, home, "machine", "add", "alias", "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
         t.Fatal(string(out))
     }
     ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -45,7 +46,11 @@ mkdir -p outputs
 printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     submit := func(project, name string) execution.View {
         t.Helper()
-        out, err := commandFor(project, "run", "--target", "lab", "--wait", "0s", "--json", "--", "/bin/sh", "-c", program, "_", name).Output()
+        alias := "lab"
+        if name == "second" {
+            alias = "alias"
+        }
+        out, err := commandFor(project, "run", "--target", alias, "--json", "--", "/bin/sh", "-c", program, "_", name).Output()
         var reply struct{ Data execution.View }
         if err != nil || json.Unmarshal(out, &reply) != nil || reply.Data.Submission != "queued" || reply.Data.ID == "" {
             t.Fatalf("submit %s: %v %s", name, err, out)
@@ -88,7 +93,19 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     sourceFile(t, b, "loaf.toml", "[run]\n")
     first := submit(a, "first")
     waitRunFile(t, f, first, "work/ready")
+    queueCLI(t, home, "pause")
     second := submit(b, "second")
+    direct := runCLI(t, home, "run", "--direct", "--wait", "10s", "--json", "--", "/bin/true")
+    if direct.QueueRequestID != "" || direct.Status != "succeeded" {
+        t.Fatal(direct)
+    }
+    if s := queueCLI(t, home, "list").Status; !s.Paused || s.Queued != 1 || s.Reserved != 1 {
+        t.Fatal("direct run changed shared queue", s)
+    }
+    if code, out := cli(t, home, "queue", "disable", "--json"); code == 0 || !bytes.Contains(out, []byte("QUEUE_CAPACITY_BUSY")) {
+        t.Fatal(code, string(out))
+    }
+    queueCLI(t, home, "resume")
     if s := queueCLI(t, home, "list").Status; s.Reserved != 1 || s.Queued != 1 || first.RemoteDir == second.RemoteDir {
         t.Fatalf("expected one shared slot and isolated roots: %+v", s)
     }
@@ -125,11 +142,27 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     failed := submit(a, "missing")
     f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
         "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
+    third, fourth := submit(t.TempDir(), "third"), submit(t.TempDir(), "fourth")
     finish("B", "second", second.ID)
     observe("A", failed.ID)
     if v := receive("A", failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
         t.Fatalf("did not receive the pre-launch failure: %+v", v)
     }
+    waitRunFile(t, f, third, "work/ready")
+    observe("C", third.ID)
+    observe("D", fourth.ID)
+    finish("C", "third", third.ID)
+    waitRunFile(t, f, fourth, "work/ready")
+    finish("D", "fourth", fourth.ID)
+    wait(t, 5*time.Second, func() bool { return queueCLI(t, home, "list").Status.Reserved == 0 })
+    if s := queueCLI(t, home, "disable").Status; s.Slots != 0 {
+        t.Fatal(s)
+    }
+    after := runCLI(t, home, "run", "--wait", "10s", "--json", "--", "/bin/true")
+    if after.QueueRequestID != "" || after.Status != "succeeded" {
+        t.Fatal(after)
+    }
+
 }
 
 func TestQueueFIFOAndLifecycle(t *testing.T) {
@@ -142,10 +175,6 @@ func TestQueueFIFOAndLifecycle(t *testing.T) {
     if enabled.Status.Slots != 2 || enabled.Status.GPUsPerSlot != 1 ||
         !slices.Equal(enabled.Status.GPUs, []string{"0", "1"}) || !enabled.Status.CoordinatorRunning {
         t.Fatalf("wrong default GPU capacity: %+v", *enabled.Status)
-    }
-
-    if code, out := cli(t, projA, "machine", "set", "lab", "--run-mode", "queue", "--json"); code != 0 {
-        t.Fatalf("configure default queue mode: exit=%d %s", code, out)
     }
 
     // Interleave project admissions. The first two runs hold both slots until
@@ -166,9 +195,6 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
             gate = "gated"
         }
         args := []string{"run", "--tag", tags[i%2], "--json"}
-        if i != 0 {
-            args = append(args, "--queue")
-        }
         runs[i] = runCLI(t, projects[i%2], append(args, "--", "/bin/sh", "-c", program, "_", strconv.Itoa(i), gate)...)
         if runs[i].QueueRequestID == "" {
             t.Fatalf("job %d lacks queue identity: %+v", i, runs[i])
@@ -206,7 +232,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatalf("logs did not report the undispatched run and its position: %+v", logs)
     }
 
-    canceledRun := runCLI(t, projA, "run", "--queue", "--json", "--", "/bin/sh", "-c", `touch "$HOME/canceled-run-started"`)
+    canceledRun := runCLI(t, projA, "run", "--json", "--", "/bin/sh", "-c", `touch "$HOME/canceled-run-started"`)
     canceled := runCLI(t, projA, "stop", canceledRun.ID, "--json")
     if canceledRun.QueueRequestID == "" || canceled.Status != "stopped" || canceled.Reason != "QUEUE_CANCELED" {
         t.Fatalf("stop did not cancel the pending admission: %+v", canceled)
@@ -297,9 +323,9 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
     project := stopProject(t, f)
     queueCLI(t, project, "enable", "--slots", "1", "--gpus", "0")
 
-    first := runCLI(t, project, "run", "--queue", "--json", "--", "/bin/sh", "-c",
+    first := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
         "printf '%s\\n' \"$$\" > ready; exec /bin/sleep 60")
-    second := runCLI(t, project, "run", "--queue", "--json", "--", "/bin/sh", "-c",
+    second := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
         "printf 'finished\\n' > done")
     waitRunFile(t, f, first, "work/ready")
     var record wire.RunRecord
@@ -336,7 +362,7 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
 
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "run", "--queue", "--wait", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
+    cmd := stopCLICommand(ctx, project, "run", "--wait", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
     out, err := cmd.Output() // Human-mode streaming must write the workload log to stdout.
     if err != nil || !strings.Contains("\n"+string(out), "\nqueued-follow-ok\n") {
         t.Fatalf("queued follow did not reach workload stdout: %v\n%s", err, out)

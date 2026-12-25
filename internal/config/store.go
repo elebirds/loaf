@@ -38,7 +38,6 @@ type Global struct {
     Cloud     cloud.Settings           `toml:"cloud,omitzero"`
     Resources map[string]cloud.Profile `toml:"resources,omitempty"`
     Targets   map[string]Target        `toml:"targets"`
-    RunModes  map[string]RunMode       `toml:"run_modes,omitempty"`
 }
 
 // Project is one local working directory and its personal default target.
@@ -117,11 +116,6 @@ func (s *Store) Load() (c Global, err error) {
             return c, err
         }
     }
-    for alias, mode := range c.RunModes {
-        if _, ok := c.Targets[alias]; !ok || !mode.Valid() {
-            return c, fault.Invalid("run_modes", "invalid_value", "run_mode_invalid")
-        }
-    }
     return c, nil
 }
 
@@ -164,13 +158,6 @@ func validateTarget(name string, target Target) error {
     return nil
 }
 
-func sameTargetIdentity(a, b Target) bool {
-    if a.Cloud != nil && b.Cloud != nil {
-        return a.Cloud.Ref == b.Cloud.Ref
-    }
-    return a.Cloud == nil && b.Cloud == nil && a.Destination != "" && a.Destination == b.Destination
-}
-
 // Add saves a new alias. Existing aliases require an explicit replacement.
 func (s *Store) Add(ctx context.Context, name string, target Target, replace bool) error {
     if err := validateTarget(name, target); err != nil {
@@ -181,12 +168,9 @@ func (s *Store) Add(ctx context.Context, name string, target Target, replace boo
         if err != nil {
             return err
         }
-        existing, ok := c.Targets[name]
+        _, ok := c.Targets[name]
         if ok && !replace {
             return fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": name})
-        }
-        if replace && ok && !sameTargetIdentity(existing, target) {
-            delete(c.RunModes, name)
         }
         c.Targets[name] = target
         data, err := toml.Marshal(c)

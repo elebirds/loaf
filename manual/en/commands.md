@@ -32,7 +32,8 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |
 | `loaf queue` | `loaf queue` | Queue work on one machine with optional FIFO dispatch. |
 | `loaf queue list` | `loaf queue list` | List the selected machine’s queue and shared capacity. |
-| `loaf queue enable` | `loaf queue enable --slots 1` | Explicitly enable FIFO dispatch with fixed concurrency. |
+| `loaf queue enable` | `loaf queue enable --slots 1` | Enable automatic FIFO for this machine and SSH user. |
+| `loaf queue disable` | `loaf queue disable --target gpu` | Disable FIFO and idle shutdown when the machine is idle. |
 | `loaf queue pause` | `loaf queue pause` | Pause new dispatch; running tasks continue. |
 | `loaf queue resume` | `loaf queue resume` | Resume dispatch from the saved queue. |
 | `loaf queue reset` | `loaf queue reset` | Reset an orphaned or migrated target queue. |
@@ -46,7 +47,6 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf machine show` | `loaf machine show lab` | Show a saved machine's configuration. |
 | `loaf machine add` | `loaf machine add lab --ssh lab-gpu` | Save an SSH machine alias. |
 | `loaf machine use` | `loaf machine use lab` | Select the default machine for this project. |
-| `loaf machine set` | `loaf machine set lab --run-mode queue` | Set how run submits new tasks to this alias. |
 | `loaf machine remove` | `loaf machine remove lab` | Remove a local machine alias, preserving runs and remote files. |
 | `loaf machine ssh-config` | `loaf machine ssh-config` | Generate OpenSSH config entries for configured machines. |
 | `loaf exec` | `loaf exec -- nvidia-smi` | Run a foreground command on the selected machine. |

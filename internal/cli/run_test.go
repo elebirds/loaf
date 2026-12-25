@@ -330,7 +330,7 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
     }
 }
 
-func TestRunMaxRuntimeAndWebhookIdentityReachWireAndQueueAutoStopIsRejected(t *testing.T) {
+func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     o, remote := runFixture(t)
     o.Runs.Metadata = o.State
     code, out, stderr := run(t, o, "run", "--wait", "0s", "--max-runtime", "1ns", "--name", "Pilot 1",
@@ -343,7 +343,6 @@ func TestRunMaxRuntimeAndWebhookIdentityReachWireAndQueueAutoStopIsRejected(t *t
     for _, input := range []struct{ flag, value, message string }{
         {"--max-runtime", "169h", "168h"},
         {"--max-runtime", "bad", "168h"},
-        {"--queue", "--auto-stop", "A queued run cannot stop a shared machine"},
     } {
         code, out, stderr = run(t, o, "run", "--lang", "en", input.flag, input.value, "--json", "--", "true")
         if code != 2 || stderr != "" || !strings.Contains(out, input.message) || remote.req.RunID != launched {

@@ -38,8 +38,6 @@ func (c *invocation) machine(ctx context.Context, path string) (any, error) {
             }
         }
         return complete(c.app.Machines.AddTarget(ctx, g.Add.Name, g.Add.SSH, g.Add.RemoteDir, g.Add.Replace))
-    case "machine set":
-        return complete(c.app.Machines.SetRunMode(ctx, g.Set.Name, config.RunMode(g.Set.RunMode)))
     case "machine ssh-config":
         return complete(c.app.Machines.SSHConfig(ctx, g.SSHConfig.Write))
     case "machine use", "machine show", "machine remove":

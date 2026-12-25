@@ -23,7 +23,7 @@ import (
     "modernc.org/sqlite"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 const applicationID = 0x4c514555
 
 const schema = `
@@ -34,7 +34,7 @@ CREATE TABLE queue_owner(
     software_version TEXT NOT NULL,
     compatibility_series TEXT NOT NULL,
     target_id TEXT NOT NULL UNIQUE,
-    slots INTEGER NOT NULL CHECK(slots BETWEEN 1 AND 64),
+    slots INTEGER NOT NULL CHECK(slots BETWEEN 0 AND 64),
     gpus TEXT NOT NULL DEFAULT '[]',
     gpus_per_slot INTEGER NOT NULL DEFAULT 1 CHECK(gpus_per_slot BETWEEN 1 AND 64),
     idle_shutdown_millis INTEGER NOT NULL DEFAULT 0 CHECK(idle_shutdown_millis >= 0),
@@ -53,7 +53,7 @@ CREATE TABLE queue_requests(
 CREATE UNIQUE INDEX queue_sequence ON queue_requests(sequence) WHERE sequence>0;
 CREATE INDEX queue_state ON queue_requests(state,sequence);
 PRAGMA application_id=1280394581;
-PRAGMA user_version=3;
+PRAGMA user_version=4;
 `
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$`)
@@ -431,6 +431,19 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
     return s.Status(ctx)
 }
 
+// Disable leaves history readable. A zero capacity rejects new preparations
+// and cancels idle shutdown without affecting other machine settings.
+func (s *Store) Disable(ctx context.Context) error {
+    result, err := s.database.ExecContext(ctx, "UPDATE queue_owner SET slots=0, paused=0, idle_shutdown_millis=0 WHERE singleton=1 AND NOT ("+unfinishedQuery+")")
+    if err != nil {
+        return err
+    }
+    if n, err := result.RowsAffected(); err != nil || n != 1 {
+        return errors.New("QUEUE_CAPACITY_BUSY")
+    }
+    return nil
+}
+
 func (s *Store) SetPaused(ctx context.Context, paused bool) (queue.Status, error) {
     _, err := s.database.ExecContext(ctx, "UPDATE queue_owner SET paused=? WHERE singleton=1", paused)
     if err != nil {
@@ -461,6 +474,13 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
         return Entry{}, err
     }
     defer tx.Rollback()
+    var slots int
+    if err := tx.QueryRowContext(ctx, "SELECT slots FROM queue_owner WHERE singleton=1").Scan(&slots); err != nil {
+        return Entry{}, err
+    }
+    if slots == 0 {
+        return Entry{}, errors.New("QUEUE_NOT_ENABLED")
+    }
     existing, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", r.ID))
     if err == nil {
         old, _ := json.Marshal(existing.Execution)
@@ -890,7 +910,7 @@ func ErrorCode(err error) error {
         return errors.New("QUEUE_NOT_ENABLED")
     }
     switch err.Error() {
-    case "BAD_FORMAT", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_BUSY", "SYNC_INCOMPLETE", "RUN_NOT_FOUND", "RUN_EXISTS", "WRITE_FAILED", "CLEAN_BUSY", "CLEAN_UNSAFE", "VERSION_MISMATCH", "QUEUE_IDENTITY_MISMATCH", "QUEUE_UNSAFE_STATE", "QUEUE_BAD_SCHEMA", "QUEUE_WRITE_FAILED", "QUEUE_INVALID_SLOTS", "QUEUE_CAPACITY_BUSY", "QUEUE_BAD_REQUEST", "QUEUE_REQUEST_EXISTS", "QUEUE_NOT_PREPARING", "QUEUE_NOT_ACTIVE", "QUEUE_NOT_CANCELABLE", "QUEUE_DISPATCH_ALREADY_ATTEMPTED", "QUEUE_INPUT_NOT_PREPARED", "QUEUE_COORDINATOR_UNCONFIRMED", "QUEUE_CLEAN_UNCONFIRMED", "QUEUE_NO_START":
+    case "QUEUE_NOT_ENABLED", "BAD_FORMAT", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_BUSY", "SYNC_INCOMPLETE", "RUN_NOT_FOUND", "RUN_EXISTS", "WRITE_FAILED", "CLEAN_BUSY", "CLEAN_UNSAFE", "VERSION_MISMATCH", "QUEUE_IDENTITY_MISMATCH", "QUEUE_UNSAFE_STATE", "QUEUE_BAD_SCHEMA", "QUEUE_WRITE_FAILED", "QUEUE_INVALID_SLOTS", "QUEUE_CAPACITY_BUSY", "QUEUE_BAD_REQUEST", "QUEUE_REQUEST_EXISTS", "QUEUE_NOT_PREPARING", "QUEUE_NOT_ACTIVE", "QUEUE_NOT_CANCELABLE", "QUEUE_DISPATCH_ALREADY_ATTEMPTED", "QUEUE_INPUT_NOT_PREPARED", "QUEUE_COORDINATOR_UNCONFIRMED", "QUEUE_CLEAN_UNCONFIRMED", "QUEUE_NO_START":
         return err
     }
     return errors.New("QUEUE_WRITE_FAILED")

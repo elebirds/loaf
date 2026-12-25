@@ -9,7 +9,6 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/client"
-    "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/queue"
 )
@@ -19,14 +18,13 @@ type fakeQueue struct {
     listed  client.QueueListInput
     paused  client.QueuePauseInput
     reset   client.QueueResetInput
-    mode    client.RunModeResult
     result  queue.Result
     err     error
 }
 
-func (q *fakeQueue) Enable(_ context.Context, in client.QueueEnableInput) (client.QueueEnableResult, error) {
+func (q *fakeQueue) Enable(_ context.Context, in client.QueueEnableInput) (queue.Result, error) {
     q.enabled = in
-    result := client.QueueEnableResult{Result: q.result, RunModeResult: q.mode}
+    result := q.result
     if q.err != nil || q.result.Status != nil {
         return result, q.err
     }
@@ -65,6 +63,10 @@ func (q *fakeQueue) SetPaused(_ context.Context, in client.QueuePauseInput) (que
         return queue.Result{}, q.err
     }
     return queue.Result{Status: &queue.Status{TargetID: "lab", Slots: 1, Paused: in.Paused}}, nil
+}
+
+func (q *fakeQueue) Disable(context.Context, *string, client.CallPolicy) (queue.Result, error) {
+    return q.result, q.err
 }
 
 func (q *fakeQueue) Reset(_ context.Context, in client.QueueResetInput) (queue.Result, error) {
@@ -139,40 +141,13 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     }
 }
 
-func TestQueueEnableSuggestsLocalDefaultOnlyForDirectAlias(t *testing.T) {
+func TestQueueEnableDefaultsToOneSlotWithoutAliasSetup(t *testing.T) {
     o := fixture(t)
-    q := &fakeQueue{mode: client.RunModeResult{Target: "my-gpu", RunMode: config.RunDirect}}
+    q := &fakeQueue{}
     o.Queue = q
-    want := []string{"loaf", "machine", "set", "my-gpu", "--run-mode", "queue"}
-    for lang, phrase := range map[string]string{"en": "direct execution", "zh-Hans": "默认直跑"} {
-        code, out, stderr := run(t, o, "--lang", lang, "queue", "enable", "--slots", "1")
-        if code != 0 || stderr != "" || !strings.Contains(out, phrase) || !strings.Contains(out, strings.Join(want, " ")) {
-            t.Fatal(lang, code, out, stderr)
-        }
-    }
-    code, out, stderr := run(t, o, "queue", "enable", "--slots", "1", "--json")
-    var env struct {
-        Data    queue.Result `json:"data"`
-        Actions []nextAction `json:"next_actions"`
-    }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &env) != nil || env.Data.Status == nil || len(env.Actions) != 1 {
+    code, out, stderr := run(t, o, "queue", "enable", "--json")
+    if code != 0 || stderr != "" || q.enabled.Slots != 1 || strings.Contains(out, "set_queue_default") || strings.Contains(out, "run_mode") {
         t.Fatal(code, out, stderr)
-    }
-    action := env.Actions[0]
-    if !reflect.DeepEqual(action.Command, want) || action.Kind != "set_queue_default" || !action.RequiresConfirmation {
-        t.Fatal(action)
-    }
-    assertPublicNextAction(t, action)
-    q.mode.RunMode = config.RunQueue
-    code, out, _ = run(t, o, "queue", "enable", "--slots", "1", "--json")
-    if code != 0 || strings.Contains(out, "set_queue_default") {
-        t.Fatal(code, out)
-    }
-    q.mode.RunMode = config.RunDirect
-    q.err = fault.New("QUEUE_UNAVAILABLE", "queue_operation_failed", nil)
-    code, out, _ = run(t, o, "queue", "enable", "--slots", "1", "--json")
-    if code == 0 || strings.Contains(out, "set_queue_default") {
-        t.Fatal(code, out)
     }
 }
 

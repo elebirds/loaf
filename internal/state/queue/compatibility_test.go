@@ -26,7 +26,7 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     if err := store.database.QueryRow("SELECT count(*) FROM pragma_table_info('queue_requests') WHERE name='gpu_ids'").Scan(&oldColumns); err != nil || oldColumns != 0 {
         t.Fatal("fresh ledger contains the redundant GPU column", oldColumns, err)
     }
-    // Existing schema 3 ledgers can still contain the unused column.
+    // Existing ledgers can still contain the unused column.
     if _, err := store.database.Exec("ALTER TABLE queue_requests ADD COLUMN gpu_ids TEXT NOT NULL DEFAULT '[]'"); err != nil {
         t.Fatal(err)
     }

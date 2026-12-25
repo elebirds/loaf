@@ -1769,8 +1769,14 @@ other = "将任务加入可选的单机 FIFO 队列。"
 [queue_list_short]
 other = "列出所选机器的队列和共享并发额度。"
 
+[queue_disable_short]
+other = "仅在机器空闲时关闭排队及队列空闲关机。"
+
+[queue_disabled]
+other = "已关闭"
+
 [queue_enable_short]
-other = "显式启用固定并发额度的 FIFO 派发。"
+other = "为这台机器的当前 SSH 用户启用自动排队。"
 
 [queue_pause_short]
 other = "暂停新派发，运行中任务继续。"
@@ -1808,20 +1814,8 @@ other = "派发未确认"
 [run_next_wait_run]
 other = "从排队一直等到任务结束：{{.Value}}"
 
-[machine_set_short]
-other = "设置 run 向此机器别名提交新任务的方式。"
-
-[flag_run_mode]
-other = "直接运行或加入机器上已有的队列"
-
-[run_mode_invalid]
-other = "已登记机器的运行模式只能是 direct 或 queue。"
-
 [machine_run_mode]
 other = "运行模式：{{.Mode}}"
-
-[machine_mode_saved]
-other = "{{.Target}} 的新任务使用 {{.Mode}} 模式。"
 
 [flag_job_key]
 other = "在本项目找回原提交的调用方任务键"
@@ -1849,9 +1843,6 @@ other = "允许派发"
 
 [queue_paused]
 other = "派发已暂停"
-
-[queue_next_set_default]
-other = "该别名仍默认直跑。要让使用它的所有项目默认排队，请执行 {{.Value}}"
 
 [queue_empty]
 other = "本页没有队列请求。"
@@ -1909,12 +1900,6 @@ other = "队列操作未能完成（{{.Code}}）。重试前请检查已保存�
 
 [queue_not_enabled]
 other = "此机器和远端用户尚未启用队列。需要 FIFO 调度时，请以已获准的并发数显式执行 loaf queue enable --slots N。直接使用 loaf run 不需要队列。"
-
-[queue_checking_progress]
-other = "正在检查机器以准备队列输入…"
-
-[queue_syncing_progress]
-other = "正在准备独立队列输入副本（选中 {{.Count}} 个文件）…"
 
 [cloud_catalog_short]
 other = "查找 GPU、地区和镜像选项。"
@@ -2529,11 +2514,9 @@ other = "空闲关机时通知的 Webhook 地址；传入空值可清除。"
 [flag_queue_limit]
 other = "最多列出的队列请求数。"
 [flag_run_direct]
-other = "直接启动任务，不走目标机器队列。"
+other = "仅本次绕过队列直跑，可能与其他任务同时执行。"
 [flag_run_pull]
 other = "任务成功后自动下载输出，等待时长须大于 0s。"
-[flag_run_queue]
-other = "将本次任务提交到目标机器的 FIFO 队列。"
 [flag_ssh_config_write]
 other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引入。"
 [flag_sync_checksum]
@@ -2568,8 +2551,6 @@ other = "重置孤立或克隆迁移后的目标队列。"
 other = "队列 {{.Target}}（{{.State}}）：{{.Count}}/{{.Total}} 运行中，{{.Queued}} 排队中"
 [run_log_tail]
 other = "最后日志片段："
-[run_mode_conflict]
-other = "--queue 和 --direct 最多只能指定一个。"
 [run_queue_auto_stop_conflict]
 other = "排队任务不能关闭共享机器。请改用 queue enable --idle-shutdown。"
 [run_pull_requires_wait]

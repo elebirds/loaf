@@ -29,8 +29,7 @@ type RunInput struct {
     Name       string
     Tags       []string
     JobKey     *string
-    Queue      *bool
-    Direct     *bool
+    Direct     bool
     Pull       bool
     Into       *string
     AllowLarge *bool
@@ -68,7 +67,6 @@ type runPlan struct {
     wait             time.Duration
     maxRuntimeMillis int64
     tail             int
-    mode             config.RunMode
     webhook          webhook.Config
     existing         task.RunRef
 }
@@ -110,9 +108,6 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     var p runPlan
     var err error
-    if in.Queue != nil && *in.Queue && in.Direct != nil && *in.Direct {
-        return p, fault.Invalid("--queue/--direct", "conflicting_arguments", "run_mode_conflict")
-    }
     p.metadata, err = task.NormalizeRunMetadata(task.RunMetadata{Name: in.Name, Tags: in.Tags})
     if err != nil {
         return p, err
@@ -179,22 +174,13 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    p.mode = c.Settings.RunMode(p.target)
-    if in.Queue != nil && *in.Queue {
-        p.mode = config.RunQueue
-    } else if in.Direct != nil && *in.Direct {
-        p.mode = config.RunDirect
-    }
     if in.Shutdown != nil {
-        if p.mode == config.RunQueue || p.machine.Cloud == nil {
+        if p.machine.Cloud == nil {
             return p, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
         }
         if err := in.Shutdown.Validate(p.machine.Cloud.Ref.Product, false); err != nil {
             return p, err
         }
-    }
-    if in.AutoStop && p.mode == config.RunQueue {
-        return p, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
     }
     p.source, err = c.sourcePlan(ctx, p.root, p.file, policy)
     return p, err
@@ -214,29 +200,14 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         preview := c.previewRun(in, p)
         return RunResult{Preview: &preview}, nil
     }
-    if p.mode == config.RunQueue {
-        if c.queues == nil {
-            return RunResult{}, queueFailure("QUEUE_UNAVAILABLE", nil)
-        }
-        if err := c.queues.services(); err != nil {
-            return RunResult{}, err
-        }
-        if c.Runs.Send == nil {
-            return RunResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-        }
-    } else if c.Runs == nil {
+    if c.Runs == nil || c.Runs.Send == nil || c.Runs.Check == nil || c.Runs.Runner == nil {
         return RunResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     p.project, err = c.State.Select(ctx, p.root, "")
     if err != nil {
         return RunResult{}, err
     }
-    var submitted execution.View
-    if p.mode == config.RunQueue {
-        submitted, err = c.queues.submitPlanned(ctx, p, in, feedback.Progress)
-    } else {
-        submitted, err = c.submitDirect(ctx, p, in, feedback.Progress)
-    }
+    submitted, err := c.submit(ctx, p, in, feedback.Progress)
     result := RunResult{}
     if submitted.ID != "" {
         if submitted.Reason == "NOT_SUBMITTED" {
@@ -257,7 +228,7 @@ func (p runPlan) remoteDir() string {
     return path.Join(p.machine.RemoteBase, p.project.ID)
 }
 
-func (c *Projects) submitDirect(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
+func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
     if p.source.Policy.Mode == "update" {
         progress(emit, Progress{Stage: "sync_update"})
     }
@@ -276,6 +247,9 @@ func (c *Projects) submitDirect(ctx context.Context, p runPlan, in RunInput, emi
         WebhookURL:               p.webhook.URL,
         WebhookBearer:            p.webhook.BearerToken,
         WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
+    }
+    if !in.Direct && c.queues != nil {
+        submit.Admission = c.queues
     }
     if in.AutoStop && p.wait > 0 && (in.Pull || p.machine.Cloud != nil && c.Cloud != nil) {
         // Give foreground pull and cloud power-off priority. The Supervisor
@@ -408,13 +382,17 @@ func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch b
 }
 
 func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
+    mode := "auto"
+    if in.Direct {
+        mode = "direct"
+    }
     keys := p.execution.EnvironmentKeys()
     return execution.RunPreview{
         Shutdown:          in.Shutdown,
         DryRun:            true,
         Root:              p.root,
         Target:            p.target,
-        RunMode:           p.mode,
+        RunMode:           mode,
         Args:              p.execution.Args,
         SetupPresent:      p.execution.Setup != "",
         EnvironmentKeys:   keys,

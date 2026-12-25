@@ -1769,8 +1769,14 @@ other = "Queue work on one machine with optional FIFO dispatch."
 [queue_list_short]
 other = "List the selected machine’s queue and shared capacity."
 
+[queue_disable_short]
+other = "Disable FIFO and idle shutdown when the machine is idle."
+
+[queue_disabled]
+other = "disabled"
+
 [queue_enable_short]
-other = "Explicitly enable FIFO dispatch with fixed concurrency."
+other = "Enable automatic FIFO for this machine and SSH user."
 
 [queue_pause_short]
 other = "Pause new dispatch; running tasks continue."
@@ -1808,20 +1814,8 @@ other = "dispatch unconfirmed"
 [run_next_wait_run]
 other = "Wait for this Run through the queue and execution: {{.Value}}"
 
-[machine_set_short]
-other = "Set how run submits new tasks to this alias."
-
-[flag_run_mode]
-other = "Submit directly or through the machine's existing queue"
-
-[run_mode_invalid]
-other = "Run mode must be direct or queue for a saved machine."
-
 [machine_run_mode]
 other = "Run mode: {{.Mode}}"
-
-[machine_mode_saved]
-other = "{{.Target}}: new runs use {{.Mode}} mode."
 
 [flag_job_key]
 other = "Caller key for finding the original submission in this project"
@@ -1849,9 +1843,6 @@ other = "dispatch enabled"
 
 [queue_paused]
 other = "dispatch paused"
-
-[queue_next_set_default]
-other = "Runs still default to direct execution. To queue by default for all projects using this alias, run {{.Value}}"
 
 [queue_empty]
 other = "No requests in this queue page."
@@ -1909,12 +1900,6 @@ other = "The queue operation could not be completed ({{.Code}}). Inspect the sav
 
 [queue_not_enabled]
 other = "The queue is not enabled for this machine and remote user. If FIFO dispatch is wanted, explicitly run loaf queue enable --slots N with the permitted concurrency. Direct loaf run does not require a queue."
-
-[queue_checking_progress]
-other = "Checking the machine for queued input preparation…"
-
-[queue_syncing_progress]
-other = "Preparing an independent queued input copy ({{.Count}} selected files)…"
 
 [cloud_catalog_short]
 other = "Discover GPU, region and image choices."
@@ -2529,11 +2514,9 @@ other = "Webhook URL for idle shutdown; pass an empty value to clear it."
 [flag_queue_limit]
 other = "Maximum queue requests to list."
 [flag_run_direct]
-other = "Run directly without using the target queue."
+other = "Bypass the queue for this run only. It can overlap queued work."
 [flag_run_pull]
 other = "Download outputs on success. Requires a positive wait duration."
-[flag_run_queue]
-other = "Submit this run to the target's FIFO queue."
 [flag_ssh_config_write]
 other = "Write managed config to ~/.ssh/config.d/loaf and include it in ~/.ssh/config."
 [flag_sync_checksum]
@@ -2568,8 +2551,6 @@ other = "Reset an orphaned or migrated target queue."
 other = "Queue {{.Target}} ({{.State}}): {{.Count}}/{{.Total}} active, {{.Queued}} queued"
 [run_log_tail]
 other = "Last log lines:"
-[run_mode_conflict]
-other = "Choose at most one of --queue or --direct."
 [run_queue_auto_stop_conflict]
 other = "A queued run cannot stop a shared machine. Use queue enable --idle-shutdown instead."
 [run_pull_requires_wait]

@@ -178,7 +178,7 @@ func TestCloudBindSSHKeyAuthorizationIsBestEffort(t *testing.T) {
     }
 }
 
-func TestCloudBindPreservesRunModeAndExplicitReceiptRemoteBase(t *testing.T) {
+func TestCloudBindPreservesExplicitReceiptRemoteBase(t *testing.T) {
     yes := true
     p := &cloudProviderFixture{
         offers: []cloud.Offer{
@@ -186,24 +186,7 @@ func TestCloudBindPreservesRunModeAndExplicitReceiptRemoteBase(t *testing.T) {
         },
     }
     ops := &cloudBindOps{stdout: autoDLTmpMarker + "\n"}
-    r, acc, oldBinding := cloudResourcesFixture(t, p, ops)
-
-    // 1. Re-binding the exact same cloud instance preserves run_mode = "queue".
-    if err := r.Config.SetRunMode(context.Background(), "gpu", config.RunQueue); err != nil {
-        t.Fatal(err)
-    }
-    if _, err := r.CloudBind(context.Background(), CloudBindInput{
-        Name: "gpu", Instance: oldBinding.Ref.ID, ReadyTimeout: time.Minute,
-    }); err != nil {
-        t.Fatal(err)
-    }
-    cfg, err := r.Config.Load()
-    if err != nil || cfg.RunMode("gpu") != config.RunQueue {
-        t.Fatalf("re-binding same cloud instance cleared run_mode: %+v %v", cfg.RunModes, err)
-    }
-
-    // 2. CloudAcquire with explicit RemoteBase == DefaultRemoteBase records RemoteBaseExplicit
-    //    so CloudBind --request does NOT overwrite it with AutoDLRemoteBase.
+    r, acc, _ := cloudResourcesFixture(t, p, ops)
     receipt, err := r.Cloud.Receipts.New(cloud.Receipt{
         Operation: "acquire", Account: "demo", Settings: acc,
         Target: "explicit-dir", RemoteBase: DefaultRemoteBase, RemoteBaseExplicit: true,

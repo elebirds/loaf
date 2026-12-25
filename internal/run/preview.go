@@ -14,7 +14,7 @@ type RunPreview struct {
     DryRun            bool                `json:"dry_run"`
     Root              string              `json:"root"`
     Target            string              `json:"target"`
-    RunMode           config.RunMode      `json:"run_mode"`
+    RunMode           string              `json:"run_mode"`
     Args              []string            `json:"args"`
     SetupPresent      bool                `json:"setup_present"`
     EnvironmentKeys   []string            `json:"environment_keys"`

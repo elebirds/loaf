@@ -174,12 +174,12 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal(enabled)
         }
         coordinator := f.shell(`pgrep -f "^/home/researcher/.local/share/loaf/bin/$1/loaf-runner __coordinate "`, before.Version)
-        first := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--queue", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; while [ ! -f /tmp/loaf-v1-queue-release ]; do sleep .03; done; printf old >outputs/result.txt`)
+        first := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; while [ ! -f /tmp/loaf-v1-queue-release ]; do sleep .03; done; printf old >outputs/result.txt`)
         if first.Queue == nil || first.QueueRequestID == "" {
             t.Fatal(first)
         }
         sourceFile(t, secondProject, "input.txt", "frozen-new-input")
-        second := compatibilityData[execution.View](t, current, secondProject, 0, "run", "--queue", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; cat input.txt >outputs/result.txt`)
+        second := compatibilityData[execution.View](t, current, secondProject, 0, "run", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; cat input.txt >outputs/result.txt`)
         if second.Queue == nil || second.Queue.TargetID != first.Queue.TargetID || second.Queue.Sequence <= first.Queue.Sequence {
             t.Fatal("upgrade created a second capacity ledger", first, second)
         }
@@ -189,7 +189,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
         }
         sourceFile(t, secondProject, "input.txt", "later-edit")
         compatibilityData[any](t, current, secondProject, 0, "sync", "--json")
-        canceled := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--queue", "--json", "--", "/bin/true")
+        canceled := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--json", "--", "/bin/true")
         if canceled.Queue == nil {
             t.Fatal(canceled)
         }

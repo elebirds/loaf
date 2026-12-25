@@ -65,7 +65,7 @@ saved work. The v1.0 SQLite layouts are:
 - **Remote machine queue ledger**:
   `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`,
   `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC.
-  **Schema 3**, 2 tables (`queue_owner`, `queue_requests`).
+  **Schema 4**, 2 tables (`queue_owner`, `queue_requests`).
 
 Every database records its formal or development compatibility series. Copying a
 development database into the formal directory does not convert it into formal

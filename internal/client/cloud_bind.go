@@ -303,16 +303,13 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                     if err != nil {
                         return result, err
                     }
-                    prev, exists := latest.Targets[name]
+                    prev := latest.Targets[name]
                     sameBinding := prev.Cloud != nil && *prev.Cloud == b
                     if err := c.Config.Add(ctx, name, target, replace || sameBinding); err != nil {
                         return result, err
                     }
-                    if exists && (prev.Cloud == nil || prev.Cloud.Ref != b.Ref) {
-                        delete(latest.RunModes, name)
-                    }
                     latest.Targets[name] = target
-                    c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
+                    c.Settings.Targets = latest.Targets
                     result.RemoteBase = target.RemoteBase
                     result.Status = "ready"
                     return result, nil
@@ -352,13 +349,10 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
                         return result, err
                     }
                     if exists {
-                        if prev.Cloud == nil || prev.Cloud.Ref != b.Ref {
-                            delete(latest.RunModes, name)
-                        }
                         refreshManagedSSHConfig(c.Config, c.HomeDir)
                     }
                     latest.Targets[name] = target
-                    c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
+                    c.Settings.Targets = latest.Targets
                     result.RemoteBase = target.RemoteBase
                     result.Status = "ready"
                     result.SSHKeyAuthorized = c.authorizeDefaultSSHKey(deadline, target)

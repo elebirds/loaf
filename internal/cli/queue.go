@@ -8,7 +8,6 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/client"
-    "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/i18n"
     "github.com/elebirds/loaf/internal/queue"
@@ -28,7 +27,7 @@ func (c *invocation) queue(ctx context.Context, path string) (any, error) {
         })
     case "queue enable":
         v := g.Queue.Enable
-        enabled, err := c.app.Queue.Enable(ctx, client.QueueEnableInput{
+        return c.app.Queue.Enable(ctx, client.QueueEnableInput{
             Target:       g.Target,
             Slots:        v.Slots,
             GPUs:         v.GPUs.Values,
@@ -37,14 +36,8 @@ func (c *invocation) queue(ctx context.Context, path string) (any, error) {
             Webhook:      v.Webhook,
             Policy:       c.policy,
         })
-        if err == nil && enabled.Status != nil && enabled.RunMode == config.RunDirect {
-            action, actionErr := newNextAction("set_queue_default", []string{"loaf", "machine", "set", enabled.Target, "--run-mode", "queue"}, true)
-            if actionErr != nil {
-                return enabled.Result, actionErr
-            }
-            c.output.nextActions = []nextAction{action}
-        }
-        return enabled.Result, err
+    case "queue disable":
+        return c.app.Queue.Disable(ctx, g.Target, c.policy)
     case "queue pause":
         return c.app.Queue.SetPaused(ctx, client.QueuePauseInput{
             Target: g.Target,
@@ -75,7 +68,9 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
     if r.Status != nil {
         s := r.Status
         state := l.Text("queue_active")
-        if s.Paused {
+        if s.Slots == 0 {
+            state = l.Text("queue_disabled")
+        } else if s.Paused {
             state = l.Text("queue_paused")
         }
         fmt.Fprintln(out, l.Text("queue_status", map[string]any{

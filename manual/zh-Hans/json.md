@@ -56,10 +56,9 @@
 | `stop ID1 ID2 …` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
 | `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
-| `run --dry-run` | `run_mode`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
+| `run --dry-run` | `run_mode`（`auto` 或 `direct`）、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
 | `machine add/use/remove` | 保存的别名、项目选择或删除结果 |
-| `machine set` | `target` 与 `run_mode`（`direct` 或 `queue`） |
 | `machine ssh-config` | `content`、`written`、`targets`，可选 `path` 与 `include_added` |
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
 | `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
@@ -129,7 +128,6 @@ loaf help run --json
 可选 `next_actions[]` 条目包含 `kind`、`command`（以 `loaf` 开头的 argv 数组）和 `requires_confirmation`。请直接把 `command` 当作 argv 执行，不要按空格拆分展示文本；附加 `--json` 等 Loaf 选项时放在 `--` 之前。建议永不包含凭据、私有环境变量或 `--yes`，且 `requires_confirmation: false` 不代表自动授予付费或破坏性操作权限。
 
 常见示例：
-- 若本地别名默认直跑，成功的 `queue enable` 会建议 `set_queue_default`，并标记 `requires_confirmation: true`。执行建议会影响本地所有使用该别名的项目。
 - `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，直跑的准备记录建议 `status ID --local`（动作类型为 `status`）。任务键重复或提交结果未确认时建议查询原任务 `status ID`。已清理任务不建议数据操作。
 - 若本次返回 `NOT_SUBMITTED`，直跑不附加后续命令。队列模式提供 `cancel_preparation`（`loaf stop ID`，`requires_confirmation: true`），可在原项目放弃这条准备记录。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。

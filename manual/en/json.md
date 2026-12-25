@@ -107,10 +107,9 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
-| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
+| `run --dry-run` | `run_mode` (`auto` or `direct`), normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
-| `machine set` | `target` and `run_mode` (`direct` or `queue`) |
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
 | `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
 | `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
@@ -242,9 +241,6 @@ and `requires_confirmation: false` does not grant authorization for paid or
 destructive actions.
 
 Examples:
-- When the local alias defaults to direct runs, a successful `queue enable`
-  suggests `set_queue_default` with `requires_confirmation: true`. The command
-  changes the default for all local projects using that alias.
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `status ID --local`
   (saved direct preparation, kind `status`). A duplicate job key or an

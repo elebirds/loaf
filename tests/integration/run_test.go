@@ -378,7 +378,11 @@ func TestProjectMismatchRecovery(t *testing.T) {
     }
     queueCLI(t, other, "enable", "--slots", "1")
     for _, mode := range []string{"direct", "queue"} {
-        code, out := cli(t, other, "run", "--"+mode, "--job-key", mode, "--json", "--", "/bin/sh", "-c", "touch /home/researcher/should-not-start")
+        args := []string{"run", "--job-key", mode, "--json"}
+        if mode == "direct" {
+            args = append(args, "--direct")
+        }
+        code, out := cli(t, other, append(args, "--", "/bin/sh", "-c", "touch /home/researcher/should-not-start")...)
         var reply struct {
             Data    execution.View
             Error   struct{ Code, Stage, Message, Hint string }

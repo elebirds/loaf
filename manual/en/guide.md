@@ -37,7 +37,7 @@ loaf check
 Connections with jump hosts, keys, ports, and `-F` configs work directly (use
 `--replace` to update an existing alias, or `loaf machine add -i` for inline
 prompts). Manage aliases locally with `loaf machine list`,
-`loaf machine show lab`, `loaf machine set lab --run-mode direct|queue`, and
+`loaf machine show lab`, and
 `loaf machine remove lab`. Removing an alias keeps saved runs and remote files
 intact and removes its `Host` block from an existing `~/.ssh/config.d/loaf`.
 
@@ -98,8 +98,7 @@ Key flags on `loaf run`:
   `-e KEY=` sets an empty value. Loaf shows only names in previews and does not
   echo the values into results or logs. Your workload can still print its own
   environment.
-- `--queue` / `--direct`: submit through the machine's FIFO GPU queue or force
-  direct execution (overriding `loaf machine set <alias> --run-mode`).
+- `--direct` bypasses automatic queuing for this submission only.
 - `run --pull` downloads outputs on success and returns `data.pull`. Set a
   positive wait of up to 24 hours with `--wait` or `[run] wait`. The same
   check applies to `--dry-run`. On `run` and `wait`, use `--into DIR` with `--pull`.

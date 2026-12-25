@@ -179,6 +179,15 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = start(root); err != nil {
             return result, err
         }
+    case "disable":
+        activity, err := lockMachineActivity(true)
+        if err != nil {
+            return result, errors.New("QUEUE_CAPACITY_BUSY")
+        }
+        defer activity.Close()
+        if err := store.Disable(ctx); err != nil {
+            return result, err
+        }
     case "reset":
         status, resetErr := resetQueue(ctx, root, store, identity)
         result.Status = &status
@@ -320,6 +329,9 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_BAD_REQUEST")
     }
     status, statusErr := store.Status(ctx)
+    if statusErr == nil && command.Action == "status" && status.Slots == 0 {
+        return result, errors.New("QUEUE_NOT_ENABLED")
+    }
     status.CoordinatorRunning = coordinatorRunning(root)
     // A machine query can revive backlog after reboot. Per-run show never wakes work.
     if machineQuery && statusErr == nil && status.Queued > 0 && !status.Paused && !status.CoordinatorRunning {

@@ -79,7 +79,7 @@ or owning state. Command details live in the public guide and nearby tests.
   - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
     schema 5, 3 tables (`ownership`, `sync_state`, `runs`).
   - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
-    formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 3,
+    formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 4,
     2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
     Machine queue status/list and `enable` can rebind a clone only with no
     reserved, queued, or preparing requests. Explicit `reset` closes all

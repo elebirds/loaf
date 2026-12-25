@@ -101,7 +101,7 @@ SQLite layouts in v1.0:
   3 tables (`ownership`, `sync_state`, `runs`).
 - **Remote machine queue database** (under `~/.local/share/loaf`):
   `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
-  for development and RC. **Schema 3**, 2 tables (`queue_owner`,
+  for development and RC. **Schema 4**, 2 tables (`queue_owner`,
   `queue_requests`), with `FileControlPersistWAL`.
 
 SQL transactions cover short metadata updates only; they never span SSH, HTTP,

@@ -13,7 +13,6 @@
 
 ```bash
 loaf queue enable --target gpu --slots 1
-loaf machine set gpu --run-mode queue
 ```
 
 每个项目在自己的目录中提交一次。保留自动分配的独立远端目录，产物写入 `outputs/` 或配置 `outputs.paths`。显式传 `--wait 0s` 可以覆盖项目原有的等待偏好。
@@ -40,7 +39,7 @@ A 跑完后，B 可以接着使用显卡，A 的 Agent 同时分析结果。会�
 
 ## 启用 GPU 感知的 FIFO 队列
 
-在目标机器上启用一次队列。若本地别名仍默认直跑，Loaf 会提示 `loaf machine set ALIAS --run-mode queue`。执行这条命令才会改变本地所有使用该别名的项目的默认提交方式。仅本次排队可用 `run --queue`。
+同一远端机器、同一 SSH 用户启用一次即可。所有项目和机器别名自动共用队列，默认一个槽位。暂停时仍可入队。`loaf queue disable --target gpu` 仅在空闲时关闭排队和队列空闲关机，保留历史和产物。
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
@@ -56,14 +55,11 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m -
 
 ## 通过 `loaf run` 统一提交队列任务
 
-队列提交直接使用同一个 `loaf run` 命令——单次传 `--queue`，或通过 `loaf machine set` 设为目标默认模式：
+普通 `run` 自动查询远端队列，查询失败时中止提交。单次传 `--direct` 可绕过队列，即使暂停期间也能直跑，可能与其他任务同时使用 GPU。
 
 ```bash
-# 单次入队提交
-loaf run --target gpu --queue --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
+loaf run --target gpu --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
-# 或将该机器别名设为默认入队模式（需要直连时用 --direct 单次覆盖）
-loaf machine set gpu --run-mode queue
 loaf run --target gpu --tag sweep --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
@@ -77,7 +73,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 队列任务是一等公民：
 - 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
 - `loaf wait r_A r_B --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
-- `loaf run --queue --wait 30m --pull` 与直连 `run --wait` 行为完全一致。
+- `loaf run --wait 30m --pull` 与直连 `run --wait` 行为完全一致。
 - `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。
 
 ## 查看、暂停、恢复与重置队列
@@ -198,7 +194,7 @@ loaf run --target gpu --wait 30m --webhook https://hooks.example/loaf -- python3
 | --- | --- | --- |
 | 任务定位、本地终态缓存、`job_keys`、云操作收据 | 本地 SQLite（`stable-v1/state.db`／`state-v4/state.db`，schema 6） | 保留在本地；`loaf status` 直接读取终态缓存，无需连旧机。 |
 | 远端权威任务控制状态 | 项目 `<remote-dir>/.loaf-control-v3/state.sqlite3`（schema 5，3 张表） | 随远端磁盘移除。 |
-| 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 3，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
+| 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 4，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
 | 工作副本、日志、产物、共享目录 | 项目 `runs/<run-id>/` 与 `shared/` | 仅保留已拉回本地（或已克隆到新实例）的文件。 |
 
 在释放或销毁远端实例前，请先确认任务结束并拉回所需产物（`loaf pull <run-id>`）。

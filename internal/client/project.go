@@ -30,20 +30,7 @@ type UseResult struct {
 type TargetEntry struct {
     Name string `json:"name"`
     config.Target
-    Selected bool           `json:"selected"`
-    RunMode  config.RunMode `json:"run_mode"`
-}
-
-type RunModeResult struct {
-    Target  string         `json:"target"`
-    RunMode config.RunMode `json:"run_mode"`
-}
-
-func (c *Machines) SetRunMode(ctx context.Context, name string, mode config.RunMode) (RunModeResult, error) {
-    if err := c.Config.SetRunMode(ctx, name, mode); err != nil {
-        return RunModeResult{}, err
-    }
-    return RunModeResult{Target: name, RunMode: mode}, nil
+    Selected bool `json:"selected"`
 }
 
 // TargetChoice reports project preference without creating one.
@@ -137,7 +124,7 @@ func (c *Machines) Targets(ctx context.Context, name string) (TargetsResult, err
     }
     result := TargetsResult{Targets: []TargetEntry{}, Project: choice}
     for _, name := range names {
-        result.Targets = append(result.Targets, TargetEntry{Name: name, Target: c.Settings.Targets[name], Selected: choice.Target == name, RunMode: c.Settings.RunMode(name)})
+        result.Targets = append(result.Targets, TargetEntry{Name: name, Target: c.Settings.Targets[name], Selected: choice.Target == name})
     }
     return result, nil
 }

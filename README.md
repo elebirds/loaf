@@ -109,9 +109,9 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 # Dedicated instance. Pull results, then request shutdown if Loaf is idle.
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
 
-# Shared instance. Enabling leaves the local alias unchanged. Use --queue per run.
+# Enable FIFO once for the remote SSH user. Add --direct for a one-off bypass.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
-loaf run --target gpu --queue -- python3 train.py
+loaf run --target gpu -- python3 train.py
 ```
 
 On a dedicated Standard pay-as-you-go instance, combine a run limit, shutdown on completion and an AutoDL deadline. The deadline can interrupt every job and download. See [shutdown options](manual/en/async.md).

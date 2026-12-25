@@ -18,7 +18,6 @@ configure the queue and set the default for all local projects using `gpu`.
 
 ```bash
 loaf queue enable --target gpu --slots 1
-loaf machine set gpu --run-mode queue
 ```
 
 For each project, run the following in its own directory. Keep the default
@@ -57,10 +56,11 @@ on a shared machine.
 
 ## Enable a GPU-aware FIFO queue
 
-Enable the queue once on the target machine. If the local alias still
-defaults to direct runs, Loaf suggests `loaf machine set ALIAS --run-mode queue`.
-That separate command changes the default for every local project using the
-alias. You can also choose `run --queue` for a single submission.
+Enable once for the remote machine and SSH user. Every project and alias
+then joins the same queue. The default is one slot. Pausing stops dispatch
+while still accepting submissions. `loaf queue disable --target gpu` returns
+to direct execution only when idle and cancels queue idle shutdown.
+History and results remain available.
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
@@ -92,15 +92,13 @@ bypass cooperative queue limits.
 
 ## Submit queued work with `loaf run`
 
-Queued submission uses the same `loaf run` command—either per invocation with
-`--queue`, or as a target default via `loaf machine set`:
+A normal run checks the remote queue. A failed check aborts submission.
+Use `--direct` for a single exception. It bypasses slot allocation and can
+overlap other work, including while dispatch is paused.
 
 ```bash
-# One-off queued submission
-loaf run --target gpu --queue --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
+loaf run --target gpu --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
-# Or make queue mode the default for an alias (override once with --direct)
-loaf machine set gpu --run-mode queue
 loaf run --target gpu --tag sweep --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
@@ -131,7 +129,7 @@ Queued tasks are first-class runs:
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
   and no exit code. A query failure or unconfirmed dispatch stays pending.
-- `loaf run --queue --wait 30m --pull` works identically to direct `run --wait`.
+- `loaf run --wait 30m --pull` works identically to direct `run --wait`.
 - `loaf logs`, `loaf pull`, `loaf stop`, and `loaf clean` accept the same run ID.
   Before dispatch, finite `logs --json` reports `status: "queued"` rather than
   an unconfirmed launch.
@@ -211,8 +209,7 @@ Only direct AutoDL Standard pay-as-you-go runs support these deadline flags. Loa
 ## Single-run & wait auto-stop (`--auto-stop`)
 
 When shutdown is authorized, use `--auto-stop` on a direct run or on a cloud
-batch wait. Queued `run` rejects `--auto-stop`, including when queue mode comes
-from the machine default. Use `queue enable --idle-shutdown` for unattended
+batch wait. Queued `run` rejects `--auto-stop`. Use `queue enable --idle-shutdown` for unattended
 shutdown of an idle queue, or `wait --auto-stop` for a cloud batch.
 
 ```bash
@@ -315,7 +312,7 @@ RC builds use `state-v4/state.db`), using local schema 6 (5 tables).
 | --- | --- | --- |
 | Run locators, cached terminal status, `job_keys`, cloud receipts | Local SQLite (`stable-v1/state.db` / `state-v4/state.db`, schema 6) | Retained locally. `loaf status` serves cached terminal runs without SSH. |
 | Authoritative remote run control state | Project `<remote-dir>/.loaf-control-v3/state.sqlite3` (schema 5, 3 tables) | Removed with the remote disk. |
-| Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 3, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
+| Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 4, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
 | Work copies, logs, outputs, shared dirs | Project `runs/<run-id>/` and `shared/` | Only outputs already pulled locally (or cloned to a new instance) remain. |
 
 Before releasing or destroying a remote instance, finish or stop active work and

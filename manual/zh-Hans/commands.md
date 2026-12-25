@@ -32,7 +32,8 @@
 | `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
 | `loaf queue` | `loaf queue` | 将任务加入可选的单机 FIFO 队列。 |
 | `loaf queue list` | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
-| `loaf queue enable` | `loaf queue enable --slots 1` | 显式启用固定并发额度的 FIFO 派发。 |
+| `loaf queue enable` | `loaf queue enable --slots 1` | 为这台机器的当前 SSH 用户启用自动排队。 |
+| `loaf queue disable` | `loaf queue disable --target gpu` | 仅在机器空闲时关闭排队及队列空闲关机。 |
 | `loaf queue pause` | `loaf queue pause` | 暂停新派发，运行中任务继续。 |
 | `loaf queue resume` | `loaf queue resume` | 从持久队列恢复派发。 |
 | `loaf queue reset` | `loaf queue reset` | 重置孤立或克隆迁移后的目标队列。 |
@@ -46,7 +47,6 @@
 | `loaf machine show` | `loaf machine show lab` | 查看一台机器的配置。 |
 | `loaf machine add` | `loaf machine add lab --ssh lab-gpu` | 保存 SSH 机器别名。 |
 | `loaf machine use` | `loaf machine use lab` | 选择当前项目的默认机器。 |
-| `loaf machine set` | `loaf machine set lab --run-mode queue` | 设置 run 向此机器别名提交新任务的方式。 |
 | `loaf machine remove` | `loaf machine remove lab` | 移除本地机器别名，保留任务和远端文件。 |
 | `loaf machine ssh-config` | `loaf machine ssh-config` | 为已配置机器生成 OpenSSH 配置片段。 |
 | `loaf exec` | `loaf exec -- nvidia-smi` | 在所选机器上执行前台命令。 |

@@ -13,8 +13,7 @@ func TestUXHQueuePreviewStaysOffline(t *testing.T) {
     q.Remote, q.Projects.Runs = nil, nil
     q.Projects.State = local.New(t.TempDir())
     args := []string{"printf", "space here", "$(literal)", ""}
-    yes := true
-    input := RunInput{Target: new("lab"), Queue: &yes, DryRun: true, Args: args, Name: "trial", Tags: []string{"seed 1", "baseline", "seed 1"}}
+    input := RunInput{Target: new("lab"), DryRun: true, Args: args, Name: "trial", Tags: []string{"seed 1", "baseline", "seed 1"}}
     result, err := q.Projects.Run(context.Background(), input, RunFeedback{})
     if err != nil || result.Preview == nil || result.Run != nil || len(*remote.order) != 0 {
         t.Fatal(result, err)

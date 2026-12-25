@@ -86,9 +86,9 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 # 独占实例。前台拉回产物，确认 Loaf 空闲后再请求关机。
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
 
-# 共享实例。启用队列保留本地别名的默认设置，单次排队加 --queue。
+# 同一远端用户启用一次，所有项目自动排队。单次直跑加 --direct。
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
-loaf run --target gpu --queue -- python3 train.py
+loaf run --target gpu -- python3 train.py
 ```
 
 独占的普通按量实例可同时设置任务时限、结束关机和平台定时关机。平台到点会中断整台机器的工作，包括下载。详见[如何选择关机方式](manual/zh-Hans/async.md)。

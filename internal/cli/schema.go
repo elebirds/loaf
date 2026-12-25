@@ -40,22 +40,16 @@ type grammar struct {
 }
 
 type machineCommand struct {
-    List      struct{}          `cmd:"" default:"1" help:"machine_list_short" example:"loaf machine list"`
-    Show      requiredName      `cmd:"" help:"machine_show_short" example:"loaf machine show lab"`
-    Add       addCommand        `cmd:"" help:"add_short" example:"loaf machine add lab --ssh lab-gpu"`
-    Use       requiredName      `cmd:"" help:"use_short" example:"loaf machine use lab"`
-    Set       machineSetCommand `cmd:"" help:"machine_set_short" example:"loaf machine set lab --run-mode queue"`
-    Remove    requiredName      `cmd:"" help:"remove_short" example:"loaf machine remove lab"`
-    SSHConfig sshConfigCommand  `cmd:"" name:"ssh-config" help:"machine_ssh_config_short" example:"loaf machine ssh-config"`
+    List      struct{}         `cmd:"" default:"1" help:"machine_list_short" example:"loaf machine list"`
+    Show      requiredName     `cmd:"" help:"machine_show_short" example:"loaf machine show lab"`
+    Add       addCommand       `cmd:"" help:"add_short" example:"loaf machine add lab --ssh lab-gpu"`
+    Use       requiredName     `cmd:"" help:"use_short" example:"loaf machine use lab"`
+    Remove    requiredName     `cmd:"" help:"remove_short" example:"loaf machine remove lab"`
+    SSHConfig sshConfigCommand `cmd:"" name:"ssh-config" help:"machine_ssh_config_short" example:"loaf machine ssh-config"`
 }
 
 type sshConfigCommand struct {
     Write bool `help:"flag_ssh_config_write"`
-}
-
-type machineSetCommand struct {
-    Name    string `arg:"" help:"name_arg" value-type:"name"`
-    RunMode string `required:"" enum:"direct,queue" help:"flag_run_mode"`
 }
 
 type requiredName struct {
@@ -108,15 +102,14 @@ type runCommand struct {
     Tag           []string       `sep:"none" help:"flag_run_tag"`
     JobKey        *string        `help:"flag_job_key"`
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
-    Queue         *bool          `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
-    Direct        *bool          `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
+    Direct        bool           `help:"flag_run_direct" ux-group:"common"`
     Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull          bool           `help:"flag_run_pull" ux-group:"common"`
     Into          *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
-    AutoStop      bool           `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
+    AutoStop      bool           `help:"flag_auto_stop" ux-group:"advanced"`
     Webhook       *string        `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
     Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
@@ -186,11 +179,12 @@ type cleanCommand struct {
 }
 
 type queueCommand struct {
-    List   queueListCommand   `cmd:"" default:"1" help:"queue_list_short" example:"loaf queue list"`
-    Enable queueEnableCommand `cmd:"" help:"queue_enable_short" example:"loaf queue enable --slots 1"`
-    Pause  struct{}           `cmd:"" help:"queue_pause_short" example:"loaf queue pause"`
-    Resume struct{}           `cmd:"" help:"queue_resume_short" example:"loaf queue resume"`
-    Reset  struct{}           `cmd:"" help:"queue_reset_short" example:"loaf queue reset"`
+    List    queueListCommand   `cmd:"" default:"1" help:"queue_list_short" example:"loaf queue list"`
+    Enable  queueEnableCommand `cmd:"" help:"queue_enable_short" example:"loaf queue enable --slots 1"`
+    Disable struct{}           `cmd:"" help:"queue_disable_short" example:"loaf queue disable --target gpu"`
+    Pause   struct{}           `cmd:"" help:"queue_pause_short" example:"loaf queue pause"`
+    Resume  struct{}           `cmd:"" help:"queue_resume_short" example:"loaf queue resume"`
+    Reset   struct{}           `cmd:"" help:"queue_reset_short" example:"loaf queue reset"`
 }
 
 type queueListCommand struct {

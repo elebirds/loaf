@@ -68,7 +68,7 @@ func TestInvalidProjectEnvironmentFailsDuringPlanning(t *testing.T) {
         t.Fatal(err)
     }
     feedback := RunFeedback{Progress: func(p Progress) { t.Fatal("started remote work", p) }}
-    for _, in := range []RunInput{{DryRun: true}, {Direct: new(true)}, {Queue: new(true)}} {
+    for _, in := range []RunInput{{DryRun: true}, {Direct: true}} {
         in.Args = []string{"true"}
         result, err := c.Run(t.Context(), in, feedback)
         var f *fault.Error
@@ -328,16 +328,15 @@ func TestRunAutoStopArmsSupervisorWhenCloudWaitDoesNotReachTerminal(t *testing.T
 
 func TestRunAutoStopRejectsConfiguredQueueModeButAllowsExplicitDirect(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
-    q.Projects.Settings.RunModes = map[string]config.RunMode{"lab": config.RunQueue}
-    in := RunInput{AutoStop: true, DryRun: true}
+    in := RunInput{AutoStop: true}
     _, err := q.Projects.Run(t.Context(), in, RunFeedback{})
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Message != "run_queue_auto_stop_conflict" || len(*remote.order) != 0 {
+    if !errors.As(err, &failure) || failure.Message != "run_queue_auto_stop_conflict" || !slices.Equal(*remote.order, []string{"status"}) {
         t.Fatalf("configured queue mode accepted per-job stop: %v", err)
     }
-    in.Direct = new(true)
+    in.Direct, in.DryRun = true, true
     result, err := q.Projects.Run(t.Context(), in, RunFeedback{})
-    if err != nil || result.Preview == nil || result.Preview.RunMode != config.RunDirect || !result.Preview.AutoStop {
+    if err != nil || result.Preview == nil || result.Preview.RunMode != "direct" || !result.Preview.AutoStop {
         t.Fatalf("could not explicitly select direct auto-stop: %+v %v", result.Preview, err)
     }
 }
@@ -385,7 +384,7 @@ func TestRunAutoStopSkipsBusyQueueAndDisarmsFallback(t *testing.T) {
         }
         return queue.Result{Status: &queue.Status{TargetID: "target-test", Queued: 1}}, nil
     }))
-    result, err := projects.Run(t.Context(), RunInput{Target: new("gpu"), Wait: new("1m"), AutoStop: true, Args: []string{"true"}}, RunFeedback{})
+    result, err := projects.Run(t.Context(), RunInput{Direct: true, Target: new("gpu"), Wait: new("1m"), AutoStop: true, Args: []string{"true"}}, RunFeedback{})
     var failure *fault.Error
     if !errors.As(err, &failure) || failure.Code != "QUEUE_NOT_IDLE" || probes != 1 || len(provider.stopped) != 0 ||
         result.Run == nil || result.Run.AutoStop == nil || result.Run.AutoStop.Status != "skipped" ||
@@ -416,7 +415,7 @@ func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
             }
             checkStop := func() {
                 t.Helper()
-                input := RunInput{Target: new("gpu"), Args: []string{"true"}}
+                input := RunInput{Direct: true, Target: new("gpu"), Args: []string{"true"}}
                 if mode == "run" {
                     input.Wait, input.AutoStop = new("1m"), true
                 }
@@ -581,5 +580,23 @@ func TestRunAndWaitAutoStopUseCloudPowerOffAPI(t *testing.T) {
         IDs: []string{staticRes.Run.ID}, Timeout: time.Minute, AutoStop: true, Policy: CallPolicy{Batch: true},
     }, nil); err == nil {
         t.Fatal("expected wait --auto-stop to reject static non-cloud target")
+    }
+}
+
+func TestRunDoesNotBypassUnknownQueue(t *testing.T) {
+    for _, code := range []string{"QUEUE_BAD_SCHEMA", "SSH_FAILED", ""} {
+        t.Run(code, func(t *testing.T) {
+            q, _, transfer, _, _ := queueClientFixture(t)
+            q.Remote = stopQueueProbe(func(_ config.Target, _ string, _ wire.Request) (queue.Result, error) {
+                if code == "" {
+                    return queue.Result{}, nil
+                }
+                return queue.Result{}, &ssh.RemoteError{Code: code}
+            })
+            res, err := q.Projects.Run(t.Context(), RunInput{JobKey: new("test")}, RunFeedback{})
+            if err == nil || res.Run != nil || len(transfer.snapshots) != 0 {
+                t.Fatal("unverified queue reached submission", res, err)
+            }
+        })
     }
 }

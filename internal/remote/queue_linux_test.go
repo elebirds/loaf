@@ -817,3 +817,45 @@ func TestCheckShutdownRequiresEligibleRunSameBootAndIdleMachine(t *testing.T) {
     _, err = Handle(idle)
     expectCode(t, err, "MACHINE_NOT_IDLE")
 }
+
+func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
+    root, identity, store := queueFixture(t)
+    ctx := t.Context()
+    if _, err := store.ConfigureOptions(ctx, 1, nil, 1, new(int64(60000))); err != nil {
+        t.Fatal(err)
+    }
+    disable := func() error {
+        _, err := queueControlAt(ctx, wire.Request{Version: wire.Version, FormatVersion: wire.FormatVersion, Queue: &queue.Command{Action: "disable"}}, root, identity, nil)
+        return err
+    }
+    r := queue.Request{FormatVersion: queue.Version, ID: "q_hold", RunID: "r_hold", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
+    e := queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}
+    if _, err := store.Prepare(ctx, r, e); err != nil {
+        t.Fatal(err)
+    }
+    if err := disable(); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
+        t.Fatal("disabled during preparation", err)
+    }
+    if _, err := store.Cancel(ctx, r.ID); err != nil {
+        t.Fatal(err)
+    }
+    if err := disable(); err != nil {
+        t.Fatal(err)
+    }
+    if s, err := store.Status(ctx); err != nil || s.Slots != 0 || s.IdleShutdownMillis != 0 {
+        t.Fatal(s, err)
+    }
+    if row, err := store.Entry(ctx, r.ID); err != nil || row.Request.State != "canceled" {
+        t.Fatal(row, err)
+    }
+    r.ID, r.RunID = "q_new", "r_new"
+    if _, err := store.Prepare(ctx, r, e); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
+        t.Fatal("stale admission", err)
+    }
+    if _, err := store.ConfigureOptions(ctx, 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Prepare(ctx, r, e); err != nil {
+        t.Fatal(err)
+    }
+}

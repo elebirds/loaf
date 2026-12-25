@@ -148,7 +148,7 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
 func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
     c := q.Projects
-    base := RunInput{Queue: new(true), Env: []string{"TOKEN=private-overridden", "VALUE=contains=equals", "TOKEN=private-final", "EMPTY="}}
+    base := RunInput{Env: []string{"TOKEN=private-overridden", "VALUE=contains=equals", "TOKEN=private-final", "EMPTY="}}
     previewInput := base
     previewInput.DryRun = true
     preview, err := c.Run(t.Context(), previewInput, RunFeedback{})
@@ -222,9 +222,7 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
 }
 
 func submitQueuedForTest(ctx context.Context, q *Queues, in RunInput) (RunResult, error) {
-    yes := true
     zero := "0s"
-    in.Queue = &yes
     if in.Wait == nil {
         in.Wait = &zero
     }
@@ -289,7 +287,7 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
         t.Fatalf("invalid capacity reached SSH: %v", checker.targets)
     }
     enabled, err := q.Enable(ctx, QueueEnableInput{Slots: 1, IdleShutdown: new(time.Duration(0))})
-    if err != nil || enabled.Target != "lab" || enabled.RunMode != config.RunDirect || q.Projects.Settings.RunMode("lab") != config.RunDirect {
+    if err != nil || enabled.Status == nil {
         t.Fatal(enabled, err)
     }
     cmd := remote.enabled
@@ -301,9 +299,8 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
         t.Error("explicit webhook clear looked up the old bearer")
         return "", false
     }
-    q.Projects.Settings.RunModes = map[string]config.RunMode{"lab": config.RunQueue}
     enabled, err = q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2), Webhook: new("  ")})
-    if err != nil || enabled.RunMode != config.RunQueue {
+    if err != nil || enabled.Status == nil {
         t.Fatal(enabled, err)
     }
     cmd = remote.enabled
@@ -529,7 +526,6 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
     t.Run("queue_canceled", func(t *testing.T) {
         q, remote, _, _, _ := queueClientFixture(t)
         ctx := context.Background()
-        yes := true
         wait := "5s"
         remote.onShow = func() {
             entries, _, _ := remote.store.List(ctx, 10)
@@ -539,7 +535,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         }
         // First show returns queued, onShow cancels it, next show sees canceled!
         // Even simpler: cancel right before show returns by checking inside onShow on 1st call.
-        res, err := q.Projects.Run(ctx, RunInput{Queue: &yes, Wait: &wait}, RunFeedback{
+        res, err := q.Projects.Run(ctx, RunInput{Wait: &wait}, RunFeedback{
             Log: func(execution.View, string) error { return nil },
         })
         if err != nil || res.Run == nil || res.Run.Status != "stopped" || res.Run.Reason != "QUEUE_CANCELED" {
@@ -552,10 +548,9 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         q, remote, _, _, _ := queueClientFixture(t)
         ctx, cancel := context.WithCancel(context.Background())
         defer cancel()
-        yes := true
         wait := "10s"
         remote.onShow = func() { cancel() }
-        _, err := q.Projects.Run(ctx, RunInput{Queue: &yes, Wait: &wait}, RunFeedback{
+        _, err := q.Projects.Run(ctx, RunInput{Wait: &wait}, RunFeedback{
             Log: func(execution.View, string) error { return nil },
         })
         var f *fault.Error
@@ -567,7 +562,6 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
     t.Run("waits_past_dispatch_attempt_before_following_unconfirmed", func(t *testing.T) {
         q, remote, _, _, _ := queueClientFixture(t)
         ctx := context.Background()
-        yes := true
         wait := "5s"
         shows, follows := 0, 0
         q.Projects.Runs.Remote = remoteStub{follow: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
@@ -598,7 +592,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
                 }
             }
         }
-        _, err := q.Projects.Run(ctx, RunInput{Queue: &yes, Wait: &wait}, RunFeedback{
+        _, err := q.Projects.Run(ctx, RunInput{Wait: &wait}, RunFeedback{
             Log: func(execution.View, string) error { return nil },
         })
         if err != nil || follows != 1 {

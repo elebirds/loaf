@@ -62,8 +62,16 @@ type Service struct {
     Observations ObservationStore
 }
 
+// Admission checks the remote queue before any local claim or launch.
+type Admission interface {
+    QueueTarget(context.Context, task.RunRef, bool) (string, error)
+    PrepareQueued(context.Context, task.RunRef, SubmitInput) error
+    Enqueue(context.Context, task.RunRef, bool) (View, error)
+}
+
 // SubmitInput carries the execution and metadata resolved during local planning.
 type SubmitInput struct {
+    Admission                Admission
     BeforeLaunch             func(context.Context, task.RunRef) error
     Claim                    func(context.Context, task.RunRef) (task.RunRef, error)
     Project                  config.Project
@@ -304,12 +312,12 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if err != nil {
         return View{}, err
     }
-    var id [12]byte
+    var id [24]byte
     if _, err := rand.Read(id[:]); err != nil {
         return View{}, err
     }
     ref := task.RunRef{
-        ID:         "r_" + hex.EncodeToString(id[:]),
+        ID:         "r_" + hex.EncodeToString(id[:12]),
         ProjectID:  in.Project.ID,
         Target:     in.Target,
         Connection: in.Connection,
@@ -322,6 +330,21 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         Submission: "preparing",
     }
     ref.Name, ref.Tags = metadata.Name, metadata.Tags
+    if in.Admission != nil {
+        ref.QueueTargetID, err = in.Admission.QueueTarget(ctx, ref, in.Batch)
+        if err != nil {
+            return View{}, err
+        }
+        if ref.QueueTargetID != "" {
+            if in.AutoStop {
+                return View{}, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
+            }
+            if in.BeforeLaunch != nil {
+                return View{}, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
+            }
+            ref.QueueRequestID = "q_" + hex.EncodeToString(id[12:])
+        }
+    }
     if in.Claim != nil {
         claimed, err := in.Claim(ctx, ref)
         if err != nil {
@@ -343,10 +366,18 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return result, err
         }
     }
+    if ref.QueueRequestID != "" {
+        if err := in.Admission.PrepareQueued(ctx, ref, in); err != nil {
+            return SavedView(ref), err
+        }
+    }
     notify("syncing")
     prepared, err := s.SyncRun(ctx, ref, in.Plan, in.Batch)
     if err != nil {
         return prepared, err
+    }
+    if ref.QueueRequestID != "" {
+        return in.Admission.Enqueue(ctx, ref, in.Batch)
     }
     if in.BeforeLaunch != nil {
         if err := in.BeforeLaunch(ctx, ref); err != nil {

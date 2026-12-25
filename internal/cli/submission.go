@@ -25,7 +25,6 @@ func (c *invocation) runInput() (client.RunInput, error) {
         Name:       v.Name,
         Tags:       v.Tag,
         JobKey:     v.JobKey,
-        Queue:      v.Queue,
         Direct:     v.Direct,
         Pull:       v.Pull,
         Into:       v.Into,

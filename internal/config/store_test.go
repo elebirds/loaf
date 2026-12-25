@@ -8,7 +8,6 @@ import (
     "path/filepath"
     "testing"
 
-    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/testutil"
 )
 
@@ -120,36 +119,6 @@ func TestDiscoverPropagatesContextCancellationAndStoreLoadValidatesTargets(t *te
         if _, err := s.Load(); err == nil {
             t.Fatalf("Store.Load accepted invalid target config:\n%s", body)
         }
-    }
-}
-
-func TestStoreAddPreservesRunModeForSameCloudInstanceOnly(t *testing.T) {
-    s := testStore(t)
-    ctx := context.Background()
-    acc := cloud.Account{Provider: "autodl", DefaultProduct: "standard", Credential: cloud.CredentialRef{Mode: "session", Env: "TOK"}}
-    b1 := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "demo", ID: "inst-1"}, Settings: acc}
-    b2 := cloud.Binding{Ref: cloud.Ref{Provider: "autodl", Product: "standard", Account: "demo", ID: "inst-2"}, Settings: acc}
-    if err := s.Add(ctx, "gpu", Target{Cloud: &b1, RemoteBase: "~/projects"}, false); err != nil {
-        t.Fatal(err)
-    }
-    if err := s.SetRunMode(ctx, "gpu", RunQueue); err != nil {
-        t.Fatal(err)
-    }
-    // Re-binding the exact same cloud instance (e.g., updating RemoteBase) preserves RunQueue.
-    if err := s.Add(ctx, "gpu", Target{Cloud: &b1, RemoteBase: "/root/autodl-tmp/loaf/projects"}, true); err != nil {
-        t.Fatal(err)
-    }
-    cfg, err := s.Load()
-    if err != nil || cfg.RunMode("gpu") != RunQueue {
-        t.Fatalf("same-instance rebind cleared run_mode: %+v %v", cfg.RunModes, err)
-    }
-    // Replacing with a different cloud instance clears RunQueue.
-    if err := s.Add(ctx, "gpu", Target{Cloud: &b2, RemoteBase: "/root/autodl-tmp/loaf/projects"}, true); err != nil {
-        t.Fatal(err)
-    }
-    cfg, err = s.Load()
-    if err != nil || cfg.RunMode("gpu") != RunDirect {
-        t.Fatalf("different-instance replace kept old run_mode: %+v %v", cfg.RunModes, err)
     }
 }
 

@@ -12,7 +12,6 @@ type Request struct {
     TargetID      string     `json:"target_id"`
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
-    Tags          []string   `json:"tags,omitempty"`
     State         string     `json:"state"`
     Sequence      uint64     `json:"sequence"`
     Position      *int       `json:"position,omitempty"`

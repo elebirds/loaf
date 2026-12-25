@@ -318,7 +318,7 @@ other = "列出本项目的本地历史，或按 ID 或项目任务键查询单�
 other = "按完整任务 ID 查看或跟踪日志。"
 
 [flag_wait]
-other = "等待本次任务结束。省略时确认提交后返回。"
+other = "等待本次任务结束。"
 
 [flag_max_runtime]
 other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
@@ -599,7 +599,7 @@ other = "列表模式按已保存的机器别名筛选，不改变任务连接�
 other = "--limit 的范围为 1 到 1000。"
 
 [ps_list_only]
-other = "--tag、--target 和 --limit 只用于历史列表。请省略任务 ID 或 --job-key。"
+other = "--target 和 --limit 仅用于列出项目历史，请去掉任务 ID 或 --job-key。"
 
 [ps_no_matches]
 other = "本项目没有匹配的本地任务记录。"
@@ -1256,17 +1256,8 @@ other = "清理任务数据"
 [operation_stage_queue]
 other = "队列操作"
 
-[run_metadata_invalid]
-other = "最多使用 16 个非空标签，每个标签限 64 个可打印字符。"
-
-[flag_run_tag]
-other = "任务标签，可重复传入字面值；筛选时要求全部匹配。"
-
 [flag_ps_local]
 other = "离线查看单个任务的绑定和观测记录。"
-
-[ps_flag_tag]
-other = "要求包含此标签；重复指定时须全部匹配。"
 
 [inspect_instance]
 other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{.ID}}。"
@@ -1380,7 +1371,7 @@ other = "字面入口参数：{{.Value}}"
 other = "环境变量名（隐藏值）：{{.Value}}"
 
 [run_preview_source]
-other = "在 {{.Root}} 下选择 {{.Count}} 个文件，源码大小 {{.Bytes}} 字节。"
+other = "已选择 {{.Count}} 个文件，共 {{.Bytes}} 字节。"
 
 [run_preview_not_snapshot]
 other = "这是本地文件选择，不是冻结快照或传输量估计；尚未检查远端先决条件。"
@@ -1453,9 +1444,6 @@ other = "云平台 API 失败"
 
 [run_preview_setup]
 other = "已配置 setup：{{.Value}}"
-
-[run_preview_location]
-other = "远端基础目录：{{.Root}}；已解析项目位置：{{.Remote}}"
 
 [run_preview_pull]
 other = "下载父目录：{{.Root}}"
@@ -1594,9 +1582,6 @@ other = "提交后等待：{{.Value}}"
 
 [preview_max_runtime]
 other = "远端运行时限：{{.Value}}"
-
-[preview_new_location]
-other = "提交时分配；预览不创建 ID"
 
 [input_out_of_range]
 other = "{{.Argument}} 超出支持的数值范围。"
@@ -2313,7 +2298,7 @@ other = "仅检查当前库存一次（--wait=0s）"
 [flag_allow_large]
 other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
-other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
+other = "直接运行成功或失败后关机。等待云端任务时优先调用云端关机接口，远端关机作为后备。"
 [flag_wait_auto_stop]
 other = "等待和下载完成后，确认原云实例空闲才关机。"
 [wait_auto_stop_cloud_only]
@@ -2345,15 +2330,13 @@ other = "最多列出的队列请求数。"
 [flag_run_direct]
 other = "仅本次绕过队列直跑，可能与其他任务同时执行。"
 [flag_run_pull]
-other = "任务成功后自动下载输出。须同时指定 --wait。"
+other = "等待本次任务结束，成功后下载产物。"
 [flag_ssh_config_write]
 other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引入。"
 [flag_sync_checksum]
 other = "按校验和而非大小和修改时间比对文件。"
 [flag_wait_pull]
 other = "任务成功后下载产物。"
-[flag_webhook]
-other = "远端任务结束时发送通知的 Webhook 地址。"
 [health_autodl_tmp]
 other = "AutoDL 数据盘（/root/autodl-tmp）：可用"
 [health_disk]
@@ -2382,10 +2365,6 @@ other = "队列 {{.Target}}（{{.State}}）：{{.Count}}/{{.Total}} 运行中，
 other = "最后日志片段："
 [run_queue_auto_stop_conflict]
 other = "排队任务不能关闭共享机器。请改用 queue enable --idle-shutdown。"
-[run_timeout_requires_wait]
-other = "run 使用 --timeout 时须指定 --wait。"
-[run_pull_requires_wait]
-other = "使用 --pull 时须指定 --wait。"
 [run_reason_CANCELED_BEFORE_START]
 other = "启动前已取消"
 [run_reason_HOST_REBOOTED]

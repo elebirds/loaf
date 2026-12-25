@@ -26,7 +26,7 @@ return to the same task ID for status, logs, and outputs.
   large uploads (50 MiB/file, 200 MiB total), creates CoW (`FICLONE`) per-run
   snapshots, and symlinks persistent `shared_dirs` (`.venv`, `data`). Treat
   shared directories as read-only during concurrent runs.
-- **One-turn Agent loop.** Structured `--json` responses, `--wait --pull` in a
+- **One-turn Agent loop.** Structured `--json` responses, `--pull` in a
   single command, automatic 60-line `log_tail` on failure, idempotent `--job-key`,
   and a concise [execution Skill](skills/loaf/SKILL.md).
 - **Multi-GPU FIFO queue & auto-shutdown.** Opt-in per-machine queue with
@@ -71,7 +71,7 @@ with your SSH Host alias and run:
 cd examples/cpu
 loaf machine add lab --ssh lab-gpu
 loaf machine use lab
-loaf run --wait --pull
+loaf run --pull
 ```
 
 The task finishes with `succeeded` and downloads
@@ -107,7 +107,7 @@ loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # Dedicated instance. Pull results, then request shutdown if Loaf is idle.
-loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --pull --auto-stop -- python3 train.py
 
 # Enable FIFO once for the remote SSH user. Add --direct for a one-off bypass.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
@@ -133,10 +133,10 @@ Give your coding agent [loaf](skills/loaf/SKILL.md) for execution and
 On a configured machine, submit, wait and download in one call.
 
 ```bash
-loaf run --target gpu --wait --pull --json -- python3 train.py
+loaf run --target gpu --pull --json -- python3 train.py
 ```
 
-Waiting has no default deadline. Add `--timeout 30m` to limit local waiting.
+`run --pull` waits for completion. For a local deadline, submit with `run` and then use `loaf wait RUN_ID --timeout 30m --pull`.
 After a timeout, continue with `loaf wait RUN_ID --pull --json` from any directory using the same local state.
 Use `loaf pull ID` to download one run later. Add `--into DIR` to download to `DIR/<run-id>`.
 `loaf status` lists local project history offline. Check one run with `loaf status ID` or view the machine queue with `loaf queue list`.

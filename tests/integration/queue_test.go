@@ -102,7 +102,7 @@ printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         list.Data.Runs[0].ID != second.ID || list.Data.Runs[0].Submission != "queued" || list.Data.Runs[0].Status != "unknown" {
         t.Fatalf("local history confused queue admission with live state: %v %s", err, history)
     }
-    direct := runCLI(t, home, "run", "--direct", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
+    direct := runCLI(t, home, "run", "--direct", "--wait", "--json", "--", "/bin/true")
     if direct.Queue != nil || direct.Status != "succeeded" {
         t.Fatal(direct)
     }
@@ -181,7 +181,7 @@ printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     if s := queueCLI(t, home, "disable").Status; s.Slots != 0 {
         t.Fatal(s)
     }
-    after := runCLI(t, home, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
+    after := runCLI(t, home, "run", "--wait", "--json", "--", "/bin/true")
     if after.Queue != nil || after.Status != "succeeded" {
         t.Fatal(after)
     }
@@ -203,7 +203,6 @@ func TestQueueFIFOAndLifecycle(t *testing.T) {
     // Interleave project admissions. The first two runs hold both slots until
     // the queue and per-run logs have been queried from the other client.
     projects := []string{projA, projB}
-    tags := []string{"sweep-a", "sweep-b"}
     var runs [6]execution.View
     const program = `set -eu
 if [ "$2" = gated ]; then
@@ -217,8 +216,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         if i < 2 {
             gate = "gated"
         }
-        args := []string{"run", "--tag", tags[i%2], "--json"}
-        runs[i] = runCLI(t, projects[i%2], append(args, "--", "/bin/sh", "-c", program, "_", strconv.Itoa(i), gate)...)
+        runs[i] = runCLI(t, projects[i%2], "run", "--json", "--", "/bin/sh", "-c", program, "_", strconv.Itoa(i), gate)
         if runs[i].Queue == nil || runs[i].Queue.RunID != runs[i].ID {
             t.Fatalf("job %d lacks queue identity: %+v", i, runs[i])
         }
@@ -278,7 +276,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
             view := runCLI(t, project, "wait", runs[j].ID, "--pull", "--timeout", "30s", "--json")
             if view.ID != runs[j].ID || view.Status != "succeeded" || view.ExitCode == nil || *view.ExitCode != 0 ||
                 view.Pull == nil || view.Pull.Destination == "" {
-                t.Fatalf("%s did not pull its own successful run: %+v", tags[i], view)
+                t.Fatalf("%s did not pull its own successful run: %+v", project, view)
             }
             file := filepath.Join(project, "loaf-results", view.ID, "outputs", "result.txt")
             payload, err := os.ReadFile(file)
@@ -371,10 +369,10 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
 
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "run", "--wait", "--timeout", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
-    out, err := cmd.Output() // Human-mode streaming must write the workload log to stdout.
-    if err != nil || !strings.Contains("\n"+string(out), "\nqueued-follow-ok\n") {
-        t.Fatalf("queued follow did not reach workload stdout: %v\n%s", err, out)
+    cmd := stopCLICommand(ctx, project, "run", "--wait", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
+    out, err := cmd.Output()
+    if err != nil || !strings.Contains(string(out), "r_") || strings.Contains(string(out), "queued-follow-ok") {
+        t.Fatalf("queued wait must report the run without streaming its log: %v\n%s", err, out)
     }
 }
 

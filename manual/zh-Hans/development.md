@@ -27,7 +27,7 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 - `internal/client` 负责完整本地业务用例：**Projects** 负责任务规划、提交、观察、停止、拉取、清理及共享目录上传；**Machines** 管理别名、运行模式、`ssh-config`、健康检查与前台操作；**Queues** 协调可选单机队列；**Resources** 处理 AutoDL 目录查询、抢卡、克隆、绑定、电源、释放与认证。
 - `internal/run` 拥有执行语义、`ResolveExecution`（命令、`setup`、`env`、`shared_dirs`、输出）、本地终态缓存历史以及统一停止／清理。`internal/cloud` 拥有资源条件、`--pool` 优先级池、生命周期意图和 Provider 能力。`internal/queue` 定义准入和派发契约；`internal/webhook` 发送无状态终态 JSON HTTP POST；`internal/sync` 负责文件选择、`!pattern` 反选与大文件护栏（`SYNC_TOO_LARGE`）。通过消费方拥有的接口隔离真实副作用。
 - `internal/ssh`、`internal/autodl` 与 `internal/credentials` 实现外部边界。Unix／macOS／WSL2 为静态与云目标均启用命令级私有 OpenSSH ControlMaster、进程内 Runner 校验缓存，以及云目标 `loaf ssh` 内存 askpass。
-- `internal/task` 维护冻结任务定位、标签与 `--job-key` 校验。`internal/config` 负责 TOML 读取、项目发现与偏好合并。`internal/state/db`、`internal/state/local`、`internal/state/remote` 和 `internal/state/queue` 直接使用 `database/sql` 与 `modernc.org/sqlite`，不引入 ORM。
+- `internal/task` 维护冻结任务定位与 `--job-key` 校验。`internal/config` 负责 TOML 读取、项目发现与偏好合并。`internal/state/db`、`internal/state/local`、`internal/state/remote` 和 `internal/state/queue` 直接使用 `database/sql` 与 `modernc.org/sqlite`，不引入 ORM。
 - `internal/remote` 管理 Linux 目录、`FICLONE` CoW 快照、`shared_dirs` 挂载、统一 `bash` + `exec "$@"` 执行、事件驱动 Supervisor、按需 GPU Coordinator、输出校验（含 `work` 内部绝对软链）以及统一停止／清理，不依赖 CLI、本地配置或云账号。`cmd/loaf-runner` 分发控制请求、Supervisor 和 Coordinator。
 
 ### 部署或复用 Linux Runner

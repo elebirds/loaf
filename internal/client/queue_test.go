@@ -309,7 +309,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     q, remote, transfer, _, _ := queueClientFixture(t)
     ctx := context.Background()
     remote.loseEnqueue = true
-    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"sweep"}}, nil)
+    result, err := q.Projects.Run(ctx, RunInput{}, nil)
     var failure *fault.Error
     if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || failure.Hint != "submission_query" || result.Run == nil || result.Run.Reason == "NOT_SUBMITTED" || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "uncertain" {
         t.Fatalf("lost identity: %+v %v", result, err)
@@ -348,7 +348,7 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     defer cancel()
     transfer.err = context.Canceled
     transfer.onSync = cancel
-    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"interrupted"}}, nil)
+    result, err := q.Projects.Run(ctx, RunInput{}, nil)
     if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }

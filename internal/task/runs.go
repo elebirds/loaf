@@ -27,7 +27,6 @@ type RunRef struct {
     AttemptedAt   *time.Time    `json:"attempted_at,omitempty"`
     Submission    string        `json:"submission"`
     Cleanup       *RunCleanup   `json:"cleanup,omitempty"`
-    Tags          []string      `json:"tags,omitempty"`
 }
 
 // RunCleanup preserves payload deletion and optional no-start fence metadata.

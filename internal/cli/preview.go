@@ -6,6 +6,7 @@ import (
     "strings"
     "time"
 
+    "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
 )
@@ -13,30 +14,25 @@ import (
 func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text("run_preview_heading"))
     fmt.Fprintln(out, l.Text("run_preview_target", map[string]any{"Target": r.Target}))
-    if r.RunMode != "" {
-        fmt.Fprintln(out, l.Text("machine_run_mode", map[string]any{"Mode": r.RunMode}))
+    if r.Direct {
+        fmt.Fprintln(out, l.Text("machine_run_mode", map[string]any{"Mode": "direct"}))
     }
     fmt.Fprintln(out, l.Text("run_preview_command", map[string]any{"Value": fmt.Sprintf("%q", r.Args)}))
-    fmt.Fprintln(out, l.Text("run_preview_source", map[string]any{"Count": len(r.Source.Files), "Bytes": r.Source.Bytes, "Root": r.Root}))
+    fmt.Fprintln(out, l.Text("run_preview_source", map[string]any{"Count": r.Source.Files, "Bytes": r.Source.Bytes}))
     if r.Source.Bytes >= 1<<30 {
         fmt.Fprintln(out, l.Text("source_large_warning"))
     }
     fmt.Fprintln(out, l.Text("preview_outputs", map[string]any{"Paths": strings.Join(r.Outputs, ", ")}))
-    fmt.Fprintln(out, l.Text("run_preview_setup", map[string]any{"Value": booleanText(r.SetupPresent, l)}))
-    remote := r.RemoteDirectory
-    if remote == "" {
-        remote = l.Text("preview_new_location")
+    if r.SetupPresent {
+        fmt.Fprintln(out, l.Text("run_preview_setup", map[string]any{"Value": booleanText(true, l)}))
     }
-    fmt.Fprintln(out, l.Text("run_preview_location", map[string]any{"Root": r.RemoteBase, "Remote": remote}))
-    if r.Pull != nil {
-        fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": r.Pull.BaseDir}))
+    if r.Pull {
+        fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": config.ResultsDir}))
     }
-    fmt.Fprintln(out, l.Text("run_preview_environment", map[string]any{"Value": r.EnvironmentKeys}))
-    wait := booleanText(r.Wait, l)
-    if r.TimeoutMillis > 0 {
-        wait = (time.Duration(r.TimeoutMillis) * time.Millisecond).String()
+    if len(r.EnvironmentKeys) > 0 {
+        fmt.Fprintln(out, l.Text("run_preview_environment", map[string]any{"Value": r.EnvironmentKeys}))
     }
-    fmt.Fprintln(out, l.Text("preview_wait", map[string]any{"Value": wait}))
+    fmt.Fprintln(out, l.Text("preview_wait", map[string]any{"Value": booleanText(r.Wait, l)}))
     if r.Shutdown != nil {
         fmt.Fprintln(out, timerPlan(l, r.Shutdown))
     }

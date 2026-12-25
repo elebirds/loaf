@@ -61,19 +61,19 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
-    short := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "printf '中文 ready\\n'; exit 7")
+    short := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "printf '中文 ready\\n'; exit 7")
     if short.Status != "failed" || short.ExitCode == nil || *short.ExitCode != 7 || short.Log != nil || short.LogTail != "中文 ready\n" {
         t.Fatalf("short task: %+v", short)
     }
     literal := "space 中文 ; $(touch injected) 'quoted'"
-    argv := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `printf '%s' "$1"`, "--", literal)
+    argv := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", `printf '%s' "$1"`, "--", literal)
     argvLog := runCLI(t, project, "logs", argv.ID, "--json").Log
     if argv.Status != "succeeded" || argv.Log != nil || argvLog == nil || argvLog.Text != literal {
         t.Fatalf("argv: %+v", argv)
     }
     f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
     sourceFile(t, project, "loaf.toml", "[run]\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
-    configured := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json")
+    configured := runCLI(t, project, "run", "--wait", "--json")
     configuredLog := runCLI(t, project, "logs", configured.ID, "--json").Log
     if configured.Status != "succeeded" || configured.Log != nil || configuredLog == nil || !strings.Contains(configuredLog.Text, "baseline|kept|subdir") {
         t.Fatalf("setup: %+v", configured)
@@ -83,25 +83,22 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
         t.Fatalf("environment leaked: %s", out)
     }
     sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo setup-failed; exit 9'\n")
-    failed := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "touch trained")
+    failed := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "touch trained")
     if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
         t.Fatalf("setup failure: %+v", failed)
     }
     f.shell(`test ! -e "$1/runs/$2/work/trained"`, failed.RemoteDir, failed.ID)
     sourceFile(t, project, "loaf.toml", "[run]\n")
     sourceFile(t, project, "long.sh", "echo once >> launch-count\necho ready\necho ready >ready-for-wait\nwhile [ ! -f release ]; do sleep .05; done\necho final\nexit 7\n")
-    code, out := cli(t, project, "run", "--wait", "--timeout", "200ms", "--json", "--", "/bin/sh", "long.sh")
+    long := runCLI(t, project, "run", "--json", "--", "/bin/sh", "long.sh")
+    code, out := cli(t, project, "wait", long.ID, "--timeout", "200ms", "--json")
     var timed struct {
-        Data struct {
-            execution.View
-            TimedOut bool `json:"timed_out"`
-        }
+        Data  execution.View
         Error struct{ Code string }
     }
-    if code != 1 || json.Unmarshal(out, &timed) != nil || timed.Error.Code != "WAIT_TIMEOUT" || !timed.Data.TimedOut || timed.Data.ID == "" || timed.Data.Submission != "submitted" {
+    if code != 1 || json.Unmarshal(out, &timed) != nil || timed.Error.Code != "WAIT_TIMEOUT" || timed.Data.TimedOut == nil || !*timed.Data.TimedOut || timed.Data.ID != long.ID || timed.Data.Submission != "submitted" {
         t.Fatalf("long wait: %d %s", code, out)
     }
-    long := timed.Data.View
     waitRunFile(t, f, long, "work/ready-for-wait")
     sourceFile(t, project, "long.sh", "echo changed\n")
     if code, out := cli(t, project, "sync", "--json"); code != 0 {
@@ -305,7 +302,7 @@ func TestPackagedCPUExamples(t *testing.T) {
                 t.Fatal(code, string(out))
             }
         }
-        ran := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json")
+        ran := runCLI(t, project, "run", "--wait", "--json")
         if ran.Status != "succeeded" || ran.ExitCode == nil || *ran.ExitCode != 0 {
             t.Fatalf("example %s: %+v", example, ran)
         }
@@ -352,14 +349,14 @@ func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
     if code != 0 || !bytes.Contains(out, []byte(`"dry_run":true`)) || !bytes.Contains(out, []byte(`"args":["echo","not-submitted"]`)) || bytes.Contains(out, []byte(`"provenance"`)) {
         t.Fatal(code, string(out))
     }
-    limited := runCLI(t, project, "run", "--max-runtime", "1s", "--wait", "--timeout", "20s", "--json", "--", "/bin/sleep", "30")
+    limited := runCLI(t, project, "run", "--max-runtime", "1s", "--wait", "--json", "--", "/bin/sleep", "30")
     if limited.Status != "stopped" || limited.Reason != "MAX_RUNTIME_EXCEEDED" || limited.CompletedAt == nil {
         t.Fatalf("Supervisor did not stop the workload at its runtime cap: %+v", limited)
     }
 
     sourceFile(t, project, "loaf.toml", "[run]\nsetup = \". ./check_args.sh\"\n")
     sourceFile(t, project, "check_args.sh", "if [ \"$#\" -ne 0 ]; then exit 23; fi\nprintf 'setup-zero-args\\n'\n")
-    setup := runCLI(t, project, "run", "--wait", "--timeout", "20s", "--json", "--", "/bin/sh", "-c",
+    setup := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c",
         "printf \"ARGS=%s:%s\\n\" \"$1\" \"$2\"", "_", "foo", "bar")
     setupLog := runCLI(t, project, "logs", setup.ID, "--json").Log
     if setup.Status != "succeeded" || setup.Log != nil || setupLog == nil || setupLog.Text != "setup-zero-args\nARGS=foo:bar\n" {
@@ -440,7 +437,7 @@ func TestProjectMismatchRecovery(t *testing.T) {
         }
     }
     f.shell(`test "$(cat "$1/cache/owner.txt")" = keep && test ! -e /home/researcher/should-not-start && mv "$1" "$1.preserved"`, conflict)
-    recovered := runCLI(t, other, "run", "--job-key", "new-attempt", "--wait", "--timeout", "5s", "--json", "--", "/bin/true")
+    recovered := runCLI(t, other, "run", "--job-key", "new-attempt", "--wait", "--json", "--", "/bin/true")
     if recovered.Status != "succeeded" || recovered.RemoteDir != conflict {
         t.Fatalf("expected an independent project directory: %+v", recovered)
     }

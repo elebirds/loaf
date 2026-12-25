@@ -73,7 +73,6 @@ type SubmitInput struct {
     Connection          config.Target
     Plan                sources.Plan
     Batch               bool
-    Tags                []string
     JobKey              string
     MaxRuntimeMillis    int64
     AutoStop            bool
@@ -98,7 +97,6 @@ type View struct {
     ID               string                `json:"run_id"`
     Version          string                `json:"version"`
     JobKey           string                `json:"job_key,omitempty"`
-    Tags             []string              `json:"tags,omitempty"`
     Target           string                `json:"target"`
     RemoteDir        string                `json:"remote_dir"`
     Status           string                `json:"status"`
@@ -166,7 +164,6 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
         ID:         ref.ID,
         Version:    ref.Version,
         JobKey:     ref.JobKey,
-        Tags:       ref.Tags,
         Target:     ref.Target,
         RemoteDir:  ref.RemoteDir,
         CreatedAt:  ref.CreatedAt,
@@ -288,7 +285,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         Runner:     runner,
         Version:    wire.Version,
         JobKey:     in.JobKey,
-        Tags:       in.Tags,
         Outputs:    spec.Outputs,
         CreatedAt:  time.Now().UTC(),
         Submission: "preparing",

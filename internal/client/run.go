@@ -1,11 +1,9 @@
 package client
 
 import (
-    "cmp"
     "context"
     "errors"
     "os"
-    "path"
     "strings"
     "time"
 
@@ -22,19 +20,15 @@ type RunInput struct {
     Shutdown   *cloud.ShutdownPlan
     Target     *string
     Wait       bool
-    Timeout    *time.Duration
     MaxRuntime *string
     Args       []string
     Env        []string
-    Tags       []string
     JobKey     *string
     Direct     bool
     Pull       bool
-    Into       *string
     AllowLarge *bool
     Checksum   *bool
     AutoStop   bool
-    Webhook    *string
     DryRun     bool
     Policy     CallPolicy
 }
@@ -82,16 +76,12 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 // Run plans locally, submits once, then optionally observes and pulls that same binding.
 func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
     submit := execution.SubmitInput{Batch: in.Policy.Batch, JobKey: value(in.JobKey), AutoStop: in.AutoStop}
-    var err error
-    submit.Tags, err = task.NormalizeTags(in.Tags)
-    if err != nil {
-        return RunResult{}, err
-    }
+    in.Wait = in.Wait || in.Pull
     root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
         return RunResult{}, err
     }
-    submit.Webhook, err = resolveWebhook(c.Settings.Notify, in.Webhook, c.LookupEnv)
+    submit.Webhook, err = resolveWebhook(c.Settings.Notify, nil, c.LookupEnv)
     if err != nil {
         return RunResult{}, err
     }
@@ -118,14 +108,6 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     if err != nil {
         return RunResult{}, err
     }
-    if in.Timeout != nil {
-        if !in.Wait {
-            return RunResult{}, fault.Invalid("--timeout", "conflicting_arguments", "run_timeout_requires_wait")
-        }
-        if *in.Timeout <= 0 {
-            return RunResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
-        }
-    }
     limits := []string{c.Settings.Run.MaxRuntime, file.Run.MaxRuntime}
     if in.MaxRuntime != nil {
         limit := *in.MaxRuntime
@@ -140,12 +122,6 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     }
     // Rounding a positive submillisecond duration down would disable the limit.
     submit.MaxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
-    if err := validatePullDirectory(in.Pull, in.Into); err != nil {
-        return RunResult{}, err
-    }
-    if in.Pull && !in.Wait {
-        return RunResult{}, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
-    }
     syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
     policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
     if err != nil {
@@ -191,7 +167,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     }
     progress(emit, Progress{Stage: "run_accepted", RunID: submitted.ID})
     waited, err := c.waitRun(ctx, submitted.Ref, WaitInput{
-        Timeout: in.Timeout, Pull: in.Pull, Into: in.Into, AutoStop: in.AutoStop, Policy: in.Policy,
+        Pull: in.Pull, AutoStop: in.AutoStop, Policy: in.Policy,
     }, true, emit)
     waited.Shutdown = submitted.Shutdown
     return RunResult{Run: &waited}, err
@@ -203,7 +179,7 @@ func (c *Projects) submit(ctx context.Context, submit execution.SubmitInput, in 
     }
     if in.AutoStop && in.Wait && (in.Pull || submit.Connection.Cloud != nil && c.Cloud != nil) {
         // Give foreground pull and cloud power-off priority. The Supervisor
-        // still owns the fallback if the client times out or disconnects.
+        // still owns the fallback if the client disconnects.
         submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
     }
     var shutdown *cloud.ShutdownResult
@@ -270,44 +246,26 @@ func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch b
 }
 
 func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview {
-    mode := "auto"
-    if in.Direct {
-        mode = "direct"
-    }
-    var pull *config.PullPolicy
-    if in.Pull {
-        pull = &config.PullPolicy{BaseDir: cmp.Or(value(in.Into), config.ResultsDir)}
-    }
-    var timeoutMillis int64
-    if in.Timeout != nil {
-        timeoutMillis = max(1, in.Timeout.Milliseconds())
-    }
-    var remote string
-    if submit.Project.ID != "" {
-        remote = path.Join(submit.Connection.RemoteBase, submit.Project.ID)
-    }
+    spec, plan := submit.Execution, submit.Plan
     return execution.RunPreview{
-        Shutdown:          in.Shutdown,
-        DryRun:            true,
-        Root:              submit.Plan.Root,
-        Target:            submit.Target,
-        RunMode:           mode,
-        Args:              submit.Execution.Args,
-        SetupPresent:      submit.Execution.Setup != "",
-        EnvironmentKeys:   submit.Execution.EnvironmentKeys(),
-        SharedDirs:        submit.Execution.SharedDirs,
-        RemoteBase:        submit.Connection.RemoteBase,
-        RemoteDirectory:   remote,
-        ExistingProjectID: submit.Project.ID,
-        Wait:              in.Wait,
-        TimeoutMillis:     timeoutMillis,
-        MaxRuntimeMillis:  submit.MaxRuntimeMillis,
-        Outputs:           submit.Execution.Outputs,
-        Pull:              pull,
-        Source:            submit.Plan,
-        Tags:              submit.Tags,
-        JobKey:            submit.JobKey,
-        AutoStop:          submit.AutoStop,
-        Webhook:           submit.Webhook.URL,
+        Shutdown:         in.Shutdown,
+        DryRun:           true,
+        Target:           submit.Target,
+        Direct:           in.Direct,
+        Args:             spec.Args,
+        SetupPresent:     spec.Setup != "",
+        EnvironmentKeys:  spec.EnvironmentKeys(),
+        SharedDirs:       spec.SharedDirs,
+        Wait:             in.Wait,
+        MaxRuntimeMillis: submit.MaxRuntimeMillis,
+        Outputs:          spec.Outputs,
+        Pull:             in.Pull,
+        Source: execution.SourceSummary{
+            Files: len(plan.Files), Bytes: plan.Bytes,
+            Checksum: plan.Policy.Checksum, AllowLarge: plan.Policy.AllowLarge,
+        },
+        JobKey:   submit.JobKey,
+        AutoStop: submit.AutoStop,
+        Webhook:  submit.Webhook.URL != "",
     }
 }

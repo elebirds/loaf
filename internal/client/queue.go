@@ -291,7 +291,6 @@ func queueRequest(ref task.RunRef) queue.Request {
         State:         "preparing",
         CreatedAt:     ref.CreatedAt,
         UpdatedAt:     ref.CreatedAt,
-        Tags:          ref.Tags,
     }
 }
 

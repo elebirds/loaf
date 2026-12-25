@@ -2,7 +2,6 @@ package local
 
 import (
     "context"
-    "slices"
     "testing"
     "time"
 )
@@ -31,10 +30,10 @@ func TestEqualAttemptTimesHaveStableOrder(t *testing.T) {
     }
 }
 
-func TestRunTagsAndKeyAreImmutable(t *testing.T) {
+func TestRunJobKeyIsImmutable(t *testing.T) {
     store := testStore(t)
     ref := reference(1)
-    ref.JobKey, ref.Tags = "experiment", []string{"sweep"}
+    ref.JobKey = "experiment"
     if err := store.SaveRun(t.Context(), ref); err != nil {
         t.Fatal(err)
     }
@@ -42,12 +41,8 @@ func TestRunTagsAndKeyAreImmutable(t *testing.T) {
     if err := store.SaveRun(t.Context(), ref); err == nil {
         t.Fatal("changed frozen job key")
     }
-    ref.JobKey, ref.Tags = "experiment", nil
-    if err := store.SaveRun(t.Context(), ref); err == nil {
-        t.Fatal("changed frozen tags")
-    }
     saved, err := store.FindJob(t.Context(), ref.ProjectID, "experiment")
-    if err != nil || saved.ID != ref.ID || !slices.Equal(saved.Tags, []string{"sweep"}) {
+    if err != nil || saved.ID != ref.ID || saved.JobKey != "experiment" {
         t.Fatal(saved, err)
     }
 }

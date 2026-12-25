@@ -31,9 +31,9 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if code, out := cli(t, project, "machine", "use", "lab", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    success := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/true")
-    failed := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "echo saved-log; exit 7")
-    other := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--target", "other", "--json", "--", "/bin/true")
+    success := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/true")
+    failed := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "echo saved-log; exit 7")
+    other := runCLI(t, project, "run", "--wait", "--target", "other", "--json", "--", "/bin/true")
     if success.Status != "succeeded" || failed.Status != "failed" || other.Status != "succeeded" {
         t.Fatal(success, failed, other)
     }

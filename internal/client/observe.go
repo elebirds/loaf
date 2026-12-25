@@ -20,7 +20,6 @@ type PSInput struct {
     Refresh bool
     Limit   *int
     Target  *string
-    Tags    []string
     Policy  CallPolicy
 }
 
@@ -38,7 +37,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "ps_selection")
     }
     single := in.ID != "" || in.JobKey != nil
-    if single && (in.Target != nil || in.Limit != nil || in.Tags != nil) {
+    if single && (in.Target != nil || in.Limit != nil) {
         selector := "run-id"
         if in.JobKey != nil {
             selector = "--job-key"
@@ -102,7 +101,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if in.Target != nil && !config.ValidName(*in.Target) {
         return PSResult{}, fault.New("BAD_CONFIG", "invalid_target", nil)
     }
-    history, err := service.History(project.ID, value(in.Target), in.Tags, limit)
+    history, err := service.History(project.ID, value(in.Target), limit)
     if err != nil {
         return PSResult{}, err
     }

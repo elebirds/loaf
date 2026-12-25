@@ -93,29 +93,24 @@ type runCommand struct {
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
     DryRun        bool           `help:"flag_run_dry"`
-    Tag           []string       `sep:"none" help:"flag_run_tag"`
     JobKey        *string        `help:"flag_job_key"`
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
     Direct        bool           `help:"flag_run_direct" ux-group:"common"`
     Wait          bool           `help:"flag_wait" ux-group:"common"`
-    Timeout       *time.Duration `help:"flag_wait_timeout" value-type:"duration" requires:"--wait" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
-    Pull          bool           `help:"flag_run_pull" requires:"--wait" ux-group:"common"`
-    Into          *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
+    Pull          bool           `help:"flag_run_pull" ux-group:"common"`
     Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
     AutoStop      bool           `help:"flag_auto_stop" ux-group:"advanced"`
-    Webhook       *string        `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
     Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
 
 type psCommand struct {
-    ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
-    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --target --tag"`
-    Limit   *int     `help:"flag_limit" builtin-default:"20"`
-    Local   bool     `help:"flag_ps_local" conflicts-with:"--refresh"`
-    Refresh bool     `help:"flag_ps_refresh" conflicts-with:"--local" ux-group:"advanced"`
-    Tag     []string `sep:"none" help:"ps_flag_tag" ux-group:"conditions"`
+    ID      string  `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
+    JobKey  *string `help:"flag_job_key" conflicts-with:"run-id --limit --target"`
+    Limit   *int    `help:"flag_limit" builtin-default:"20"`
+    Local   bool    `help:"flag_ps_local" conflicts-with:"--refresh"`
+    Refresh bool    `help:"flag_ps_refresh" conflicts-with:"--local" ux-group:"advanced"`
 }
 
 type logsCommand struct {

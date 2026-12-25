@@ -15,7 +15,7 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
+func TestLocalStatusTraceAndLogsFollow(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -23,7 +23,7 @@ func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
     project := stopProject(t, f)
     const lastLine = "\x00\x1b[31mfixture-body\x1b[0m FATAL: synthetic CUDA OOM marker\n"
     const expected = "first 中文\n" + lastLine
-    code, out := cli(t, project, "run", "--tag", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--trace", "--json", "--", "/bin/sh", "-c", `printf 'first 中文\n\000\033[31mfixture-body\033[0m FATAL: synthetic CUDA OOM marker\n'; exit 7`)
+    code, out := cli(t, project, "run", "--trace", "--json", "--", "/bin/sh", "-c", `printf 'first 中文\n\000\033[31mfixture-body\033[0m FATAL: synthetic CUDA OOM marker\n'; exit 7`)
     var accepted struct {
         Data  execution.View   `json:"data"`
         Trace *ssh.TraceReport `json:"trace"`
@@ -41,8 +41,8 @@ func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
         t.Fatalf("status --refresh --json did not auto-inline failure log_tail: %+v", statusView)
     }
 
-    for _, args := range [][]string{{"status", accepted.Data.ID, "--local", "--json"}, {"status", "--tag", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
-        if code, out := cli(t, project, args...); code != 0 || !bytes.Contains(out, []byte(accepted.Data.ID)) || !bytes.Contains(out, []byte("seed A 中文")) {
+    for _, args := range [][]string{{"status", accepted.Data.ID, "--local", "--json"}, {"status", "--limit", "1", "--json"}} {
+        if code, out := cli(t, project, args...); code != 0 || !bytes.Contains(out, []byte(accepted.Data.ID)) || !bytes.Contains(out, []byte(`"status":"failed"`)) {
             t.Fatal(code, string(out))
         }
     }

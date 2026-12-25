@@ -242,7 +242,7 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     }
     target := "gpu"
     res, err := projects.Run(context.Background(), RunInput{
-        Target: &target, Wait: true, Pull: true, Into: new("downloads"), AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
+        Target: &target, Pull: true, AutoStop: true, Args: []string{"true"}, Policy: CallPolicy{Batch: true},
     }, nil)
     if !errors.Is(err, pullErr) || len(p.stopped) != 0 || res.Run == nil || res.Run.AutoStop != nil {
         t.Fatalf("failed pull must skip foreground cloud stop: err=%v stopped=%v autoStop=%+v", err, p.stopped, res.Run)
@@ -307,17 +307,22 @@ func cloudRunFixture(t *testing.T, p *cloudProviderFixture, remote execution.Rem
 func TestRunAutoStopArmsSupervisorWhenCloudWaitDoesNotReachTerminal(t *testing.T) {
     for _, tc := range []struct {
         name      string
-        timeout   *time.Duration
+        wait      bool
         wantDelay int64
-    }{{"timed out", new(time.Second), 60000}, {"submitted", nil, 0}} {
+    }{{"observation failed", true, 60000}, {"submitted", false, 0}} {
         t.Run(tc.name, func(t *testing.T) {
             provider := &cloudProviderFixture{}
-            remote := &launchCapture{Remote: testRunRemote("running", "")}
+            runner := testRunRemote("running", "")
+            runner.observe = func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+                return wire.Observation{}, fault.New("SSH_FAILED", "ssh_failed", nil)
+            }
+            remote := &launchCapture{Remote: runner}
             projects, _ := cloudRunFixture(t, provider, remote)
             result, err := projects.Run(t.Context(), RunInput{
-                Target: new("gpu"), Wait: tc.timeout != nil, Timeout: tc.timeout, AutoStop: true, Args: []string{"sleep", "60"},
+                Target: new("gpu"), Wait: tc.wait, AutoStop: true, Args: []string{"sleep", "60"},
             }, nil)
-            if (err != nil) != (tc.timeout != nil) || result.Run == nil || (result.Run.TimedOut != nil && *result.Run.TimedOut) != (tc.timeout != nil) || result.Run.Status != "running" || len(provider.stopped) != 0 ||
+            if (err != nil) != tc.wait || result.Run == nil || result.Run.Submission != "submitted" ||
+                (result.Run.QueryError != "") != tc.wait || len(provider.stopped) != 0 ||
                 !remote.request.AutoStop || remote.request.AutoStopDelayMillis != tc.wantDelay {
                 t.Fatalf("auto-stop fallback not armed (or instance stopped too early): outcome=%+v delay=%d remote=%v stops=%v err=%v",
                     result.Run, remote.request.AutoStopDelayMillis, remote.request.AutoStop, provider.stopped, err)
@@ -336,7 +341,7 @@ func TestRunAutoStopRejectsConfiguredQueueModeButAllowsExplicitDirect(t *testing
     }
     in.Direct, in.DryRun = true, true
     result, err := q.Projects.Run(t.Context(), in, nil)
-    if err != nil || result.Preview == nil || result.Preview.RunMode != "direct" || !result.Preview.AutoStop {
+    if err != nil || result.Preview == nil || !result.Preview.Direct || !result.Preview.AutoStop {
         t.Fatalf("could not explicitly select direct auto-stop: %+v %v", result.Preview, err)
     }
 }

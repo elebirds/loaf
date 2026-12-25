@@ -7,7 +7,7 @@
 Run experiments directly; the same commands serve people and coding agents:
 
 ```bash
-loaf run --wait --pull -- python3 train.py
+loaf run --pull -- python3 train.py
 loaf status
 loaf logs RUN_ID -f
 loaf pull RUN_ID
@@ -77,7 +77,7 @@ Need an AutoDL GPU instead of a static SSH machine? See
 ## Run an experiment
 
 ```bash
-loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait --pull --json -- python3 train.py --lr 1e-4
+loaf run --job-key lr-1e-4 -e MODE=pilot --pull --json -- python3 train.py --lr 1e-4
 ```
 
 `loaf run` checks prerequisites, deploys/verifies the cached Linux helper,
@@ -87,8 +87,6 @@ and launches an event-driven detached Supervisor. No prior `init`, `check`, or
 `sync` is required.
 
 Key flags on `loaf run`:
-- `--tag` (repeatable): immutable local metadata for filtering and
-  listing (`loaf status --tag sweep`).
 - `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
   key returns `JOB_KEY_EXISTS` and `error.existing_run_id`. Check the original
   run with `loaf status --job-key KEY --json`.
@@ -98,11 +96,10 @@ Key flags on `loaf run`:
   echo the values into results or logs. Your workload can still print its own
   environment.
 - `--direct` bypasses automatic queuing for this submission only.
-- `run` returns after submission. Add `--wait` to follow that run through
-  queuing and execution. Both `run --wait` and `wait ID` wait without a deadline
-  unless you set a positive `--timeout`, for example `--timeout 30m`.
-- Use `run --wait --pull` or `wait ID --pull` to download successful outputs.
-  Read `data.pull` for the result. Add `--into DIR` to change the download parent.
+- `run` returns after submission. Add `--wait` to wait through queuing and execution.
+  `--pull` includes waiting, downloads successful outputs and reports `data.pull`.
+- For a local deadline or a custom download parent, submit first and use
+  `loaf wait ID --timeout 30m --pull --into DIR`. Resume with the same ID after a timeout.
 - `--max-runtime <duration>`: cap remote execution for a direct or queued run
   (default `0s`, unlimited; maximum `168h`). The Supervisor stops the
   workload and reports `status: "stopped"` and
@@ -114,9 +111,9 @@ Key flags on `loaf run`:
   or hits `--max-runtime`. Queued runs reject this flag; use
   `queue enable --idle-shutdown` or `wait --auto-stop` instead. See
   [shutdown rules](async.md).
-- `--webhook <url>`: override `[notify] webhook` for a stateless terminal JSON
-  notification.
-- `--dry-run`: preview the resolved plan, files, environment variable **names** offline.
+- Configure terminal notifications in the user’s `[notify]` settings.
+- `--dry-run` previews the target, command, source counts and environment variable names
+  offline. Use `loaf sync --dry-run --json` for the full file list.
 
 ### Recover from a failed submission
 
@@ -199,7 +196,7 @@ loaf status                                 # Local project history, no SSH
 loaf status <run-id> --json                 # Check once
 loaf wait <run-id> --timeout 5m --json      # Wait up to five minutes
 loaf status <run-id> --refresh --json       # Force remote re-check for terminal runs
-loaf status --tag sweep --json              # Offline saved facts
+loaf status --limit 10 --json              # Offline saved facts
 loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
 loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
@@ -209,7 +206,7 @@ loaf wait r_A --pull --json         # Wait for this run and pull outputs
 
 With the same local state, use full IDs from any directory for `status`,
 `logs`, `wait`, `pull`, `stop` and `clean`. Only `status` can omit
-the ID. It lists the current project and supports `--tag` and `--job-key`.
+the ID. It lists the current project and supports `--target` filtering or a `--job-key` lookup.
 Use `status ID --local` to find the submitting directory without SSH.
 
 - `loaf status` reads local project history without SSH. Each row shows
@@ -226,8 +223,7 @@ Use `status ID --local` to find the submitting directory without SSH.
 - **Capped remote logs:** The remote Supervisor caps `output.log` at 256 MiB
   (rotating once to `output.log.prev`) so chatty progress bars never fill a
   small system disk.
-- **Filtering history.** `--target` and repeated `--tag` flags narrow the selection.
-  All tags must match. `--limit` bounds the number of rows shown (default 20,
+- **Filtering history.** Use `--target` to select a machine. `--limit` bounds the number of rows shown (default 20,
   range 1–1000).
 - **Waiting.** Start one wait per ID. Read `data.status` and `data.timed_out`.
   A timeout returns `WAIT_TIMEOUT`.
@@ -355,15 +351,13 @@ private OpenSSH ControlMaster.
 ```bash
 loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
 loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
-loaf status --tag ablation --tag seed1
 loaf sync --dry-run
 loaf run -- python3 train.py
 ```
 
 `--json` after the `run --` or `exec --` separator belongs to the remote
-program, not Loaf. Quoted empty strings remain empty argv elements. `--path`
-and `--tag` take literal values and repeat for
-multiple items (no glob expansion on `--path`). `queue enable --gpus`
+program, not Loaf. Quoted empty strings remain empty argv elements. Repeat `--path`
+for multiple literal paths. Loaf does not expand globs. `queue enable --gpus`
 and cloud `--gpu-model`, `--pool`, and `--region` accept
 CSV and repeated flags; `--region=` explicitly clears configured regions.
 

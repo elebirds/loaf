@@ -13,23 +13,23 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestRunTagsAndLocalFilters(t *testing.T) {
+func TestLiteralRunArgsAndLocalHistory(t *testing.T) {
     o, remote := runFixture(t)
-    code, out, stderr := run(t, o, "run", "--tag", "seed1", "--tag", "ab", "--tag", "seed1", "--json", "--", "python", "--name", "literal")
+    code, out, stderr := run(t, o, "run", "--json", "--", "python", "--name", "literal")
     var accepted struct {
         Data execution.View `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || len(accepted.Data.Tags) != 2 {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || accepted.Data.ID == "" {
         t.Fatal(code, out, stderr)
     }
     if len(remote.req.Args) != 3 || remote.req.Args[1] != "--name" {
         t.Fatal(remote.req)
     }
-    if code, list := psResult(t, o, "status", "--tag", "ab", "--tag", "seed1"); code != 0 || list.Source != "local" ||
+    if code, list := psResult(t, o, "status"); code != 0 || list.Source != "local" ||
         len(list.Runs) != 1 || list.Runs[0].ID != accepted.Data.ID || list.Runs[0].Status != "unknown" {
         t.Fatal(code, list)
     }
-    if code, out, stderr := run(t, o, "status", "--tag", "absent", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"runs":[]`) {
+    if code, out, stderr := run(t, o, "status", "--target", "absent", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"runs":[]`) {
         t.Fatal(code, out, stderr)
     }
 }

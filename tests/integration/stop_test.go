@@ -344,11 +344,10 @@ func TestStopSingleRunAfterWaitTimeout(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    const tag = "failure-batch"
-    sibling := runCLI(t, project, "run", "--tag", tag, "--json", "--", "/bin/sh", "-c",
+    sibling := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
         `echo ready >ready; exec /bin/sleep 60`)
     waitRunFile(t, f, sibling, "work/ready")
-    failing := runCLI(t, project, "run", "--tag", tag, "--json", "--", "/bin/sh", "-c",
+    failing := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
         `while [ ! -f fail ]; do sleep .05; done; printf 'batch failure\n'; exit 7`)
 
     ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

@@ -110,7 +110,8 @@ and bounded lock timeouts. Compatibility starts with formal `v1.0.0`; see
   `--allow-large` explicitly for a single transfer.
 - The project can override the personal `run.max_runtime`. Use `--max-runtime`
   for one run. The maximum is 168h and `0s` clears the limit.
-- Only user configuration stores `[notify]`. A different `--webhook` URL
+- Only user configuration stores `[notify]`. Runs use these settings.
+  A different `--webhook` URL on a queue or cloud command
   never receives the saved endpoint's bearer token.
 - Waiting, log length, history size, stop grace, download options and the
   foreground working directory belong to each invocation. Full IDs use the

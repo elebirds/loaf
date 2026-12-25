@@ -58,9 +58,9 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m -
 普通 `run` 自动查询远端队列，查询失败时中止提交。单次传 `--direct` 可绕过队列，即使暂停期间也能直跑，可能与其他任务同时使用 GPU。
 
 ```bash
-loaf run --target gpu --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
+loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
-loaf run --target gpu --tag sweep --job-key lr-3e-4 -- python3 train.py --lr 3e-4
+loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
 
@@ -73,7 +73,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 队列任务是一等公民：
 - 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
 - `loaf wait r_A --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
-- `loaf run --wait --pull` 与直连 `run --wait` 行为完全一致。
+- `loaf run --pull` 会等到本次排队任务结束，成功后下载产物。
 - `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。
 
 ## 查看、暂停、恢复与重置队列
@@ -115,7 +115,7 @@ loaf clean <run-id> -y
 | 多个任务排队 | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | 队列和机器连续空闲后关机 |
 | 限制整机开机时间 | `run --direct --shutdown-after 6h` | 平台到点强制关机，可能中断其他任务或下载 |
 
-独占机器可以给任务收尾留出约 15 分钟。若任务提前结束，`--auto-stop` 可提前关机。`--timeout` 只控制本地等待时间。
+独占机器可以给任务收尾留出约 15 分钟。若任务提前结束，`--auto-stop` 可提前关机。`wait ID --timeout` 只控制本地等待时间。
 
 ```bash
 loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
@@ -129,24 +129,24 @@ loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 
 
 ```bash
 # 前台等待：先拉回产物，再直接调用云 API（power_off）关机
-loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --pull --auto-stop -- python3 train.py
 loaf wait r_A --pull --auto-stop
 
 # 后台离手过夜：无需本机在线，由远端 Supervisor 兜底执行 shutdown
-loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py
+loaf run --target gpu --auto-stop -- python3 train.py
 ```
 
 - **可触发关机的结果：** 任务成功、失败，或因 `MAX_RUNTIME_EXCEEDED` 被停止。手动停止、取消排队和 `lost` 均不触发关机。
-- **前台云关机。** `run --wait --auto-stop` 和 `wait --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有入队准备、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
+- **前台云关机。** `run --wait --auto-stop`、`run --pull --auto-stop` 和 `wait ID --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有入队准备、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
 - **云目标直连任务。** Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动。前台拉取失败或跳过云关机时，客户端会尝试取消远端兜底。断线时可能无法确认取消结果。
 - **等待。** 取消等待、超时或查询失败均不发起关机。
-- **离手直连任务与空闲队列：** 带 `--auto-stop` 且不带 `--wait` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
+- **离手直连任务与空闲队列：** 带 `--auto-stop` 且省略 `--wait` 和 `--pull` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
 
 ## 无状态 HTTP Webhook
 
 Loaf 提供极简无状态 JSON Webhook，无需本地常驻 Bridge 守护进程或投递数据库。
 
-在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。单次覆盖用 `--webhook`。
+在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。`run` 使用该配置。`queue enable --webhook` 可单独指定队列通知地址。
 
 ```toml
 # ~/.config/loaf/config.toml
@@ -158,7 +158,7 @@ bearer_env = "LOAF_HOOK_TOKEN"  # 仅允许用户 config.toml，loaf.toml 中会
 
 ```bash
 export LOAF_HOOK_TOKEN="secret-token"
-loaf run --target gpu --wait --webhook https://hooks.example/loaf -- python3 train.py
+loaf run --target gpu --wait -- python3 train.py
 ```
 
 安全与发送规则：

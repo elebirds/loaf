@@ -118,7 +118,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     if runtime.GOOS == "windows" {
         literalName = "outputs/literal[1]"
     }
-    started := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf literal >`+ssh.Quote(literalName)+`; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; exit 7`)
+    started := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf literal >`+ssh.Quote(literalName)+`; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; exit 7`)
     if started.Status != "failed" {
         t.Fatal(started)
     }
@@ -341,7 +341,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     project := stopProject(t, f)
     sourceFile(t, project, "loaf.toml", "shared_dirs = [\"data\", \".venv\"]\n[run]\nsetup = \"export FOO=bar\"\n[outputs]\npaths = [\"outputs\"]\n")
 
-    first := runCLI(t, project, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/sh", "-c",
+    first := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c",
         `set -eu; printf 'FOO=%s|PY=%s\n' "$FOO" "$PYTHONUNBUFFERED"; printf 'persisted-across-runs' > data/cache.txt; printf 'venv-ok' > .venv/marker`)
     firstLog := runCLI(t, project, "logs", first.ID, "--json").Log
     if first.Status != "succeeded" || first.Log != nil || firstLog == nil || !strings.Contains(firstLog.Text, "FOO=bar|PY=1") {
@@ -375,9 +375,9 @@ func TestPullFrozenOutputsByID(t *testing.T) {
     f := newFixture(t)
     project := stopProject(t, f)
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs']\n")
-    first := runCLI(t, project, "run", "--tag", "comparison", "--job-key", "comparison/first", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
+    first := runCLI(t, project, "run", "--job-key", "comparison/first", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n")
-    second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
+    second := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
 
     for _, id := range []string{first.ID, second.ID} {
         if v := runCLI(t, project, "wait", id, "--timeout", "10s", "--json"); v.Status != "succeeded" {

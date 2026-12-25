@@ -92,18 +92,18 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
     }
 }
 
-func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
+func TestRunPullImpliesWaitAndRejectsRemovedOptions(t *testing.T) {
     o, remote := runFixture(t)
     if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(""), 0600); err != nil {
         t.Fatal(err)
     }
     for _, args := range [][]string{
-        {"--pull", "--", "true"},
+        {"--tag", "old", "--", "true"},
+        {"--webhook", "https://example.invalid", "--", "true"},
         {"--timeout", "1s", "--", "true"},
-        {"--wait", "--timeout", "0s", "--", "true"},
-        {"--wait", "--timeout=-1s", "--", "true"},
+        {"--wait", "--timeout", "30m", "--", "true"},
         {"--into", "results", "--", "true"},
-        {"--pull", "--into=", "--", "true"},
+        {"--pull", "--into", "results", "--", "true"},
     } {
         for _, prefix := range [][]string{{"run", "--json"}, {"run", "--json", "--dry-run"}} {
             command := append(prefix, args...)
@@ -119,7 +119,7 @@ func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
             t.Fatal(flags, code, out, stderr)
         }
     }
-    if code, out, stderr := run(t, o, "run", "--dry-run", "--wait", "--timeout", "1m", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"timeout_millis":60000`) || !strings.Contains(out, `"base_dir":"results"`) || remote.req.Action != "" {
+    if code, out, stderr := run(t, o, "run", "--dry-run", "--pull", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"wait":true`) || !strings.Contains(out, `"pull":true`) || remote.req.Action != "" {
         t.Fatal(code, out, stderr)
     }
 }

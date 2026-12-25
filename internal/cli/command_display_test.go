@@ -18,7 +18,7 @@ func TestHelpGroupsFollowGrammarAndKeepEveryFlag(t *testing.T) {
         Demo struct {
             Advanced bool `help:"flag_trace" ux-group:"advanced"`
             Common   bool `help:"flag_dry_run" ux-group:"common"`
-            Filter   bool `help:"flag_run_tag" ux-group:"conditions"`
+            Filter   bool `help:"ps_flag_target" ux-group:"conditions"`
         }   `cmd:"" help:"run_short" example:"loaf demo"`
     }{}
     parser, err := kong.New(model, kong.Name("loaf"), kong.NoDefaultHelp())

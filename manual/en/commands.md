@@ -116,7 +116,7 @@ Use explicit run IDs for `logs`, `wait`, `pull`, `stop` and `clean`. With the sa
 
 ```bash
 loaf run
-loaf run --wait --pull -e MODE=pilot -- python3 train.py
+loaf run --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
 loaf stop ID

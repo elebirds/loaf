@@ -95,7 +95,7 @@ func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
         if code != 0 || stderr != "" || strings.Contains(out, "--status") || !strings.Contains(out, "--target") {
             t.Fatal(code, out, stderr)
         }
-        code, out, stderr = run(t, o, "--lang", lang, "status", "--tag", "absent")
+        code, out, stderr = run(t, o, "--lang", lang, "status", "--target", "absent")
         if code != 0 || stderr != "" || out == "" || strings.Contains(out, "<no value>") {
             t.Fatal(code, out, stderr)
         }

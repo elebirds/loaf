@@ -35,7 +35,7 @@ Use `--into DIR` to redirect them or if that project has moved.
 
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
-`tags`, `submission`, `queue`, `phase`,
+`submission`, `queue`, `phase`,
 `completed_at`, `duration_millis`, `signal`, `reason`, `query_error`, `state_error`, `log`,
 `log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
 `cleanup_pending`, `last_query_failure`, and `observed_at`.
@@ -71,7 +71,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   `log_tail` for `failed` and `lost` runs (last 60 lines, at most 32 KiB).
   Lists and successful waits omit logs. Use `loaf logs ID` to read logs or add `-f` to follow live output. Use
   `status ID --refresh` to fetch a missing failure tail from a reachable machine.
-- `pull`: inline `PullResult` populated when `run --wait ... --pull` or
+- `pull`: inline `PullResult` populated when `run --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
 - `auto_stop` reports shutdown for `run --auto-stop` or single-run `wait --auto-stop`
   (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, `status`, optional
@@ -94,7 +94,7 @@ For saved work, `version` retains its origin software identity. From formal
 `v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see
 [upgrading](upgrading.md).
 
-Timestamps are RFC3339 with an explicit timezone. `timeout_millis`, `max_runtime_millis`,
+Timestamps are RFC3339 with an explicit timezone. `max_runtime_millis`,
 `stop_grace_millis`, `idle_shutdown_millis`, and `elapsed_millis` are
 milliseconds; log offsets and file sizes are bytes. Resource prices are decimal
 CNY strings (compute per whole instance/hour; storage per day). GPU memory is
@@ -104,10 +104,10 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 
 | Command | Finite `data` shape |
 | --- | --- |
-| `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
+| `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
 | `status` | `source` is `local`. `runs` contains up to `limit` entries. `total` counts all local matches before the limit. `truncated` means more entries matched. Each row reports `status` and, when observed, `observed_at`. Queue admission alone leaves `status` as `unknown`. |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
-| `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `tags`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
+| `run --dry-run` | `dry_run`, `target`, `args`, `source.files` (count), `source.bytes`, `outputs` and `wait`. Optional `pull`, `direct`, `environment_keys` (names only), `shared_dirs`, `job_key`, `max_runtime_millis`, `auto_stop`, `shutdown`, `webhook` (boolean) and source flags `checksum` and `allow_large`. For the file list use `sync --dry-run` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
@@ -137,7 +137,7 @@ Lists preserve partial success. In `status`, `limit` bounds eligible entries
 examined, not matches; unresolved rows stay visible. For `OUTPUT_MISSING`,
 inspect `downloaded_paths` and `missing_paths`. `changed_files` is omitted when
 transfer completion is unverified. An upload preview omits all transfer fields.
-A wait has no deadline unless you set `--timeout`. On `WAIT_TIMEOUT`, read
+Only `wait ID` accepts a local deadline with `--timeout`. On `WAIT_TIMEOUT`, read
 `data.timed_out` and the original ID. Wait again without resubmitting.
 Query failures return an error separately from workload outcomes.
 

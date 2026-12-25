@@ -28,8 +28,8 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     if out, err := foreground.CombinedOutput(); err != nil || string(out) != "machine-ready" {
         t.Fatal("foreground command", string(out), err)
     }
-    older := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
-    latest := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
+    older := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
+    latest := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
     if older.Status != "failed" || latest.Status != "succeeded" {
         t.Fatal(older, latest)
     }

@@ -18,7 +18,7 @@ Loaf 将云 GPU 租用、SSH 接入、快速代码同步、持久环境、多卡
 
 - **开箱即用，低配置摩擦。** 远端自动识别 `.venv`／Conda／CUDA 路径并复用 Python/HF/Torch 缓存；AutoDL 实例自动探测 `/root/autodl-tmp`。
 - **快速且安全的同步。** 默认排除凭据文件与 `loaf.toml`，内置大文件护栏（单文件 50 MiB、总计 200 MiB），远端采用 CoW（`FICLONE`）独立快照，并通过 `shared_dirs` 共享 `.venv`／`data`。并发运行时应只读这些目录。
-- **Agent 单轮闭环。** 稳定的 `--json` 输出、单命令 `--wait --pull`、失败自动内联 60 行 `log_tail`、幂等 `--job-key`，以及精简的[任务执行 Skill](skills/loaf/SKILL.md)。
+- **Agent 单轮闭环。** 稳定的 `--json` 输出、单命令 `--pull`、失败自动内联 60 行 `log_tail`、幂等 `--job-key`，以及精简的[任务执行 Skill](skills/loaf/SKILL.md)。
 - **多卡 FIFO 队列与自动关机。** 按需启用单机队列，自动分配 `CUDA_VISIBLE_DEVICES`，并可查询任务排位。用 `--max-runtime` 限制运行时长，或用 `--idle-shutdown` 在队列空闲后关机。
 - **AutoDL 全流程闭环。** 多级 `--pool` 抢卡、原位 `--clone-from --replace --release-source` 克隆换卡、`--no-gpu` 救数据、显式 `cloud release`、免密 `loaf ssh`，以及 `loaf machine ssh-config --write` 打通原生 `ssh`／VS Code／Cursor。
 - **零常驻基础设施。** 直接复用 OpenSSH、rsync 与内置 Linux helper，无需额外部署守护服务。
@@ -50,7 +50,7 @@ irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 cd examples/cpu
 loaf machine add lab --ssh lab-gpu
 loaf machine use lab
-loaf run --wait --pull
+loaf run --pull
 ```
 
 任务以 `succeeded` 结束，并自动下载 `loaf-results/<run-id>/outputs/result.txt`（内容为 `result=42`）。
@@ -84,7 +84,7 @@ loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # 独占实例。前台拉回产物，确认 Loaf 空闲后再请求关机。
-loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --pull --auto-stop -- python3 train.py
 
 # 同一远端用户启用一次，所有项目自动排队。单次直跑加 --direct。
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
@@ -109,15 +109,15 @@ loaf cloud stop gpu --extend 1h -i
 机器就绪后，一条命令即可提交、等待并下载成功产物。
 
 ```bash
-loaf run --target gpu --wait --pull --json -- python3 train.py
+loaf run --target gpu --pull --json -- python3 train.py
 ```
 
-默认等到任务结束。加 `--timeout 30m` 可限制本地等待时间。超时后，共用同一本地状态库的任意目录都可用 `loaf wait RUN_ID --pull --json` 继续等待。稍后用 `loaf pull ID` 下载单个任务的结果。加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
+`run --pull` 会等到任务结束。需要限制本地等待时间时，先用 `run` 提交，再用 `loaf wait RUN_ID --timeout 30m --pull`。超时后，共用同一本地状态库的任意目录都可用 `loaf wait RUN_ID --pull --json` 继续等待。稍后用 `loaf pull ID` 下载单个任务的结果。加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
 `loaf status` 离线列出本项目的历史。用 `loaf status ID` 查询单个任务，用 `loaf queue list` 查看机器队列。
 若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 若同步失败且 `data.reason` 为 `NOT_SUBMITTED`，先解决提示的问题，再提交新任务。提交结果未确认时，用 `loaf status ID --json` 查询原 ID。详见[提交失败后的处理](manual/zh-Hans/guide.md#提交失败后的处理)。
 
-失败或 `lost` 时，单任务结果在 `data.log_tail` 中附带最多 60 行可用日志。列表和等待成功时省略日志，用 `loaf logs ID` 查看。
+失败或 `lost` 时，单任务结果在 `data.log_tail` 中附带最多 60 行可用日志。列表和等待成功时省略日志，用 `loaf logs ID` 查看，加 `-f` 实时跟踪。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 
 ## 兼容性

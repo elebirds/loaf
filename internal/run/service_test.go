@@ -241,7 +241,6 @@ func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T
     input.Webhook.URL = "http://10.0.0.5/hook"
     input.Webhook.AllowInsecureHTTP = true
     input.JobKey = "train-exp-42"
-    input.Tags = []string{"seed1"}
     submitted, err := service.Submit(context.Background(), input, nil)
     if err != nil {
         t.Fatal(err)
@@ -257,7 +256,7 @@ func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T
         t.Fatalf("persisted RunRef lost JobKey: %+v err=%v", saved, err)
     }
     duplicate, err := service.Submit(t.Context(), input, nil)
-    if errorCode(err) != "JOB_KEY_EXISTS" || duplicate.ID != saved.ID || len(duplicate.Tags) != 1 || remote.launches != 1 {
+    if errorCode(err) != "JOB_KEY_EXISTS" || duplicate.ID != saved.ID || duplicate.JobKey != input.JobKey || remote.launches != 1 {
         t.Fatal(duplicate, err, remote.launches)
     }
 }

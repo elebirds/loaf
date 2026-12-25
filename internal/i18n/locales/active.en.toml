@@ -318,7 +318,7 @@ other = "List local project history or check one run by ID or project job key."
 other = "Read or follow logs by full run ID."
 
 [flag_wait]
-other = "Wait for this run to finish. Omit to return after submission."
+other = "Wait for this run to finish."
 
 [flag_max_runtime]
 other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
@@ -599,7 +599,7 @@ other = "Filter saved machine aliases in list mode; never redirect a run."
 other = "--limit must be between 1 and 1000."
 
 [ps_list_only]
-other = "--tag, --target and --limit only apply to project history. Omit the run ID or --job-key."
+other = "--target and --limit only apply to project history. Omit the run ID or --job-key."
 
 [ps_no_matches]
 other = "No matching runs in local project history."
@@ -1256,17 +1256,8 @@ other = "run cleanup"
 [operation_stage_queue]
 other = "queue operation"
 
-[run_metadata_invalid]
-other = "Use up to 16 printable, nonempty tags of at most 64 characters each."
-
-[flag_run_tag]
-other = "Task tag; repeat for multiple literal tags (selection requires all tags)."
-
 [flag_ps_local]
 other = "Show the saved binding and observations for one run offline."
-
-[ps_flag_tag]
-other = "Require this saved tag; repeat to require all tags."
 
 [inspect_instance]
 other = "Bound instance: {{.Provider}}/{{.Product}}, account {{.Account}}, ID {{.ID}}."
@@ -1380,7 +1371,7 @@ other = "Literal entry point: {{.Value}}"
 other = "Environment variable names (values hidden): {{.Value}}"
 
 [run_preview_source]
-other = "Selected {{.Count}} files, {{.Bytes}} source bytes under {{.Root}}."
+other = "Selected {{.Count}} files ({{.Bytes}} bytes)."
 
 [run_preview_not_snapshot]
 other = "This is a local selection, not a source snapshot or transfer estimate; remote prerequisites remain unchecked."
@@ -1453,9 +1444,6 @@ other = "cloud API failure"
 
 [run_preview_setup]
 other = "Setup configured: {{.Value}}"
-
-[run_preview_location]
-other = "Remote base: {{.Root}}; resolved project location: {{.Remote}}"
 
 [run_preview_pull]
 other = "Download parent: {{.Root}}"
@@ -1594,9 +1582,6 @@ other = "Wait after submission: {{.Value}}"
 
 [preview_max_runtime]
 other = "Remote runtime limit: {{.Value}}"
-
-[preview_new_location]
-other = "assigned at submission, without allocating an ID in this preview"
 
 [input_out_of_range]
 other = "{{.Argument}} is outside the supported numeric range."
@@ -2313,7 +2298,7 @@ other = "Check current stock once (--wait=0s)"
 [flag_allow_large]
 other = "Allow source transfers exceeding the default size guard."
 [flag_auto_stop]
-other = "Stop the machine after a direct run succeeds or fails. On cloud targets with --wait, try cloud power-off first, with remote shutdown as a fallback."
+other = "Stop the machine after a direct run succeeds or fails. When waiting on cloud targets, try cloud power-off first, with remote shutdown as a fallback."
 [flag_wait_auto_stop]
 other = "After waiting and downloading, stop the original cloud instance only if verified idle."
 [wait_auto_stop_cloud_only]
@@ -2345,15 +2330,13 @@ other = "Maximum queue requests to list."
 [flag_run_direct]
 other = "Bypass the queue for this run only. It can overlap queued work."
 [flag_run_pull]
-other = "Download outputs on success. Requires --wait."
+other = "Wait for this run and download outputs on success."
 [flag_ssh_config_write]
 other = "Write managed config to ~/.ssh/config.d/loaf and include it in ~/.ssh/config."
 [flag_sync_checksum]
 other = "Compare files by checksum instead of size and modification time."
 [flag_wait_pull]
 other = "Download this run’s outputs on success."
-[flag_webhook]
-other = "Webhook URL for the remote run's terminal notification."
 [health_autodl_tmp]
 other = "AutoDL data disk (/root/autodl-tmp): available"
 [health_disk]
@@ -2382,10 +2365,6 @@ other = "Queue {{.Target}} ({{.State}}): {{.Count}}/{{.Total}} active, {{.Queued
 other = "Last log lines:"
 [run_queue_auto_stop_conflict]
 other = "A queued run cannot stop a shared machine. Use queue enable --idle-shutdown instead."
-[run_timeout_requires_wait]
-other = "run --timeout requires --wait."
-[run_pull_requires_wait]
-other = "--pull requires --wait."
 [run_reason_CANCELED_BEFORE_START]
 other = "canceled before start"
 [run_reason_HOST_REBOOTED]

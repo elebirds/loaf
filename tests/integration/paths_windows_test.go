@@ -24,7 +24,7 @@ func TestWindowsOutputNamespaceAndCrossVolume(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
-    started := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/good outputs/case outputs/reserved outputs/invalid; printf good >'outputs/good/中文 space.txt'; printf A >outputs/case/A; printf a >outputs/case/a; printf reserved >outputs/reserved/NUL.txt; printf invalid >'outputs/invalid/name?'; printf stop >'outputs/trailing.'`)
+    started := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/good outputs/case outputs/reserved outputs/invalid; printf good >'outputs/good/中文 space.txt'; printf A >outputs/case/A; printf a >outputs/case/a; printf reserved >outputs/reserved/NUL.txt; printf invalid >'outputs/invalid/name?'; printf stop >'outputs/trailing.'`)
     before := f.remoteRecord(started.RemoteDir, started.ID)
     for _, name := range []string{"outputs/case", "outputs/reserved", "outputs/invalid", "outputs/trailing."} {
         destination := filepath.Join(t.TempDir(), "uncreated")

@@ -127,7 +127,7 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
     }
 }
 
-func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
+func TestRunPullAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
     c, _ := cloudRunFixture(t, &cloudProviderFixture{}, testRunRemote("succeeded", ""))
     c.Puller = &recordingPuller{}
     cwd, err := filepath.EvalSymlinks(c.CWD)
@@ -135,14 +135,14 @@ func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
         t.Fatal(err)
     }
     launched, err := c.Run(t.Context(), RunInput{
-        Target: new("gpu"), Wait: true, Pull: true, Into: new("run-downloads"), Args: []string{"true"},
+        Target: new("gpu"), Pull: true, Args: []string{"true"},
     }, nil)
     if err != nil || launched.Run == nil || launched.Run.Pull == nil {
         t.Fatalf("run pull failed: %+v %v", launched.Run, err)
     }
     id := launched.Run.ID
-    if got, want := launched.Run.Pull.Destination, filepath.Join(cwd, "run-downloads", id); got != want {
-        t.Fatalf("run --into: got %q, want %q", got, want)
+    if got, want := launched.Run.Pull.Destination, filepath.Join(cwd, "loaf-results", id); got != want {
+        t.Fatalf("run --pull: got %q, want %q", got, want)
     }
     waited, err := c.Wait(t.Context(), WaitInput{
         ID: id, Timeout: new(time.Second), Pull: true, Into: new("wait-downloads"),

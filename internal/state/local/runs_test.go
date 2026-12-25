@@ -265,13 +265,13 @@ func TestRunLocatorRejectsDamagedRow(t *testing.T) {
         t.Fatal("accepted mismatched indexed attempt", err)
     }
 
-    // A damaged tag list must not be mistaken for an untagged Run.
+    // Corrupt output metadata must not silently change what gets pulled.
     refMeta := reference(9)
     refMeta.Submission, refMeta.AttemptedAt = "submitted", &stamp
     if err := store.SaveRun(ctx, refMeta); err != nil {
         t.Fatal(err)
     }
-    if _, err := database.Exec("UPDATE runs SET data=json_set(data,'$.tags','invalid') WHERE id=?", refMeta.ID); err != nil {
+    if _, err := database.Exec("UPDATE runs SET data=json_set(data,'$.outputs','invalid') WHERE id=?", refMeta.ID); err != nil {
         t.Fatal(err)
     }
     if _, err := store.Run(refMeta.ProjectID, refMeta.ID); !errors.As(err, &stateFault) || stateFault.Code != "BAD_CONFIG" {
@@ -287,13 +287,13 @@ func TestConcurrentJobKeyClaimsKeepOneRunPerProject(t *testing.T) {
     for i := range errs {
         wg.Go(func() {
             ref := reference(i)
-            ref.JobKey, ref.Tags = "same", []string{ref.ID}
+            ref.JobKey, ref.Outputs = "same", []string{ref.ID}
             errs[i] = store.SaveRun(ctx, ref)
         })
     }
     wg.Wait()
     winner, err := store.FindJob(ctx, reference(0).ProjectID, "same")
-    if err != nil || winner.ID == "" || len(winner.Tags) != 1 || winner.Tags[0] != winner.ID {
+    if err != nil || winner.ID == "" || len(winner.Outputs) != 1 || winner.Outputs[0] != winner.ID {
         t.Fatal(winner, err)
     }
     for i, err := range errs {

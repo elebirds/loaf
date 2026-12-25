@@ -80,7 +80,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
         t.Fatal(string(out))
     }
     f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, result.Data.RemoteDir)
-    out = invoke("run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf result >outputs/result.txt; printf 'linux 中文\\n'; exit 7")
+    out = invoke("run", "--wait", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf result >outputs/result.txt; printf 'linux 中文\\n'; exit 7")
     var ran struct {
         Data execution.View `json:"data"`
     }

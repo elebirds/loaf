@@ -256,7 +256,7 @@ func runFixture(t *testing.T) (testOptions, *runRemote) {
 func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
     o, remote := runFixture(t)
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "--lang", lang, "run", "--wait", "--timeout", "1s", "--json", "--", "python", "a b.py", "--lang", "not-a-cli-flag")
+        code, out, stderr := run(t, o, "--lang", lang, "run", "--wait", "--json", "--", "python", "a b.py", "--lang", "not-a-cli-flag")
         if code != 0 || stderr != "" {
             t.Fatal(code, out, stderr)
         }
@@ -297,10 +297,22 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
     }
 }
 
+func configureRunWebhook(t *testing.T, o testOptions) {
+    t.Helper()
+    global, err := os.ReadFile(o.Config.ConfigFile)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[notify]\nwebhook='https://example.invalid/terminal'\n")...), 0600); err != nil {
+        t.Fatal(err)
+    }
+}
+
 func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     o, remote := runFixture(t)
+    configureRunWebhook(t, o)
     code, out, stderr := run(t, o, "run", "--max-runtime", "1ns",
-        "--job-key", "train/pilot-1", "--webhook", "https://example.invalid/terminal", "--json", "--", "true")
+        "--job-key", "train/pilot-1", "--json", "--", "true")
     if code != 0 || stderr != "" || remote.req.MaxRuntimeMillis != 1 || remote.req.JobKey != "train/pilot-1" ||
         remote.req.Target != "lab" || remote.req.WebhookURL != "https://example.invalid/terminal" {
         t.Fatal(code, out, stderr, remote.req)
@@ -319,7 +331,7 @@ func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
 
 func TestHumanWaitShowsFailureTailOnce(t *testing.T) {
     o, remote := runFixture(t)
-    code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "--timeout", "1s", "--", "python", "train.py")
+    code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "--", "python", "train.py")
     if code != 0 || strings.Count(out, "中文 log") != 1 || !strings.Contains(out, "失败") || !strings.Contains(stderr, "正在同步") || !strings.Contains(stderr, "远端已接管") {
         t.Fatal(code, out, stderr)
     }
@@ -339,12 +351,13 @@ func TestHumanWaitShowsFailureTailOnce(t *testing.T) {
 
 func TestRunPreviewIncludesExplicitSubmissionPolicy(t *testing.T) {
     o, _ := runFixture(t)
-    code, out, stderr := run(t, o, "run", "--dry-run", "--auto-stop", "--allow-large", "--checksum=true", "--webhook", "https://example.com/hook", "--json", "--", "python", "train.py")
+    configureRunWebhook(t, o)
+    code, out, stderr := run(t, o, "run", "--dry-run", "--auto-stop", "--allow-large", "--checksum=true", "--json", "--", "python", "train.py")
     var previewEnv struct {
         OK   bool                 `json:"ok"`
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &previewEnv) != nil || !previewEnv.OK || !previewEnv.Data.AutoStop || previewEnv.Data.Webhook != "https://example.com/hook" || !previewEnv.Data.Source.Policy.Checksum {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &previewEnv) != nil || !previewEnv.OK || !previewEnv.Data.AutoStop || !previewEnv.Data.Webhook || strings.Contains(out, "example.invalid") || !previewEnv.Data.Source.Checksum || !previewEnv.Data.Source.AllowLarge {
         t.Fatal(code, out, stderr, previewEnv)
     }
 }
@@ -366,11 +379,11 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
     var r struct {
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.Wait ||
-        r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Contains(out, `"provenance"`) || r.Data.Source.Bytes <= 0 {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.Wait ||
+        r.Data.MaxRuntimeMillis != 0 || strings.Contains(out, `"max_runtime_millis"`) || strings.Contains(out, `"provenance"`) || r.Data.Source.Bytes <= 0 || r.Data.Source.Files <= 0 {
         t.Fatal(code, out, stderr)
     }
-    for _, secret := range []string{"must-not-print-value", "credential-secret", "host-secret", "credential_ref", "run_id"} {
+    for _, secret := range []string{"must-not-print-value", "credential-secret", "host-secret", "credential_ref", "run_id", "actual.py", "existing_project_id", "remote_directory", "excluded"} {
         if strings.Contains(out, secret) {
             t.Fatal("preview leaked", secret, out)
         }

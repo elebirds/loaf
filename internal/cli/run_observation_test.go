@@ -32,7 +32,7 @@ func TestObservedResultSeparatesLocalStateFailureInBothLanguages(t *testing.T) {
         for _, jsonMode := range []bool{true, false} {
             o, _ := runFixture(t)
             o.Runs.Observations = unavailableObservationState{}
-            args := []string{"--lang", lang, "run", "--wait", "--timeout", "1s"}
+            args := []string{"--lang", lang, "run", "--wait"}
             if jsonMode {
                 args = append(args, "--json")
             }
@@ -85,7 +85,7 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
             o, _ := runFixture(t)
             remote := &acceptedObservationFailure{}
             o.Runs.Remote = remote
-            args := []string{"--lang", lang, "run", "--wait", "--timeout", "1s"}
+            args := []string{"--lang", lang, "run", "--wait"}
             if jsonMode {
                 args = append(args, "--json")
             }

@@ -97,9 +97,9 @@ Use `--direct` for a single exception. It bypasses slot allocation and can
 overlap other work, including while dispatch is paused.
 
 ```bash
-loaf run --target gpu --tag sweep --job-key lr-1e-4 -- python3 train.py --lr 1e-4
+loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
-loaf run --target gpu --tag sweep --job-key lr-3e-4 -- python3 train.py --lr 3e-4
+loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
 
@@ -129,7 +129,7 @@ Queued tasks are first-class runs:
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
   and no exit code. A query failure or unconfirmed dispatch stays pending.
-- `loaf run --wait --pull` works identically to direct `run --wait`.
+- `loaf run --pull` waits through queuing and downloads successful outputs.
 - `loaf logs`, `loaf pull`, `loaf stop`, and `loaf clean` accept the same run ID.
   Before dispatch, finite `logs --json` reports `status: "queued"` rather than
   an unconfirmed launch.
@@ -198,7 +198,7 @@ loaf clean <run-id> -y
 | Drain a queue | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | Shut down after the queue and machine stay idle. |
 | Set a hard deadline | `run --direct --shutdown-after 6h` | AutoDL shuts down the whole instance even during work or transfers. |
 
-On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `--timeout` only limits local waiting.
+On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `wait ID --timeout` only limits local waiting.
 
 ```bash
 loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
@@ -213,18 +213,18 @@ shutdown of an idle queue.
 
 ```bash
 # Foreground: pulls outputs, then stops the instance via the cloud power-off API
-loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --pull --auto-stop -- python3 train.py
 loaf wait r_A --pull --auto-stop
 
 # Detached overnight: no local session required; remote Supervisor runs shutdown
-loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py
+loaf run --target gpu --auto-stop -- python3 train.py
 ```
 
 - **Eligible outcomes:** A run must have succeeded, failed, or stopped for
   `MAX_RUNTIME_EXCEEDED`. User stops, canceled admissions and lost runs
   do not qualify.
-- **Foreground cloud shutdown.** Both `run --wait --auto-stop` and
-  `wait --auto-stop` require eligible results and successful requested pulls.
+- **Foreground cloud shutdown.** `run --wait --auto-stop`, `run --pull --auto-stop`
+  and `wait ID --auto-stop` require eligible results and successful requested pulls.
   Loaf skips instances with queued or reserved work (`QUEUE_NOT_IDLE`) or an
   unreadable queue (`QUEUE_STATUS_UNAVAILABLE`). Even without a queue, just
   before requesting power-off it checks the original machine for unfinished
@@ -239,7 +239,7 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
   confirmation of cancellation.
 - **Waiting.** A canceled,
   timed-out or failed observation skips shutdown.
-- **Detached direct runs and idle queues:** A direct run with `--auto-stop` and no `--wait` uses
+- **Detached direct runs and idle queues:** If you omit both `--wait` and `--pull`, a direct run with `--auto-stop` uses
   remote `shutdown` after completion, any terminal webhook, and a short pull
   grace period. An idle queue uses the Coordinator's configured timer and
   queue webhook. Neither sends cloud credentials to the remote host.
@@ -250,7 +250,7 @@ Loaf supports an optional, stateless JSON webhook—no local bridge daemon or
 delivery database is required.
 
 Configure `[notify]` defaults for `run` and `queue enable` in
-`~/.config/loaf/config.toml`. Use `--webhook` for a one-off URL:
+`~/.config/loaf/config.toml`. Run notifications use these settings. Override the queue endpoint with `queue enable --webhook`.
 
 ```toml
 # ~/.config/loaf/config.toml
@@ -262,7 +262,7 @@ bearer_env = "LOAF_HOOK_TOKEN"  # User config.toml only; rejected in loaf.toml
 
 ```bash
 export LOAF_HOOK_TOKEN="secret-token"
-loaf run --target gpu --wait --webhook https://hooks.example/loaf -- python3 train.py
+loaf run --target gpu --wait -- python3 train.py
 ```
 
 Security and delivery rules:

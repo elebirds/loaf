@@ -323,7 +323,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             // Flags must precede --; the experiment argv must be preserved literally.
             var out, diagnostic bytes.Buffer
             o.Out, o.Err = &out, &diagnostic
-            runArgs := []string{"run", "--wait", "--timeout", "5s", "--json"}
+            runArgs := []string{"run", "--wait", "--json"}
             if scenario.name == "standard-main" {
                 runArgs = append(runArgs, "--shutdown-after", "2h")
             }

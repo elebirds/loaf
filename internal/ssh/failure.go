@@ -3,7 +3,6 @@ package ssh
 import (
     "context"
     "errors"
-    "strings"
 
     "github.com/elebirds/loaf/internal/fault"
 )
@@ -33,10 +32,8 @@ func FailureKind(err error) string {
     }
     var f *fault.Error
     if errors.As(err, &f) {
-        if detail, ok := f.Params["Detail"].(string); ok && detail != "" {
-            if kind, _ := diagnosticKind(strings.ToLower(detail)); kind != "ssh_transport" {
-                return kind
-            }
+        if kind, _ := faultDiagnostic(f); kind != "ssh_transport" {
+            return kind
         }
         var scoped *scopedTransportError
         if errors.As(err, &scoped) && scoped.disconnected() {

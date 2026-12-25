@@ -227,6 +227,10 @@ func TestRsyncUserOptionsPrecedeOptionTerminator(t *testing.T) {
 }
 
 func TestTransferFailureUsesOwnedCodesNotEnglishDiagnostics(t *testing.T) {
+    mismatch := syncFailure(errors.New("exit 1"), "LOAF_SYNC_ERROR:PROJECT_MISMATCH\nrsync: broken pipe")
+    if FailureKind(mismatch) != "configuration" || FailureReason(mismatch) != "configuration" || RetryableConnection(mismatch) {
+        t.Fatal("receiver rejection misclassified as a retryable connection failure", mismatch)
+    }
     for _, tc := range []struct{ diagnostic, code, message string }{
         {"rsync: permission denied", "SYNC_FAILED", "sync_failed"},
         {"LOAF_SYNC_ERROR:PROJECT_BUSY\n", "PROJECT_BUSY", "sync_busy"},

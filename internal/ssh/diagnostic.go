@@ -66,6 +66,16 @@ func diagnosticKind(detail string) (string, string) {
     return "ssh_transport", "unknown_transport"
 }
 
+func faultDiagnostic(problem *fault.Error) (kind, reason string) {
+    // The receiver can reject ownership and close rsync's pipe. Its explicit
+    // rejection is stronger evidence than the subsequent transport message.
+    if problem.Code == "PROJECT_MISMATCH" {
+        return "configuration", "configuration"
+    }
+    detail, _ := problem.Params["Detail"].(string)
+    return diagnosticKind(strings.ToLower(detail))
+}
+
 // FailureReason refines safe connection classifications without exposing SSH text.
 func FailureReason(err error) string {
     var failure *classifiedConnectionFailure
@@ -76,11 +86,8 @@ func FailureReason(err error) string {
     // Reuse the same classifier; expose only its safe reason.
     var problem *fault.Error
     if errors.As(err, &problem) {
-        if detail, ok := problem.Params["Detail"].(string); ok && detail != "" {
-            _, reason := diagnosticKind(strings.ToLower(detail))
-            if reason != "unknown_transport" {
-                return reason
-            }
+        if _, reason := faultDiagnostic(problem); reason != "unknown_transport" {
+            return reason
         }
     }
     return ""

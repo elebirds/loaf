@@ -67,13 +67,15 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     }
     literal := "space 中文 ; $(touch injected) 'quoted'"
     argv := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `printf '%s' "$1"`, "--", literal)
-    if argv.Status != "succeeded" || argv.Log == nil || argv.Log.Text != literal {
+    argvLog := runCLI(t, project, "logs", argv.ID, "--json").Log
+    if argv.Status != "succeeded" || argv.Log != nil || argvLog == nil || argvLog.Text != literal {
         t.Fatalf("argv: %+v", argv)
     }
     f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
     sourceFile(t, project, "loaf.toml", "[run]\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
     configured := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json")
-    if configured.Status != "succeeded" || configured.Log == nil || !strings.Contains(configured.Log.Text, "baseline|kept|subdir") {
+    configuredLog := runCLI(t, project, "logs", configured.ID, "--json").Log
+    if configured.Status != "succeeded" || configured.Log != nil || configuredLog == nil || !strings.Contains(configuredLog.Text, "baseline|kept|subdir") {
         t.Fatalf("setup: %+v", configured)
     }
     _, out := cli(t, project, "status", configured.ID, "--json")
@@ -359,7 +361,8 @@ func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
     sourceFile(t, project, "check_args.sh", "if [ \"$#\" -ne 0 ]; then exit 23; fi\nprintf 'setup-zero-args\\n'\n")
     setup := runCLI(t, project, "run", "--wait", "--timeout", "20s", "--json", "--", "/bin/sh", "-c",
         "printf \"ARGS=%s:%s\\n\" \"$1\" \"$2\"", "_", "foo", "bar")
-    if setup.Status != "succeeded" || setup.Log == nil || setup.Log.Text != "setup-zero-args\nARGS=foo:bar\n" {
+    setupLog := runCLI(t, project, "logs", setup.ID, "--json").Log
+    if setup.Status != "succeeded" || setup.Log != nil || setupLog == nil || setupLog.Text != "setup-zero-args\nARGS=foo:bar\n" {
         t.Fatalf("setup ran with leaked argv, or workload argv changed: %+v", setup)
     }
 

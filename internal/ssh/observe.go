@@ -27,14 +27,14 @@ func (c *Client) Observe(ctx context.Context, target config.Target, runner strin
     return result, err
 }
 
-// StatusBatch fetches multiple run records and failure log tails in one SSH RPC.
-func (c *Client) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, map[string]string, error) {
+// StatusBatch fetches multiple run records in one SSH RPC.
+func (c *Client) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
     req.Action = "status-batch"
     resp, err := c.ControlResponse(ctx, target, runner, req, batch)
     if err != nil {
-        return nil, nil, err
+        return nil, err
     }
-    return resp.Records, resp.LogTails, nil
+    return resp.Records, nil
 }
 
 // Follow decodes one cancellable SSH stream. It never signals a remote run.

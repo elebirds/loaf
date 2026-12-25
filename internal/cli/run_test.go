@@ -258,16 +258,14 @@ func (r *runRemote) Observe(_ context.Context, _ config.Target, _ string, req wi
     return wire.Observation{Record: r.record(req), Log: wire.LogChunk{Text: "中文 log\n", Offset: 11}}, nil
 }
 
-func (r *runRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+func (r *runRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, error) {
     records := make(map[string]*wire.RunRecord, len(req.RunIDs))
-    tails := make(map[string]string, len(req.RunIDs))
     for _, id := range req.RunIDs {
         item := req
         item.RunID = id
         records[id] = r.record(item)
-        tails[id] = "中文 log\n"
     }
-    return records, tails, nil
+    return records, nil
 }
 
 func (r *runRemote) Follow(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, emit func(wire.LogEvent) error) error {

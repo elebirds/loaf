@@ -343,7 +343,8 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
 
     first := runCLI(t, project, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/sh", "-c",
         `set -eu; printf 'FOO=%s|PY=%s\n' "$FOO" "$PYTHONUNBUFFERED"; printf 'persisted-across-runs' > data/cache.txt; printf 'venv-ok' > .venv/marker`)
-    if first.Status != "succeeded" || first.Log == nil || !strings.Contains(first.Log.Text, "FOO=bar|PY=1") {
+    firstLog := runCLI(t, project, "logs", first.ID, "--json").Log
+    if first.Status != "succeeded" || first.Log != nil || firstLog == nil || !strings.Contains(firstLog.Text, "FOO=bar|PY=1") {
         t.Fatalf("first run failed setup/env/shared_dirs: %+v", first)
     }
 

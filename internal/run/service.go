@@ -34,7 +34,7 @@ type RunIndex interface {
 type Remote interface {
     Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
     Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error)
+    StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error)
     Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
@@ -475,9 +475,6 @@ func (s Service) CachedTerminalView(ref task.RunRef) (View, bool) {
     v.LogTail = appendFailureTail("", obs.Last.LogTail)
     v.CompletedAt = obs.Last.CompletedAt
     v.markObserved(obs.Last.ObservedAt)
-    last := *obs.Last
-    last.LogTail = v.LogTail
-    v.LastObservation = &last
     v.LastQueryFailure = obs.Failure
     return v, true
 }
@@ -508,6 +505,7 @@ func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline ti
         result.QueryError = failure.Code
         return result, failure
     }
+    interval := time.Second
     for {
         if ctx.Err() != nil {
             return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
@@ -539,9 +537,11 @@ func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline ti
             return result, failure
         }
         result = queueSnapshot(ref, admission, time.Now().UTC())
-        step := time.Second
+        step := interval
         switch admission.State {
         case "queued", "preparing":
+            // The remote Coordinator dispatches independently of this observer.
+            interval = min(interval+time.Second, 5*time.Second)
         case "dispatching":
             step = 200 * time.Millisecond
         default:
@@ -634,12 +634,6 @@ func queueRejection(ref task.RunRef, admission *queue.Request, now time.Time) (V
 }
 
 func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, lifecycle, refresh bool) (result View, resultErr error) {
-    var queryErr error
-    defer func() {
-        if err := s.remember(ctx, ref, result, queryErr); err != nil {
-            resultErr = errors.Join(resultErr, recordStateError(&result, err))
-        }
-    }()
     if err := currentVersion(ref); err != nil {
         return view(ref, nil), err
     }
@@ -651,6 +645,12 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
             return cached, nil
         }
     }
+    var queryErr error
+    defer func() {
+        if err := s.remember(ctx, ref, result, queryErr); err != nil {
+            resultErr = errors.Join(resultErr, recordStateError(&result, err))
+        }
+    }()
     bound := ref
     prepared, prepareErr := s.prepareRef(ctx, ref, batch)
     if prepareErr != nil {

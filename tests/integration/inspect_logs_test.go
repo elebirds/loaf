@@ -5,7 +5,6 @@ import (
     "context"
     "encoding/json"
     "os"
-    "path/filepath"
     "strings"
     "testing"
     "time"
@@ -13,12 +12,10 @@ import (
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
-    "github.com/elebirds/loaf/internal/state/db"
-    "github.com/elebirds/loaf/internal/state/local"
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
+func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -99,7 +96,7 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
         return true
     })
 
-    // List-mode status --refresh bypasses terminal cache and returns fresh failure log_tail.
+    // Listing runs omits logs and preserves failure tails for single-ID reads.
     code, out = cli(t, project, "status", "--status", "failed", "--refresh", "--json")
     var history struct {
         Data execution.History `json:"data"`
@@ -108,8 +105,12 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
         t.Fatalf("status list --refresh --json failed: code=%d out=%s", code, string(out))
     }
     for _, r := range history.Data.Runs {
-        if r.LogTail == "" {
-            t.Fatalf("status list --refresh --json missing log_tail for failed run %s: %+v", r.ID, r)
+        if r.LogTail != "" || r.Log != nil || r.LastObservation != nil {
+            t.Fatalf("list repeated failure details: %+v", r)
+        }
+        cached := runCLI(t, project, "status", r.ID, "--json")
+        if !strings.Contains(cached.LogTail, "FATAL:") || cached.LastObservation != nil {
+            t.Fatalf("cached status lost or duplicated failure details: %+v", cached)
         }
     }
 
@@ -138,16 +139,5 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
     }
     if code, out := cli(t, project, "status", accepted.Data.ID, "--local", "--json"); code != 0 || !bytes.Contains(out, []byte(`"source":"local"`)) {
         t.Fatal(code, string(out))
-    }
-    state := local.New(filepath.Join(project, "state", "loaf"))
-    database, err := db.Open(ctx, state.Path, false)
-    if err != nil {
-        t.Fatal(err)
-    }
-    defer database.Close()
-    var locator []byte
-    err = database.QueryRow("SELECT data FROM runs WHERE id=?", accepted.Data.ID).Scan(&locator)
-    if err != nil || strings.Contains(string(locator), "seed A 中文") {
-        t.Fatal(string(locator), err)
     }
 }

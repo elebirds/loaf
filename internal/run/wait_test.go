@@ -7,6 +7,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
@@ -29,8 +30,28 @@ func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status, SupervisorPID: 123}}, ctx.Err()
         }}}
         result, err := s.Wait(t.Context(), historyRefs()[0], WaitOptions{})
-        if err != nil || result.TimedOut || result.Status != "succeeded" || calls != 7 {
+        if err != nil || result.TimedOut || result.Log != nil || result.Status != "succeeded" || calls != 7 {
             t.Fatal(result, err, calls)
+        }
+    })
+}
+
+func TestQueuedWaitBacksOffAndStillObservesCancellation(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+        start, calls := time.Now(), 0
+        ref := historyRefs()[0]
+        ref.Submission, ref.QueueTargetID, ref.AttemptedAt = "queued", "queue", nil
+        s := Service{Queue: queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) {
+            calls++
+            state := "queued"
+            if time.Since(start) >= time.Minute {
+                state = "canceled"
+            }
+            return &queue.Request{RunID: ref.ID, State: state}, nil
+        }}}
+        result, err := s.Wait(t.Context(), ref, WaitOptions{Timeout: 66 * time.Second})
+        if err != nil || !result.QueueCanceled() || calls > 16 || time.Since(start) > 65*time.Second {
+            t.Fatal(result, err, calls, time.Since(start))
         }
     })
 }

@@ -98,7 +98,6 @@ type Response struct {
     OK            bool                  `json:"ok"`
     Record        *RunRecord            `json:"record,omitempty"`
     Records       map[string]*RunRecord `json:"records,omitempty"`
-    LogTails      map[string]string     `json:"log_tails,omitempty"`
     Error         *Error                `json:"error,omitempty"`
     Log           *LogChunk             `json:"log,omitempty"`
     Outputs       *OutputSelection      `json:"outputs,omitempty"`

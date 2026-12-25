@@ -44,9 +44,9 @@ or owning state. Command details live in the public guide and nearby tests.
   reject any escape or special file.
 - Preserve accepted submission, observed status, query failure and local-save
   failure independently. Confirmed remote facts survive local persistence errors.
-  Local terminal cache skips live SSH in `status` unless `--refresh` is set; live
-  multi-run queries use `status-batch` (inlining up to 60 lines of `log_tail` on
-  `failed`/`lost`).
+  Local terminal cache skips live SSH in `status` unless `--refresh` is set.
+  Lists omit logs. Single-run status and wait include up to 60 lines (32 KiB)
+  of available failure output in `log_tail` for `failed`/`lost`.
 - Queue admission/dispatch and Supervisor ownership are separate. Queue callers'
   prerequisites must not change direct `Submit`. The on-demand Coordinator uses
   `SIGUSR1` wakeup (verified via `coordinator.lock` and PID/start-time/boot-ID in

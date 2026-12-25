@@ -68,18 +68,18 @@ func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
         case <-time.After(150 * time.Millisecond):
         }
     }
+    tail, limit := req.Tail, logLimit
+    if tail == 0 {
+        if result.Record.Status != "failed" && result.Record.Status != "lost" {
+            return result, nil
+        }
+        tail, limit = failureTailLines, failureTailMaxBytes
+    }
     root, err := resolveSafeRoot(req.Root)
     if err != nil {
         return result, err
     }
-    tail := req.Tail
-    limit := logLimit
-    if tail == 0 && result.Record != nil && (result.Record.Status == "failed" || result.Record.Status == "lost") {
-        tail = failureTailLines
-        limit = failureTailMaxBytes
-    }
-    log, err := readLogFile(filepath.Join(root, "runs", req.RunID), tail, nil, limit)
-    result.Log = log
+    result.Log, err = readLogFile(filepath.Join(root, "runs", req.RunID), tail, nil, limit)
     return result, err
 }
 

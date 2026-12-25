@@ -109,6 +109,9 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
             if err != nil {
                 return result, err
             }
+            if v.LastObservation != nil {
+                v.LastObservation.LogTail = ""
+            }
             result.Runs = append(result.Runs, v)
         }
         result.Examined, result.Matched = len(candidates), len(candidates)
@@ -123,6 +126,7 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
             continue
         }
         observed, err := item.view, item.err
+        observed.LogTail = ""
         result.Examined++
         if observed.StateError != "" {
             result.StateErrors++
@@ -239,9 +243,8 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
             Root:          first.RemoteDir,
             ProjectID:     first.ProjectID,
             RunIDs:        ids,
-            Tail:          DefaultFailureLogTailLines,
         }
-        records, tails, err := s.Remote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
+        records, err := s.Remote.StatusBatch(ctx, first.Connection, prepared.Runner, req, batch)
         if err != nil {
             queryErr := err
             if ctx.Err() == nil {
@@ -275,9 +278,6 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
             }
             v := view(ref, rec)
             v.markObserved(now)
-            if v.Status == "failed" || v.Status == "lost" {
-                v.LogTail = appendFailureTail("", tails[ref.ID])
-            }
             saveErr := s.confirmObservation(ctx, &v, rec)
             item := s.batchObservation(ctx, ref, v, nil)
             item.err = errors.Join(saveErr, item.err)

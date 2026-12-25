@@ -72,11 +72,7 @@ func (s Service) Wait(ctx context.Context, ref task.RunRef, opts WaitOptions) (W
             if wait == 0 {
                 wait = maxObserveSlice
             }
-            result.View, err = s.ObserveLifecycle(waiting, ref, wait, waitLogLines, opts.Batch)
-            if result.Log != nil && (result.Status == "failed" || result.Status == "lost") {
-                result.LogTail = appendFailureTail("", result.Log.Text)
-                result.Log = nil
-            }
+            result.View, err = s.ObserveLifecycle(waiting, ref, wait, 0, opts.Batch)
         }
         if waitComplete(result.View) {
             return result, err

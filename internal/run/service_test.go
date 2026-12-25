@@ -73,7 +73,7 @@ func (r *localRemote) Follow(context.Context, config.Target, string, wire.Reques
     return nil
 }
 
-func (*localRemote) StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error) {
+func (*localRemote) StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error) {
     panic("unexpected batch status")
 }
 

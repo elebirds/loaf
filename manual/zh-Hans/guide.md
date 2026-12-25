@@ -137,7 +137,7 @@ loaf wait r_A --pull --json         # 等待该任务并自动拉回产物
 使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
 
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
-- **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。读取 `log_tail`，更多日志用 `loaf logs ID`。
+- **失败日志**在单个任务的 `log_tail` 中，最多 60 行（32 KiB）。列表和等待成功的 JSON 结果省略日志。查看输出用 `loaf logs ID`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
 - **筛选历史。** `--target` 和 `--tag` 先筛选任务，多个标签需全部匹配。Loaf 最多检查 `--limit` 条（默认 20，范围 1–1000），再按 `--status` 过滤。

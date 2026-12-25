@@ -254,7 +254,8 @@ func TestSSHAndDetachedRunner(t *testing.T) {
     runner := checked.Data.Runner.Path
     root := "/home/researcher/project space 中文"
     f.managedRemote(root)
-    f.shell(`printf '%s\n' "$2" >"$1/cache/train.sh"`, root, "echo tick; while [ ! -f release ]; do echo tick; sleep .05; done; echo done; exit 7")
+    source := t.TempDir()
+    sourceFile(t, source, "train.sh", "echo tick; while [ ! -f release ]; do echo tick; sleep .05; done; echo done; exit 7\n")
     control := func(action, id string, args ...string) (*wire.RunRecord, error) {
         ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
         defer cancel()
@@ -265,7 +266,11 @@ func TestSSHAndDetachedRunner(t *testing.T) {
         }
         return f.client.Control(ctx, f.target, runner, req, true)
     }
-    f.prepareRun(ctx, runner, root, "project", "completed")
+    sender := ssh.Rsync{Client: f.client, Binary: f.client.RsyncBinary}
+    input := ssh.SyncInput{Root: root, ProjectID: "project", RunID: "completed", Paths: []string{"train.sh"}}
+    if _, err := sender.Sync(ctx, f.target, runner, source, input, true); err != nil {
+        t.Fatal(err)
+    }
     record, err := control("launch", "completed", "/bin/sh", "train.sh")
     if err != nil || record.Status != "running" {
         t.Fatal(record, err)
@@ -287,7 +292,6 @@ func TestSSHAndDetachedRunner(t *testing.T) {
         t.Fatal("logs lost")
     }
     t.Logf("embedded runner %d bytes; isolated source copy %d ms; disconnected run exit=%d", checked.Data.Runner.Bytes, record.CopyMillis, *record.ExitCode)
-    f.shell(`printf '%s\n' original >"$1/cache/data"`, root)
     f.prepareRun(ctx, runner, root, "project", "duplicate")
     reqArgs := []string{"/bin/sh", "-c", "echo once >> launch-count; while [ ! -f release ]; do sleep .05; done"}
     var wg sync.WaitGroup

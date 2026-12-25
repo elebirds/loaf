@@ -36,13 +36,13 @@
 - `run` 首次返回的 `error.stage = "sync"` 和 `data.reason = "NOT_SUBMITTED"` 表示本次未发送启动或入队请求。准备记录仍为 `data.submission = "preparing"`，未观察到远端执行状态，所以 `data.status` 仍为 `unknown`。按 `error.hint` 修正问题。此原因只出现在本次回执中，之后查到的 `PROJECT_MISMATCH` 或准备记录都不足以证明未启动。接收端返回 `PROJECT_MISMATCH` 时，即使 rsync 同时报管道中断，`error.failure_kind` 仍为 `configuration`。
 - `exit_code`：`null` 表示尚无确认退出码；`0` 表示真实的零退出码。
 - `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
-- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status`、`run --wait` 和 `wait` 在 `failed` 或 `lost` 时用 `log_tail` 返回可用的失败日志，最多 60 行、32 KiB。需要更多时调用 `logs ID`。
+- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status ID`、`run --wait` 和 `wait ID` 在 `failed` 或 `lost` 时用 `log_tail` 返回可用的失败日志，最多 60 行、32 KiB。任务列表和等待成功的 JSON 结果省略日志。查看输出用 `logs ID`。缓存缺少失败日志且机器仍在线时，可用 `status ID --refresh` 补查。
 - `pull`：`run --wait ... --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
 - `auto_stop`：`run --auto-stop` 或单任务 `wait --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
 - `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
 - `query_error`：远端查询失败，不代表训练失败。
 - `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。
-- `last_observation`：本地保存的带时间戳事实（在 `--local` 下不代表实时状态）；`last_query_failure` 单独记录最近一次查询失败。
+- `--local` 在 `last_observation` 中显示带时间戳的本地记录。普通查询命中终态缓存时只在顶层显示一次结果。`last_query_failure` 单独记录最近一次查询失败。
 
 已保存任务的 `version` 保留来源软件版本。从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端兼容较早正式 `1.x` 格式，详见[升级说明](upgrading.md)。
 

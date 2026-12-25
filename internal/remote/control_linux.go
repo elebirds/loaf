@@ -52,10 +52,7 @@ func Serve(in io.Reader, out io.Writer) int {
         response.Queue = &result
         err = queueErr
     } else if err == nil && req.Action == "status-batch" {
-        records, tails, batchErr := StatusBatch(req)
-        response.Records = records
-        response.LogTails = tails
-        err = batchErr
+        response.Records, err = StatusBatch(req)
     } else if err == nil && req.Action == "clean" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
@@ -167,36 +164,35 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     }
 }
 
-// StatusBatch returns status records and failure tails for multiple runs in one SSH call.
-func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, map[string]string, error) {
+// StatusBatch returns status records for multiple runs in one SSH call.
+func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, error) {
     if req.FormatVersion != wire.FormatVersion {
-        return nil, nil, errors.New("BAD_FORMAT")
+        return nil, errors.New("BAD_FORMAT")
     }
     if !wire.CompatibleVersion(wire.Version, req.Version) {
-        return nil, nil, errors.New("VERSION_MISMATCH")
+        return nil, errors.New("VERSION_MISMATCH")
     }
     if !identifier.MatchString(req.ProjectID) || len(req.RunIDs) == 0 || len(req.RunIDs) > 1000 {
-        return nil, nil, errors.New("BAD_REQUEST")
+        return nil, errors.New("BAD_REQUEST")
     }
     root, err := resolveSafeRoot(req.Root)
     if err != nil {
-        return nil, nil, err
+        return nil, err
     }
     state, err := remotestate.Open(root, false)
     if err != nil {
-        return nil, nil, err
+        return nil, err
     }
     if err := state.VerifyProject(req.ProjectID); err != nil {
         state.Close()
-        return nil, nil, err
+        return nil, err
     }
     rawRecords, err := state.Runs(req.RunIDs)
     state.Close()
     if err != nil {
-        return nil, nil, err
+        return nil, err
     }
     records := make(map[string]*wire.RunRecord, len(rawRecords))
-    tails := map[string]string{}
     runsDir := filepath.Join(root, "runs")
     for _, id := range req.RunIDs {
         r, ok := rawRecords[id]
@@ -207,13 +203,8 @@ func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, map[string]strin
         evaluated := evaluateLiveStatus(dir, r)
         stripPrivateRecord(evaluated)
         records[id] = evaluated
-        if evaluated.Status == "failed" || evaluated.Status == "lost" {
-            if tail := readFailureTail(dir); tail != "" {
-                tails[id] = tail
-            }
-        }
     }
-    return records, tails, nil
+    return records, nil
 }
 
 func runPath(req wire.Request) (string, error) {

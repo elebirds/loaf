@@ -218,8 +218,9 @@ Use `status ID --local` to find the submitting directory without SSH.
   instances from causing permanent `QUERY_PARTIAL` errors. Active runs on the
   same machine are queried together via a single `status-batch` RPC. Pass
   `--refresh` to re-query remote hosts for terminal runs.
-- **Failure context:** Loaf attaches up to 60 lines (32 KiB) for a
-  `failed` or `lost` run in `log_tail`. Use `loaf logs ID` for more.
+- **Failure context** for one run includes up to 60 lines (32 KiB) of available
+  output in `log_tail`. Lists and successful JSON waits omit logs.
+  Use `loaf logs ID` to read them.
 - **Host reboot self-healing (`lost`):** If a remote host reboots (`boot_id`
   mismatch), Loaf automatically transitions active records to terminal
   `status: "lost"`, `reason: "HOST_REBOOTED"`, freeing any held queue slot.

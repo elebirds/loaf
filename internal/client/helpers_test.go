@@ -70,7 +70,7 @@ func runCheck(report ssh.Report) checkerStub {
 type remoteStub struct {
     control     func(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
     observe     func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    statusBatch func(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, map[string]string, error)
+    statusBatch func(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error)
     follow      func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
@@ -82,7 +82,7 @@ func (r remoteStub) Observe(ctx context.Context, target config.Target, runner st
     return r.observe(ctx, target, runner, req, batch)
 }
 
-func (r remoteStub) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, map[string]string, error) {
+func (r remoteStub) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
     return r.statusBatch(ctx, target, runner, req, batch)
 }
 
@@ -104,14 +104,14 @@ func testRunRemote(status, reason string) remoteStub {
             record, err := control(ctx, target, runner, req, batch)
             return wire.Observation{Record: record}, err
         },
-        statusBatch: func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, map[string]string, error) {
+        statusBatch: func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
             records := make(map[string]*wire.RunRecord, len(req.RunIDs))
             for _, id := range req.RunIDs {
                 item := req
                 item.RunID = id
                 records[id], _ = control(ctx, target, runner, item, batch)
             }
-            return records, nil, nil
+            return records, nil
         },
         follow: func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
             return nil

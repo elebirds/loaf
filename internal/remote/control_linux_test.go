@@ -162,7 +162,7 @@ func TestEvaluateLiveStatusBootMismatchLiveAndUnconfirmed(t *testing.T) {
     }
 }
 
-func TestStatusBatchReturnsRecordsFailureTailsAndStripsSecrets(t *testing.T) {
+func TestStatusBatchOmitsLogsAndStripsSecrets(t *testing.T) {
     root := managedRoot(t)
     now := time.Now().UTC()
     zero, seven := 0, 7
@@ -234,14 +234,12 @@ func TestStatusBatchReturnsRecordsFailureTailsAndStripsSecrets(t *testing.T) {
     if !resp.OK || len(resp.Records) != 3 {
         t.Fatalf("unexpected batch response: %+v", resp)
     }
-    if resp.Records["r_ok"].Status != "succeeded" || resp.LogTails["r_ok"] != "" {
-        t.Fatalf("r_ok=%+v tail=%q", resp.Records["r_ok"], resp.LogTails["r_ok"])
+    if resp.Records["r_ok"].Status != "succeeded" || resp.Records["r_fail"].Status != "failed" ||
+        resp.Records["r_lost"].Status != "lost" || resp.Records["r_lost"].Reason != "HOST_REBOOTED" {
+        t.Fatalf("unexpected statuses: %+v", resp.Records)
     }
-    if resp.Records["r_fail"].Status != "failed" || resp.LogTails["r_fail"] != "traceback\nboom\n" {
-        t.Fatalf("r_fail=%+v tail=%q", resp.Records["r_fail"], resp.LogTails["r_fail"])
-    }
-    if resp.Records["r_lost"].Status != "lost" || resp.Records["r_lost"].Reason != "HOST_REBOOTED" || resp.LogTails["r_lost"] != "epoch 3\ncrashed on reboot\n" {
-        t.Fatalf("r_lost=%+v tail=%q", resp.Records["r_lost"], resp.LogTails["r_lost"])
+    if strings.Contains(out.String(), "log_tails") || strings.Contains(out.String(), "traceback") {
+        t.Fatal("status list included logs", out.String())
     }
     if _, exists := resp.Records["r_missing"]; exists {
         t.Fatal("missing run should not appear in batch records")
@@ -249,7 +247,7 @@ func TestStatusBatchReturnsRecordsFailureTailsAndStripsSecrets(t *testing.T) {
 
     // Reject empty run_ids.
     batchReq.RunIDs = nil
-    _, _, err = StatusBatch(batchReq)
+    _, err = StatusBatch(batchReq)
     expectCode(t, err, "BAD_REQUEST")
 }
 

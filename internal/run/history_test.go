@@ -209,13 +209,13 @@ type batchHistoryRemote struct {
     batchErr     error
 }
 
-func (r *batchHistoryRemote) StatusBatch(_ context.Context, target config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+func (r *batchHistoryRemote) StatusBatch(_ context.Context, target config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, error) {
     r.mu.Lock()
     r.batchCalls++
     r.batchTargets = append(r.batchTargets, target.Destination)
     r.mu.Unlock()
     if r.batchErr != nil {
-        return nil, nil, r.batchErr
+        return nil, r.batchErr
     }
     records := make(map[string]*wire.RunRecord, len(req.RunIDs))
     for _, id := range req.RunIDs {
@@ -223,7 +223,7 @@ func (r *batchHistoryRemote) StatusBatch(_ context.Context, target config.Target
         reqCopy.RunID = id
         records[id] = &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: reqCopy, Status: "running", Phase: "command", SupervisorPID: 123}
     }
-    return records, nil, nil
+    return records, nil
 }
 
 func (r *batchHistoryRemote) Observe(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
@@ -292,9 +292,9 @@ func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
         return queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, ProjectID: ref.ProjectID, State: state, ReasonCode: reason, UpdatedAt: now}
     }
     var queried []string
-    remote := remoteStub{statusBatch: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
+    remote := remoteStub{statusBatch: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, error) {
         queried = slices.Clone(req.RunIDs)
-        return records, nil, nil
+        return records, nil
     }}
     found := map[string]queue.Request{
         refs[2].ID: pending(2, "queued", ""),

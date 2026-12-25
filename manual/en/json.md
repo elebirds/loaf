@@ -67,8 +67,10 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   timestamp is unknown and clamped to zero if clocks disagree. It is not
   the workload's `--max-runtime` counter.
 - `log` and `log_tail`: `log` has `text`, `offset` (bytes), and `truncated`.
-  `status`, `run --wait` and `wait` put available failure output in `log_tail`
-  for `failed` and `lost` runs (last 60 lines, at most 32 KiB). Use `logs ID` for more.
+  `status ID`, `run --wait` and `wait ID` include available failure output in
+  `log_tail` for `failed` and `lost` runs (last 60 lines, at most 32 KiB).
+  Lists and successful JSON waits omit logs. Use `logs ID` for output or
+  `status ID --refresh` to fetch a missing failure tail from a reachable machine.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
 - `auto_stop` reports shutdown for `run --auto-stop` or single-run `wait --auto-stop`
@@ -83,8 +85,9 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 - `query_error`: remote observation failed; not a training failure.
 - `state_error`: local persistence failed; verified remote status/exit still
   counts.
-- `last_observation`: dated locally saved fact (not live status in offline
-  `--local` mode). `last_query_failure` records the most recent query failure.
+- `--local` shows dated saved facts in `last_observation`. Regular status
+  reports a cached terminal outcome once at the top level.
+  `last_query_failure` records the most recent query failure.
 
 For saved work, `version` retains its origin software identity. From formal
 `v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see

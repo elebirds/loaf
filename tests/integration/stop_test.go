@@ -249,7 +249,7 @@ func TestCanceledStopKeepsAcceptedRequest(t *testing.T) {
         t.Fatal("canceled confirmation", err, out.String(), diagnostic.String())
     }
     f.shell(`touch "$1/runs/$2/work/release-cleanup"`, started.RemoteDir, started.ID)
-    done := runCLI(t, project, "status", started.ID, "--wait", "5s", "--json")
+    done := runCLI(t, project, "wait", started.ID, "--timeout", "5s", "--json")
     if done.Status != "stopped" || done.ExitCode == nil || *done.ExitCode != 19 {
         t.Fatal("accepted stop was withdrawn", done)
     }

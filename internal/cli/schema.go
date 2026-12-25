@@ -26,7 +26,7 @@ type grammar struct {
     Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs"`
     Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop"`
     Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs"`
-    Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait --tag experiment"`
+    Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait r_0123456789abcdef01234567"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull"`
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
     SSH         struct{}       `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
@@ -125,7 +125,6 @@ type runCommand struct {
 type psCommand struct {
     ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
     JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --name --tag --since --until"`
-    Wait    string   `default:"0s" help:"flag_ps_wait" builtin-default:"0s" value-type:"duration" ux-group:"advanced"`
     Limit   *int     `help:"flag_limit" builtin-default:"20" config:"status.limit"`
     Status  []string `sep:"none" help:"ps_flag_status" ux-group:"conditions"`
     Local   bool     `help:"flag_ps_local"`
@@ -163,7 +162,6 @@ type waitCommand struct {
     Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
     Into     *string       `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     AutoStop bool          `help:"flag_wait_auto_stop" ux-group:"advanced"`
-    Webhook  *string       `help:"flag_wait_webhook" ux-group:"advanced"`
 }
 
 type pullCommand struct {

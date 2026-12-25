@@ -25,7 +25,7 @@
 | `loaf logs` | `loaf logs` | 读取有限日志尾部或持续查看任务日志。 |
 | `loaf stop` | `loaf stop` | 停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。 |
 | `loaf outputs` | `loaf outputs` | 查看任务的输出文件。 |
-| `loaf wait` | `loaf wait --tag experiment` | 等待选定任务完成。 |
+| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 等待选定任务完成。 |
 | `loaf pull` | `loaf pull` | 下载一个或多个任务的输出。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync` | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |

@@ -315,9 +315,6 @@ other = "Wait up to this duration after acceptance; never stop the task."
 [flag_max_runtime]
 other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
 
-[flag_ps_wait]
-other = "Wait for one run selected by ID or job key (0s to 24h)."
-
 [flag_limit]
 other = "Maximum recent runs to query (1 to 1000)."
 
@@ -1682,9 +1679,6 @@ other = "--target cannot redirect this operation; use its saved binding or expli
 [input_location]
 other = "Configuration: {{.Path}}"
 
-[ps_wait_single]
-other = "--wait requires a run ID or --job-key. Omit --local to check the remote status."
-
 [type_string]
 other = "text"
 
@@ -2560,8 +2554,6 @@ other = "Compare files by checksum instead of size and modification time."
 other = "Automatically pull configured outputs for succeeded runs."
 [flag_webhook]
 other = "Webhook URL for the remote run's terminal notification."
-[flag_wait_webhook]
-other = "Send a webhook to this URL for runs newly observed to finish during this wait."
 [health_autodl_tmp]
 other = "AutoDL data disk (/root/autodl-tmp): available"
 [health_disk]

@@ -315,9 +315,6 @@ other = "远端接管后最多等待此时长；到期不停止任务。"
 [flag_max_runtime]
 other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
 
-[flag_ps_wait]
-other = "按 ID 或任务键查询单个任务时最多等待此时长（0s 到 24h）。"
-
 [flag_limit]
 other = "最多查询多少条最近任务（1 到 1000）。"
 
@@ -1682,9 +1679,6 @@ other = "此操作不接受 --target 改向；请使用已保存的绑定或明�
 [input_location]
 other = "配置：{{.Path}}"
 
-[ps_wait_single]
-other = "--wait 需要任务 ID 或 --job-key。请去掉 --local 以查询远端状态。"
-
 [type_string]
 other = "文本"
 
@@ -2560,8 +2554,6 @@ other = "按校验和而非大小和修改时间比对文件。"
 other = "等待结束后自动拉取成功任务的输出文件。"
 [flag_webhook]
 other = "远端任务结束时发送通知的 Webhook 地址。"
-[flag_wait_webhook]
-other = "本次等待中新观察到任务结束时，发送通知到此 Webhook 地址。"
 [health_autodl_tmp]
 other = "AutoDL 数据盘（/root/autodl-tmp）：可用"
 [health_disk]

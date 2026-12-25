@@ -2,7 +2,6 @@ package client
 
 import (
     "context"
-    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
@@ -10,7 +9,6 @@ import (
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/task"
-    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -20,7 +18,6 @@ type PSInput struct {
     JobKey                     *string
     Local                      bool
     Refresh                    bool
-    Wait                       string
     Limit                      *int
     Target, Name, Since, Until *string
     Statuses, Tags             []string
@@ -36,17 +33,10 @@ type PSResult struct {
 
 // PS observes saved bindings, never redirects an existing run to a new target.
 func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
-    budget, err := config.ResolveWait(in.Wait)
-    if err != nil {
-        return PSResult{}, err
-    }
     if in.ID != "" && in.JobKey != nil {
         return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "ps_selection")
     }
     single := in.ID != "" || in.JobKey != nil
-    if (!single || in.Local) && budget > 0 {
-        return PSResult{}, fault.Invalid("--wait", "conflicting_arguments", "ps_wait_single")
-    }
     if single && (in.Target != nil || in.Name != nil || in.Since != nil || in.Until != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
         selector := "run-id"
         if in.JobKey != nil {
@@ -88,17 +78,8 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
             }
             return PSResult{Details: &detail}, nil
         }
-        tail := 0
-        if budget > 0 {
-            tail, err = config.ResolveTail(c.Settings.Logs, file.Logs)
-            if err != nil {
-                return PSResult{}, err
-            }
-        }
-        observed, err := service.ObserveCached(ctx, ref, budget, tail, in.Policy.Batch, in.Refresh)
-        if budget == 0 {
-            observed.Log = nil
-        }
+        observed, err := service.ObserveCached(ctx, ref, 0, 0, in.Policy.Batch, in.Refresh)
+        observed.Log = nil
         return PSResult{View: &observed}, err
     }
     layers := []config.StatusSettings{c.Settings.Status, file.Status}
@@ -136,7 +117,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     return PSResult{History: &history}, err
 }
 
-// WaitInput configures bounded waiting with optional auto-pull, cloud auto-stop, and webhook notification.
+// WaitInput configures bounded waiting with optional download and cloud shutdown.
 type WaitInput struct {
     IDs      []string
     Tags     []string
@@ -145,11 +126,10 @@ type WaitInput struct {
     Pull     bool
     Into     *string
     AutoStop bool
-    Webhook  *string
     Policy   CallPolicy
 }
 
-// Wait observes a frozen set, then applies the requested pull, cloud stop, and notification.
+// Wait observes a frozen set, then applies the requested download and cloud shutdown.
 func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(execution.View)) (execution.WaitResult, error) {
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
         return execution.WaitResult{}, err
@@ -182,28 +162,6 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
             return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
         }
     }
-    var webhookCfg webhook.Config
-    var alreadyTerminal map[string]bool
-    // Configured run notifications belong to the remote Supervisor. Wait sends
-    // independently only when the caller explicitly provides an endpoint for this wait.
-    if in.Webhook != nil && strings.TrimSpace(*in.Webhook) != "" {
-        webhookCfg, err = resolveWebhook(c.Settings.Notify, file.Notify, in.Webhook, c.LookupEnv)
-        if err != nil {
-            return execution.WaitResult{}, err
-        }
-        alreadyTerminal = make(map[string]bool, len(refs))
-        for _, ref := range refs {
-            if ref.Cleanup != nil {
-                alreadyTerminal[ref.ID] = true
-                continue
-            }
-            obs, err := c.State.RunObservation(ref.ProjectID, ref.ID)
-            if err != nil {
-                return execution.WaitResult{}, fault.At(err, "local_state")
-            }
-            alreadyTerminal[ref.ID] = obs.Last != nil && wire.Terminal(obs.Last.Status)
-        }
-    }
     result, waitErr := c.Runs.Wait(ctx, refs, execution.WaitOptions{
         Timeout: in.Timeout, Batch: in.Policy.Batch, FailFast: in.FailFast,
     }, changed)
@@ -229,27 +187,6 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
                 }
             }
         }
-    }
-    if webhookCfg.URL != "" && len(result.Runs) > 0 {
-        sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-        for _, v := range result.Runs {
-            if !wire.Terminal(v.Status) || alreadyTerminal[v.ID] {
-                continue
-            }
-            _ = webhook.Send(sendCtx, nil, webhookCfg, webhook.Payload{
-                Event:      "run.completed",
-                RunID:      v.ID,
-                JobKey:     v.JobKey,
-                Name:       v.Name,
-                Target:     v.Target,
-                Status:     v.Status,
-                ExitCode:   v.ExitCode,
-                Reason:     v.Reason,
-                LogTail:    v.LogTail,
-                OccurredAt: time.Now().UTC(),
-            })
-        }
-        cancel()
     }
     if waitErr != nil {
         return result, waitErr

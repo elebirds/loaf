@@ -117,7 +117,8 @@ loaf run -- python3 train.py --input data/train.csv
 
 ```bash
 loaf status                                 # 最近任务（已终态走本地缓存）
-loaf status <run-id> --wait 5m --json       # 实时状态／有界等待
+loaf status <run-id> --json                 # 查询一次
+loaf wait <run-id> --timeout 5m --json      # 最多等待五分钟
 loaf status --refresh --json                # 强制远端复查已终态任务
 loaf status --local --tag sweep --json      # 离线查看本地保存事实
 loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务状态
@@ -134,7 +135,7 @@ loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
 - **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
-- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`）。`--fail-fast` 在首次确认 `failed` 或 `lost` 时返回当前批次（`data.failed_fast`），其他任务继续运行。可用 `--pull [--into dir]` 拉回成功产物。显式传 `--webhook URL` 才会通知本次新观测到的终态。取消 `wait` 或 `logs -f` 不会停止远端任务。
+- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`）。`--fail-fast` 在首次确认 `failed` 或 `lost` 时返回当前批次（`data.failed_fast`），其他任务继续运行。可用 `--pull [--into dir]` 拉回成功产物。单任务直接读 `data.status` 和 `data.timed_out`，多个任务读 `data.runs[]`。取消 `wait` 或 `logs -f` 不会停止远端任务。
 
 ## 前台机器操作、交互 SSH 与端口转发
 

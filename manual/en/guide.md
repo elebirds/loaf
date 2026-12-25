@@ -185,7 +185,8 @@ or [PyTorch GPU example](../../examples/torch/). Give coding agents
 
 ```bash
 loaf status                                 # Recent runs (cached for terminal runs)
-loaf status <run-id> --wait 5m --json       # Live status / bounded wait
+loaf status <run-id> --json                 # Check once
+loaf wait <run-id> --timeout 5m --json      # Wait up to five minutes
 loaf status --refresh --json                # Force remote re-check for terminal runs
 loaf status --local --tag sweep --json      # Offline saved facts
 loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
@@ -221,7 +222,8 @@ loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
   `24h`), and optionally auto-pulls succeeded runs (`--pull [--into dir]`).
   `--fail-fast` returns the batch on the first confirmed `failed` or `lost`
   run, marks `data.failed_fast`, and leaves the other runs alone.
-  An explicit `--webhook URL` notifies only for newly observed terminal results.
+  For one selected task, read `data.status` and `data.timed_out` directly.
+  For multiple tasks, read `data.runs[]`.
   Canceling `wait` or `logs -f` never stops remote execution.
 
 ## Foreground machine commands, SSH, and port forwarding

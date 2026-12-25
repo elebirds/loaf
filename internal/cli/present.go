@@ -10,6 +10,13 @@ import (
     sources "github.com/elebirds/loaf/internal/sync"
 )
 
+type waitedRun struct {
+    execution.View
+    TimedOut   bool `json:"timed_out"`
+    FailedFast bool `json:"failed_fast,omitempty"`
+    Examined   bool `json:"examined"`
+}
+
 func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     if handled, err := printQueue(out, data, l); handled {
         return err
@@ -76,6 +83,11 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printLocalDetails(out, r, l)
     case execution.View:
         printRun(out, r, l)
+    case waitedRun:
+        printRunDetail(out, r.View, l, true)
+        if r.FailedFast {
+            fmt.Fprintln(out, l.Text("wait_failed_fast"))
+        }
     case execution.WaitResult:
         for _, v := range r.Runs {
             printRunDetail(out, v, l, true)

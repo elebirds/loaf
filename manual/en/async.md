@@ -37,8 +37,8 @@ the full ID in place of `RUN_ID`. The agent can pause while the host waits.
 loaf wait RUN_ID --pull --json
 ```
 
-Each `wait` observes the run for up to 30 minutes by default. Use the matching
-entry in `data.runs[]` even for a single ID. A successful wait can report a
+Each `wait` observes the run for up to 30 minutes by default. Read `data.run_id`
+and `data.status` directly for one task, or `data.runs[]` for several. A successful wait can report a
 failed job. Read any returned data even on a nonzero exit.
 
 | Observed result | What the host does |
@@ -269,9 +269,7 @@ Security and delivery rules:
   includes `job_key`, `name`, and `target` when set. The Supervisor scrubs
   `WebhookBearer` before saving its terminal run result, and the queue ledger
   clears the request's bearer when it completes or is canceled.
-- `wait` sends only with an explicit `wait --webhook URL`. That wait notifies
-  only for runs it newly observes as terminal; it skips results already known
-  to be terminal when the wait began.
+- `wait` sends no notifications. The host can act on the returned result.
 - Delivery is a bounded HTTP `POST` (10s timeout, no redirects). Delivery
   failures do not change the run or wait result.
 - `bearer_env` is allowed only in user `~/.config/loaf/config.toml` (never in

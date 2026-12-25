@@ -173,6 +173,30 @@ func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
     }
 }
 
+func TestWaitOneRunReturnsTaskAndWaitOutcome(t *testing.T) {
+    o, _, refs := psFixture(t)
+    o.Puller = &fakePuller{}
+    for _, tc := range []struct {
+        id      string
+        timeout string
+        want    int
+    }{{refs[2].ID, "1s", 0}, {refs[0].ID, "50ms", 1}} {
+        code, out, stderr := run(t, o, "wait", tc.id, "--pull", "--timeout", tc.timeout, "--json")
+        var reply struct{ Data waitedRun }
+        if code != tc.want || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil ||
+            reply.Data.ID != tc.id || !reply.Data.Examined || strings.Contains(out, `"runs":`) {
+            t.Fatal(code, out, stderr)
+        }
+        if tc.want == 0 {
+            if reply.Data.Status != "succeeded" || reply.Data.Pull == nil || reply.Data.Pull.RunID != tc.id || !strings.Contains(out, `"timed_out":false`) {
+                t.Fatal(out)
+            }
+        } else if !reply.Data.TimedOut || reply.Data.Pull != nil || !strings.Contains(out, `"code":"WAIT_TIMEOUT"`) {
+            t.Fatal(out)
+        }
+    }
+}
+
 func TestWaitCLIAndOfflineObservations(t *testing.T) {
     o, remote, refs := psFixture(t)
     o.Runs.Observations = o.State

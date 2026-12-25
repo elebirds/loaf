@@ -34,14 +34,7 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
     if code != 0 || json.Unmarshal(out, &accepted) != nil || accepted.Data.Name != "seed A 中文" || accepted.Data.Version != wire.Version || accepted.Data.Submission != "submitted" || accepted.Trace == nil || len(accepted.Trace.Stages) == 0 {
         t.Fatal(code, string(out))
     }
-    code, out = cli(t, project, "wait", accepted.Data.ID, "--timeout", "10s", "--json")
-    var waited struct {
-        Data execution.WaitResult `json:"data"`
-    }
-    if code != 0 || json.Unmarshal(out, &waited) != nil || len(waited.Data.Runs) != 1 {
-        t.Fatalf("wait failed: code=%d out=%s", code, string(out))
-    }
-    waitedRun := waited.Data.Runs[0]
+    waitedRun := runCLI(t, project, "wait", accepted.Data.ID, "--timeout", "10s", "--json")
     if waitedRun.Status != "failed" || waitedRun.ExitCode == nil || *waitedRun.ExitCode != 7 || !strings.Contains(waitedRun.LogTail, "FATAL: synthetic CUDA OOM marker") {
         t.Fatalf("wait --json did not auto-inline failure log_tail: %+v", waitedRun)
     }

@@ -46,7 +46,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     case "status":
         v := g.PS
         result, err := c.app.Projects.PS(ctx, client.PSInput{
-            ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Wait: v.Wait, Limit: v.Limit,
+            ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Limit: v.Limit,
             Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until,
             Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
         })
@@ -76,10 +76,21 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         if !p.json {
             changed = func(view execution.View) { printRunDetail(p.err, view, p.locale, true) }
         }
-        return c.app.Projects.Wait(ctx, client.WaitInput{
+        result, err := c.app.Projects.Wait(ctx, client.WaitInput{
             IDs: v.IDs, Tags: v.Tag, Timeout: v.Timeout, FailFast: v.FailFast,
-            Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Webhook: v.Webhook, Policy: c.policy,
+            Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Policy: c.policy,
         }, changed)
+        if len(result.Runs) == 0 {
+            return nil, err
+        }
+        if len(result.Runs) == 1 {
+            run := result.Runs[0]
+            if len(result.AutoStops) != 0 {
+                run.AutoStop = &result.AutoStops[0]
+            }
+            return waitedRun{View: run, TimedOut: result.TimedOut, FailedFast: result.FailedFast, Examined: result.Examined == 1}, err
+        }
+        return result, err
     case "logs":
         return c.logs(ctx)
     case "outputs":

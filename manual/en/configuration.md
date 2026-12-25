@@ -144,8 +144,8 @@ and bounded lock timeouts. Compatibility starts with formal `v1.0.0`; see
 Every preference follows **explicit CLI flag → project `loaf.toml` → user
 `config.toml` → built-in default**, with each scalar inherited independently:
 
-- `[run] wait`: default `"0s"` (0s–24h). Applies to `loaf run` only;
-  `loaf status <id>` waits only with explicit `--wait`.
+- `[run] wait`: default `"0s"` (0s–24h). Applies only to `loaf run`.
+  To wait for a submitted task, use `loaf wait ID --timeout 5m`.
 - `[run] max_runtime`: remote execution cap, default `"0s"` (unlimited),
   maximum `"168h"`. `loaf run --max-runtime` overrides it; an explicit `0s`
   clears an inherited cap. Queue time and `--wait` do not count against it.
@@ -168,8 +168,7 @@ Every preference follows **explicit CLI flag → project `loaf.toml` → user
   (`~/.config/loaf/config.toml`) and rejected in `loaf.toml` to prevent
   untrusted repositories from exfiltrating local environment variables.
   Overriding the webhook URL via `loaf.toml` or `--webhook` does not reuse a
-  `bearer_env` configured for another endpoint. `wait` does not inherit the
-  webhook URL: pass `wait --webhook URL` for a notification on that wait.
+  `bearer_env` configured for another endpoint. `wait` sends no notifications.
 - `[run_modes]`: set via `loaf machine set <alias> --run-mode direct|queue`;
   overridden per call by `loaf run --queue` or `loaf run --direct`.
 

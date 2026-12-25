@@ -28,7 +28,7 @@ loaf run --target gpu --wait 0s --json -- python3 train.py
 loaf wait RUN_ID --pull --json
 ```
 
-每次 `wait` 默认最多等待 30 分钟。即使只等一个任务，也从 `data.runs[]` 读取对应 ID 的结果。等待命令成功时，任务仍可能失败。命令返回非零退出码时也要查看已返回的任务信息。
+每次 `wait` 默认最多等待 30 分钟。单任务直接读 `data.run_id` 和 `data.status`，多个任务读 `data.runs[]`。等待命令成功时，任务仍可能失败。命令返回非零退出码时也要查看已返回的任务信息。
 
 | 观察结果 | 宿主操作 |
 | --- | --- |
@@ -165,7 +165,7 @@ loaf run --target gpu --wait 30m --webhook https://hooks.example/loaf -- python3
 
 安全与发送规则：
 - 直连和队列任务的配置通知均由远端 Supervisor 发送。它先保存终态，再发送含 `job_key`、`name`、`target`（已设置时）的通知。Supervisor 保存终态前清除记录中的 `WebhookBearer`；队列请求完成或取消时，账本也会清除对应 Token。
-- `wait` 仅在本次显式指定 `wait --webhook URL` 时发送通知，且只通知本次新观测到的终态；等待前已知为终态的任务不会重复通知。
+- `wait` 仅在返回等待结果，宿主可直接据此恢复会话。
 - HTTP `POST` 超时为 10 秒，不跟随重定向；投递失败不改变任务状态或 `wait` 结果。
 - `bearer_env` 仅允许写在用户 `~/.config/loaf/config.toml` 中（禁止出现在仓库共享的 `loaf.toml`），且只保存环境变量名；Token 值不会写入 TOML 或公开输出，覆盖 Webhook URL 时也不会把原端点的 `bearer_env` 发往其他域名。
 - 使用 Bearer 认证时强制要求 `https://`；纯 `http://` 默认仅允许回环地址（`localhost`、`127.0.0.1`、`::1`），非回环 `http://` 需显式配置 `allow_insecure_http = true`。URL 禁止内嵌 `user:pass@` 凭据。

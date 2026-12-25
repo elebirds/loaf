@@ -350,14 +350,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     second := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
         `set -eu; test "$FOO" = bar; test "$PYTHONUNBUFFERED" = 1; test "$(cat data/cache.txt)" = persisted-across-runs; test "$(cat .venv/marker)" = venv-ok; mkdir -p outputs; printf 'symlink-target-payload' > outputs/real.txt; ln -s "$PWD/outputs/real.txt" outputs/abs_link; printf 'second-ok\n'`)
 
-    code, out := cli(t, project, "wait", second.ID, "--pull", "--timeout", "15s", "--json")
-    var waited struct {
-        Data execution.WaitResult `json:"data"`
-    }
-    if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.Completed != 1 || len(waited.Data.Runs) != 1 {
-        t.Fatalf("wait --pull failed: code=%d out=%s", code, string(out))
-    }
-    runView := waited.Data.Runs[0]
+    runView := runCLI(t, project, "wait", second.ID, "--pull", "--timeout", "15s", "--json")
     if runView.Status != "succeeded" || runView.Pull == nil || runView.Pull.Destination == "" {
         t.Fatalf("wait --pull missing pull summary: %+v", runView)
     }
@@ -367,7 +360,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     }
 
     // Inventory also accepts internal absolute symlinks inside work.
-    code, out = cli(t, project, "outputs", second.ID, "--json")
+    code, out := cli(t, project, "outputs", second.ID, "--json")
     if code != 0 || !strings.Contains(string(out), `"outputs/abs_link"`) {
         t.Fatalf("outputs inventory rejected internal absolute symlink: code=%d out=%s", code, string(out))
     }

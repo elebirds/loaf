@@ -54,7 +54,7 @@ func TestStatusByJobKeyUsesOneSavedRun(t *testing.T) {
     if code, out, stderr := run(t, o, "run", "--json", "--", "other"); code != 0 || remote.req.RunID == id {
         t.Fatal(code, out, stderr)
     }
-    code, out, stderr := run(t, o, "status", "--job-key", "pilot/1", "--wait", "1s", "--json")
+    code, out, stderr := run(t, o, "status", "--job-key", "pilot/1", "--json")
     var live struct{ Data execution.View }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &live) != nil || live.Data.ID != id || live.Data.Status != "failed" {
         t.Fatal(code, out, stderr)

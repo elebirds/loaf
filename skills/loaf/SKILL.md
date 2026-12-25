@@ -21,7 +21,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 ## Share one GPU across sessions
 
 - [Configure one slot](../../manual/en/async.md#share-one-gpu-across-projects) and use the same queued alias. Submit in each project with `loaf run --target gpu --wait 0s --json -- python3 train.py`.
-- Once accepted, hand the host the session, submitting directory and `data.run_id`. The host runs `loaf wait ID --pull --json` separately in each original directory and resumes only the matching session. Use `data.runs[]` even for one ID. Check each row's `status`, `reason`, `pull.destination` and `pull.missing_paths` as available.
+- Once accepted, hand the host the session, submitting directory and `data.run_id`. The host runs `loaf wait ID --pull --json` separately in each original directory and resumes only the matching session. One selected run returns `data.status`, `data.timed_out` and available `data.reason`, `data.pull.destination` and `data.pull.missing_paths` directly. Only multiple runs use `data.runs[]`.
 - On timeout or a query error, observe the same ID again. On download failure after success, retry only `pull ID`. Dispatch can fail without a webhook or exit code.
 
 ## Observe, stop, or reclaim by ID

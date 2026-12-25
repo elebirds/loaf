@@ -74,12 +74,12 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     receive := func(project, id string) execution.View {
         t.Helper()
         event := <-done
-        var reply struct{ Data execution.WaitResult }
+        var reply struct{ Data execution.View }
         if event.err != nil || event.project != project || json.Unmarshal(event.out, &reply) != nil ||
-            reply.Data.Completed != 1 || len(reply.Data.Runs) != 1 || reply.Data.Runs[0].ID != id {
+            reply.Data.ID != id {
             t.Fatalf("expected %s in %s, got %s: %v %s", id, project, event.project, event.err, event.out)
         }
-        return reply.Data.Runs[0]
+        return reply.Data
     }
     a, b := t.TempDir(), t.TempDir()
     sourceFile(t, b, "loaf.toml", "[run]\nwait = '30s'\n")
@@ -91,9 +91,13 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     }
     // A bounded wait can expire while B is queued. Reattach to that same ID.
     out, err := commandFor(b, "wait", second.ID, "--pull", "--timeout", "1s", "--json").Output()
-    var pending struct{ Data execution.WaitResult }
-    if err == nil || json.Unmarshal(out, &pending) != nil || !pending.Data.TimedOut || pending.Data.Pending != 1 ||
-        len(pending.Data.Runs) != 1 || pending.Data.Runs[0].ID != second.ID || pending.Data.Runs[0].Pull != nil {
+    var pending struct {
+        Data struct {
+            execution.View
+            TimedOut bool `json:"timed_out"`
+        }
+    }
+    if err == nil || json.Unmarshal(out, &pending) != nil || !pending.Data.TimedOut || pending.Data.ID != second.ID || pending.Data.Pull != nil {
         t.Fatalf("expected B to remain pending: %v %s", err, out)
     }
     observe(a, first.ID)
@@ -319,7 +323,7 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
     if lost.Status != "lost" || lost.Reason != "SUPERVISOR_LOST" || lost.CompletedAt == nil || lost.ExitCode != nil {
         t.Fatalf("first run did not converge to terminal supervisor loss: %+v", lost)
     }
-    done := runCLI(t, project, "status", second.ID, "--wait", "15s", "--json")
+    done := runCLI(t, project, "wait", second.ID, "--timeout", "15s", "--json")
     if done.Status != "succeeded" || done.ExitCode == nil || *done.ExitCode != 0 {
         t.Fatalf("next job did not take the freed slot automatically: %+v", done)
     }

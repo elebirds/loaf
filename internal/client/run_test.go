@@ -5,14 +5,11 @@ import (
     "encoding/json"
     "errors"
     "maps"
-    "net/http"
-    "net/http/httptest"
     "os"
     "path/filepath"
     "reflect"
     "slices"
     "strings"
-    "sync/atomic"
     "testing"
     "time"
 
@@ -25,7 +22,6 @@ import (
     "github.com/elebirds/loaf/internal/state/local"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
-    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -135,7 +131,6 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
         }
     }
 
-    // Re-observe a separate, unobserved run for an explicit wait notification.
     keyed, err := c.Run(t.Context(), RunInput{Env: in.Env, JobKey: new("test/key")}, RunFeedback{})
     if err != nil || keyed.Run == nil {
         t.Fatal(keyed, err)
@@ -147,37 +142,19 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
     }
     // Wait is a separate invocation, so it may prepare the helper for saved work.
     c.Runs.Runner = nil
-    c.Settings.Notify.AllowInsecureHTTP = true
-    messages := make(chan json.RawMessage, 1)
-    endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        var body json.RawMessage
-        if json.NewDecoder(r.Body).Decode(&body) != nil {
-            w.WriteHeader(http.StatusBadRequest)
-            return
-        }
-        messages <- body
-        w.WriteHeader(http.StatusNoContent)
-    }))
-    defer endpoint.Close()
     waited, err := c.Wait(t.Context(), WaitInput{
-        IDs: []string{keyed.Run.ID}, Timeout: time.Second, FailFast: true, AutoStop: true, Webhook: &endpoint.URL,
+        IDs: []string{keyed.Run.ID}, Timeout: time.Second, FailFast: true, AutoStop: true,
     }, nil)
     if err != nil || !waited.FailedFast || waited.Completed != 1 || len(waited.AutoStops) != 0 || len(provider.stopped) != 0 {
         t.Fatalf("fail-fast should not power off even when all runs are terminal: %+v %v", waited, err)
     }
-    select {
-    case body := <-messages:
-        public = append(public, waited, body)
-    default:
-        t.Fatal("explicit terminal notification was not sent")
-    }
-    encoded, err := json.Marshal(public)
+    encoded, err := json.Marshal(append(public, waited))
     if err != nil {
         t.Fatal(err)
     }
     for _, secret := range []string{"project-private-token", "project-only-value", "old-flag", "private=final"} {
         if strings.Contains(string(encoded), secret) {
-            t.Fatal("private environment appeared in a public result, diagnostic, or webhook")
+            t.Fatal("private environment appeared in a public result or diagnostic")
         }
     }
 }
@@ -309,128 +286,6 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     var f *fault.Error
     if !errors.As(err, &f) || f.Code != "CLOUD_UNCONFIRMED" || res2.Run == nil || res2.Run.AutoStop == nil || res2.Run.AutoStop.Error != "CLOUD_UNCONFIRMED" {
         t.Fatalf("expected cloud stop error returned cleanly: res=%+v err=%v", res2.Run, err)
-    }
-}
-
-func TestWaitDoesNotEmitWebhookForNonTerminalTimedOutRuns(t *testing.T) {
-    var webhookHits atomic.Int32
-    srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        webhookHits.Add(1)
-        w.WriteHeader(http.StatusOK)
-    }))
-    defer srv.Close()
-
-    store := config.New(t.TempDir(), "", "")
-    state := local.New(store.StateDir)
-    defer state.Close()
-    projDir := t.TempDir()
-    settings := config.Global{
-        Targets: map[string]config.Target{"lab": {Destination: "host", RemoteBase: "~/projects"}},
-    }
-    runs := &execution.Service{
-        Index: state, Metadata: state, Observations: state,
-        Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
-        Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
-        Send:   sourceSenderStub{sync: acceptSourceSync},
-        Remote: testRunRemote("running", ""),
-    }
-    projects := &Projects{Config: store, State: state, Settings: settings, Runs: runs, CWD: projDir}
-    target := "lab"
-    submitted, err := projects.Run(context.Background(), RunInput{Target: &target, Args: []string{"sleep", "60"}, Policy: CallPolicy{Batch: true}}, RunFeedback{})
-    if err != nil || submitted.Run == nil {
-        t.Fatal(submitted, err)
-    }
-    hookURL := srv.URL
-    waited, err := projects.Wait(context.Background(), WaitInput{
-        IDs:     []string{submitted.Run.ID},
-        Timeout: 50 * time.Millisecond,
-        Webhook: &hookURL,
-        Policy:  CallPolicy{Batch: true},
-    }, nil)
-    var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "WAIT_TIMEOUT" || !waited.TimedOut || webhookHits.Load() != 0 {
-        t.Fatalf("expected timeout without notification: %+v, hits=%d, err=%v", waited, webhookHits.Load(), err)
-    }
-}
-
-func TestWaitWebhookMustBeExplicitAndDoesNotReplayTerminalRuns(t *testing.T) {
-    for _, mode := range []string{"global_config", "project_config", "explicit_empty", "explicit_url", "already_cleaned"} {
-        t.Run(mode, func(t *testing.T) {
-            messages := make(chan webhook.Payload, 4)
-            endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-                var payload webhook.Payload
-                if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-                    t.Error(err)
-                    w.WriteHeader(http.StatusBadRequest)
-                    return
-                }
-                messages <- payload
-                w.WriteHeader(http.StatusNoContent)
-            }))
-            defer endpoint.Close()
-
-            q, _, _, _, cwd := queueClientFixture(t)
-            projects := q.Projects
-            projects.Runs.Remote = testRunRemote("running", "")
-            switch mode {
-            case "global_config", "explicit_empty":
-                projects.Settings.Notify = config.NotifySettings{Webhook: endpoint.URL}
-            case "project_config":
-                toml := "target='lab'\n[run]\ncommand='true'\n[notify]\nwebhook='" + endpoint.URL + "'\n"
-                if err := os.WriteFile(filepath.Join(cwd, "loaf.toml"), []byte(toml), 0600); err != nil {
-                    t.Fatal(err)
-                }
-            }
-            submitted, err := projects.Run(t.Context(), RunInput{Name: "Pilot 1", JobKey: new("sweep/pilot-1"), Wait: new("0s")}, RunFeedback{})
-            if err != nil || submitted.Run == nil {
-                t.Fatal(submitted, err)
-            }
-            ref := submitted.Run.Ref
-            if _, err := projects.PS(t.Context(), PSInput{ID: ref.ID}); err != nil {
-                t.Fatal(err)
-            }
-            projects.Runs.Remote = testRunRemote("succeeded", "")
-            wait := WaitInput{IDs: []string{ref.ID}, Timeout: time.Second}
-            switch mode {
-            case "explicit_empty":
-                wait.Webhook = new(" ")
-            case "explicit_url", "already_cleaned":
-                wait.Webhook = &endpoint.URL
-            }
-            if mode == "already_cleaned" {
-                completed := time.Now().UTC()
-                cleanup := task.RunCleanup{
-                    RequestedAt: completed, CleanedAt: &completed,
-                    Summary: wire.RunSummary{Status: "succeeded", CreatedAt: ref.CreatedAt, CompletedAt: &completed, ExitCode: new(0)},
-                }
-                if err := projects.State.RecordCleanup(t.Context(), ref, &cleanup); err != nil {
-                    t.Fatal(err)
-                }
-            }
-            result, err := projects.Wait(t.Context(), wait, nil)
-            if err != nil || result.Completed != 1 || result.Runs[0].Status != "succeeded" {
-                t.Fatalf("wait did not observe completion: %+v %v", result, err)
-            }
-            if mode == "explicit_url" {
-                select {
-                case payload := <-messages:
-                    if payload.Event != "run.completed" || payload.RunID != ref.ID || payload.JobKey != ref.JobKey ||
-                        payload.Name != "Pilot 1" || payload.Target != "lab" || payload.Status != "succeeded" {
-                        t.Fatalf("wrong webhook for completed Run: %+v", payload)
-                    }
-                default:
-                    t.Fatal("explicit wait webhook was not sent")
-                }
-                if repeat, err := projects.Wait(t.Context(), wait, nil); err != nil || repeat.Completed != 1 {
-                    t.Fatal(repeat, err)
-                }
-            }
-            select {
-            case payload := <-messages:
-                t.Fatalf("unexpected implicit or historical webhook: %+v", payload)
-            default:
-            }
-        })
     }
 }
 

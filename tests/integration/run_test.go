@@ -150,8 +150,8 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
         t.Fatalf("log cancellation stopped training: %+v", observed)
     }
     f.shell(`touch "$1/runs/$2/work/release"`, long.RemoteDir, long.ID)
-    done := runCLI(t, project, "status", long.ID, "--wait", "5s", "--json")
-    if done.Status != "failed" || done.ExitCode == nil || *done.ExitCode != 7 || done.Log == nil || !strings.Contains(done.Log.Text, "final") {
+    done := runCLI(t, project, "wait", long.ID, "--timeout", "5s", "--json")
+    if done.Status != "failed" || done.ExitCode == nil || *done.ExitCode != 7 || !strings.Contains(done.LogTail, "final") {
         t.Fatalf("retained result: %+v", done)
     }
     code, follow := cliNDJSON(t, project, "logs", long.ID, "-f", "--json")

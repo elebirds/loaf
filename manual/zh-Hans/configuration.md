@@ -98,7 +98,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
 
 所有偏好统一遵循 **显式命令行参数 → 项目 `loaf.toml` → 用户 `config.toml` → 内置默认**，标量逐项独立继承：
 
-- `[run] wait`：默认 `"0s"`（0s–24h），仅作用于 `loaf run`；`loaf status <id>` 仅在显式提供 `--wait` 时等待。
+- `[run] wait`：默认 `"0s"`（0s–24h），仅作用于 `loaf run`。等待已提交的任务用 `loaf wait ID --timeout 5m`。
 - `[run] max_runtime`：限制远端执行时长，默认 `"0s"`（不限），上限 `"168h"`。`loaf run --max-runtime` 可覆盖；显式设为 `0s` 可取消继承的上限。排队和 `--wait` 不计入该时长。
 - `[logs] tail`：默认 `100`（0–10000）；显式 `0` 表示不读取初始行。
 - `[stop] grace`：默认 `"10s"`（0s–5m）；`0s` 允许立即升级为 `SIGKILL`。
@@ -106,7 +106,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
 - `[exec] cwd`：默认 `""`（远端用户主目录）；显式空字符串可覆盖较低优先级的目录设置。
 - `[pull] base_dir` / `checksum`：默认 `"loaf-results"` 与 `false`。
 - `[sync]`：默认 `mode = "mirror"`、`respect_gitignore = true`、`checksum = false`、`max_file_size = "50MiB"`、`max_total_size = "200MiB"`、`allow_large = false`。`exclude` 跨层追加，支持 `!pattern` 反选非敏感默认规则（如 `!weights/small.pt`）；敏感与控制文件（`.git`、`loaf.toml`、`.env*`、`.ssh/`、私钥、`*.pem`、`*.key`）始终排除，不可反选。`respect_gitignore = false` 仅关闭 Git 忽略规则，不关闭 Loaf 自身保护规则。
-- `[notify]`：`webhook` 与 `allow_insecure_http = false` 可在用户 `config.toml` 或项目 `loaf.toml` 中设置；`bearer_env` **仅允许写在用户配置**（`~/.config/loaf/config.toml`）中，`loaf.toml` 中配置 `bearer_env` 会被拒绝，以防不可信仓库窃取本机环境变量。覆盖接收地址时不会沿用其他端点的 `bearer_env`。`wait` 不继承通知地址，需显式传 `wait --webhook URL` 才会通知。
+- `[notify]`：`webhook` 与 `allow_insecure_http = false` 可在用户 `config.toml` 或项目 `loaf.toml` 中设置；`bearer_env` **仅允许写在用户配置**（`~/.config/loaf/config.toml`）中，`loaf.toml` 中配置 `bearer_env` 会被拒绝，以防不可信仓库窃取本机环境变量。覆盖接收地址时不会沿用其他端点的 `bearer_env`。`wait` 不发送通知。
 - `[run_modes]`：由 `loaf machine set <alias> --run-mode direct|queue` 配置，可用 `loaf run --queue` 或 `--direct` 单次覆盖。
 
 提交前可用 `loaf run --dry-run --json` 离线查看逐字段生效值与来源：

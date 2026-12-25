@@ -53,7 +53,6 @@
 | 命令 | 有限响应 `data` 结构 |
 | --- | --- |
 | `run`、`status ID`、`status --job-key KEY`、`stop ID`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
-| `stop ID1 ID2 …` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status` | `source` 为 `local`。`runs` 最多返回 `limit` 条记录，`total` 为筛选后、截断前的总数，`truncated` 表示还有更多记录。用 `last_observation.status` 和 `last_observation.observed_at` 读取上次观测，缺失表示没有观测记录。 |
 | `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
 | `run --dry-run` | `run_mode`（`auto` 或 `direct`）、`wait`（布尔值）、可选 `timeout_millis`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、可选 `pull`、`job_key`、`tags`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
@@ -63,7 +62,6 @@
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
 | `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
 | `pull ID [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
-| `pull ID1 ID2 … [--into DIR]` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。 |
 | `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`，可选 `pull` 和 `auto_stop` |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |

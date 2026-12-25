@@ -315,9 +315,9 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
         t.Fatalf("lost identity: %+v %v", result, err)
     }
     ref := result.Run.Ref
-    refs, err := q.Projects.savedAttempts([]string{ref.ID})
-    if err != nil || len(refs) != 1 || refs[0].ID != ref.ID || refs[0].Submission != "uncertain" || refs[0].AttemptedAt != nil {
-        t.Fatalf("unconfirmed admission vanished from wait: %+v %v", refs, err)
+    saved, _, err := q.Projects.State.LookupRun(ref.ID)
+    if err != nil || !saved.Visible() || saved.Submission != "uncertain" || saved.AttemptedAt != nil {
+        t.Fatalf("unconfirmed admission vanished from wait: %+v %v", saved, err)
     }
     q.Projects.Settings.Targets = map[string]config.Target{"other": {Destination: "wrong-host", RemoteBase: "/other"}}
     recovered, err := q.ObserveQueue(ctx, result.Run.Ref, true)

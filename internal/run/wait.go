@@ -14,30 +14,6 @@ type WaitResult struct {
     TimedOut bool `json:"timed_out"`
 }
 
-// SelectAttempts selects explicit visible runs (including queued runs) for stop and pull.
-func SelectAttempts(ids []string, lookup func(string) (task.RunRef, error)) ([]task.RunRef, error) {
-    if len(ids) == 0 || len(ids) > 1000 {
-        return nil, fault.Invalid("run-id", "invalid_value", "wait_selection")
-    }
-    selected := make([]task.RunRef, 0, len(ids))
-    seen := make(map[string]bool, len(ids))
-    for _, id := range ids {
-        if id == "" || seen[id] {
-            return nil, fault.Invalid("run-id", "invalid_value", "wait_selection")
-        }
-        seen[id] = true
-        ref, err := lookup(id)
-        if err != nil {
-            return nil, err
-        }
-        if !ref.Visible() {
-            return nil, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-        }
-        selected = append(selected, ref)
-    }
-    return selected, nil
-}
-
 func waitComplete(v View) bool {
     return v.QueryError == "" && (wire.Terminal(v.Status) || v.QueueCanceled())
 }

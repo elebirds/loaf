@@ -13,6 +13,12 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
+func waitRef() task.RunRef {
+    attempted := time.Now().UTC()
+    return task.RunRef{ID: "run-0", ProjectID: "project", Target: "lab", Connection: config.Target{Destination: "saved-connection"},
+        CreatedAt: attempted, AttemptedAt: &attempted, RemoteDir: "/remote/project", Runner: "/runner", Version: wire.Version}
+}
+
 func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
         start := time.Now()
@@ -29,7 +35,7 @@ func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
             }
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status, SupervisorPID: 123}}, ctx.Err()
         }}}
-        result, err := s.Wait(t.Context(), historyRefs()[0], WaitOptions{})
+        result, err := s.Wait(t.Context(), waitRef(), WaitOptions{})
         if err != nil || result.TimedOut || result.Log != nil || result.Status != "succeeded" || calls != 7 {
             t.Fatal(result, err, calls)
         }
@@ -39,7 +45,7 @@ func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
 func TestQueuedWaitBacksOffAndStillObservesCancellation(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
         start, calls := time.Now(), 0
-        ref := historyRefs()[0]
+        ref := waitRef()
         ref.Submission, ref.QueueTargetID, ref.AttemptedAt = "queued", "queue", nil
         s := Service{Queue: queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) {
             calls++
@@ -58,12 +64,11 @@ func TestQueuedWaitBacksOffAndStillObservesCancellation(t *testing.T) {
 
 func TestWaitReturnsQueryFailureWithoutWaitingForTimeout(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
-        refs := historyRefs()[:1]
         s := Service{Remote: remoteStub{observe: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "failed"}},
                 &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
         }}}
-        got, err := s.Wait(t.Context(), refs[0], WaitOptions{})
+        got, err := s.Wait(t.Context(), waitRef(), WaitOptions{})
         if got.TimedOut || got.QueryError == "" || err == nil {
             t.Fatalf("query failure was treated as a confirmed failure: %+v %v", got, err)
         }
@@ -71,26 +76,18 @@ func TestWaitReturnsQueryFailureWithoutWaitingForTimeout(t *testing.T) {
 }
 
 func TestCanceledWaitNeverLaunches(t *testing.T) {
-    refs := historyRefs()[:3]
     remote := observedRun("running", context.Canceled)
-    s := Service{Index: historyIndex{refs}, Remote: remote}
+    s := Service{Remote: remote}
     ctx, cancel := context.WithCancel(t.Context())
     cancel()
-    _, err := s.Wait(ctx, refs[0], WaitOptions{})
+    _, err := s.Wait(ctx, waitRef(), WaitOptions{})
     if errorCode(err) != "OBSERVATION_CANCELED" {
         t.Fatal(err)
-    }
-    lookup := func(id string) (task.RunRef, error) { return s.Index.Run("project", id) }
-    for _, ids := range [][]string{{}, {"run-0", "run-0"}, {"missing"}} {
-        if _, err := SelectAttempts(ids, lookup); err == nil {
-            t.Fatal(ids)
-        }
     }
 }
 
 func TestWaitAllowsOrdinarySSHConnectionAllowance(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
-        refs := historyRefs()[:1]
         service := Service{Remote: remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
             timer := time.NewTimer(2100 * time.Millisecond)
             defer timer.Stop()
@@ -101,7 +98,7 @@ func TestWaitAllowsOrdinarySSHConnectionAllowance(t *testing.T) {
                 return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "succeeded"}}, nil
             }
         }}}
-        result, err := service.Wait(t.Context(), refs[0], WaitOptions{Timeout: 4 * time.Second, Batch: true})
+        result, err := service.Wait(t.Context(), waitRef(), WaitOptions{Timeout: 4 * time.Second, Batch: true})
         if err != nil || result.Status != "succeeded" {
             t.Fatal(result, err)
         }

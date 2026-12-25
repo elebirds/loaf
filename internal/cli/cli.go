@@ -17,7 +17,6 @@ import (
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
-    sources "github.com/elebirds/loaf/internal/sync"
 )
 
 // Options are assembled by the executable, not looked up inside command handlers.
@@ -380,52 +379,6 @@ type checkResult struct {
     Error         *errorView            `json:"error,omitempty"`
 }
 
-type pullRow struct {
-    Result sources.PullResult `json:"result"`
-    Error  *errorView         `json:"error,omitempty"`
-}
-
-type pullBatch struct {
-    Runs       []pullRow `json:"runs"`
-    Selected   int       `json:"selected"`
-    Completed  int       `json:"completed"`
-    Failed     int       `json:"failed"`
-    Unexamined int       `json:"unexamined"`
-}
-
-type stopRow struct {
-    Result  execution.View `json:"run"`
-    Outcome string         `json:"outcome"`
-    Error   *errorView     `json:"error,omitempty"`
-}
-
-type stopBatch struct {
-    Runs            []stopRow `json:"runs"`
-    Selected        int       `json:"selected"`
-    Stopped         int       `json:"stopped"`
-    AlreadyTerminal int       `json:"already_terminal"`
-    Failed          int       `json:"failed"`
-}
-
-func (p *presenter) stops(r client.StopBatch) stopBatch {
-    out := stopBatch{
-        Runs: make([]stopRow, 0, len(r.Runs)), Selected: r.Selected,
-        Stopped: r.Stopped, AlreadyTerminal: r.AlreadyTerminal, Failed: r.Failed,
-    }
-    for _, row := range r.Runs {
-        out.Runs = append(out.Runs, stopRow{row.Result, row.Outcome, p.error(row.Error)})
-    }
-    return out
-}
-
 func (p *presenter) check(r client.CheckResult) checkResult {
     return checkResult{r.Target, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
-}
-
-func (p *presenter) pulls(r client.PullBatch) pullBatch {
-    out := pullBatch{Runs: []pullRow{}, Selected: r.Selected, Completed: r.Completed, Failed: r.Failed, Unexamined: r.Unexamined}
-    for _, row := range r.Runs {
-        out.Runs = append(out.Runs, pullRow{row.Result, p.error(row.Error)})
-    }
-    return out
 }

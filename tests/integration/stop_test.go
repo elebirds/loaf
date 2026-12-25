@@ -13,7 +13,6 @@ import (
     "testing"
     "time"
 
-    "github.com/elebirds/loaf/internal/client"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
@@ -339,7 +338,7 @@ func TestLostStopConfirmationQueriesWithoutReplaying(t *testing.T) {
     }
 }
 
-func TestStopSelectedIDsAfterWaitTimeout(t *testing.T) {
+func TestStopSingleRunAfterWaitTimeout(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -373,21 +372,17 @@ func TestStopSelectedIDsAfterWaitTimeout(t *testing.T) {
         t.Fatalf("wait timeout changed the sibling run: %+v", live)
     }
 
-    code, out := cli(t, project, "stop", sibling.ID, failing.ID, "--grace", "100ms", "--json")
-    var stopped struct {
-        OK   bool             `json:"ok"`
-        Data client.StopBatch `json:"data"`
+    if code, out := cli(t, project, "stop", sibling.ID, failing.ID, "--json"); code != 2 {
+        t.Fatalf("multiple stop targets were accepted: %d %s", code, out)
     }
-    if code != 0 || json.Unmarshal(out, &stopped) != nil || !stopped.OK || stopped.Data.Selected != 2 ||
-        stopped.Data.Stopped != 1 || stopped.Data.AlreadyTerminal != 1 || stopped.Data.Failed != 0 || len(stopped.Data.Runs) != 2 {
-        t.Fatalf("stop batch counts: exit=%d %s", code, out)
+    if live := runCLI(t, project, "status", sibling.ID, "--json"); live.Status != "running" {
+        t.Fatalf("invalid stop affected running sibling: %+v", live)
     }
-    rows := make(map[string]client.StopRow)
-    for _, row := range stopped.Data.Runs {
-        rows[row.Result.ID] = row
+    stopped := runCLI(t, project, "stop", sibling.ID, "--grace", "100ms", "--json")
+    if stopped.ID != sibling.ID || stopped.Status != "stopped" {
+        t.Fatalf("stop: %+v", stopped)
     }
-    if rows[sibling.ID].Outcome != "stopped" || rows[sibling.ID].Result.Status != "stopped" ||
-        rows[failing.ID].Outcome != "already_terminal" || rows[failing.ID].Result.Status != "failed" {
-        t.Fatalf("stop tag per-run outcomes: %s", out)
+    if already := runCLI(t, project, "stop", failing.ID, "--json"); already.Status != "failed" {
+        t.Fatalf("terminal status changed: %+v", already)
     }
 }

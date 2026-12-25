@@ -47,21 +47,6 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printSync(out, r, l)
     case client.UploadResult:
         printUpload(out, r, l, ok)
-    case stopBatch:
-        fmt.Fprintln(out, l.Text("stop_batch_summary", map[string]any{"Selected": r.Selected, "Completed": r.Stopped, "Total": r.AlreadyTerminal, "Failed": r.Failed}))
-        for _, row := range r.Runs {
-            if row.Error != nil {
-                fmt.Fprintf(out, "  %s: %s (%s)\n", row.Result.ID, row.Error.Message, row.Error.Code)
-            }
-        }
-    case pullBatch:
-        for _, row := range r.Runs {
-            printPull(out, row.Result, l, row.Error == nil)
-            if row.Error != nil {
-                fmt.Fprintln(out, row.Error.Code+": "+row.Error.Message)
-            }
-        }
-        fmt.Fprintln(out, l.Text("pull_batch_summary", map[string]any{"Count": r.Completed, "Total": r.Selected, "Value": r.Failed, "Matched": r.Unexamined}))
     case execution.RunPreview:
         printPreview(out, r, l)
     case sources.PullResult:

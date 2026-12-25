@@ -23,7 +23,7 @@
 | `loaf run` | `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
 | `loaf status` | `loaf status` | 列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。 |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
-| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止一个或多个任务。 |
+| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止或取消一个任务。 |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |
 | `loaf pull` | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
@@ -119,9 +119,9 @@ loaf run
 loaf run --wait --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
-loaf stop ID1 ID2
+loaf stop ID
 loaf wait ID --pull
-loaf pull ID1 ID2
+loaf pull ID
 loaf upload ./weights checkpoints --dry-run
 loaf check --target lab
 loaf cloud search --show-rejected --json

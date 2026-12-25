@@ -464,16 +464,7 @@ other = "stop request could not be read safely"
 other = "process-group termination not confirmed"
 
 [stop_short]
-other = "Stop one or more runs by ID."
-
-[stop_batch_summary]
-other = "Selected {{.Selected}} · stopped {{.Completed}} · already terminal {{.Total}} · failed {{.Failed}}"
-
-[stop_batch_partial]
-other = "Some stops failed or remain unconfirmed. Check the affected run IDs with loaf status."
-
-[stop_not_examined]
-other = "No stop was sent for this run before the operation was canceled."
+other = "Stop or cancel one run by ID."
 
 [flag_stop_grace]
 other = "Time between TERM and KILL (0s to 5m); overrides project/user stop.grace."
@@ -1349,9 +1340,6 @@ other = "Limit local waiting to a positive duration. Omit for no deadline. The r
 [run_duration]
 other = "duration: {{.Value}}"
 
-[wait_selection]
-other = "Specify 1–1000 distinct run IDs."
-
 [wait_timeout]
 other = "Use a positive --timeout or omit it to wait without a deadline."
 
@@ -1378,12 +1366,6 @@ other = "Use --pull to download outputs with --into."
 
 [pull_into_invalid]
 other = "Give --into a nonempty directory path without line breaks or NUL."
-
-[pull_batch_partial]
-other = "Some selected downloads failed or were not examined; completed destinations remain usable."
-
-[pull_batch_summary]
-other = "Downloaded {{.Count}}/{{.Total}}; failed {{.Value}}, unexamined {{.Matched}}."
 
 [flag_run_dry]
 other = "Preview the local submission plan."
@@ -1483,9 +1465,6 @@ other = "Download parent: {{.Root}}"
 
 [trace_reason_observation_timeout]
 other = "observation budget expired"
-
-[pull_not_examined]
-other = "Download was not attempted before cancellation; no completed transfer is claimed."
 
 [operation_canceled]
 other = "Operation canceled."

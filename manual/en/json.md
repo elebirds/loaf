@@ -104,7 +104,6 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | Command | Finite `data` shape |
 | --- | --- |
 | `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
-| `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status` | `source` is `local`. `runs` contains up to `limit` entries. `total` counts all local matches before the limit. `truncated` means more entries matched. Read `last_observation.status` and `last_observation.observed_at` for saved facts. A missing observation means no known reading. |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
 | `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `tags`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
@@ -114,7 +113,6 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
 | `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
 | `pull ID [--into DIR]` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
-| `pull ID1 ID2 … [--into DIR]` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the original project’s `loaf-results` or `--into DIR` |
 | `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. |
 | `run --wait`, `wait ID` | Task `View` with `timed_out` (boolean), optional `pull` and `auto_stop` |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |

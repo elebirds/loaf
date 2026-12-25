@@ -23,7 +23,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf run` | `loaf run -- python3 train.py` | Sync and start a durable background task. |
 | `loaf status` | `loaf status` | List local project history or check one run by ID or project job key. |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
-| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop one or more runs by ID. |
+| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop or cancel one run by ID. |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
 | `loaf pull` | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
@@ -119,9 +119,9 @@ loaf run
 loaf run --wait --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
-loaf stop ID1 ID2
+loaf stop ID
 loaf wait ID --pull
-loaf pull ID1 ID2
+loaf pull ID
 loaf upload ./weights checkpoints --dry-run
 loaf check --target lab
 loaf cloud search --show-rejected --json

@@ -368,7 +368,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     }
 }
 
-func TestPullFrozenOutputsAndBatchDownloads(t *testing.T) {
+func TestPullFrozenOutputsByID(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run scripts/integration.sh")
     }
@@ -410,18 +410,18 @@ func TestPullFrozenOutputsAndBatchDownloads(t *testing.T) {
         {"comparison", []string{"--into", "comparison"}},
     } {
         destination := filepath.Join(project, test.parent)
-        code, out := cli(t, project, append([]string{"pull", first.ID, second.ID, "--json"}, test.flags...)...)
-        if code != 0 || !strings.Contains(string(out), `"completed":2`) {
-            t.Fatalf("batch download: exit=%d %s", code, out)
-        }
         for _, row := range []struct{ id, text string }{{first.ID, "first"}, {second.ID, "second"}} {
+            got := pullCLI(t, project, 0, append([]string{row.id, "--json"}, test.flags...)...)
+            if got.RunID != row.id {
+                t.Fatal(got)
+            }
             data, err := os.ReadFile(filepath.Join(destination, row.id, "outputs/中文"))
             if err != nil || string(data) != row.text {
                 t.Fatal(string(data), err)
             }
         }
         if data, err := os.ReadFile(filepath.Join(destination, second.ID, "extra")); err != nil || string(data) != "extra" {
-            t.Fatalf("batch did not use the second run's configured outputs: %q (%v)", data, err)
+            t.Fatalf("pull did not use the second run's configured outputs: %q (%v)", data, err)
         }
     }
     parent := filepath.Join(project, "single export")
@@ -438,26 +438,8 @@ func TestPullFrozenOutputsAndBatchDownloads(t *testing.T) {
     if data, err := os.ReadFile(filepath.Join(destination, "keep.txt")); err != nil || string(data) != "local extra" {
         t.Fatal(string(data), err)
     }
-    into := filepath.Join(project, "batch export")
-    code, out := cli(t, project, "pull", first.ID, second.ID, "--path", "outputs/模型 [1]*?,.txt", "--into", into, "--checksum=false", "--json")
-    var batch struct {
-        Data struct {
-            Completed, Failed, Unexamined int
-            Runs                          []struct {
-                Result sources.PullResult `json:"result"`
-                Error  *struct {
-                    Code string `json:"code"`
-                }   `json:"error"`
-            }   `json:"runs"`
-        } `json:"data"`
-    }
-    if code != 1 || json.Unmarshal(out, &batch) != nil || batch.Data.Completed != 1 || batch.Data.Failed != 1 || batch.Data.Unexamined != 0 || len(batch.Data.Runs) != 2 {
-        t.Fatal(code, string(out))
-    }
-    if batch.Data.Runs[1].Error == nil || batch.Data.Runs[1].Error.Code != "OUTPUT_MISSING" || batch.Data.Runs[1].Result.ChangedFiles != nil {
-        t.Fatal(string(out))
-    }
-    if data, err := os.ReadFile(filepath.Join(into, first.ID, "outputs/模型 [1]*?,.txt")); err != nil || string(data) != "first" {
-        t.Fatal(string(data), err)
+    missing := pullCLI(t, project, 1, second.ID, "--path", "outputs/模型 [1]*?,.txt", "--into", parent, "--json")
+    if len(missing.MissingPaths) != 1 || missing.ChangedFiles != nil {
+        t.Fatal(missing)
     }
 }

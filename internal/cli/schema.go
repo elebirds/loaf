@@ -125,8 +125,8 @@ type logsCommand struct {
 }
 
 type stopCommand struct {
-    IDs   []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" ux-group:"advanced"`
+    ID    string  `arg:"" help:"run_id_arg" value-type:"run-id"`
+    Grace *string `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" ux-group:"advanced"`
 }
 
 type waitCommand struct {
@@ -138,7 +138,7 @@ type waitCommand struct {
 }
 
 type pullCommand struct {
-    IDs      []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    ID       string   `arg:"" help:"run_id_arg" value-type:"run-id"`
     Path     []string `sep:"none" help:"flag_pull_path" value-type:"path"`
     Checksum *bool    `help:"flag_pull_checksum" builtin-default:"false" ux-group:"advanced"`
     Into     *string  `help:"flag_pull_into" value-type:"path"`

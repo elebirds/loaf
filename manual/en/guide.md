@@ -259,11 +259,10 @@ loaf forward 6006 --local-port 16006
 
 ```bash
 loaf stop <run-id> --grace 30s --json
-loaf stop r_A r_B --json
 ```
 
-The batch selection is fixed before sending any stop and reports
-each run's outcome separately. For each selected run:
+Use one ID per call. Interrupting a wait leaves the run active.
+
 - If the run is still queued and undispatched, `stop` cancels the queue request
   atomically (`status: "stopped"`, `reason: "QUEUE_CANCELED"`).
 - If the run is already running, `stop` wakes the event-driven Supervisor
@@ -281,26 +280,20 @@ each run's outcome separately. For each selected run:
 ```bash
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
-loaf pull r_A r_B --json
-loaf pull r_A r_B --into ./comparison --json
 ```
 
 - Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
-  One or more runs go to `loaf-results/<run-id>` under the project by default.
-  If the original root is unavailable, use `--into DIR`. Relative paths start
-  in the current directory. Each run gets its own `DIR/<run-id>` directory.
-  Loaf checks all destinations before starting any transfer.
-- Read `data.destination` for one ID or `data.runs[].result.destination`
-  for multiple IDs. Batch transfers use up to four workers in batch mode.
-
+  Each invocation downloads one run to `loaf-results/<run-id>` under its
+  original project. If the root is unavailable, use `--into DIR` to select
+  `DIR/<run-id>`. Relative paths start in the current directory.
+  Read `data.destination` for the resulting location.
 - **Symlinks in outputs:** `pull` allows symlinks—including
   absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside
   `runs/<run-id>/work`. Escaping links and special files are rejected.
 - Default change detection compares size and mtime (`--checksum` is opt-in).
-  A missing path returns `OUTPUT_MISSING` for one run. A partial batch returns
-  `PULL_PARTIAL` with errors on individual rows. Both exit 1 and retain the
-  paths that downloaded successfully.
+  A missing path returns `OUTPUT_MISSING` (exit 1). Files that downloaded
+  successfully remain in place.
 
 ## Reclaim task data (`clean`)
 

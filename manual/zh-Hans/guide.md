@@ -160,10 +160,10 @@ loaf forward 6006 --local-port 16006
 
 ```bash
 loaf stop <run-id> --grace 30s --json
-loaf stop r_A r_B --json
 ```
 
-可指定多个任务 ID。批量停止会先固定任务集合，再逐个报告结果：
+一次指定一个任务 ID。中断等待不会停止任务。
+
 - 若任务仍在排队尚未派发，原子取消排队请求（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）。
 - 若任务已在运行，通过 `SIGUSR1` 立即唤醒事件驱动 Supervisor，向子进程组发 `SIGTERM`，等待 `--grace`（默认 `10s`，0s–5m）后必要时升级 `SIGKILL`。
 - 若 Supervisor 已退出，但同一次开机的子进程组仍存活，状态是 `unknown / SUPERVISOR_LOST_CHILD_ALIVE`，队列槽位仍保留。用 `stop <run-id>` 校验进程组归属并终止它；确认退出后记为 `stopped / USER_STOPPED` 并释放槽位。
@@ -174,14 +174,12 @@ loaf stop r_A r_B --json
 ```bash
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
-loaf pull r_A r_B --json
-loaf pull r_A r_B --into ./comparison --json
 ```
 
-- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。原项目目录不可用时，用 `--into DIR` 指定父目录。相对路径从当前目录算起，每个任务写入各自的 `DIR/<run-id>`。开始传输前会检查所有目标路径。
-- 单任务读 `data.destination`，多个 ID 读 `data.runs[].result.destination`。非交互的批量下载最多并发四个任务。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。每次下载一个任务的产物，写入原项目下的 `loaf-results/<run-id>`。原项目目录不可用时，用 `--into DIR` 指定父目录。相对路径从当前目录算起，下载位置为 `DIR/<run-id>`。
+- 从 `data.destination` 读取实际下载位置。
 - **输出中的软链：** `pull` 允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
-- 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径时，单任务返回 `OUTPUT_MISSING`，批量下载返回 `PULL_PARTIAL` 并在对应行说明错误。两者都以 1 退出，保留已下载成功的路径。
+- 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径时返回 `OUTPUT_MISSING`（退出码 1），保留已下载的文件。
 
 ## 回收任务数据（`clean`）
 

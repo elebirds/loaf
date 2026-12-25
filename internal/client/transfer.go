@@ -6,7 +6,6 @@ import (
     "path"
     "path/filepath"
     "strings"
-    "sync"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -203,97 +202,5 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     }
     result.RemoteDir = path.Join(sent.RemoteDir, "shared", dir)
     result.ChangedFiles = &sent.ChangedFiles
-    return result, nil
-}
-
-// PullInput retains literal paths and optional destination/checksum overrides.
-type PullInput struct {
-    IDs      []string
-    Paths    []string
-    Into     *string
-    Checksum *bool
-    Policy   CallPolicy
-}
-
-// PullRow retains an operation error without localizing it in a worker.
-type PullRow struct {
-    Result sources.PullResult
-    Error  error
-}
-
-// PullBatch reports complete partial coverage of a frozen input set.
-type PullBatch struct {
-    Runs                                    []PullRow
-    Selected, Completed, Failed, Unexamined int
-}
-
-// PullResult reports one download directly or a batch in selection order.
-type PullResult struct {
-    Single *sources.PullResult
-    Batch  *PullBatch
-}
-
-// Pull validates all selections before transfer and never mirrors local deletion.
-func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (PullResult, error) {
-    plan, err := c.planPull(in)
-    if err != nil {
-        return PullResult{}, err
-    }
-    batch := in.Policy.Batch
-    if len(plan.selections) > 1 {
-        result, err := c.batchPull(ctx, plan, batch, emit)
-        return PullResult{Batch: result}, err
-    }
-    selected := plan.selections[0]
-    progress(emit, Progress{Stage: "pull", Target: selected.ref.Target, RunID: selected.ref.ID})
-    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, selected.policy, batch)
-    return PullResult{Single: &pulled}, err
-}
-
-func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) (*PullBatch, error) {
-    result := &PullBatch{Selected: len(plan.selections), Runs: make([]PullRow, len(plan.selections))}
-    examined := make([]bool, len(plan.selections))
-    jobs := make(chan int)
-    var workers sync.WaitGroup
-    var progressMu sync.Mutex
-    for range min(plan.concurrency, len(plan.selections)) {
-        workers.Go(func() {
-            for i := range jobs {
-                if ctx.Err() != nil {
-                    continue
-                }
-                item := plan.selections[i]
-                progressMu.Lock()
-                progress(emit, Progress{Stage: "pull", Target: item.ref.Target, RunID: item.ref.ID})
-                progressMu.Unlock()
-                pulled, err := c.Puller.Pull(ctx, item.ref, item.destination, item.paths, item.policy, batch)
-                examined[i] = true
-                result.Runs[i] = PullRow{Result: pulled, Error: err}
-            }
-        })
-    }
-    for i := range plan.selections {
-        jobs <- i
-    }
-    close(jobs)
-    workers.Wait()
-    for i, row := range result.Runs {
-        if !examined[i] {
-            result.Unexamined++
-            item := plan.selections[i]
-            result.Runs[i].Result = sources.PullResult{
-                RunID: item.ref.ID, Target: item.ref.Target, Destination: item.destination,
-                Policy: item.policy, Paths: item.paths, DownloadedPaths: []string{}, MissingPaths: []string{},
-            }
-            result.Runs[i].Error = fault.New("NOT_EXAMINED", "pull_not_examined", nil)
-        } else if row.Error != nil {
-            result.Failed++
-        } else {
-            result.Completed++
-        }
-    }
-    if result.Failed > 0 || result.Unexamined > 0 {
-        return result, fault.New("PULL_PARTIAL", "pull_batch_partial", nil)
-    }
     return result, nil
 }

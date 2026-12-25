@@ -464,16 +464,7 @@ other = "无法安全读取停止请求"
 other = "进程组终止尚未确认"
 
 [stop_short]
-other = "按 ID 停止一个或多个任务。"
-
-[stop_batch_summary]
-other = "已选 {{.Selected}} 项 · 已停止 {{.Completed}} 项 · 已结束 {{.Total}} 项 · 失败 {{.Failed}} 项"
-
-[stop_batch_partial]
-other = "部分停止操作失败或尚未确认。请用 loaf status 查询对应的任务 ID。"
-
-[stop_not_examined]
-other = "操作取消前，未向该任务发送停止请求。"
+other = "按 ID 停止或取消一个任务。"
 
 [flag_stop_grace]
 other = "TERM 到 KILL 的宽限期（0s 到 5m），覆盖项目或用户 stop.grace。"
@@ -1349,9 +1340,6 @@ other = "限制本地等待时间，须为正数。省略时不限时，超时�
 [run_duration]
 other = "耗时：{{.Value}}"
 
-[wait_selection]
-other = "请指定 1 至 1000 个不同的任务 ID。"
-
 [wait_timeout]
 other = "--timeout 必须大于 0s。省略此参数可一直等待。"
 
@@ -1378,12 +1366,6 @@ other = "使用 --into 指定下载目录时，请同时指定 --pull。"
 
 [pull_into_invalid]
 other = "--into 需要非空目录路径，不能包含换行或 NUL。"
-
-[pull_batch_partial]
-other = "部分所选下载失败或未执行；已完成的目标仍可使用。"
-
-[pull_batch_summary]
-other = "下载完成 {{.Count}}/{{.Total}}；失败 {{.Value}}，未执行 {{.Matched}}。"
 
 [flag_run_dry]
 other = "预览本地提交计划。"
@@ -1483,9 +1465,6 @@ other = "下载父目录：{{.Root}}"
 
 [trace_reason_observation_timeout]
 other = "观察预算已耗尽"
-
-[pull_not_examined]
-other = "取消前未执行此下载，不计为已完成传输。"
 
 [operation_canceled]
 other = "操作已取消。"

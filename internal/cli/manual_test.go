@@ -124,7 +124,7 @@ func TestCommandReferenceAndExamples(t *testing.T) {
         } else {
             out.WriteString("\n## 参数与条件\n\n使用 `loaf help COMMAND` 查看参数描述、内置默认值、范围及示例。`loaf help COMMAND --json` 返回结构化命令和参数说明。清单与帮助来自同一命令声明。[参数构造](guide.md#准确构造参数)说明原样 argv、重复选项、CSV、false/零/空值和 Shell 边界。[配置参考](configuration.md)解释生效优先级，[JSON](json.md)说明结果与错误。\n\n命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。\n\n`logs`、`wait`、`pull`、`stop` 和 `clean` 需要明确的任务 ID。共享同一本地状态库时可从任意目录调用。不带 ID 的 `status` 列出当前项目的任务。\n\n")
         }
-        out.WriteString("```bash\nloaf run\nloaf run --wait --pull -e MODE=pilot -- python3 train.py\nloaf status ID\nloaf logs ID -f\nloaf stop ID1 ID2\nloaf wait ID --pull\nloaf pull ID1 ID2\nloaf upload ./weights checkpoints --dry-run\nloaf check --target lab\nloaf cloud search --show-rejected --json\nloaf cloud acquire gpu-copy --clone-from old-gpu -i\nloaf cloud bind gpu --request REQUEST\nloaf cloud requests REQUEST\n```\n")
+        out.WriteString("```bash\nloaf run\nloaf run --wait --pull -e MODE=pilot -- python3 train.py\nloaf status ID\nloaf logs ID -f\nloaf stop ID\nloaf wait ID --pull\nloaf pull ID\nloaf upload ./weights checkpoints --dry-run\nloaf check --target lab\nloaf cloud search --show-rejected --json\nloaf cloud acquire gpu-copy --clone-from old-gpu -i\nloaf cloud bind gpu --request REQUEST\nloaf cloud requests REQUEST\n```\n")
         expected := out.String()
         file := filepath.Join("..", "..", "manual", lang, "commands.md")
         if os.Getenv("LOAF_UPDATE_MANUAL") == "1" {

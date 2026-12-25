@@ -62,14 +62,11 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return nil, err
     case "stop":
         v := g.Stop
-        result, err := c.app.Projects.StopMany(ctx, client.StopInput{IDs: v.IDs, Grace: v.Grace, Policy: c.policy}, c.progress)
-        if result.Single != nil {
-            return *result.Single, err
+        result, err := c.app.Projects.Stop(ctx, client.StopInput{ID: v.ID, Grace: v.Grace, Policy: c.policy}, c.progress)
+        if result.ID == "" {
+            return nil, err
         }
-        if result.Batch != nil {
-            return p.stops(*result.Batch), err
-        }
-        return nil, err
+        return result, err
     case "wait":
         v := g.Wait
         result, err := c.app.Projects.Wait(ctx, client.WaitInput{
@@ -85,14 +82,11 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
     case "pull":
         v := g.Pull
         result, err := c.app.Projects.Pull(ctx, client.PullInput{
-            IDs: v.IDs, Paths: v.Path, Into: v.Into,
+            ID: v.ID, Paths: v.Path, Into: v.Into,
             Checksum: v.Checksum, Policy: c.policy,
         }, c.progress)
-        if result.Single != nil {
-            return *result.Single, err
-        }
-        if result.Batch != nil {
-            return p.pulls(*result.Batch), err
+        if result != nil {
+            return *result, err
         }
         return nil, err
     case "clean":

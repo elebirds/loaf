@@ -64,60 +64,28 @@ func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) 
     return c, refs, puller
 }
 
-func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
+func TestPullUsesSavedBindingAndLiteralPaths(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
-    plan, err := c.planPull(PullInput{IDs: []string{refs[0].ID}})
-    if err != nil {
-        t.Fatal(err)
-    }
-    if plan.selections[0].policy.Checksum || plan.selections[0].destination != filepath.Join(filepath.Dir(c.CWD), "loaf-results", refs[0].ID) {
-        t.Fatal(plan)
-    }
-    if _, err := os.Stat(plan.selections[0].destination); !errors.Is(err, os.ErrNotExist) {
-        t.Fatal("planning wrote a destination", err)
-    }
-    if len(puller.refs) != 0 {
-        t.Fatal("planning downloaded")
-    }
-    for _, test := range []struct {
-        name  string
-        input PullInput
-    }{
-        {"paths with parent", PullInput{IDs: []string{refs[0].ID}, Into: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
-        {"batch defaults", PullInput{IDs: []string{refs[0].ID, refs[1].ID}}},
-        {"batch isolation", PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("../comparison")}},
-        {"single with parent", PullInput{IDs: []string{refs[0].ID}, Into: new("../comparison")}},
+    id := refs[0].ID
+    for _, in := range []PullInput{
+        {ID: id},
+        {ID: id, Into: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)},
     } {
-        t.Run(test.name, func(t *testing.T) {
-            plan, err := c.planPull(test.input)
-            if err != nil || plan.selections[0].policy.Checksum {
-                t.Fatal(plan, err)
-            }
-            result, err := c.Pull(t.Context(), test.input, nil)
-            if err != nil {
-                t.Fatal(result, err)
-            }
-            single := len(test.input.IDs) <= 1
-            if (result.Single != nil) != single || (result.Batch != nil) == single {
-                t.Fatal("result shape does not match run count", result)
-            }
-            parent := filepath.Join(filepath.Dir(c.CWD), "loaf-results")
-            if test.input.Into != nil {
-                parent = filepath.Join(c.CWD, *test.input.Into)
-            }
-            start := len(puller.refs) - len(plan.selections)
-            for i, row := range plan.selections {
-                if row.destination != puller.destinations[start+i] || puller.refs[start+i].Connection.Destination != "original" {
-                    t.Fatal(row, puller)
-                }
-                if row.destination != filepath.Join(parent, row.ref.ID) {
-                    t.Fatal(row)
-                }
-            }
-            if test.input.Paths != nil && !reflect.DeepEqual(plan.selections[0].paths, test.input.Paths) {
-                t.Fatal(plan.selections[0].paths)
-            }
-        })
+        var events []Progress
+        result, err := c.Pull(t.Context(), in, func(event Progress) { events = append(events, event) })
+        if err != nil || result == nil || result.RunID != id || result.Policy.Checksum || len(events) != 1 || events[0].RunID != id {
+            t.Fatal(result, events, err)
+        }
+        parent := filepath.Join(filepath.Dir(c.CWD), "loaf-results")
+        if in.Into != nil {
+            parent = filepath.Join(c.CWD, *in.Into)
+        }
+        if result.Destination != filepath.Join(parent, id) || puller.refs[len(puller.refs)-1].Connection.Destination != "original" {
+            t.Fatal(result, puller.refs)
+        }
+        if in.Paths != nil && !reflect.DeepEqual(result.Paths, in.Paths) {
+            t.Fatal(result.Paths)
+        }
     }
 }
 
@@ -153,8 +121,8 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
     if err != nil || waited.ID == "" || waited.Pull == nil || waited.Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("wait changed its download directory: %+v %v", waited, err)
     }
-    pulled, err := c.Pull(t.Context(), PullInput{IDs: []string{id}}, nil)
-    if err != nil || pulled.Single == nil || pulled.Single.Destination != filepath.Join(root, "loaf-results", id) {
+    pulled, err := c.Pull(t.Context(), PullInput{ID: id}, nil)
+    if err != nil || pulled == nil || pulled.Destination != filepath.Join(root, "loaf-results", id) {
         t.Fatalf("fresh pull ignored current settings: %+v %v", pulled, err)
     }
 }
@@ -194,85 +162,40 @@ func TestPullNeedsExplicitDirectoryWhenOriginalRootMoved(t *testing.T) {
     if err := os.Rename(root, filepath.Join(t.TempDir(), "moved")); err != nil {
         t.Fatal(err)
     }
-    in := PullInput{IDs: []string{refs[0].ID}, Checksum: new(true)}
-    if _, err := c.planPull(in); err == nil {
+    in := PullInput{ID: refs[0].ID, Checksum: new(true)}
+    if _, err := c.Pull(t.Context(), in, nil); err == nil {
         t.Fatal("recreated missing root")
     }
     in.Into = new("exports")
-    plan, err := c.planPull(in)
-    if err != nil || !plan.selections[0].policy.Checksum {
+    plan, err := c.Pull(t.Context(), in, nil)
+    if err != nil || !plan.Policy.Checksum {
         t.Fatal(plan, err)
     }
 }
 
-func TestPullPlanRejectsInvalidInputsWithoutTransfer(t *testing.T) {
+func TestPullRejectsInvalidInputsWithoutTransfer(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
     for _, in := range []PullInput{
-        {IDs: []string{refs[0].ID, refs[1].ID}, Into: new("")},
-        {IDs: []string{refs[0].ID}, Into: new("")},
-        {IDs: []string{refs[0].ID}, Paths: []string{"../escape"}},
-        {IDs: []string{refs[0].ID}, Paths: []string{}},
-        {IDs: []string{refs[0].ID}, Into: new(filepath.Dir(c.CWD))},
+        {ID: refs[0].ID, Into: new("")},
+        {ID: refs[0].ID, Paths: []string{"../escape"}},
+        {ID: refs[0].ID, Paths: []string{}},
+        {ID: refs[0].ID, Into: new(filepath.Dir(c.CWD))},
+        {ID: refs[0].ID, Into: new(filepath.VolumeName(c.CWD) + string(filepath.Separator))},
         {},
     } {
-        if _, err := c.planPull(in); err == nil {
-            t.Fatal("accepted", in)
+        result, err := c.Pull(t.Context(), in, nil)
+        if err == nil || result != nil || len(puller.refs) != 0 {
+            t.Fatal("invalid selection reported or started downloads", in, result, err)
         }
-    }
-    if len(puller.refs) != 0 {
-        t.Fatal("validation transferred")
     }
 }
 
-func TestUXFBatchProgressNamesEachAttemptAndCancellationCoverage(t *testing.T) {
-    c, refs, puller := pullPlanFixture(t)
-    in := PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("comparison")}
-    events := []Progress{}
-    result, err := c.Pull(context.Background(), in, func(event Progress) { events = append(events, event) })
-    if err != nil || result.Batch.Completed != 2 || len(events) != 2 {
-        t.Fatal(result, events, err)
-    }
-    for i, event := range events {
-        if event.RunID != refs[i].ID || event.Stage != "pull" {
-            t.Fatal(events)
-        }
-    }
-    before := len(puller.refs)
-    ctx, cancel := context.WithCancel(context.Background())
-    cancel()
-    result, err = c.Pull(ctx, in, nil)
-    if testFaultCode(err) != "PULL_PARTIAL" || result.Batch == nil || result.Batch.Unexamined != 2 || result.Batch.Completed != 0 || result.Batch.Failed != 0 || len(puller.refs) != before {
-        t.Fatal(result, err)
-    }
-    if len(result.Batch.Runs) != len(refs) {
-        t.Fatal(result.Batch.Runs)
-    }
-    for i, row := range result.Batch.Runs {
-        if testFaultCode(row.Error) != "NOT_EXAMINED" || row.Result.RunID != refs[i].ID || filepath.Base(row.Result.Destination) != refs[i].ID {
-            t.Fatalf("unexamined row must have its own error: %+v", row)
-        }
-    }
-}
 func testFaultCode(err error) string {
     var f *fault.Error
     if errors.As(err, &f) {
         return f.Code
     }
     return ""
-}
-
-func TestInvalidBatchDoesNotReportDownloads(t *testing.T) {
-    c, refs, puller := pullPlanFixture(t)
-    ids := []string{refs[0].ID, refs[1].ID}
-    for _, in := range []PullInput{
-        {IDs: ids, Into: new("comparison"), Paths: []string{"../escape"}},
-        {IDs: ids, Into: new(filepath.VolumeName(c.CWD) + string(filepath.Separator))},
-    } {
-        result, err := c.Pull(t.Context(), in, nil)
-        if err == nil || result.Batch != nil || result.Single != nil || len(puller.refs) != 0 {
-            t.Fatal("invalid selection reported or started downloads", result, err)
-        }
-    }
 }
 
 func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
@@ -298,9 +221,9 @@ func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
         t.Fatal(err)
     }
     ids := []string{other.ID, refs[0].ID}
-    for _, into := range []string{firstRoot, secondRoot, c.CWD} {
-        if _, err := c.Pull(t.Context(), PullInput{IDs: ids, Into: &into}, nil); testFaultCode(err) != "UNSAFE_PATH" || len(puller.refs) > 0 {
-            t.Fatal("unsafe batch", into, err, puller.refs)
+    for _, in := range []PullInput{{ID: refs[0].ID, Into: &firstRoot}, {ID: other.ID, Into: &secondRoot}, {ID: other.ID, Into: &c.CWD}} {
+        if _, err := c.Pull(t.Context(), in, nil); testFaultCode(err) != "UNSAFE_PATH" || len(puller.refs) > 0 {
+            t.Fatal("unsafe destination", in, err, puller.refs)
         }
     }
     if err := os.WriteFile(filepath.Join(firstRoot, "loaf.toml"), []byte("[pull]\nchecksum=true\n"), 0600); err != nil {
@@ -319,8 +242,10 @@ func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
     if len(puller.refs) != 2 || puller.refs[0].Connection.Destination != "other" || puller.refs[1].Connection.Destination != "original" {
         t.Fatal(puller.refs)
     }
-    pulled, err := c.Pull(t.Context(), PullInput{IDs: ids, Into: new("results"), Checksum: new(false)}, nil)
-    if err != nil || pulled.Batch.Completed != 2 || pulled.Batch.Runs[0].Result.Policy.Checksum || pulled.Batch.Runs[1].Result.Policy.Checksum {
-        t.Fatal(pulled.Batch, err)
+    for _, id := range ids {
+        pulled, err := c.Pull(t.Context(), PullInput{ID: id, Into: new("results"), Checksum: new(false)}, nil)
+        if err != nil || pulled.RunID != id || pulled.Policy.Checksum {
+            t.Fatal(pulled, err)
+        }
     }
 }

@@ -208,7 +208,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
         puller.destination != filepath.Join(host, "results", id) {
         t.Fatal(puller)
     }
-    for _, args := range [][]string{{"status", id[:12]}, {"wait", id[:12]}, {"pull", id, id[:12], "--into", "results"}} {
+    for _, args := range [][]string{{"status", id[:12]}, {"wait", id[:12]}, {"pull", id[:12], "--into", "results"}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 1 || stderr != "" || !strings.Contains(out, `"code":"RUN_NOT_FOUND"`) || puller.calls != 2 {
             t.Fatal(args, code, out, stderr)

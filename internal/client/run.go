@@ -135,15 +135,15 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
         if err := task.ValidateJobKey(*in.JobKey); err != nil {
             return p, err
         }
-        if !in.DryRun {
-            p.project, err = c.State.Existing(p.root)
-            if err != nil {
-                return p, err
-            }
-            p.existing, err = c.State.FindJob(ctx, p.project.ID, *in.JobKey)
-            if err != nil || p.existing.ID != "" {
-                return p, err
-            }
+    }
+    p.project, err = c.State.Existing(p.root)
+    if err != nil {
+        return p, err
+    }
+    if in.JobKey != nil && !in.DryRun {
+        p.existing, err = c.State.FindJob(ctx, p.project.ID, *in.JobKey)
+        if err != nil || p.existing.ID != "" {
+            return p, err
         }
     }
     p.execution, err = execution.ResolveExecution(p.file, in.Args, in.Env...)
@@ -188,10 +188,6 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    p.project, err = c.State.Existing(p.root)
-    if err != nil {
-        return p, err
-    }
     p.target, p.machine, err = config.Resolve(value(in.Target), p.project, p.file, c.Settings)
     if err != nil {
         return p, err
@@ -232,28 +228,55 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         return RunResult{Preview: &preview}, nil
     }
     if p.mode == config.RunQueue {
-        return c.runQueued(ctx, p, in, feedback)
-    }
-    if c.Runs == nil {
+        if c.queues == nil {
+            return RunResult{}, queueFailure("QUEUE_UNAVAILABLE", nil)
+        }
+        if err := c.queues.services(); err != nil {
+            return RunResult{}, err
+        }
+        if c.Runs.Send == nil {
+            return RunResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+        }
+    } else if c.Runs == nil {
         return RunResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     p.project, err = c.State.Select(ctx, p.root, "")
     if err != nil {
         return RunResult{}, err
     }
-    remote := p.file.RemoteDir
-    if remote == "" {
-        remote = path.Join(p.machine.RemoteBase, p.project.ID)
+    var submitted execution.View
+    if p.mode == config.RunQueue {
+        submitted, err = c.queues.submitPlanned(ctx, p, in, feedback.Progress)
+    } else {
+        submitted, err = c.submitDirect(ctx, p, in, feedback.Progress)
     }
+    result := RunResult{}
+    if submitted.ID != "" {
+        result.Run = &submitted
+    }
+    if err != nil || p.wait == 0 {
+        return result, err
+    }
+    return c.observeSubmitted(ctx, result, p, in, feedback)
+}
+
+func (p runPlan) remoteDir() string {
+    if p.file.RemoteDir != "" || p.project.ID == "" {
+        return p.file.RemoteDir
+    }
+    return path.Join(p.machine.RemoteBase, p.project.ID)
+}
+
+func (c *Projects) submitDirect(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
     if p.source.Policy.Mode == "update" {
-        progress(feedback.Progress, Progress{Stage: "sync_update"})
+        progress(emit, Progress{Stage: "sync_update"})
     }
     submit := execution.SubmitInput{
         Project:                  p.project,
         File:                     p.file,
         Target:                   p.target,
         Connection:               p.machine,
-        RemoteDir:                remote,
+        RemoteDir:                p.remoteDir(),
         Plan:                     p.source,
         Args:                     in.Args,
         Env:                      in.Env,
@@ -279,7 +302,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     var shutdown *cloud.ShutdownResult
     if in.Shutdown != nil {
         if c.Cloud == nil {
-            return RunResult{}, cloudConfigError()
+            return execution.View{}, cloudConfigError()
         }
         submit.BeforeLaunch = func(ctx context.Context, ref task.RunRef) error {
             r, e := c.Cloud.Schedule(ctx, *ref.Connection.Cloud, *in.Shutdown, ref.ID, 0, nil)
@@ -287,37 +310,9 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
             return e
         }
     }
-    submitted, err := c.Runs.Submit(ctx, submit, func(stage string) { progress(feedback.Progress, Progress{Stage: "run_" + stage}) })
+    submitted, err := c.Runs.Submit(ctx, submit, func(stage string) { progress(emit, Progress{Stage: "run_" + stage}) })
     submitted.Shutdown = shutdown
-    result := RunResult{}
-    if submitted.ID != "" {
-        result.Run = &submitted
-    }
-    if err != nil || p.wait == 0 {
-        return result, err
-    }
-    return c.observeSubmitted(ctx, result, p, in, feedback)
-}
-
-func (c *Projects) runQueued(ctx context.Context, p runPlan, in RunInput, feedback RunFeedback) (RunResult, error) {
-    if c.queues == nil {
-        return RunResult{}, queueFailure("QUEUE_UNAVAILABLE", nil)
-    }
-    submitted, err := c.queues.submitPlanned(ctx, p, QueueSubmitInput{
-        Name:                     p.metadata.Name,
-        Target:                   p.target,
-        JobKey:                   in.JobKey,
-        MaxRuntimeMillis:         p.maxRuntimeMillis,
-        WebhookURL:               p.webhook.URL,
-        WebhookBearer:            p.webhook.BearerToken,
-        WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
-        Policy:                   in.Policy,
-    }, feedback.Progress)
-    result := RunResult{Run: submitted.Run}
-    if err != nil || p.wait == 0 {
-        return result, err
-    }
-    return c.observeSubmitted(ctx, result, p, in, feedback)
+    return submitted, err
 }
 
 func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, p runPlan, in RunInput, feedback RunFeedback) (RunResult, error) {
@@ -497,10 +492,6 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     if p.webhook.URL != "" {
         provenance["webhook"] = source(in.Webhook != nil, f.Notify.Webhook != "", g.Notify.Webhook != "")
     }
-    remote := f.RemoteDir
-    if remote == "" && p.project.ID != "" {
-        remote = path.Join(p.machine.RemoteBase, p.project.ID)
-    }
     if in.Shutdown != nil {
         provenance["shutdown"] = []string{"flag"}
     }
@@ -515,7 +506,7 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         EnvironmentKeys:   keys,
         SharedDirs:        p.execution.SharedDirs,
         RemoteBase:        p.machine.RemoteBase,
-        RemoteDirectory:   remote,
+        RemoteDirectory:   p.remoteDir(),
         ExistingProjectID: p.project.ID,
         WaitMillis:        p.wait.Milliseconds(),
         MaxRuntimeMillis:  p.maxRuntimeMillis,

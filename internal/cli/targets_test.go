@@ -100,7 +100,7 @@ func TestRemovingSelectedMachinePreservesRunBindingsAndTOML(t *testing.T) {
     if code, out, stderr := run(t, o, "status", before[0].ID, "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"target":"lab"`) {
         t.Fatal(code, out, stderr)
     }
-    if code, out, stderr := run(t, o, "logs", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"target":"lab"`) {
+    if code, out, stderr := run(t, o, "logs", before[0].ID, "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"target":"lab"`) {
         t.Fatal(code, out, stderr)
     }
     if code, out, stderr := run(t, o, "machine", "use", "fallback", "--json"); code != 0 {

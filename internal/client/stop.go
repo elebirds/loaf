@@ -3,8 +3,6 @@ package client
 import (
     "context"
     "errors"
-    "slices"
-    "time"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -12,12 +10,9 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-// StopInput selects the latest, explicit IDs or matching tags. Grace distinguishes
-// the default from explicit zero.
+// StopInput selects explicit IDs. Grace distinguishes the default from zero.
 type StopInput struct {
-    ID     string
     IDs    []string
-    Tags   []string
     Grace  *string
     Policy CallPolicy
 }
@@ -41,56 +36,30 @@ type StopResult struct {
     Batch  *StopBatch      `json:"batch,omitempty"`
 }
 
-// Stop sends one request and observes the same bound run. Use StopMany for
-// multiple IDs or tag selection.
-func (c *Projects) Stop(ctx context.Context, in StopInput, emit ProgressFunc) (execution.View, error) {
-    ids := stopIDs(in)
-    if len(in.Tags) > 0 || len(ids) > 1 || len(ids) == 1 && ids[0] == "" {
-        return execution.View{}, fault.Invalid("run-id/--tag", "conflicting_arguments", "stop_selection")
-    }
-    if c.Runs == nil {
-        return execution.View{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    project, grace, err := c.stopContext(ctx, in)
-    if err != nil {
-        return execution.View{}, err
-    }
-    id := ""
-    if len(ids) == 1 {
-        id = ids[0]
-    }
-    ref, err := c.Runs.Select(project.ID, id)
-    if err != nil {
-        return execution.View{}, err
-    }
-    progress(emit, Progress{Stage: "stop", Target: ref.Target, RunID: ref.ID})
-    return c.Runs.Stop(ctx, ref, grace, in.Policy.Batch)
-}
-
 // StopMany freezes the selection before sending any stop. Each row retains its
 // bound run and independent outcome; unconfirmed requests are never retried.
 func (c *Projects) StopMany(ctx context.Context, in StopInput, emit ProgressFunc) (StopResult, error) {
-    ids := stopIDs(in)
-    if len(ids) <= 1 && len(in.Tags) == 0 {
-        v, err := c.Stop(ctx, in, emit)
-        if v.ID == "" {
-            return StopResult{}, err
-        }
-        return StopResult{Single: &v}, err
-    }
     if c.Runs == nil {
         return StopResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, grace, err := c.stopContext(ctx, in)
+    if in.Grace != nil && *in.Grace == "" {
+        return StopResult{}, fault.New("BAD_CONFIG", "invalid_stop_grace", nil)
+    }
+    grace, err := config.ResolveStopGrace(config.StopSettings{Grace: value(in.Grace)})
     if err != nil {
         return StopResult{}, err
     }
-    refs, err := c.Runs.Freeze(project.ID, ids, in.Tags)
-    if err != nil {
-        var failure *fault.Error
-        if errors.As(err, &failure) && failure.Message == "wait_selection" {
-            err = fault.Invalid("run-id/--tag", "conflicting_arguments", "stop_selection")
+    if len(in.IDs) == 1 {
+        ref, _, err := c.State.LookupRun(in.IDs[0])
+        if err != nil {
+            return StopResult{}, err
         }
+        progress(emit, Progress{Stage: "stop", Target: ref.Target, RunID: ref.ID})
+        v, err := c.Runs.Stop(ctx, ref, grace, in.Policy.Batch)
+        return StopResult{Single: &v}, err
+    }
+    refs, err := c.savedAttempts(in.IDs)
+    if err != nil {
         return StopResult{}, err
     }
     result := &StopBatch{Runs: make([]StopRow, 0, len(refs)), Selected: len(refs)}
@@ -131,27 +100,4 @@ func (c *Projects) StopMany(ctx context.Context, in StopInput, emit ProgressFunc
         err = fault.New("STOP_PARTIAL", "stop_batch_partial", nil)
     }
     return StopResult{Batch: result}, err
-}
-
-func stopIDs(in StopInput) []string {
-    if in.ID == "" {
-        return in.IDs
-    }
-    return slices.Concat([]string{in.ID}, in.IDs)
-}
-
-func (c *Projects) stopContext(ctx context.Context, in StopInput) (config.Project, *time.Duration, error) {
-    project, file, err := c.boundProject(ctx)
-    if err != nil {
-        return project, nil, err
-    }
-    layers := []config.StopSettings{c.Settings.Stop, file.Stop}
-    if in.Grace != nil {
-        if *in.Grace == "" {
-            return project, nil, fault.New("BAD_CONFIG", "invalid_stop_grace", nil)
-        }
-        layers = append(layers, config.StopSettings{Grace: *in.Grace})
-    }
-    grace, err := config.ResolveStopGrace(layers...)
-    return project, grace, err
 }

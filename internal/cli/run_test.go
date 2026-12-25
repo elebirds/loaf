@@ -311,7 +311,7 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
         if len(remote.req.Args) != 4 || remote.req.Args[1] != "a b.py" || remote.req.Args[3] != "not-a-cli-flag" {
             t.Fatal(remote.req)
         }
-        code, out, stderr = run(t, o, "--lang", lang, "logs", "-f", "--json")
+        code, out, stderr = run(t, o, "--lang", lang, "logs", remote.req.RunID, "-f", "--json")
         if code != 0 || stderr != "" || len(strings.Split(strings.TrimSpace(out), "\n")) != 2 || !strings.Contains(out, `"type":"end"`) {
             t.Fatal(code, out, stderr)
         }
@@ -387,7 +387,7 @@ func TestPartialStatusKeepsSuccessfulRows(t *testing.T) {
 }
 
 func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
-    o, _ := runFixture(t)
+    o, remote := runFixture(t)
     code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "1s", "--", "python", "train.py")
     if code != 0 || strings.Count(out, "中文 log") != 1 || !strings.Contains(out, "失败") || !strings.Contains(stderr, "正在同步") || !strings.Contains(stderr, "远端已接管") {
         t.Fatal(code, out, stderr)
@@ -398,7 +398,7 @@ func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
     if code != 0 || stderr != "" || strings.Contains(out, `"log"`) {
         t.Fatal(code, out, stderr)
     }
-    code, out, stderr = run(t, o, "logs", "--json")
+    code, out, stderr = run(t, o, "logs", remote.req.RunID, "--json")
     if code != 0 || stderr != "" || !strings.Contains(out, "中文 log") {
         t.Fatal(code, out, stderr)
     }

@@ -63,7 +63,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return nil, err
     case "stop":
         v := g.Stop
-        result, err := c.app.Projects.StopMany(ctx, client.StopInput{IDs: v.IDs, Tags: v.Tag, Grace: v.Grace, Policy: c.policy}, c.progress)
+        result, err := c.app.Projects.StopMany(ctx, client.StopInput{IDs: v.IDs, Grace: v.Grace, Policy: c.policy}, c.progress)
         if result.Single != nil {
             return *result.Single, err
         }
@@ -78,13 +78,13 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
             changed = func(view execution.View) { printRunDetail(p.err, view, p.locale, true) }
         }
         result, err := c.app.Projects.Wait(ctx, client.WaitInput{
-            IDs: v.IDs, Tags: v.Tag, Timeout: v.Timeout, FailFast: v.FailFast,
+            IDs: v.IDs, Timeout: v.Timeout, FailFast: v.FailFast,
             Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Policy: c.policy,
         }, changed)
         if len(result.Runs) == 0 {
             return nil, err
         }
-        if len(result.Runs) == 1 {
+        if len(v.IDs) == 1 {
             run := result.Runs[0]
             if len(result.AutoStops) != 0 {
                 run.AutoStop = &result.AutoStops[0]
@@ -101,7 +101,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         v := g.Pull
         result, err := c.app.Projects.Pull(ctx, client.PullInput{
             IDs: v.IDs, Paths: v.Path, Into: v.Into,
-            Checksum: v.Checksum, Concurrency: v.Concurrency, Policy: c.policy,
+            Checksum: v.Checksum, Policy: c.policy,
         }, c.progress)
         if result.Single != nil {
             return *result.Single, err

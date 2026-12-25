@@ -16,18 +16,14 @@ func (c *Projects) OutputsList(ctx context.Context, id string, depth, limit int,
     if c.Runs == nil || c.Outputs == nil {
         return execution.OutputListing{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, _, err := c.boundProject(ctx)
-    if err != nil {
-        return execution.OutputListing{}, err
-    }
-    ref, err := c.Runs.Select(project.ID, id)
+    ref, _, err := c.State.LookupRun(id)
     if err != nil {
         return execution.OutputListing{}, err
     }
     return c.Outputs.List(ctx, ref, depth, limit, prepare, policy.Batch)
 }
 
-// CleanInput selects explicit project-scoped IDs for an eligibility check.
+// CleanInput selects explicit saved IDs for an eligibility check.
 // PrepareRunner permits helper preparation; it never authorizes payload deletion.
 type CleanInput struct {
     IDs           []string
@@ -49,17 +45,12 @@ func (c *Projects) PrepareClean(ctx context.Context, in CleanInput) (CleanBatch,
         return CleanBatch{}, fault.New("BAD_CONFIG", "argument_count", map[string]any{"Command": "loaf clean"})
     }
     for _, id := range in.IDs {
-        // Select uses an empty ID for latest. Cleanup never grants that scope.
         if id == "" {
             return CleanBatch{}, fault.New("BAD_CONFIG", "argument_count", map[string]any{"Command": "loaf clean"})
         }
     }
     if c.Runs == nil || c.Cleaner == nil {
         return CleanBatch{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    project, _, err := c.boundProject(ctx)
-    if err != nil {
-        return CleanBatch{}, err
     }
     batch := CleanBatch{DryRun: true, Runs: []execution.CleanResult{}}
     seen := map[string]bool{}
@@ -69,7 +60,7 @@ func (c *Projects) PrepareClean(ctx context.Context, in CleanInput) (CleanBatch,
             continue
         }
         seen[id] = true
-        ref, err := c.Runs.Select(project.ID, id)
+        ref, _, err := c.State.LookupRun(id)
         if err != nil {
             batch.Runs = append(batch.Runs, execution.CleanResult{Run: execution.View{ID: id}, ErrorCode: cleanErrorCode(err)})
             if first == nil {

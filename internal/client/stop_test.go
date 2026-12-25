@@ -59,11 +59,11 @@ func TestStopManyValidatesAllIDsAndKeepsIndependentOutcomes(t *testing.T) {
     if err == nil || len(remote.controls) != 0 {
         t.Fatalf("invalid selection sent a stop: %v %v", remote.controls, err)
     }
-    _, err = c.StopMany(t.Context(), StopInput{IDs: []string{pending.ID}, Tags: []string{"sweep"}}, nil)
+    _, err = c.StopMany(t.Context(), StopInput{IDs: []string{pending.ID, pending.ID}}, nil)
     if err == nil || len(remote.controls) != 0 {
-        t.Fatalf("mixed selectors sent a stop: %v %v", remote.controls, err)
+        t.Fatalf("duplicate IDs sent a stop: %v %v", remote.controls, err)
     }
-    got, err := c.StopMany(t.Context(), StopInput{ID: terminal.ID, IDs: []string{failed.ID, pending.ID}, Grace: new("0s")}, nil)
+    got, err := c.StopMany(t.Context(), StopInput{IDs: []string{terminal.ID, failed.ID, pending.ID}, Grace: new("0s")}, nil)
     var f *fault.Error
     res := got.Batch
     if res == nil || res.Selected != 3 || res.Stopped != 1 || res.AlreadyTerminal != 1 || res.Failed != 1 ||
@@ -79,19 +79,20 @@ func TestStopManyValidatesAllIDsAndKeepsIndependentOutcomes(t *testing.T) {
     }
 }
 
-func TestStopManyTagsCancelOnlyMatchingQueuedRuns(t *testing.T) {
+func TestStopManyCancelsOnlyExplicitQueuedRuns(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
-    ids := []string{}
-    for _, tag := range []string{"sweep", "other", "sweep"} {
+    var ids, runs []string
+    for _, tag := range []string{"sweep", "sweep", "sweep"} {
         result, err := q.Projects.Run(t.Context(), RunInput{Queue: new(true), Tags: []string{tag}}, RunFeedback{})
         if err != nil || result.Run == nil {
             t.Fatal(result, err)
         }
         ids = append(ids, result.Run.QueueRequestID)
+        runs = append(runs, result.Run.ID)
     }
-    got, err := q.Projects.StopMany(t.Context(), StopInput{Tags: []string{"sweep"}}, nil)
+    got, err := q.Projects.StopMany(t.Context(), StopInput{IDs: []string{runs[0], runs[2]}}, nil)
     if err != nil || got.Batch == nil || got.Batch.Stopped != 2 || got.Batch.Selected != 2 {
-        t.Fatalf("tag stop: %+v %v", got.Batch, err)
+        t.Fatalf("explicit stop: %+v %v", got.Batch, err)
     }
     for i, want := range []string{"canceled", "queued", "canceled"} {
         entry, err := remote.store.Entry(t.Context(), ids[i])

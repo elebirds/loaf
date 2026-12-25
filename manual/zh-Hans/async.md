@@ -76,7 +76,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 
 队列任务是一等公民：
 - 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
-- `loaf wait --tag sweep --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
+- `loaf wait r_A r_B --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
 - `loaf run --queue --wait 30m --pull` 与直连 `run --wait` 行为完全一致。
 - `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。
 
@@ -134,7 +134,7 @@ loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 
 ```bash
 # 前台等待：先拉回产物，再直接调用云 API（power_off）关机
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
-loaf wait --tag sweep1 --pull --auto-stop
+loaf wait r_A r_B --pull --auto-stop
 
 # 后台离手过夜：无需本机在线，由远端 Supervisor 兜底执行 shutdown
 loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py

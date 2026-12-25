@@ -149,7 +149,7 @@ func TestPublicStopWorkflow(t *testing.T) {
         }
     }
     sourceFile(t, project, "loaf.toml", "remote_dir = '/home/researcher/not-this-task'\n[stop]\ngrace = '1s'\n")
-    stopped := runCLI(t, project, "stop", "--json")
+    stopped := runCLI(t, project, "stop", started.ID, "--json")
     if stopped.ID != started.ID || stopped.Target != "lab" || stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 23 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 1000 {
         t.Fatalf("public stop: %+v", stopped)
     }
@@ -366,7 +366,7 @@ func TestStopTagAfterWaitFailFast(t *testing.T) {
     // cannot finish on its own within either budget.
     ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "wait", "--tag", tag, "--fail-fast", "--timeout", "30s", "--json")
+    cmd := stopCLICommand(ctx, project, "wait", sibling.ID, failing.ID, "--fail-fast", "--timeout", "30s", "--json")
     f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
     out, err := cmd.Output()
     var waited struct {
@@ -387,7 +387,7 @@ func TestStopTagAfterWaitFailFast(t *testing.T) {
         t.Fatalf("fail-fast changed the sibling run: %+v", live)
     }
 
-    code, out := cli(t, project, "stop", "--tag", tag, "--grace", "100ms", "--json")
+    code, out := cli(t, project, "stop", sibling.ID, failing.ID, "--grace", "100ms", "--json")
     var stopped struct {
         OK   bool             `json:"ok"`
         Data client.StopBatch `json:"data"`

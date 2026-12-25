@@ -225,12 +225,11 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
 
 // PullInput retains literal paths and optional destination/checksum overrides.
 type PullInput struct {
-    IDs         []string
-    Paths       []string
-    Into        *string
-    Checksum    *bool
-    Concurrency *int
-    Policy      CallPolicy
+    IDs      []string
+    Paths    []string
+    Into     *string
+    Checksum *bool
+    Policy   CallPolicy
 }
 
 // PullRow retains an operation error without localizing it in a worker.
@@ -253,7 +252,7 @@ type PullResult struct {
 
 // Pull validates all selections before transfer and never mirrors local deletion.
 func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (PullResult, error) {
-    plan, err := c.planPull(ctx, in)
+    plan, err := c.planPull(in)
     if err != nil {
         return PullResult{}, err
     }

@@ -155,9 +155,7 @@ func TestUXEDirectFullInvocationNeverPrompts(t *testing.T) {
                 o.Env["TERM"] = "dumb"
             }
             args := []string{"--lang", language, "logs", "-f", "-n", "50"}
-            if mode != "pipe" {
-                args = append(args, id)
-            }
+            args = append(args, id)
             if mode == "json" {
                 args = append(args, "--json")
             }

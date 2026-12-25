@@ -91,7 +91,7 @@ and launches an event-driven detached Supervisor. No prior `init`, `check`, or
 
 Key flags on `loaf run`:
 - `--name` / `--tag` (repeatable): immutable local metadata for filtering and
-  batch waiting (`loaf wait --tag sweep`).
+  listing (`loaf status --tag sweep`).
 - `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
   key returns `JOB_KEY_EXISTS` and `error.existing_run_id`. Check the original
   run with `loaf status --job-key KEY --json`.
@@ -210,21 +210,14 @@ loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
 loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
 loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
-loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull outputs
+loaf wait r_A r_B --pull --json         # Wait for the selected runs and pull outputs
 loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
-With the same local state, a full ID works from any directory for
-`status ID`, `status ID --local`, `logs ID` (including `-f`) and `wait ID`.
-Use `status ID --local` to find the original project root without SSH.
-For downloads outside that project, choose a parent explicitly with
-`pull ID --into DIR` or `wait ID --pull --into DIR`. These commands and
-plain `wait` can take IDs from several projects together.
-
-Lists, job keys, tags, latest-run selection, default download locations,
-`stop`, `clean` and shutdown (including `wait --auto-stop`) stay scoped to
-the submitting project. Use `status --job-key KEY` there if you only have
-the key. Add `--local` for saved details.
+With the same local state, use full IDs from any directory for `status`,
+`logs`, `outputs`, `wait`, `pull`, `stop` and `clean`. Only `status` can omit
+the ID. It lists the current project and supports `--tag` and `--job-key`.
+Use `status ID --local` to find the submitting directory without SSH.
 
 - **Fast status with terminal caching & batch RPC:** `loaf status` returns
   already confirmed terminal runs (`succeeded`, `failed`, `stopped`, `lost`,
@@ -275,14 +268,11 @@ loaf forward 6006 --local-port 16006
 ## Stop a task or cancel a queued run
 
 ```bash
-loaf stop                    # Latest submitted/queued run in this project
 loaf stop <run-id> --grace 30s --json
 loaf stop r_A r_B --json
-loaf stop --tag sweep --json
 ```
 
-Use explicit IDs or repeat `--tag` to match all given tags in the current
-project. The batch selection is fixed before sending any stop and reports
+The batch selection is fixed before sending any stop and reports
 each run's outcome separately. For each selected run:
 - If the run is still queued and undispatched, `stop` cancels the queue request
   atomically (`status: "stopped"`, `reason: "QUEUE_CANCELED"`).
@@ -303,20 +293,17 @@ loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
-loaf pull r_A r_B --into ./comparison --concurrency 2 --json
+loaf pull r_A r_B --into ./comparison --json
 ```
 
 - Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
   One or more runs go to `loaf-results/<run-id>` under the project by default.
-  Set `[pull] base_dir` relative to the project or pass `--into DIR` relative to
-  the current directory. On `pull`, `run --pull` and `wait --pull`, each run
-  gets its own `DIR/<run-id>` directory.
-- `pull --into DIR` selects the latest run in the project. For one run, read
-  `data.destination`. For multiple IDs, read `data.runs[].result.destination`.
-  Only multiple IDs accept `--concurrency`.
-- Each command reads its download preferences once. Editing `loaf.toml`
-  during a wait affects the next command. Loaf checks destination safety
-  immediately before transfer.
+  If the original root is unavailable, use `--into DIR`. Relative paths start
+  in the current directory. Each run gets its own `DIR/<run-id>` directory.
+  Loaf checks all destinations before starting any transfer.
+- Read `data.destination` for one ID or `data.runs[].result.destination`
+  for multiple IDs. Batch transfers use up to four workers in batch mode.
+
 - **Symlinks in outputs:** Both `outputs` and `pull` allow symlinks—including
   absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside

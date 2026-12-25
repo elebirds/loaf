@@ -100,10 +100,10 @@ func TestUXGPrepareCleanKeepsMixedProjectCoverageAndNoWrites(t *testing.T) {
         t.Fatal(err)
     }
     batch, err := c.PrepareClean(context.Background(), CleanInput{IDs: []string{refs[0].ID, foreign.ID, refs[1].ID, refs[0].ID}})
-    if err == nil || len(batch.Runs) != 3 || !batch.DryRun || !batch.Runs[0].Eligible || batch.Runs[1].ErrorCode != "RUN_NOT_FOUND" || batch.Runs[2].Eligible || batch.Runs[2].ErrorCode != "CLEAN_NOT_TERMINAL" {
+    if err == nil || len(batch.Runs) != 3 || !batch.DryRun || !batch.Runs[0].Eligible || !batch.Runs[1].Eligible || batch.Runs[1].Ref.ProjectID != other.ID || batch.Runs[2].Eligible || batch.Runs[2].ErrorCode != "CLEAN_NOT_TERMINAL" {
         t.Fatal(batch, err)
     }
-    if len(cleaner.previews) != 2 || !reflect.DeepEqual(cleaner.repairs, []bool{false, false}) || len(cleaner.cleans) != 0 {
+    if len(cleaner.previews) != 3 || !reflect.DeepEqual(cleaner.repairs, []bool{false, false, false}) || len(cleaner.cleans) != 0 {
         t.Fatal(cleaner)
     }
     if _, err := c.ExecuteClean(context.Background(), batch, CallPolicy{}); err == nil || len(cleaner.cleans) != 0 {

@@ -66,11 +66,11 @@ func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) 
 
 func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
-    plan, err := c.planPull(t.Context(), PullInput{IDs: []string{refs[0].ID}})
+    plan, err := c.planPull(PullInput{IDs: []string{refs[0].ID}})
     if err != nil {
         t.Fatal(err)
     }
-    if plan.selections[0].policy.Checksum || plan.selections[0].destination != filepath.Join(filepath.Dir(c.CWD), "project-results", refs[0].ID) {
+    if plan.selections[0].policy.Checksum || plan.selections[0].destination != filepath.Join(filepath.Dir(c.CWD), "loaf-results", refs[0].ID) {
         t.Fatal(plan)
     }
     if _, err := os.Stat(plan.selections[0].destination); !errors.Is(err, os.ErrNotExist) {
@@ -83,13 +83,13 @@ func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
         name  string
         input PullInput
     }{
-        {"latest with parent", PullInput{Into: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
+        {"paths with parent", PullInput{IDs: []string{refs[0].ID}, Into: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
         {"batch defaults", PullInput{IDs: []string{refs[0].ID, refs[1].ID}}},
         {"batch isolation", PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("../comparison")}},
         {"single with parent", PullInput{IDs: []string{refs[0].ID}, Into: new("../comparison")}},
     } {
         t.Run(test.name, func(t *testing.T) {
-            plan, err := c.planPull(t.Context(), test.input)
+            plan, err := c.planPull(test.input)
             if err != nil || plan.selections[0].policy.Checksum {
                 t.Fatal(plan, err)
             }
@@ -101,7 +101,7 @@ func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
             if (result.Single != nil) != single || (result.Batch != nil) == single {
                 t.Fatal("result shape does not match run count", result)
             }
-            parent := filepath.Join(filepath.Dir(c.CWD), "project-results")
+            parent := filepath.Join(filepath.Dir(c.CWD), "loaf-results")
             if test.input.Into != nil {
                 parent = filepath.Join(c.CWD, *test.input.Into)
             }
@@ -121,7 +121,7 @@ func TestPullPlanMatchesEffectivePolicyAndRunDirectories(t *testing.T) {
     }
 }
 
-func TestAutomaticPullKeepsCallingProjectsSettings(t *testing.T) {
+func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
     remote := testRunRemote("succeeded", "")
     c, _ := cloudRunFixture(t, &cloudProviderFixture{}, &remote)
     c.Puller = &recordingPuller{}
@@ -135,7 +135,7 @@ func TestAutomaticPullKeepsCallingProjectsSettings(t *testing.T) {
             t.Fatal(err)
         }
     }
-    setBase("first")
+
     observe := remote.observe
     remote.observe = func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.Observation, error) {
         setBase("second")
@@ -146,17 +146,17 @@ func TestAutomaticPullKeepsCallingProjectsSettings(t *testing.T) {
         t.Fatal(result, err)
     }
     id := result.Run.ID
-    if result.Run.Pull.Destination != filepath.Join(root, "first", id) {
+    if result.Run.Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("run changed its download directory: %s", result.Run.Pull.Destination)
     }
     waited, err := c.Wait(t.Context(), WaitInput{IDs: []string{id}, Timeout: time.Second, Pull: true}, func(execution.View) {
         setBase("third")
     })
-    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil || waited.Runs[0].Pull.Destination != filepath.Join(root, "second", id) {
+    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil || waited.Runs[0].Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("wait changed its download directory: %+v %v", waited, err)
     }
     pulled, err := c.Pull(t.Context(), PullInput{IDs: []string{id}}, nil)
-    if err != nil || pulled.Single == nil || pulled.Single.Destination != filepath.Join(root, "third", id) {
+    if err != nil || pulled.Single == nil || pulled.Single.Destination != filepath.Join(root, "loaf-results", id) {
         t.Fatalf("fresh pull ignored current settings: %+v %v", pulled, err)
     }
 }
@@ -215,7 +215,7 @@ func TestWaitPullBatchesSuccessfulRunsAndMapsRows(t *testing.T) {
         if err != nil || waited.Completed != 2 {
             t.Fatalf("wait did not batch its pulls: %+v %v", waited, err)
         }
-        base := "project-results"
+        base := "loaf-results"
         if into != nil {
             base = "wait-results"
         }
@@ -228,55 +228,21 @@ func TestWaitPullBatchesSuccessfulRunsAndMapsRows(t *testing.T) {
     }
 }
 
-func TestUXFPullDefaultsIndependentLayersAndExplicitFalse(t *testing.T) {
+func TestPullNeedsExplicitDirectoryWhenOriginalRootMoved(t *testing.T) {
     c, refs, _ := pullPlanFixture(t)
     root := filepath.Dir(c.CWD)
-    for _, test := range []struct {
-        text, baseDir string
-        checksum      bool
-    }{
-        {"", "user-results", true},
-        {"[pull]\nchecksum=false\n", "user-results", false},
-        {"[pull]\nbase_dir='another'\n", "another", true},
-    } {
-        if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte(test.text), 0600); err != nil {
-            t.Fatal(err)
-        }
-        p, err := c.planPull(t.Context(), PullInput{IDs: []string{refs[0].ID}})
-        if err != nil || p.selections[0].policy.BaseDir != test.baseDir || p.selections[0].policy.Checksum != test.checksum {
-            t.Fatal(p, err)
-        }
-        p, err = c.planPull(t.Context(), PullInput{IDs: []string{refs[0].ID}, Checksum: new(false)})
-        if err != nil || p.selections[0].policy.Checksum {
-            t.Fatal(p, err)
-        }
-    }
-    c.Settings.Pull = config.PullSettings{}
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), nil, 0600); err != nil {
+    c.CWD = t.TempDir()
+    if err := os.Rename(root, filepath.Join(t.TempDir(), "moved")); err != nil {
         t.Fatal(err)
     }
-    p, err := c.planPull(t.Context(), PullInput{IDs: []string{refs[0].ID}})
-    if err != nil || p.selections[0].policy.BaseDir != "loaf-results" || p.selections[0].policy.Checksum {
-        t.Fatal(p, err)
+    in := PullInput{IDs: []string{refs[0].ID}, Checksum: new(true)}
+    if _, err := c.planPull(in); err == nil {
+        t.Fatal("recreated missing root")
     }
-}
-
-func TestPullPlanPreservesExplicitDestinationOverride(t *testing.T) {
-    c, refs, _ := pullPlanFixture(t)
-    if err := os.WriteFile(filepath.Join(filepath.Dir(c.CWD), "loaf.toml"), []byte("[pull]\nbase_dir='.'\n"), 0600); err != nil {
-        t.Fatal(err)
-    }
-    in := PullInput{IDs: []string{refs[0].ID}, Into: new("exports")}
-    p, err := c.planPull(t.Context(), in)
-    if err != nil || p.selections[0].destination != filepath.Join(c.CWD, "exports", refs[0].ID) {
-        t.Fatal(p, err)
-    }
-    if _, err := c.Pull(context.Background(), in, nil); err != nil {
-        t.Fatal(err)
-    }
-    in.Into = nil
-    if _, err := c.planPull(t.Context(), in); err == nil {
-        t.Fatal("unsafe default accepted")
+    in.Into = new("exports")
+    plan, err := c.planPull(in)
+    if err != nil || !plan.selections[0].policy.Checksum {
+        t.Fatal(plan, err)
     }
 }
 
@@ -288,9 +254,9 @@ func TestPullPlanRejectsInvalidInputsWithoutTransfer(t *testing.T) {
         {IDs: []string{refs[0].ID}, Paths: []string{"../escape"}},
         {IDs: []string{refs[0].ID}, Paths: []string{}},
         {IDs: []string{refs[0].ID}, Into: new(filepath.Dir(c.CWD))},
-        {IDs: []string{refs[0].ID}, Into: new("exports"), Concurrency: new(2)},
+        {},
     } {
-        if _, err := c.planPull(t.Context(), in); err == nil {
+        if _, err := c.planPull(in); err == nil {
             t.Fatal("accepted", in)
         }
     }
@@ -350,7 +316,7 @@ func TestInvalidBatchDoesNotReportDownloads(t *testing.T) {
     }
 }
 
-func TestMixedProjectsKeepBindingsAndDownloadPreferences(t *testing.T) {
+func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
     c.Runs.Remote = testRunRemote("succeeded", "")
     firstRoot := filepath.Dir(c.CWD)
@@ -389,7 +355,7 @@ func TestMixedProjectsKeepBindingsAndDownloadPreferences(t *testing.T) {
     }
     for i, id := range ids {
         row := waited.Runs[i]
-        if row.ID != id || row.Pull == nil || row.Pull.RunID != id || row.Pull.Policy.Checksum != (i == 0) ||
+        if row.ID != id || row.Pull == nil || row.Pull.RunID != id || row.Pull.Policy.Checksum ||
             row.Pull.Destination != filepath.Join(c.CWD, "results", id) {
             t.Fatal(row, row.Pull)
         }

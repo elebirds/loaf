@@ -52,7 +52,7 @@ func TestLostSubmissionConfirmationUsesTheOriginalID(t *testing.T) {
         t.Fatal("automatically resubmitted", string(calls))
     }
     os.Remove(marker)
-    latest := runCLI(t, project, "logs", "--json")
+    latest := runCLI(t, project, "logs", uncertain.ID, "--json")
     if latest.ID != uncertain.ID || latest.ID == recovered.ID || latest.Log == nil || !strings.Contains(latest.Log.Text, "uncertain") {
         t.Fatalf("uncertain latest replaced: %+v", latest)
     }

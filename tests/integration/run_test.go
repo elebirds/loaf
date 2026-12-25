@@ -104,7 +104,7 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     if saved.ID != preparation.Data.ID || saved.Submission != "preparing" || saved.Status != "unknown" || saved.Target != "other" {
         t.Fatalf("preparation identity was not retained: %+v", saved)
     }
-    latest := runCLI(t, project, "logs", "--json")
+    latest := runCLI(t, project, "logs", long.ID, "--json")
     if latest.ID != long.ID || latest.Target != "lab" {
         t.Fatalf("latest changed on sync failure: %+v", latest)
     }
@@ -290,11 +290,11 @@ func TestPackagedCPUExamples(t *testing.T) {
         if listedCode != 0 || !bytes.Contains(listed, []byte(ran.ID)) {
             t.Fatal(listedCode, string(listed))
         }
-        logCode, log := cli(t, project, "logs", "--json")
+        logCode, log := cli(t, project, "logs", ran.ID, "--json")
         if logCode != 0 || !bytes.Contains(log, []byte(ran.ID)) {
             t.Fatal(logCode, string(log))
         }
-        pulled := pullCLI(t, project, 0, "--json")
+        pulled := pullCLI(t, project, 0, ran.ID, "--json")
         name, want := "result.txt", "result=42\n"
         if example == "setup" {
             name, want = "experiment.txt", "baseline\n"

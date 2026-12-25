@@ -225,7 +225,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
 
     f.shell(`touch "$HOME/fifo-release"`)
     for i, project := range projects {
-        code, out := cli(t, project, "wait", "--tag", tags[i], "--pull", "--timeout", "30s", "--json")
+        code, out := cli(t, project, "wait", runs[i].ID, runs[i+2].ID, runs[i+4].ID, "--pull", "--timeout", "30s", "--json")
         var waited struct {
             Data execution.WaitResult `json:"data"`
         }

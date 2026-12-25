@@ -23,11 +23,11 @@ type grammar struct {
     Version     struct{}       `cmd:"" group:"diagnostics" help:"version_short" example:"loaf version"`
     Run         runCommand     `cmd:"" group:"experiments" help:"run_short" example:"loaf run -- python3 train.py" usage-args:"run_args"`
     PS          psCommand      `cmd:"" name:"status" group:"experiments" help:"ps_short" example:"loaf status"`
-    Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs"`
-    Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop"`
-    Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs"`
+    Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs r_0123456789abcdef01234567"`
+    Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop r_0123456789abcdef01234567"`
+    Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs r_0123456789abcdef01234567"`
     Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait r_0123456789abcdef01234567"`
-    Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull"`
+    Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull r_0123456789abcdef01234567"`
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
     SSH         struct{}       `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
@@ -136,27 +136,25 @@ type psCommand struct {
 }
 
 type logsCommand struct {
-    ID     string `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
+    ID     string `arg:"" help:"run_id_arg" value-type:"run-id"`
     Tail   *int   `short:"n" help:"flag_tail" builtin-default:"100" config:"logs.tail"`
     Follow bool   `short:"f" help:"flag_follow"`
 }
 
 type stopCommand struct {
-    IDs   []string `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Tag   []string `sep:"none" help:"flag_run_tag"`
+    IDs   []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" config:"stop.grace" ux-group:"advanced"`
 }
 
 type outputsCommand struct {
-    ID            string `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
+    ID            string `arg:"" help:"run_id_arg" value-type:"run-id"`
     Depth         int    `default:"2" help:"flag_outputs_depth"`
     Limit         int    `default:"200" help:"flag_outputs_limit"`
     PrepareRunner bool   `help:"flag_outputs_prepare" ux-group:"advanced"`
 }
 
 type waitCommand struct {
-    IDs      []string      `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Tag      []string      `sep:"none" help:"flag_run_tag"`
+    IDs      []string      `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Timeout  time.Duration `default:"30m" help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
     FailFast bool          `name:"fail-fast" help:"flag_wait_fail_fast" ux-group:"common"`
     Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
@@ -165,11 +163,10 @@ type waitCommand struct {
 }
 
 type pullCommand struct {
-    IDs         []string `arg:"" optional:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Path        []string `sep:"none" help:"flag_pull_path" value-type:"path"`
-    Checksum    *bool    `help:"flag_pull_checksum" builtin-default:"false" config:"pull.checksum" ux-group:"advanced"`
-    Into        *string  `help:"flag_pull_into" value-type:"path"`
-    Concurrency *int     `help:"flag_pull_concurrency" ux-group:"advanced"`
+    IDs      []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    Path     []string `sep:"none" help:"flag_pull_path" value-type:"path"`
+    Checksum *bool    `help:"flag_pull_checksum" builtin-default:"false" config:"pull.checksum" ux-group:"advanced"`
+    Into     *string  `help:"flag_pull_into" value-type:"path"`
 }
 
 type execCommand struct {
@@ -183,7 +180,7 @@ type forwardCommand struct {
 }
 
 type cleanCommand struct {
-    IDs    []string `arg:"" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    IDs    []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     DryRun bool     `help:"clean_flag_dry_run"`
     Force  bool     `help:"clean_flag_force" ux-group:"advanced"`
     Yes    bool     `short:"y" help:"clean_flag_yes" ux-group:"advanced"`

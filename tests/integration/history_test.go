@@ -83,7 +83,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if code, out := cli(t, project, "check", "--json"); code != 2 {
         t.Fatal(code, string(out))
     }
-    if kept := runCLI(t, project, "logs", "--json"); kept.ID != other.ID {
+    if kept := runCLI(t, project, "logs", other.ID, "--json"); kept.ID != other.ID {
         t.Fatal(kept)
     }
     if kept := runCLI(t, project, "logs", failed.ID, "--json"); kept.ID != failed.ID || kept.Log == nil || !strings.Contains(kept.Log.Text, "saved-log") {

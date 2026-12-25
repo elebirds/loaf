@@ -157,7 +157,7 @@ The integration fixture runs isolated Docker SSH containers with temporary keys
 and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup` argv
 isolation, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
 assignment, orphan stop and runtime limits, `boot_id` recovery, shared
-uploads with `run -e`, `wait --pull` and `--fail-fast`, `stop --tag`, native
+uploads with `run -e`, `wait --pull` and `--fail-fast`, `stop ID1 ID2`, native
 SSH config, health summaries, gzip deployment and warm runner reuse.
 AutoDL flows use simulated providers.
 

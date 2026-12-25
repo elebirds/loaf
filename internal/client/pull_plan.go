@@ -13,13 +13,6 @@ import (
     "github.com/elebirds/loaf/internal/task"
 )
 
-type pullProject struct {
-    root   string
-    policy config.PullPolicy
-}
-
-type pullProjects map[string]pullProject
-
 type pullSelection struct {
     ref         task.RunRef
     policy      config.PullPolicy
@@ -45,51 +38,19 @@ func validatePullDirectory(pull bool, into *string) error {
     return nil
 }
 
-// savedAttempts resolves full IDs independently of the caller's directory.
-// Read download preferences once per owner, before waiting or transferring.
-func (c *Projects) savedAttempts(ids []string, pull bool, checksum *bool) ([]task.RunRef, pullProjects, error) {
-    projects := pullProjects{}
-    refs, err := execution.SelectAttempts(ids, func(id string) (task.RunRef, error) {
-        ref, root, err := c.State.LookupRun(id)
-        if err != nil || !pull {
-            return ref, err
-        }
-        if _, ok := projects[ref.ProjectID]; !ok {
-            file, _, err := config.ReadProject(root)
-            if err != nil {
-                return ref, err
-            }
-            policy, err := config.ResolvePull(c.Settings.Pull, file.Pull, config.PullSettings{Checksum: checksum})
-            if err != nil {
-                return ref, err
-            }
-            projects[ref.ProjectID] = pullProject{root, policy}
-        }
-        return ref, nil
+func (c *Projects) savedAttempts(ids []string) ([]task.RunRef, error) {
+    return execution.SelectAttempts(ids, func(id string) (task.RunRef, error) {
+        ref, _, err := c.State.LookupRun(id)
+        return ref, err
     })
-    return refs, projects, err
 }
 
-func (c *Projects) projectDownloads(project config.Project, file config.ProjectFile, checksum *bool) (pullProjects, error) {
-    policy, err := config.ResolvePull(c.Settings.Pull, file.Pull, config.PullSettings{Checksum: checksum})
-    return pullProjects{project.ID: {project.Root, policy}}, err
-}
-
-// Recheck cleanup against each frozen binding before downloading. The local
-// preferences stay fixed even when a project changes during the wait.
-func (c *Projects) pullCompleted(ctx context.Context, projects pullProjects, in PullInput, emit ProgressFunc, runs ...*execution.View) error {
-    refs := make([]task.RunRef, len(runs))
-    for i, run := range runs {
-        ref, err := c.Runs.Select(run.Ref.ProjectID, run.ID)
-        if err != nil {
-            return err
-        }
-        refs[i] = ref
+// Resolve the IDs again at download time so cleanup during a wait is respected.
+func (c *Projects) pullCompleted(ctx context.Context, in PullInput, emit ProgressFunc, runs ...*execution.View) error {
+    for _, run := range runs {
+        in.IDs = append(in.IDs, run.ID)
     }
-    if len(runs) > 1 && in.Policy.Batch {
-        in.Concurrency = new(min(4, len(runs)))
-    }
-    plan, err := c.planDownloads(projects, refs, in)
+    plan, err := c.planPull(in)
     if err != nil {
         return err
     }
@@ -109,53 +70,10 @@ func (c *Projects) pullCompleted(ctx context.Context, projects pullProjects, in 
     return err
 }
 
-func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error) {
+// Validate the complete set before any transfer starts.
+func (c *Projects) planPull(in PullInput) (pullPlan, error) {
     if err := validatePullDirectory(true, in.Into); err != nil {
         return pullPlan{}, err
-    }
-    if in.Concurrency != nil {
-        n := *in.Concurrency
-        if len(in.IDs) < 2 || n < 1 || n > 4 || (n > 1 && !in.Policy.Batch) {
-            return pullPlan{}, fault.Invalid("--concurrency", "conflicting_arguments", "pull_batch_flags")
-        }
-    }
-    if c.Runs == nil {
-        return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    if len(in.IDs) > 0 && in.Into != nil {
-        refs, projects, err := c.savedAttempts(in.IDs, true, in.Checksum)
-        if err != nil {
-            return pullPlan{}, err
-        }
-        return c.planDownloads(projects, refs, in)
-    }
-    project, file, err := c.boundProject(ctx)
-    if err != nil {
-        return pullPlan{}, err
-    }
-    projects, err := c.projectDownloads(project, file, in.Checksum)
-    if err != nil {
-        return pullPlan{}, err
-    }
-    var refs []task.RunRef
-    if len(in.IDs) == 0 {
-        var latest task.RunRef
-        latest, err = c.Runs.Select(project.ID, "")
-        refs = []task.RunRef{latest}
-    } else {
-        refs, err = c.Runs.Freeze(project.ID, in.IDs, nil)
-    }
-    if err != nil {
-        return pullPlan{}, err
-    }
-    return c.planDownloads(projects, refs, in)
-}
-
-// planDownloads validates every selection and destination before writing files.
-func (c *Projects) planDownloads(projects pullProjects, refs []task.RunRef, in PullInput) (pullPlan, error) {
-    concurrency := 1
-    if in.Concurrency != nil {
-        concurrency = *in.Concurrency
     }
     if c.Puller == nil {
         return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
@@ -164,25 +82,33 @@ func (c *Projects) planDownloads(projects pullProjects, refs []task.RunRef, in P
     if err != nil {
         return pullPlan{}, err
     }
-    parents := make(map[string]string, len(projects))
-    plan := pullPlan{concurrency: concurrency, selections: make([]pullSelection, 0, len(refs))}
+    policy := config.PullPolicy{BaseDir: "loaf-results", Checksum: value(in.Checksum)}
+    roots := make(map[string]string)
+    refs, err := execution.SelectAttempts(in.IDs, func(id string) (task.RunRef, error) {
+        ref, root, err := c.State.LookupRun(id)
+        roots[ref.ProjectID] = root
+        return ref, err
+    })
+    if err != nil {
+        return pullPlan{}, err
+    }
+    plan := pullPlan{concurrency: 1}
+    if in.Policy.Batch {
+        plan.concurrency = min(4, len(refs))
+    }
     for _, ref := range refs {
-        project, ok := projects[ref.ProjectID]
-        if !ok {
-            return pullPlan{}, fault.New("BAD_CONFIG", "run_state", nil)
+        root := roots[ref.ProjectID]
+        if in.Into == nil {
+            if current, err := localpath.Canonical(root); err != nil || current != root {
+                return pullPlan{}, fault.Invalid("--into", "missing_argument", "pull_root_missing")
+            }
         }
-        parent, ok := parents[ref.ProjectID]
-        if !ok {
-            parent, err = sources.DownloadParent(project.root, cwd, value(in.Into), project.policy)
-            if err != nil {
-                return pullPlan{}, err
-            }
-            // DownloadParent already protects the submitting root. Protect
-            // the receiving directory as well when called from outside it.
-            if !localpath.Contains(project.root, cwd) && localpath.Contains(parent, cwd) {
-                return pullPlan{}, fault.New("UNSAFE_PATH", "pull_destination", nil)
-            }
-            parents[ref.ProjectID] = parent
+        parent, err := sources.DownloadParent(root, cwd, value(in.Into), policy)
+        if err != nil {
+            return pullPlan{}, err
+        }
+        if !localpath.Contains(root, cwd) && localpath.Contains(parent, cwd) {
+            return pullPlan{}, fault.New("UNSAFE_PATH", "pull_destination", nil)
         }
         selected := ref.Outputs
         if in.Paths != nil {
@@ -192,11 +118,11 @@ func (c *Projects) planDownloads(projects pullProjects, refs []task.RunRef, in P
         if err != nil {
             return pullPlan{}, err
         }
-        destination, err := sources.Destination(project.root, filepath.Join(parent, ref.ID))
+        destination, err := sources.Destination(root, filepath.Join(parent, ref.ID))
         if err != nil {
             return pullPlan{}, err
         }
-        plan.selections = append(plan.selections, pullSelection{ref: ref, policy: project.policy, destination: destination, paths: paths})
+        plan.selections = append(plan.selections, pullSelection{ref: ref, policy: policy, destination: destination, paths: paths})
     }
     return plan, nil
 }

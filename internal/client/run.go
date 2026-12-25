@@ -350,8 +350,7 @@ func (c *Projects) finalizeRun(ctx context.Context, result RunResult, p runPlan,
     }
     if in.Pull && run.Status == "succeeded" {
         input := PullInput{Into: in.Into, Policy: in.Policy}
-        downloads := pullProjects{p.project.ID: {p.project.Root, p.pull}}
-        if err := c.pullCompleted(ctx, downloads, input, emit, run); err != nil {
+        if err := c.pullCompleted(ctx, input, emit, run); err != nil {
             if in.AutoStop {
                 _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
             }

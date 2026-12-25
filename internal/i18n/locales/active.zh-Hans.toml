@@ -334,7 +334,7 @@ other = "同步项目并启动可找回的后台任务。"
 other = "在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。"
 
 [logs_short]
-other = "在任意目录按完整 ID 读取或跟踪日志。省略 ID 时取当前项目最近的任务。"
+other = "按完整任务 ID 查看或跟踪日志。"
 
 [flag_wait]
 other = "远端接管后最多等待此时长；到期不停止任务。"
@@ -403,9 +403,6 @@ other = "本地没有匹配该 ID 的任务。请核对完整 ID，并使用提�
 
 [run_not_found]
 other = "当前项目没有匹配的任务。用 loaf status --local 查看列表，或用 loaf status ID --local 找回原项目目录。"
-
-[run_ambiguous]
-other = "无法唯一确定最近任务，请明确指定任务 ID，不会改选更旧任务。"
 
 [runs_empty]
 other = "当前项目尚无已提交任务。"
@@ -492,10 +489,7 @@ other = "无法安全读取停止请求"
 other = "进程组终止尚未确认"
 
 [stop_short]
-other = "停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。"
-
-[stop_selection]
-other = "请指定互不重复的任务 ID 或精确标签，两者不能混用。均不指定时停止最近的任务。"
+other = "按 ID 停止一个或多个任务。"
 
 [stop_batch_summary]
 other = "已选 {{.Selected}} 项 · 已停止 {{.Completed}} 项 · 已结束 {{.Total}} 项 · 失败 {{.Failed}} 项"
@@ -526,6 +520,9 @@ other = "结果根目录必须是独立目录，不能是项目根目录或其�
 
 [pull_paths]
 other = "输出路径必须是非空、明确的工作目录相对子路径，不能选择工作目录本身或越界路径。"
+
+[pull_root_missing]
+other = "原项目目录不可用，请用 --into 指定下载目录。"
 
 [pull_destination]
 other = "下载目的地不安全，请选择独立目录，且不要通过链接写到目录范围之外。"
@@ -576,7 +573,7 @@ other = "另一次下载正在写入同一目的地，请等待其完成或用 -
 other = "本地已下载的结果"
 
 [pull_short]
-other = "下载任务产物。跨项目下载请指定完整 ID 和 --into DIR。"
+other = "按任务 ID 下载产物。"
 
 [flag_pull_path]
 other = "工作目录内的字面相对输出路径，可重复指定以覆盖已保存的选择。"
@@ -1407,10 +1404,10 @@ other = "只读恢复"
 other = "日志接收端处理失败，已停止观察且未确认当前块；远端任务继续运行。"
 
 [wait_args]
-other = "<任务 ID>... | --tag <标签>"
+other = "<任务 ID>..."
 
 [wait_short]
-other = "在任意目录按完整 ID 等待任务，或按当前项目的标签等待。"
+other = "按 ID 等待一个或多个任务。"
 
 [flag_wait_timeout]
 other = "前台观察预算，大于 0s 且不超过 24h；不会停止任务。"
@@ -1425,7 +1422,7 @@ other = "已因任务失败或丢失提前结束等待，未停止任何任务�
 other = "耗时：{{.Value}}"
 
 [wait_selection]
-other = "请选择 1–1000 个不同任务 ID 或精确标签，两者不能同时使用，且选择不能为空。"
+other = "请指定 1 至 1000 个不同的任务 ID。"
 
 [wait_timeout]
 other = "等待超时必须大于 0s 且不超过 24h。"
@@ -1489,12 +1486,6 @@ other = "使用 --into 指定下载目录时，请同时指定 --pull。"
 
 [pull_into_invalid]
 other = "--into 需要非空目录路径，不能包含换行或 NUL。"
-
-[flag_pull_concurrency]
-other = "批量下载并发度（1–4）；交互认证保持串行。"
-
-[pull_batch_flags]
-other = "--concurrency 仅用于多个任务，并发度为 1–4，交互认证时只能用 1。"
 
 [pull_batch_partial]
 other = "部分所选下载失败或未执行；已完成的目标仍可使用。"

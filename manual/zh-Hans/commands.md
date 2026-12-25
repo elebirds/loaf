@@ -22,11 +22,11 @@
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
 | `loaf status` | `loaf status` | 在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。 |
-| `loaf logs` | `loaf logs` | 在任意目录按完整 ID 读取或跟踪日志。省略 ID 时取当前项目最近的任务。 |
-| `loaf stop` | `loaf stop` | 停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。 |
-| `loaf outputs` | `loaf outputs` | 查看任务的输出文件。 |
-| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 在任意目录按完整 ID 等待任务，或按当前项目的标签等待。 |
-| `loaf pull` | `loaf pull` | 下载任务产物。跨项目下载请指定完整 ID 和 --into DIR。 |
+| `loaf logs` | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
+| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止一个或多个任务。 |
+| `loaf outputs` | `loaf outputs r_0123456789abcdef01234567` | 查看任务的输出文件。 |
+| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 按 ID 等待一个或多个任务。 |
+| `loaf pull` | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync` | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
 | `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |

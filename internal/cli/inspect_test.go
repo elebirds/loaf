@@ -152,11 +152,6 @@ func TestOfflinePreparationIdentityDoesNotReplaceLatest(t *testing.T) {
     if code != 0 || stderr != "" || strings.Contains(out, preparation.ID) || remote.calls != 0 {
         t.Fatal("preparation changed navigation or contacted remote", code, out, stderr, remote.calls)
     }
-    service := execution.Service{Index: o.State}
-    latest, err := service.Select(preparation.ProjectID, "")
-    if err != nil || latest.ID != refs[0].ID {
-        t.Fatal("preparation replaced latest", latest, err)
-    }
 }
 
 func TestVersionMismatchHasStructuredVersions(t *testing.T) {
@@ -223,7 +218,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
             t.Fatal(args, code, out, stderr)
         }
     }
-    if puller.calls != 2 || puller.ref.Connection.Destination != "original" || !puller.policy.Checksum ||
+    if puller.calls != 2 || puller.ref.Connection.Destination != "original" || puller.policy.Checksum ||
         puller.destination != filepath.Join(host, "results", id) {
         t.Fatal(puller)
     }
@@ -235,7 +230,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
     }
 }
 
-func TestFullIDDoesNotExpandProjectActions(t *testing.T) {
+func TestMissingIDNeverSelectsOtherAgentsRun(t *testing.T) {
     o, remote, refs := psFixture(t)
     if err := o.State.SaveRunMetadata(t.Context(), refs[2].ProjectID, refs[2].ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
         t.Fatal(err)
@@ -246,14 +241,10 @@ func TestFullIDDoesNotExpandProjectActions(t *testing.T) {
     if code, out, stderr := run(t, o, "machine", "use", "lab", "--json"); code != 0 {
         t.Fatal(out, stderr)
     }
-    id := refs[2].ID
     for _, args := range [][]string{
-        {"logs"}, {"pull"}, {"pull", "--into", "results"}, {"pull", id},
-        {"wait", id, "--pull"}, {"wait", id, "--auto-stop"}, {"wait", id, "--pull", "--into", "results", "--auto-stop"},
-        {"stop", id}, {"clean", id, "--yes"},
+        {"logs"}, {"outputs"}, {"wait"}, {"pull"}, {"pull", "--into", "results"}, {"stop"}, {"clean", "--yes"}, {"stop", "--tag", "sweep"},
     } {
-        code, out, stderr := run(t, o, append(args, "--json")...)
-        if code == 0 || stderr != "" || !strings.Contains(out, "RUN_NOT_FOUND") {
+        if code, out, stderr := run(t, o, append(args, "--json")...); code != 2 || stderr != "" {
             t.Fatal(args, code, out, stderr)
         }
     }

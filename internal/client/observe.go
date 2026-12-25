@@ -129,7 +129,6 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
 // WaitInput configures bounded waiting with optional download and cloud shutdown.
 type WaitInput struct {
     IDs      []string
-    Tags     []string
     Timeout  time.Duration
     FailFast bool
     Pull     bool
@@ -149,22 +148,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if c.Runs == nil {
         return execution.WaitResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    var refs []task.RunRef
-    var downloads pullProjects
-    var err error
-    // A default download or a shutdown needs the submitting project.
-    if len(in.IDs) > 0 && len(in.Tags) == 0 && !in.AutoStop && (!in.Pull || in.Into != nil) {
-        refs, downloads, err = c.savedAttempts(in.IDs, in.Pull, nil)
-    } else {
-        project, file, bindErr := c.boundProject(ctx)
-        if bindErr != nil {
-            return execution.WaitResult{}, bindErr
-        }
-        refs, err = c.Runs.Freeze(project.ID, in.IDs, in.Tags)
-        if err == nil && in.Pull {
-            downloads, err = c.projectDownloads(project, file, nil)
-        }
-    }
+    refs, err := c.savedAttempts(in.IDs)
     if err != nil {
         return execution.WaitResult{}, err
     }
@@ -187,7 +171,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     }, changed)
     var pullErr error
     if in.Pull {
-        pullErr = c.pullWaitOutputs(ctx, downloads, in, result.Runs)
+        pullErr = c.pullWaitOutputs(ctx, in, result.Runs)
     }
     var stopErr error
     if in.AutoStop && !result.FailedFast && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
@@ -217,7 +201,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     return result, stopErr
 }
 
-func (c *Projects) pullWaitOutputs(ctx context.Context, downloads pullProjects, in WaitInput, runs []execution.View) error {
+func (c *Projects) pullWaitOutputs(ctx context.Context, in WaitInput, runs []execution.View) error {
     var completed []*execution.View
     for i := range runs {
         if runs[i].Status == "succeeded" && runs[i].QueryError == "" {
@@ -228,7 +212,7 @@ func (c *Projects) pullWaitOutputs(ctx context.Context, downloads pullProjects, 
         return nil
     }
     input := PullInput{Into: in.Into, Policy: in.Policy}
-    return c.pullCompleted(ctx, downloads, input, nil, completed...)
+    return c.pullCompleted(ctx, input, nil, completed...)
 }
 
 // LogsInput describes bounded log reading or streaming follow.
@@ -258,29 +242,9 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
     if err != nil {
         return LogsResult{}, err
     }
-    var ref task.RunRef
-    var file config.ProjectFile
-    if in.ID != "" {
-        var root string
-        ref, root, err = c.State.LookupRun(in.ID)
-        if err == nil && in.Tail == nil {
-            file, _, err = config.ReadProject(root)
-        }
-    } else {
-        var project config.Project
-        project, file, err = c.boundProject(ctx)
-        if err == nil {
-            ref, err = c.Runs.Select(project.ID, "")
-        }
-    }
+    ref, _, err := c.State.LookupRun(in.ID)
     if err != nil {
         return LogsResult{}, err
-    }
-    if in.Tail == nil && file.Logs.Tail != nil {
-        tail, err = config.ResolveTail(file.Logs)
-        if err != nil {
-            return LogsResult{}, err
-        }
     }
     if err := execution.AvailabilityError(ref); err != nil {
         return LogsResult{}, err

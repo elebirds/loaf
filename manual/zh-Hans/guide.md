@@ -66,7 +66,7 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 `loaf run` 自动完成前置检查、校验缓存的 Linux helper、按护栏同步工作代码、在项目锁下使用 CoW（`FICLONE`）创建独立工作副本、挂载 `shared_dirs`，并启动事件驱动的后台 Supervisor，无需事先 `init`、`check` 或 `sync`。
 
 `loaf run` 核心参数：
-- `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和批量等待（`loaf wait --tag sweep`）。
+- `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和查询（`loaf status --tag sweep`）。
 - `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。用 `loaf status --job-key KEY --json` 直接查询原任务。
 - `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
 - `--queue` / `--direct`：单次强制走队列或直连（覆盖 `loaf machine set <alias> --run-mode`）。
@@ -133,13 +133,11 @@ loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务
 loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
 loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
-loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动拉回产物
+loaf wait r_A r_B --pull --json         # 等待选定任务并自动拉回产物
 loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
-使用同一本地状态库时，在任何目录都能用完整 ID 执行 `status ID`、`status ID --local`、`logs ID`（含 `-f`）和 `wait ID`。用 `status ID --local` 可离线找回原项目根目录。跨目录下载需要显式指定父目录，用 `pull ID --into DIR` 或 `wait ID --pull --into DIR`。这两种命令和单纯的 `wait` 都能一次接收多个项目的 ID。
-
-列表、任务键、标签、最近任务、默认下载位置、`stop`、`clean` 和关机（含 `wait --auto-stop`）仍限定在原项目。只有任务键时，在原项目执行 `status --job-key KEY`，加 `--local` 可离线查询。
+使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
 
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
 - **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
@@ -164,13 +162,11 @@ loaf forward 6006 --local-port 16006
 ## 停止任务或取消排队
 
 ```bash
-loaf stop                    # 当前项目最近一次提交／排队的任务
 loaf stop <run-id> --grace 30s --json
 loaf stop r_A r_B --json
-loaf stop --tag sweep --json
 ```
 
-可指定多个任务 ID，或重复传 `--tag` 匹配当前项目中带有全部给定标签的任务。批量停止会先固定任务集合，再逐个报告结果：
+可指定多个任务 ID。批量停止会先固定任务集合，再逐个报告结果：
 - 若任务仍在排队尚未派发，原子取消排队请求（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）。
 - 若任务已在运行，通过 `SIGUSR1` 立即唤醒事件驱动 Supervisor，向子进程组发 `SIGTERM`，等待 `--grace`（默认 `10s`，0s–5m）后必要时升级 `SIGKILL`。
 - 若 Supervisor 已退出，但同一次开机的子进程组仍存活，状态是 `unknown / SUPERVISOR_LOST_CHILD_ALIVE`，队列槽位仍保留。用 `stop <run-id>` 校验进程组归属并终止它；确认退出后记为 `stopped / USER_STOPPED` 并释放槽位。
@@ -183,12 +179,11 @@ loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
-loaf pull r_A r_B --into ./comparison --concurrency 2 --json
+loaf pull r_A r_B --into ./comparison --json
 ```
 
-- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。`[pull] base_dir` 的相对路径以项目根目录为准，`--into DIR` 的相对路径以当前目录为准。`pull`、`run --pull` 和 `wait --pull` 都将每个任务写入各自的 `DIR/<run-id>`。
-- `pull --into DIR` 下载当前项目最近一次任务。单任务读 `data.destination`，多个 ID 读 `data.runs[].result.destination`。只有多个 ID 才可指定 `--concurrency`。
-- 每条命令只读一次下载偏好。等待期间修改 `loaf.toml`，下次调用才生效。下载前仍会检查目标路径安全性。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。原项目目录不可用时，用 `--into DIR` 指定父目录。相对路径从当前目录算起，每个任务写入各自的 `DIR/<run-id>`。开始传输前会检查所有目标路径。
+- 单任务读 `data.destination`，多个 ID 读 `data.runs[].result.destination`。非交互的批量下载最多并发四个任务。
 - **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
 - 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径时，单任务返回 `OUTPUT_MISSING`，批量下载返回 `PULL_PARTIAL` 并在对应行说明错误。两者都以 1 退出，保留已下载成功的路径。
 

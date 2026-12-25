@@ -11,6 +11,7 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -71,7 +72,8 @@ func TestWaitFrozenSelectionPartialCoverageAndCancellation(t *testing.T) {
         refs := historyRefs()[:3]
         remote := &historyRemote{status: map[string]string{"run-0": "succeeded", "run-1": "failed"}, fail: "run-2"}
         s := Service{Index: historyIndex{refs}, Remote: remote}
-        frozen, err := s.Freeze("project", []string{"run-0", "run-1", "run-2"}, nil)
+        lookup := func(id string) (task.RunRef, error) { return s.Index.Run("project", id) }
+        frozen, err := SelectAttempts([]string{"run-0", "run-1", "run-2"}, lookup)
         if err != nil {
             t.Fatal(err)
         }
@@ -87,7 +89,7 @@ func TestWaitFrozenSelectionPartialCoverageAndCancellation(t *testing.T) {
             t.Fatal(err)
         }
         for _, ids := range [][]string{{}, {"run-0", "run-0"}, {"missing"}} {
-            if _, err := s.Freeze("project", ids, nil); err == nil {
+            if _, err := SelectAttempts(ids, lookup); err == nil {
                 t.Fatal(ids)
             }
         }

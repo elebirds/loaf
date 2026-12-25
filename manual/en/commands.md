@@ -22,11 +22,11 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | Sync and start a durable background task. |
 | `loaf status` | `loaf status` | Check a full run ID from any directory. Job keys and lists use the current project. |
-| `loaf logs` | `loaf logs` | Read or follow logs by full run ID from anywhere. Defaults to the latest run in this project. |
-| `loaf stop` | `loaf stop` | Stop the latest run, specific run IDs, or runs matching all given tags. |
-| `loaf outputs` | `loaf outputs` | List a task's output files. |
-| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait by full run ID from anywhere or by tag in this project. |
-| `loaf pull` | `loaf pull` | Download run outputs. For other projects, specify full IDs and --into DIR. |
+| `loaf logs` | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
+| `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop one or more runs by ID. |
+| `loaf outputs` | `loaf outputs r_0123456789abcdef01234567` | List a task's output files. |
+| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one or more runs by ID. |
+| `loaf pull` | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync` | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
 | `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |

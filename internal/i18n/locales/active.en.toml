@@ -334,7 +334,7 @@ other = "Sync and start a durable background task."
 other = "Check a full run ID from any directory. Job keys and lists use the current project."
 
 [logs_short]
-other = "Read or follow logs by full run ID from anywhere. Defaults to the latest run in this project."
+other = "Read or follow logs by full run ID."
 
 [flag_wait]
 other = "Wait up to this duration after acceptance; never stop the task."
@@ -403,9 +403,6 @@ other = "No saved run matches this ID. Check the full ID and use the same local 
 
 [run_not_found]
 other = "No matching run in this project. Use loaf status --local to list runs or loaf status ID --local to find the original project."
-
-[run_ambiguous]
-other = "The latest run is ambiguous. Specify its run ID instead of selecting an older task."
 
 [runs_empty]
 other = "No submitted runs in this project."
@@ -492,10 +489,7 @@ other = "stop request could not be read safely"
 other = "process-group termination not confirmed"
 
 [stop_short]
-other = "Stop the latest run, specific run IDs, or runs matching all given tags."
-
-[stop_selection]
-other = "Use distinct run IDs or exact tags, not both. Omit both to stop the latest run."
+other = "Stop one or more runs by ID."
 
 [stop_batch_summary]
 other = "Selected {{.Selected}} · stopped {{.Completed}} · already terminal {{.Total}} · failed {{.Failed}}"
@@ -526,6 +520,9 @@ other = "The result base must be a separate directory, not the project root or a
 
 [pull_paths]
 other = "Output paths must be nonempty, concrete work-relative subpaths, not the work root or escaping paths."
+
+[pull_root_missing]
+other = "Original project directory unavailable. Use --into to choose a download directory."
 
 [pull_destination]
 other = "The download destination is unsafe. Choose a separate directory without escaping links."
@@ -576,7 +573,7 @@ other = "Another download is writing this destination. Wait for it to finish or 
 other = "local downloaded results"
 
 [pull_short]
-other = "Download run outputs. For other projects, specify full IDs and --into DIR."
+other = "Download outputs by run ID."
 
 [flag_pull_path]
 other = "Literal work-relative output path; repeat to override the saved selection."
@@ -1407,10 +1404,10 @@ other = "Read recovery"
 other = "The log consumer failed. Observation stopped without acknowledging this chunk; the remote task continues."
 
 [wait_args]
-other = "<run-id>... | --tag <tag>"
+other = "<run-id>..."
 
 [wait_short]
-other = "Wait by full run ID from anywhere or by tag in this project."
+other = "Wait for one or more runs by ID."
 
 [flag_wait_timeout]
 other = "Foreground observation budget, greater than 0s and at most 24h; never stops tasks."
@@ -1425,7 +1422,7 @@ other = "Stopped waiting after a run failed or was lost. No runs were stopped."
 other = "duration: {{.Value}}"
 
 [wait_selection]
-other = "Select 1–1000 distinct task IDs or exact tags, not both; the selection must not be empty."
+other = "Specify 1–1000 distinct run IDs."
 
 [wait_timeout]
 other = "Wait timeout must be greater than 0s and at most 24h."
@@ -1489,12 +1486,6 @@ other = "Use --pull to download outputs with --into."
 
 [pull_into_invalid]
 other = "Give --into a nonempty directory path without line breaks or NUL."
-
-[flag_pull_concurrency]
-other = "Batch download concurrency (1–4); interactive authentication stays serial."
-
-[pull_batch_flags]
-other = "Use --concurrency only with multiple runs. Choose 1–4, or 1 for interactive authentication."
 
 [pull_batch_partial]
 other = "Some selected downloads failed or were not examined; completed destinations remain usable."

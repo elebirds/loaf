@@ -76,6 +76,6 @@ LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
 go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
 ```
 
-集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--fail-fast`、`stop --tag`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
+集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--fail-fast`、`stop ID1 ID2`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
 
 维护者通过显式推送 `vX.Y.Z` 或预发布标签触发发布流程：CI 运行全部检查与 SSH 集成测试、执行 `scripts/build.sh`、签署来源证明并创建 GitHub Release。

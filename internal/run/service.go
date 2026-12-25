@@ -456,25 +456,6 @@ func (s Service) confirmObservation(ctx context.Context, v *View, r *wire.RunRec
     return recordStateError(v, s.Index.SaveRun(saved, ref))
 }
 
-// Select resolves an ID only within the current project. Ambiguity never falls
-// back to an older, successful run.
-func (s Service) Select(projectID, id string) (task.RunRef, error) {
-    if id != "" {
-        return s.Index.Run(projectID, id)
-    }
-    refs, err := s.Index.Runs(projectID)
-    if err != nil {
-        return task.RunRef{}, err
-    }
-    if len(refs) == 0 {
-        return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-    }
-    if len(refs) > 1 && refTimestamp(refs[0]).Equal(refTimestamp(refs[1])) {
-        return task.RunRef{}, fault.New("RUN_AMBIGUOUS", "run_ambiguous", nil)
-    }
-    return refs[0], nil
-}
-
 func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {
     return wire.Request{FormatVersion: wire.FormatVersion, Version: ref.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, WaitMillis: int64((wait + time.Millisecond - 1) / time.Millisecond), Tail: tail}
 }

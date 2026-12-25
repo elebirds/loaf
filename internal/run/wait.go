@@ -26,46 +26,16 @@ type WaitResult struct {
     AutoStops   []AutoStopResult `json:"auto_stops,omitempty"`
 }
 
-// Freeze selects explicit IDs or all exact tags once, without remote access.
-func (s Service) Freeze(projectID string, ids, tags []string) ([]task.RunRef, error) {
-    if (len(ids) == 0) == (len(tags) == 0) || len(ids) > 1000 {
-        return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
-    }
-    if _, err := task.NormalizeRunMetadata(task.RunMetadata{Tags: tags}); err != nil {
-        return nil, err
-    }
-    if len(ids) > 0 {
-        return SelectAttempts(ids, func(id string) (task.RunRef, error) {
-            return s.Index.Run(projectID, id)
-        })
-    }
-    refs, err := s.Index.Runs(projectID)
-    if err != nil {
-        return nil, err
-    }
-    selected := []task.RunRef{}
-    for _, ref := range refs {
-        if slices.ContainsFunc(tags, func(tag string) bool { return !slices.Contains(ref.Tags, tag) }) {
-            continue
-        }
-        selected = append(selected, ref)
-    }
-    if len(selected) == 0 || len(selected) > 1000 {
-        return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
-    }
-    return selected, nil
-}
-
 // SelectAttempts selects explicit visible runs (including queued runs) for wait and pull.
 func SelectAttempts(ids []string, lookup func(string) (task.RunRef, error)) ([]task.RunRef, error) {
     if len(ids) == 0 || len(ids) > 1000 {
-        return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
+        return nil, fault.Invalid("run-id", "invalid_value", "wait_selection")
     }
     selected := make([]task.RunRef, 0, len(ids))
     seen := make(map[string]bool, len(ids))
     for _, id := range ids {
         if id == "" || seen[id] {
-            return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
+            return nil, fault.Invalid("run-id", "invalid_value", "wait_selection")
         }
         seen[id] = true
         ref, err := lookup(id)

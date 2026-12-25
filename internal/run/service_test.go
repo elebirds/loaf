@@ -103,7 +103,7 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     if err != nil || remote.launches != 1 || remote.queries != 1 || submitted.ID != sender.input.RunID || remote.request.Args[1] != "a b.py" {
         t.Fatal(submitted, err, remote)
     }
-    latest, err := service.Select(input.Project.ID, "")
+    latest, err := service.Index.Run(input.Project.ID, submitted.ID)
     if err != nil || latest.ID != submitted.ID || latest.Submission != "submitted" {
         t.Fatal(latest, err)
     }
@@ -116,7 +116,7 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     syncFailure.Hint = "sync_retry"
     sender.err = syncFailure
     preparation, err := service.Submit(context.Background(), input, nil)
-    after, _ := service.Select(input.Project.ID, "")
+    after, _ := service.Index.Run(input.Project.ID, submitted.ID)
     if err == nil || after.ID != latest.ID || remote.launches != 1 || preparation.Reason != "NOT_SUBMITTED" {
         t.Fatal(after, err, remote)
     }
@@ -124,7 +124,7 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     if !errors.As(err, &f) || f.Hint != "run_sync_retry" || syncFailure.Hint != "sync_retry" || fault.Stage(err) != "sync" || !errors.Is(err, syncFailure) {
         t.Fatal(err)
     }
-    ref, err := service.Select(input.Project.ID, preparation.ID)
+    ref, err := service.Index.Run(input.Project.ID, preparation.ID)
     if err != nil {
         t.Fatal(err)
     }
@@ -134,7 +134,7 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     }
 }
 
-func TestUncertainSubmissionRemainsLatestAndDoesNotSelectOlderRun(t *testing.T) {
+func TestUncertainSubmissionRetainsIdentity(t *testing.T) {
     service, input, _, remote := executionFixture(t)
     old, err := service.Submit(context.Background(), input, nil)
     if err != nil {
@@ -147,13 +147,13 @@ func TestUncertainSubmissionRemainsLatestAndDoesNotSelectOlderRun(t *testing.T) 
     if !errors.As(err, &f) || f.Code != "SUBMISSION_UNKNOWN" || current.ID == "" || current.ID == old.ID || remote.launches != 2 || remote.queries != 1 {
         t.Fatal(current, err, remote)
     }
-    latest, err := service.Select(input.Project.ID, "")
+    latest, err := service.Index.Run(input.Project.ID, current.ID)
     if err != nil || latest.ID != current.ID || latest.Submission != "uncertain" {
         t.Fatal(latest, err)
     }
 }
 
-func TestConfirmedSubmissionRejectionDoesNotReplaceLatest(t *testing.T) {
+func TestConfirmedSubmissionRejectionDoesNotReplaceAcceptedRun(t *testing.T) {
     service, input, _, remote := executionFixture(t)
     accepted, err := service.Submit(context.Background(), input, nil)
     if err != nil {
@@ -169,7 +169,7 @@ func TestConfirmedSubmissionRejectionDoesNotReplaceLatest(t *testing.T) {
     // not merely return a preparation-shaped response to this caller.
     store := local.New(service.Index.(*local.Store).Dir)
     service.Index = store
-    latest, err := service.Select(input.Project.ID, "")
+    latest, err := service.Index.Run(input.Project.ID, accepted.ID)
     if err != nil || latest.ID != accepted.ID {
         t.Fatal(latest, err)
     }
@@ -196,14 +196,14 @@ func TestPersistenceFailureCannotStart(t *testing.T) {
         if err == nil || remote.launches != 0 || failAt == 1 && sender.calls != 0 {
             t.Fatal(failAt, err, sender, remote)
         }
-        if _, err := service.Select(input.Project.ID, ""); err == nil {
+        if refs, err := service.Index.Runs(input.Project.ID); err != nil || len(refs) != 0 {
             t.Fatal("promoted a preparation failure")
         }
         if failAt == 1 && result.ID != "" {
             t.Fatal("reported an identity that was not saved", result)
         }
         if failAt == 2 {
-            saved, err := service.Select(input.Project.ID, result.ID)
+            saved, err := service.Index.Run(input.Project.ID, result.ID)
             if err != nil || result.ID == "" || result.Submission != "preparing" || result.StateError != "BAD_CONFIG" || saved.Submission != "preparing" {
                 t.Fatal("failed intent save hid the prepared identity", result, saved, err)
             }
@@ -211,7 +211,7 @@ func TestPersistenceFailureCannotStart(t *testing.T) {
     }
 }
 
-func TestLatestAmbiguityAndBoundObservation(t *testing.T) {
+func TestBoundObservationWithIdenticalTimestamps(t *testing.T) {
     service, input, _, _ := executionFixture(t)
     one, err := service.Submit(context.Background(), input, nil)
     if err != nil {
@@ -226,10 +226,7 @@ func TestLatestAmbiguityAndBoundObservation(t *testing.T) {
     if err := service.Index.SaveRun(context.Background(), ref); err != nil {
         t.Fatal(err)
     }
-    if _, err := service.Select(input.Project.ID, ""); err == nil {
-        t.Fatal("selected an ambiguous latest task")
-    }
-    actual, err := service.Select(input.Project.ID, one.ID)
+    actual, err := service.Index.Run(input.Project.ID, one.ID)
     if err != nil {
         t.Fatal(err)
     }

@@ -190,8 +190,6 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
     fmt.Fprintf(out, "%s\n\n%s\n  %s", l.Text(short), l.Text("usage"), node.FullPath())
     if args := node.Tag.Get("usage-args"); args != "" {
         fmt.Fprintf(out, " %s %s", l.Text("options_arg"), l.Text(args))
-    } else if node.Path() == "wait" {
-        fmt.Fprintf(out, " %s %s", l.Text("wait_args"), l.Text("options_arg"))
     } else {
         for _, arg := range h.Arguments {
             label := "<" + l.Text("type_"+arg.Type) + ">"

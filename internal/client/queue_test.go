@@ -336,9 +336,9 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
         t.Fatalf("lost identity: %+v %v", result, err)
     }
     ref := result.Run.Ref
-    refs, err := q.Projects.Runs.Freeze(ref.ProjectID, nil, []string{"sweep"})
+    refs, err := q.Projects.savedAttempts([]string{ref.ID})
     if err != nil || len(refs) != 1 || refs[0].ID != ref.ID || refs[0].Submission != "uncertain" || refs[0].AttemptedAt != nil {
-        t.Fatalf("unconfirmed admission vanished from tag wait: %+v %v", refs, err)
+        t.Fatalf("unconfirmed admission vanished from wait: %+v %v", refs, err)
     }
     q.Projects.Settings.Targets = map[string]config.Target{"other": {Destination: "wrong-host", RemoteBase: "/other"}}
     recovered, err := q.ObserveQueue(ctx, result.Run.Ref, true)
@@ -385,10 +385,10 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     if err != nil || len(history.History.Runs) != 0 {
         t.Fatalf("interrupted preparation in status: %+v %v", history.History, err)
     }
-    waited, err := q.Projects.Wait(t.Context(), WaitInput{Tags: []string{"interrupted"}, Timeout: time.Second}, nil)
+    waited, err := q.Projects.Wait(t.Context(), WaitInput{IDs: []string{ref.ID}, Timeout: time.Second}, nil)
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Message != "wait_selection" || waited.Selected != 0 {
-        t.Fatalf("interrupted preparation polluted tag wait: %+v %v", waited, err)
+    if !errors.As(err, &failure) || failure.Code != "RUN_NOT_FOUND" || waited.Selected != 0 {
+        t.Fatalf("interrupted preparation polluted wait: %+v %v", waited, err)
     }
     canceled, err := q.CancelQueuedRun(t.Context(), ref, true)
     if err != nil || canceled.State != "canceled" {

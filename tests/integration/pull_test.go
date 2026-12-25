@@ -131,12 +131,12 @@ func TestPublicPullWorkflow(t *testing.T) {
         f.shell(`rm "$1/runs/$2/work/outputs/latest"`, started.RemoteDir, started.ID)
         changed--
     }
-    first := pullCLI(t, project, 0, "--json")
+    first := pullCLI(t, project, 0, started.ID, "--json")
     if first.ChangedFiles == nil || *first.ChangedFiles != changed || filepath.Base(first.Destination) != started.ID {
         t.Fatal(first)
     }
     sourceFile(t, first.Destination, "notes.txt", "keep local")
-    repeated := pullCLI(t, project, 0, "--json")
+    repeated := pullCLI(t, project, 0, started.ID, "--json")
     if repeated.ChangedFiles == nil || *repeated.ChangedFiles != 0 {
         t.Fatal(repeated)
     }
@@ -147,7 +147,7 @@ func TestPublicPullWorkflow(t *testing.T) {
         }
     }
     sourceFile(t, project, "loaf.toml", "remote_dir='/home/researcher/not-this-run'\n[outputs]\npaths=['not-this-output']\n[pull]\nbase_dir='retrieved'\nchecksum=true\n")
-    moved := pullCLI(t, project, 0, "--checksum=false", "--json")
+    moved := pullCLI(t, project, 0, started.ID, "--checksum=false", "--json")
     if moved.RunID != started.ID || moved.Target != "lab" || !reflect.DeepEqual(moved.Paths, []string{"outputs", "checkpoints"}) || moved.Policy.Checksum || filepath.Base(filepath.Dir(moved.Destination)) != "retrieved" {
         t.Fatal(moved)
     }
@@ -166,28 +166,28 @@ func TestPublicPullWorkflow(t *testing.T) {
             t.Fatal("downloaded an unselected output", err)
         }
     }
-    literal := pullCLI(t, project, 0, "--path", literalName, "--into", "literal-export", "--json")
+    literal := pullCLI(t, project, 0, started.ID, "--path", literalName, "--into", "literal-export", "--json")
     if data, err := os.ReadFile(filepath.Join(literal.Destination, literalName)); err != nil || string(data) != "literal" {
         t.Fatal("interpreted a literal output path", string(data), err)
     }
     f.shell(`cp -p "$1/runs/$2/work/checkpoints/model.bin" "$1/timestamp"; printf updated >"$1/runs/$2/work/checkpoints/model.bin"; touch -r "$1/timestamp" "$1/runs/$2/work/checkpoints/model.bin"`, started.RemoteDir, started.ID)
-    quick := pullCLI(t, project, 0, "--checksum=false", "--json")
-    strict := pullCLI(t, project, 0, "--json")
+    quick := pullCLI(t, project, 0, started.ID, "--checksum=false", "--json")
+    strict := pullCLI(t, project, 0, started.ID, "--json")
     if quick.ChangedFiles == nil || *quick.ChangedFiles != 0 || strict.ChangedFiles == nil || *strict.ChangedFiles != 1 {
         t.Fatal(quick, strict)
     }
-    missing := pullCLI(t, project, 1, "--path", "outputs", "--path", "missing", "--json")
+    missing := pullCLI(t, project, 1, started.ID, "--path", "outputs", "--path", "missing", "--json")
     if !reflect.DeepEqual(missing.MissingPaths, []string{"missing"}) || !reflect.DeepEqual(missing.DownloadedPaths, []string{"outputs"}) || missing.ChangedFiles == nil {
         t.Fatal(missing)
     }
     allMissing := filepath.Join(project, "all-missing")
-    pullCLI(t, project, 1, "--path", "missing", "--into", allMissing, "--json")
+    pullCLI(t, project, 1, started.ID, "--path", "missing", "--into", allMissing, "--json")
     if _, err := os.Stat(allMissing); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("all-missing download created a destination", err)
     }
     f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, started.RemoteDir, started.ID)
     unsafe := filepath.Join(project, "unsafe")
-    code, out := cli(t, project, "pull", "--path", "outputs", "--into", unsafe, "--json")
+    code, out := cli(t, project, "pull", started.ID, "--path", "outputs", "--into", unsafe, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal(code, string(out))
     }
@@ -196,7 +196,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     }
     f.shell(`rm "$1/runs/$2/work/outputs/escape"`, started.RemoteDir, started.ID)
     f.shell(`mkdir "$1/runs/$2/work/outputs/unreadable"; chmod 000 "$1/runs/$2/work/outputs/unreadable"`, started.RemoteDir, started.ID)
-    code, out = cli(t, project, "pull", "--path", "outputs", "--json")
+    code, out = cli(t, project, "pull", started.ID, "--path", "outputs", "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"OUTPUT_READ_FAILED"`)) {
         t.Fatal("unreadable directory was not reported", code, string(out))
     }
@@ -214,7 +214,7 @@ func TestPublicPullWorkflow(t *testing.T) {
         command(t, "cmd.exe", "/c", "mklink", "/J", filepath.Join(local, started.ID, "outputs"), outside)
     }
 
-    code, out = cli(t, project, "pull", "--path", "outputs", "--into", local, "--json")
+    code, out = cli(t, project, "pull", started.ID, "--path", "outputs", "--into", local, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatal(code, string(out))
     }
@@ -384,7 +384,7 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n[pull]\nchecksum=true\n")
     second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
 
-    code, out := cli(t, project, "wait", "--tag", "comparison", "--timeout", "10s", "--json")
+    code, out := cli(t, project, "wait", first.ID, second.ID, "--timeout", "10s", "--json")
     var waited struct {
         Data execution.WaitResult `json:"data"`
     }
@@ -441,7 +441,7 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         flags  []string
     }{
         {"loaf-results", nil},
-        {"comparison", []string{"--into", "comparison", "--concurrency", "2"}},
+        {"comparison", []string{"--into", "comparison"}},
     } {
         destination := filepath.Join(project, test.parent)
         code, out = cli(t, project, append([]string{"pull", first.ID, second.ID, "--json"}, test.flags...)...)

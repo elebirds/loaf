@@ -101,7 +101,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     if !errors.As(err, &f) || f.Code != "CLEAN_UNCONFIRMED" || result.Cleaned || !result.Run.CleanupPending || result.Run.Status != "failed" || *result.Run.ExitCode != 7 {
         t.Fatal(result, err)
     }
-    latest, err := service.Runs.Select(ref.ProjectID, "")
+    latest, err := service.Runs.Index.Run(ref.ProjectID, ref.ID)
     if err != nil || latest.ID != ref.ID || latest.Cleanup == nil || latest.Cleanup.CleanedAt != nil {
         t.Fatal(latest, err)
     }
@@ -118,7 +118,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     if err != nil || !done.Cleaned || done.Run.Status != "failed" || done.Run.CleanedAt == nil {
         t.Fatal(done, err)
     }
-    latest, _ = service.Runs.Select(ref.ProjectID, "")
+    latest, _ = service.Runs.Index.Run(ref.ProjectID, ref.ID)
     observed, err := service.Runs.Observe(context.Background(), latest, time.Minute, 100, true)
     if err != nil || observed.CleanedAt == nil || observed.Status != "failed" || remote.queries != 1 {
         t.Fatal(observed, err)
@@ -179,7 +179,7 @@ func TestSuccessfulObservationConfirmsOnlyAcceptedUncertainLocator(t *testing.T)
             if (err != nil) != (tc.err != nil) {
                 t.Fatal(err)
             }
-            latest, err := runs.Select(ref.ProjectID, "")
+            latest, err := runs.Index.Run(ref.ProjectID, ref.ID)
             if err != nil || latest.Submission != tc.want || latest.ID != ref.ID {
                 t.Fatal(latest, err)
             }
@@ -197,7 +197,7 @@ func TestRejectedRetryDoesNotEraseEarlierUnconfirmedCleanup(t *testing.T) {
     if _, err := service.Clean(context.Background(), preview, true); err == nil {
         t.Fatal("lost confirmation was reported as success")
     }
-    latest, _ := service.Runs.Select(ref.ProjectID, "")
+    latest, _ := service.Runs.Index.Run(ref.ProjectID, ref.ID)
     preview, err = service.Preview(context.Background(), latest, true, false, false)
     if err != nil {
         t.Fatal(err)
@@ -239,7 +239,7 @@ func TestCleanupFinalSaveFailureKeepsPersistentUnconfirmedResult(t *testing.T) {
     if !errors.As(err, &f) || f.Code != "CLEAN_UNCONFIRMED" || result.Cleaned || result.Run.CleanedAt != nil || !result.Run.CleanupPending {
         t.Fatal(result, err)
     }
-    latest, err := service.Runs.Select(ref.ProjectID, "")
+    latest, err := service.Runs.Index.Run(ref.ProjectID, ref.ID)
     if err != nil || latest.Cleanup == nil || latest.Cleanup.CleanedAt != nil {
         t.Fatal(latest, err)
     }

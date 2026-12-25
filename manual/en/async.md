@@ -126,7 +126,7 @@ If admission is uncertain, query `loaf status ID --json` before taking action.
 Queued tasks are first-class runs:
 - Check queued and dispatched runs with `loaf status ID` or
   `loaf status --job-key KEY`. Add `--local` for saved facts only.
-- `loaf wait --tag sweep --pull --json` waits through queuing and execution,
+- `loaf wait r_A r_B --pull --json` waits through queuing and execution,
   auto-pulls outputs for succeeded runs, and inlines `log_tail` if available.
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
@@ -218,7 +218,7 @@ shutdown of an idle queue, or `wait --auto-stop` for a cloud batch.
 ```bash
 # Foreground: pulls outputs, then stops the instance via the cloud power-off API
 loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
-loaf wait --tag sweep1 --pull --auto-stop
+loaf wait r_A r_B --pull --auto-stop
 
 # Detached overnight: no local session required; remote Supervisor runs shutdown
 loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py

@@ -3,8 +3,6 @@ package cli
 import (
     "context"
     "encoding/json"
-    "os"
-    "path/filepath"
     "slices"
     "strings"
     "testing"
@@ -23,37 +21,17 @@ func TestStopSettingsAndPublicOutput(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     id := remote.req.RunID
-    base, err := os.ReadFile(o.Config.ConfigFile)
-    if err != nil {
-        t.Fatal(err)
-    }
-    globalGrace, projectGrace, zero := int64(30000), int64(2000), int64(0)
+    o.CWD = t.TempDir()
     for _, tc := range []struct {
-        global, project string
-        flags           []string
-        want            *int64
+        flags []string
+        want  *int64
     }{
         {},
-        {global: "30s", want: &globalGrace},
-        {global: "30s", project: "2s", want: &projectGrace},
-        {global: "30s", project: "2s", flags: []string{"--grace", "0s"}, want: &zero},
+        {[]string{"--grace", "2s"}, new(int64(2000))},
+        {[]string{"--grace", "0s"}, new(int64(0))},
     } {
-        data := append([]byte(nil), base...)
-        if tc.global != "" {
-            data = append(data, []byte("\n[stop]\ngrace = '"+tc.global+"'\n")...)
-        }
-        if err := os.WriteFile(o.Config.ConfigFile, data, 0600); err != nil {
-            t.Fatal(err)
-        }
-        text := ""
-        if tc.project != "" {
-            text = "[stop]\ngrace = '" + tc.project + "'\n"
-        }
-        if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(text), 0600); err != nil {
-            t.Fatal(err)
-        }
         for _, language := range []string{"en", "zh-Hans"} {
-            args := append([]string{"--lang", language, "stop", "--json"}, tc.flags...)
+            args := append([]string{"--lang", language, "stop", id, "--json"}, tc.flags...)
             code, out, stderr := run(t, o, args...)
             var response struct {
                 OK   bool           `json:"ok"`
@@ -80,7 +58,7 @@ func TestStopSettingsAndPublicOutput(t *testing.T) {
             t.Fatal(out, stderr)
         }
     }
-    for _, args := range [][]string{{"stop", id, "--tag", "sweep"}, {"stop", "--target", "lab"}, {"stop", "--grace", "bad"}, {"stop", "--grace="}, {"stop", "--grace", "-1s"}, {"stop", "--grace", "6m"}} {
+    for _, args := range [][]string{{"stop", id, "--tag", "sweep"}, {"stop", "--target", "lab"}, {"stop", id, "--grace", "bad"}, {"stop", "--grace="}, {"stop", id, "--grace", "-1s"}, {"stop", id, "--grace", "6m"}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) {
             t.Fatal(args, code, out, stderr)
@@ -89,7 +67,7 @@ func TestStopSettingsAndPublicOutput(t *testing.T) {
 }
 
 func TestStopUncertaintyAndRejectedRequests(t *testing.T) {
-    o, _ := runFixture(t)
+    o, remote := runFixture(t)
     if code, out, stderr := run(t, o, "run", "--json", "--", "python", "train.py"); code != 0 {
         t.Fatal(code, out, stderr)
     }
@@ -108,7 +86,7 @@ func TestStopUncertaintyAndRejectedRequests(t *testing.T) {
             },
         }
         for _, lang := range []string{"en", "zh-Hans"} {
-            args := append([]string{"--lang", lang, "stop", "--json"}, tc.flags...)
+            args := append([]string{"--lang", lang, "stop", remote.req.RunID, "--json"}, tc.flags...)
             code, out, stderr := run(t, o, args...)
             if code != tc.exit || stderr != "" || !strings.Contains(out, `"code":"`+tc.want+`"`) || !strings.Contains(out, `"run_id":`) || strings.Contains(out, `"status":"stopped"`) {
                 t.Fatal(code, out, stderr)
@@ -186,7 +164,7 @@ func TestStopBatchKeepsOrderedOutcomesAndLocalizesRowErrors(t *testing.T) {
     }
 }
 
-func TestStopByTagSelectsRunsWithAllTagsAndPrintsSummary(t *testing.T) {
+func TestExplicitStopPrintsSummary(t *testing.T) {
     o, _, refs := psFixture(t)
     o.Runs.Metadata = o.State
     o.Runs.Remote = &batchStopCLI{t: t}
@@ -195,7 +173,7 @@ func TestStopByTagSelectsRunsWithAllTagsAndPrintsSummary(t *testing.T) {
             t.Fatal(err)
         }
     }
-    code, out, diagnostic := run(t, o, "--lang", "zh-Hans", "stop", "--tag", "sweep", "--tag", "fixture,tag", "--grace", "0s")
+    code, out, diagnostic := run(t, o, "--lang", "zh-Hans", "stop", refs[0].ID, refs[3].ID, "--grace", "0s")
     remote := o.Runs.Remote.(*batchStopCLI)
     if code != 0 || !strings.Contains(out, "已选 2 项 · 已停止 2 项 · 已结束 0 项 · 失败 0 项") ||
         !slices.Equal(remote.controls, []string{refs[0].ID, refs[3].ID}) || strings.Count(diagnostic, "等待确认") != 2 {

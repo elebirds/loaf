@@ -2,160 +2,65 @@
 
 [首页](../../README.zh-Hans.md) · [命令参考](commands.md) · [English](../en/json.md)
 
-## 先判断操作，再判断实验
-
-带 `--json` 的有限命令向 stdout 输出单个 JSON 对象：
+用 `loaf help run --json` 查看已安装版本的参数、类型和示例。`--json` 关闭交互提示，与 `-i` 冲突。有限命令向 stdout 输出一个对象。
 
 ```json
 {"schema_version":1,"ok":true,"data":{}}
 ```
 
-`data` 随命令而定。失败时 `error` 包含稳定的 `code`、本地化 `message` 及可选 `hint` 与 `detail`。失败响应仍可能包含有用的 `data`，不应仅依赖退出码判断。缺失字段会省略；消费方应容忍新增字段。
+**即使失败也要读 `data`。** 退出码 0 和 `ok=true` 描述 CLI 操作。查询成功时实验可能失败，下载失败时实验也可能已经成功。
 
-`--json` 永不交互提示，且不能与 `-i`／`--interactive` 合用。自动化调用请显式使用 `loaf machine list --json`、`loaf status --json`、`loaf queue list --json`；裸 `loaf --json` 返回离线帮助。
-
-| 操作退出码 | 含义 |
+| 退出码 | 含义 |
 | --- | --- |
-| 0 | CLI 操作本身成功（即使被观察的实验失败） |
-| 1 | 其他操作失败（含部分查询／部分下载失败或 `SYNC_TOO_LARGE`） |
-| 2 | 参数或配置无效（`BAD_CONFIG`） |
-| 3 | 未确认的变更操作（`SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`） |
+| 0 | 操作成功，任务结果看 `data.status` |
+| 1 | 操作失败或只取得部分结果 |
+| 2 | 输入或配置有误，检查 `error` 下的 `argument`、`reason`、`location`、`issues`、`help_command` |
+| 3 | 变更结果未确认。保留原 ID，按[故障恢复](troubleshooting.md)核实后再操作 |
 
-### 任务结果字段（`View`）
+按 `error.code` 和 `error.stage` 判断分支。消息、提示和详情可能随语言变化。允许出现新字段或省略可选值。`next_actions[].command` 是参数数组。执行前检查 `requires_confirmation` 和现有授权，建议命令本身不代表已获许可。
 
-共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
+## 任务身份和执行结果
 
-任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`submission`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_query_failure` 与 `observed_at`。
+`run`、`wait ID`、`status ID`、`status --job-key KEY`、有限的 `logs ID` 和 `stop ID` 在 `data` 返回一个任务。宿主要尽早拿到 ID 时先单独提交。`run --wait` 和 `run --pull` 只返回一次最终响应。
 
-- `status`：`preparing`、`queued`、`starting`、`running`、`succeeded`、`failed`、`stopped`、`lost`、`cleaned` 或 `unknown`。
-  - `queued` 表示仍在等候派发；即使尚无任务日志，有限的 `logs` 查询也能返回此状态。
-  - `stopped` 配合 `reason: "MAX_RUNTIME_EXCEEDED"` 表示 Supervisor 因远端执行超限停止了任务，而非本地等待超时。
-  - `lost`（配合 `reason: "HOST_REBOOTED"`）是在远端宿主机 `boot_id` 变化后自动收敛的确认终态。
-  - `unknown` 配合 `reason: "SUPERVISOR_LOST_CHILD_ALIVE"` 表示同一次开机的任务进程组仍存活。先停止任务，再尝试清理。
-- `submission`：`preparing`、`queued`、`uncertain` 或 `submitted`。已确认提交不会因后续观察失败而回退。
-- `run` 首次返回的 `error.stage = "sync"` 和 `data.reason = "NOT_SUBMITTED"` 表示本次未发送启动或入队请求。准备记录仍为 `data.submission = "preparing"`，未观察到远端执行状态，所以 `data.status` 仍为 `unknown`。按 `error.hint` 修正问题。此原因只出现在本次回执中，之后查到的 `PROJECT_MISMATCH` 或准备记录都不足以证明未启动。接收端返回 `PROJECT_MISMATCH` 时，即使 rsync 同时报管道中断，`error.failure_kind` 仍为 `configuration`。
-- `exit_code`：`null` 表示尚无确认退出码；`0` 表示真实的零退出码。
-- `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
-- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status ID`、`run --wait` 和 `wait ID` 在 `failed` 或 `lost` 时用 `log_tail` 返回可用的失败日志，最多 60 行、32 KiB。任务列表和等待成功时省略日志。用 `loaf logs ID` 查看输出，加 `-f` 实时跟踪。缓存缺少失败日志且机器仍在线时，可用 `status ID --refresh` 补查。
-- `pull`：`run --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
-- `auto_stop`：`run --auto-stop` 或单任务 `wait --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
-- `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`priority`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取该字段。
-- `query_error`：远端查询失败，不代表训练失败。
-- `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。
-- 列表和 `status ID --local` 返回 `source` 为 `local` 的本地记录。`status` 与 `observed_at` 一起读，`running` 表示上次观测时仍在运行。用 `status ID` 复查。后续查询失败单独记为 `last_query_failure`，保留上次观测。
-
-已保存任务的 `version` 保留来源软件版本。从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端兼容较早正式 `1.x` 格式，详见[升级说明](upgrading.md)。
-
-时间戳为带显式时区的 RFC3339。`max_runtime_millis`、`stop_grace_millis`、`idle_shutdown_millis`、`elapsed_millis` 单位为毫秒；日志偏移和文件大小为字节。资源价格为人民币十进制字符串（算力按整机／小时，扩容存储按天）；GPU 显存为单卡容量，命令行内存下限使用 GiB，平台扩容盘参数使用 GB。
-
-## 各命令的数据位置
-
-| 命令 | 有限响应 `data` 结构 |
+| 字段 | 读法 |
 | --- | --- |
-| `run`、`status ID`、`status --job-key KEY`、`stop ID`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
-| `status` | `source` 为 `local`。`runs` 最多返回 `limit` 条记录，`total` 为筛选后、截断前的总数，`truncated` 表示还有更多记录。每条记录给出 `status`，有观测时附带 `observed_at`。只有入队回执时 `status` 为 `unknown`。 |
-| `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
-| `run --dry-run` | `dry_run`、`target`、`args`、`source.files`（数量）、`source.bytes`、`outputs`、`wait`。按需显示 `pull`、`direct`、`priority`、`environment_keys`（仅名称）、`shared_dirs`、`job_key`、`max_runtime_millis`、`auto_stop`、`shutdown`、`webhook`（布尔值）和 `source` 下的 `checksum`、`allow_large`。文件清单见 `sync --dry-run` |
-| `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
-| `machine add/use/remove` | 保存的别名、项目选择或删除结果 |
-| `machine ssh-config` | `content`、`written`、`targets`，可选 `path` 与 `include_added` |
-| `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
-| `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
-| `pull ID [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
-| `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。 |
-| `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`，可选 `pull` 和 `auto_stop` |
-| `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
-| `queue list/enable/disable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（含 `priority`，排队中含 `position`；已分配时含 `slot_index`、`gpu_ids`） |
-| `cloud search` | `plan`、`matches[]`、`offers: null`、`examined`、`complete`、`observed_at`，可选 `scan_offset`／`next_offset`／`has_more`、`rejected_summary`（原因 → 数量），加 `--show-rejected` 后另有 `rejected`（报价 ID → 原因数组） |
-| `cloud catalog gpu/region/image` | 账号／产品、规范 `items`、`examined`／`complete` 覆盖与 `observed_at` |
-| `cloud profile list/show/save/remove` | 模板列表／作用域及合并后的 `plan` 与字段来源 |
-| `cloud acquire --dry-run` | 本地账号／目标／`plan`、字段来源、待在线核验项及可选克隆继承提示 |
-| `cloud acquire/bind` | 按阶段返回计划、收据或 `CloudBinding`；失败时保留已知请求与实例 ID |
-| `cloud list` | `account`、`product`、`instances[]`（实例对象）、`examined`、`complete` |
-| `cloud info` | 单个实例对象 |
-| `cloud requests [ID]` | `requests[]` 或单条收据 |
-| `cloud start/stop/release/reconcile` | 实例标识或回执字段，按任务开关机时含 `run_id`，Colab `v1beta` 异步创建含可选 `operation_id` |
-| `cloud keepalive` | `instance`、`pings`、`elapsed_ms`、`reason`，可选 `last`（含 `kernels`）及可选 `release_receipt` |
-| `cloud restart` | `instance`、`restart`、`status`，提交时含 `request_id` |
-| `cloud resize` | `instance`、`disk`、`status`，提交时含 `request_id` |
-| `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏 SSH 密码或 Colab `proxy_token`，除非 `--show-password`／`--show-token`） |
-| `version`、`--version` | 构建、格式、平台、Go 版本、源码提交与可为空的 `modified` 状态 |
+| `run_id`、`target`、`remote_dir`、`version`、可选 `job_key` | 保存完整 ID，后续操作沿用任务原有的机器和目录 |
+| `submission` | `preparing` 表示尚在准备，`not_submitted` 表示提交前同步失败，`uncertain` 需要核实，`queued` 确认已入队，`submitted` 确认启动已被接受 |
+| `status` | `queued`、`starting`、`running` 等中间状态可能变化。终态包括 `succeeded`、`failed`、`stopped`、`lost`。仅有 `unknown` 无法判断是否启动 |
+| `reason`、`phase`、`exit_code`、`signal` | 查看失败或停止原因。退出码可为空。`NOT_SUBMITTED` 且本地保存成功时可以主动复用任务键 |
+| `created_at`、`observed_at`、`completed_at`、`duration_millis` | 区分历史观测与当前状态 |
+| `query_error`、`last_query_failure`、`state_error` | 分别表示当前观测错误、上次查询失败和本地写入失败。仍要保留已确认的事实 |
+| `timed_out` | 本地等待到期，用原 ID 续等 |
+| `log`、`log_tail` | 有限日志块或可用的失败日志尾部，后者最多 60 行、32 KiB。历史列表省略日志 |
+| `pull`、`auto_stop`、`shutdown` | 分别查看下载、条件关机和平台定时的结果 |
+| `cleaned_at`、`cleanup_pending` | 即使任务结果不变，远端文件也可能已被清理 |
 
-列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`，上传预览省略所有传输字段。默认等待不限时。给 `wait ID` 指定 `--timeout` 后若返回 `WAIT_TIMEOUT`，请读取 `data.timed_out` 并用原 ID 续等，无需重提。查询出错和任务失败分别报告。
+建议的续等命令会按需携带 `--timeout`、`--pull`、`--into`、`--json`。相对目录要从原调用处使用。执行成功但下载失败时仅建议 `pull`。关机需要另行核对授权。
 
-### 云查询与绑定字段
+[成功](../examples/succeeded.json) · [实验退出码 7](../examples/training-failed.json) · [接收后断线](../examples/accepted-unreachable.json) · [本地写入失败](../examples/state-error.json) · [历史](../examples/local-history.json)
 
-- 搜索结果省略空的拒绝映射。同一报价可在 `rejected_summary` 的多种原因下计数。用 `matches` 读取符合条件的报价。
-- 实例对象包含 `instance`（`provider`、`product`、`account`、`id`）、`status`、`native_status`、`observed_at`；可选 `aliases`、`name`、`region`、`clone_data_status`、`gpu_model`（字符串）、`gpu_count`（整数）、`hourly_price`（如 `{"amount":"2.50","currency":"CNY"}`）、`pay_mode`（字符串）、无卡模式下的 `no_gpu: true`，以及 Colab 专属字段（`accelerator_variant`、`machine_shape`、`proxy_url`、`proxy_expires_at` 与 `kernels`）。GPU 和价格字段缺失并不表示零。
-- `CloudBinding` 包含 `target`、`instance`（同样的实例标识对象）与 `status`；可选 `remote_base`、`clone_data_status`、`request`（收据）、`observation`（搜索结果）、`source_release`（收据）。本机默认公钥就位时返回 `ssh_key_authorized: true`。
+## 其他有限响应
 
-普通实例可选 `start_mode`、`idle_gpus`、`total_gpus`、`data_disk_gb`、`paid_data_disk_gb`、`expandable_data_disk_gb` 和 `storage_daily_price`。空闲卡数为 0 与未知不同，缺价格不能视为免费。`release_at`、`rent_deadline` 使用 RFC 3339 时间戳。`release_estimated` 表示释放时间由保留规则估算，`release_soon` 和 `retiring_soon` 分别提示 3 天内释放和 7 天内下架。
-
-普通实例的 `shutdown_known: true` 表示已读取平台定时，若没有 `shutdown_at` 则未设置。可选的 `shutdown_remaining_seconds` 按秒计，`estimated_compute_cost` 只估算剩余算力费。缺失的 `shutdown_known` 表示状态未知。
-
-`cloud stop` 的定时编辑返回 `operation: "schedule"` 和 `shutdown`，可含 `previous_at`、`at` 或 `cancel`。`run`、`start` 和 `acquire` 的预览或计划用 `shutdown.after` 或 `shutdown.at` 表示意图。提交结果的 `shutdown` 另含定时操作的 `status`，已提交时带独立 `request_id`。它与 `auto_stop` 独立。`EARLIER_SHUTDOWN` 表示已保留更早的关机时间。无法核实定时时，直连任务可停留在 `submission: "preparing"`，未发送启动请求。
-
-`cloud acquire` 用 `plan.wait_timeout` 表示等卡时长。`"0s"` 只尝试一次，正时长表示限时等待，`"forever"` 表示不设等卡截止时间。平台报错仍可能结束命令。
-
-`acquire` 的 `plan.data_disk_gb` 为目标总量。`resize --restart` 分别报告扩容和重启，先看扩容的 `status`，再看 `restart.status` 与 `restart.request_id`。`restart.restart_hourly_price` 为重启时价。定时和重启各有独立收据。对未确认操作使用对应请求 ID 执行 `cloud reconcile`，不要重复执行父命令。
-
-`resize` 的 `disk` 包含 `current_gb`、`target_gb`、`free_gb`、`max_increase_gb`、`storage_daily_price`、可选 `current_storage_daily_price` 和 `restart_required`。`quoted` 仅查价，`completed` 确认平台配置已达目标（含无需变更），`accepted` 或 `uncertain` 需核对原请求再操作。注意 `PRICE_LIMIT_EXCEEDED`、`DISK_SIZE_UNAVAILABLE` 和 `INSTANCE_CHANGED`。按任务关机遇到 `RUN_NOT_ELIGIBLE`、`RUN_BOOT_CHANGED`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED` 时不得自动改用别名关机。
-
-## 常见错误码
-
-- **输入／配置（退出码 2）：** `BAD_CONFIG`（附带 `reason`、`argument`、`help_command`，可选 `location` 与 `issues[]`）。
-- **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（`error.existing_run_id` 是原任务 ID，`data` 返回原任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`EXEC_FAILED`。
-- **跳过云端自动关机（退出码 1）。** 原因可为 `QUEUE_NOT_IDLE`、`QUEUE_STATUS_UNAVAILABLE`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`。`run` 和 `wait` 查看 `data.auto_stop`。`status` 为 `skipped` 时，`error` 说明原因，任务和拉取结果仍可使用。
-- **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLOUD_ACCOUNT_RESTRICTED`、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`、`CLOUD_PRECONDITION_FAILED`、`CLOUD_QUOTA_PROJECT_DENIED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
-- **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。请先查询或对账原 ID，不要自动重放。被待处理云收据阻塞时，可用 `error.blocking_request_id` 查找该收据。
-
-## 读取参数元数据与错误位置
-
-```bash
-loaf help run --json
-```
-
-返回命令名 `command`、简述 `description`、`arguments`、`flags`（`name`、`short`、`type`、`description`、`required`、`repeatable`、`variadic`、`list_format`、`default`、`configurable`、`config_key`、`group`、`enum`、`requires`、`conflicts_with`、`exactly_one_of`、`applicable_when`）、`commands` 与 `examples`（以 `loaf` 开头的 argv 数组）。
-
-输入错误包含可选 `error.reason`、`error.argument`、`error.help_command`（argv）、`error.location`（`file`、`field`、1-based `line`／`column`）及 `error.issues[]`（汇总多处本地缺漏的 `argument`／`reason`）。`VERSION_MISMATCH` 附带 `expected_version` 与 `actual_version`。
-
-## 保持建议 `next_actions` argv 的含义
-
-可选 `next_actions[]` 条目包含 `kind`、`command`（以 `loaf` 开头的 argv 数组）和 `requires_confirmation`。请直接把 `command` 当作 argv 执行，不要按空格拆分展示文本；附加 `--json` 等 Loaf 选项时放在 `--` 之前。建议永不包含凭据、私有环境变量或 `--yes`，且 `requires_confirmation: false` 不代表自动授予付费或破坏性操作权限。
-
-常见示例：
-- `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，直跑的准备记录建议 `status ID --local`（动作类型为 `status`）。任务键重复或提交结果未确认时建议查询原任务 `status ID`。已清理任务不建议数据操作。
-- 同步失败返回 `NOT_SUBMITTED` 时没有入队，不附加后续命令。
-- 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
-- 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
-- `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。
-
-## 不解析提示文字也能跟进云操作
-
-云响应可选增加 `context`（`operation`、`account`、`product`、`target`、`mode`、`stage`、`request_id`、`instance_id`）。
-
-默认 `--json` 不输出进度。在 `cloud acquire|start|stop|bind` 上加 `--progress=json --json` 可向 **stderr** 输出带版本的 NDJSON 进度事件（`schema_version: 1`、`type: "progress"`、`operation`、`stage` 以及 `request_id`、`instance`、`observation`、`plan`、`poll_count`、`allocation_attempts`、`probe_attempts`、`elapsed_ms`、`next_check_at`、`failure_kind`、`failure_reason`、`code`）。最终结果始终以 **stdout** 的单个封包为准。
-
-`cloud start` 等卡阶段的进度包含 `stage: "waiting_gpu"`、`required_gpus` 和可选 `idle_gpus`。`--wait` 从开机受理后开始计时。
-
-## 逐行消费 NDJSON
-
-| 命令 | NDJSON `data` |
+| 命令 | `data` 中的常用字段 |
 | --- | --- |
-| `logs ID -f --json` | `type: "chunk"`／`"end"`／`"error"`，任务 `View` 在 `run`，有界日志块在 `run.log`（`text`、`offset`、`truncated`） |
-| `exec --json -- PROGRAM` | 分块含 `type`、`stream`（`stdout`／`stderr`）、`offset`、`encoding`（`utf-8`／`base64`）、`data`；终结 `end`／`error` 含 `target` 与退出结果（执行前报错仅返回 `type: "error"`） |
-| `cloud search --watch 10m --json` | `change` 携带 `observation`，无变化时输出 `heartbeat`，最后以含末次观察的 `end` 或 `error` 结束 |
+| `status` | `source=local`、`runs[]`、`total`、`limit`、`truncated`。只有入队回执时可同时出现 `submission=queued` 和 `status=unknown` |
+| `status ID --local` | 任务字段加上 `project_root`、`project_id`、`outputs`、`client_version`、`compatible` 和原连接目标或实例 |
+| `queue` | 本机别名 `target`、容量和数量 `status`、可选 `has_more` 与 `requests[]`。每行含 `run_id`、`project_id`、`state`、`priority`、`sequence`。本地匹配后可有 `project_name` 和 `job_key`。排位看 `position`，分卡看 `slot_index` 和 `gpu_ids` |
+| `run --dry-run` | `target`、`args`、文件数 `source.files`、`source.bytes`、`outputs`、`wait`，以及 `environment_keys` 等可选设置 |
+| `sync`、`upload` | `selected_files`、`selected_bytes` 和可选 `changed_files`。同步预览附 `files`，上传含 `local_path` 和 `shared_dir` |
+| `pull ID` | `destination`、`paths`、`downloaded_paths`、`missing_paths` 和可选 `changed_files`。自动下载时放在 `pull` 下 |
+| `clean` | `dry_run` 和 `runs[]`，每项含 `run`、`path`、`eligible`、`cleaned` 及可选 `forced` 或 `error_code` |
+| `machine`、`check` | 已保存的 `targets` 和项目选择，或包含工具、磁盘与资源读数的 `report` |
 
-每一行使用相同的带版本封包。早期错误可能成为唯一输出行；未收到 `end` 即 EOF 不能证明任务结束，请调用 `loaf status ID` 核实。`ssh` 与 `forward` 拒绝 `--json`。
+## 流式和云操作结果
 
-日志块上限 256 KiB，`offset` 按源字节计数。`exec` 分块上限 32 KiB，独立追踪 stdout／stderr 字节偏移；标明 `base64` 时按原字节解码。
+逐行读取带版本的对象，直到 `end` 或 `error`。只有 EOF 无法确认执行完成。原生 `ssh` 和 `forward` 不接受 JSON。
 
-## 完整结果示例
+- `exec --json` 的 `chunk` 包含 `stream`、字节偏移 `offset`、`encoding`（`utf-8` 或 `base64`）和 `data`。stdout、stderr 分别计数。
+- `logs ID -f --json` 在 `data.run.log` 提供日志块、字节偏移和截断标记。
+- `cloud search --watch 10m --json` 输出带 `observation` 的 `change` 或 `heartbeat`。单次搜索返回 `matches` 和可选的 `rejected_summary`、`rejected`。
 
-以下虚构 ID、路径与构建版本用于说明公开任务结果，并由契约测试直接校验：
+云操作可在顶层 `context` 提供账号、产品、阶段、请求和实例 ID。为 acquire、bind、start、stop 添加 `--progress=json --json` 时，进度写入 **stderr**，以 stdout 的最终响应做决定。
 
-- [实验成功](../examples/succeeded.json)：操作退出码 0。
-- [实验失败但查询成功](../examples/training-failed.json)：操作退出码 0，训练退出码 7。
-- [已接管但查询失败](../examples/accepted-unreachable.json)：操作退出码 1，保留原 ID。
-- [本地历史](../examples/local-history.json) 展示有观测记录和没有观测记录的两种情况。
-- [结果已确认但本地保存失败](../examples/state-error.json)：操作退出码 2，保留已确认结果。
+`cloud list` 返回 `instances[]` 和 `complete`。`cloud info` 返回 `instance.id`、`status` 及可选的价格、容量和期限。价格、库存或 `shutdown_known` 缺失表示未知。绑定可返回 `target`、`instance`、`request` 和 `ssh_key_authorized`。扩容的 `disk`、`status` 与 `restart.status` 分开检查。保留每个请求 ID，包括定时的 `shutdown.request_id`。详见[云资源](cloud.md)。

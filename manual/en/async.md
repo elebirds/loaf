@@ -1,320 +1,82 @@
-# Queue work on one machine and send webhooks
+# Share a machine and receive notifications
 
-[Home](../../README.md) · [Guide](guide.md) · [Commands](commands.md) · [简体中文](../zh-Hans/async.md)
-
-Use the optional machine queue when you want concurrency control, automatic
-`CUDA_VISIBLE_DEVICES` assignment across multiple GPUs, or automatic remote
-shutdown after a batch finishes. Use a stateless HTTP webhook when you want a
-terminal notification on your phone, chat tool, or automation endpoint.
-
-Direct `loaf run` needs neither a queue nor a webhook.
+[Home](../../README.md) · [Commands](commands.md) · [简体中文](../zh-Hans/async.md)
 
 ## Share one GPU across projects
 
-Here `gpu` names the shared machine. With approval and a budget,
-[wait for a GPU on the original AutoDL instance](cloud.md#wait-for-gpus-on-the-original-standard-host)
-with `cloud start` or rent a new instance with `cloud acquire`. Once connected,
-enable one slot for all projects using the same remote SSH user.
+Enable the queue once for the machine and remote SSH user. One slot is enough to run one job at a time.
 
 ```bash
 loaf queue enable --target gpu
 ```
 
-For each project, run the following in its own directory. Keep the default
-separate remote roots. Write results under `outputs/` or configure
-`outputs.paths`.
+Submit from each project. Different aliases for the same remote user share capacity.
 
 ```bash
-loaf run --target gpu --json -- python3 train.py
+loaf run --target gpu --job-key baseline --json -- python3 train.py
 ```
 
-For each accepted run the host saves the **session and `data.run_id`**.
-Using the same local state as the submitters, the host can start one background
-process per ID from a single directory. Replace `RUN_ID` with the full ID.
-Each agent can pause while the host waits. Results go to `./results/<run-id>`.
+For each accepted task, the host saves the originating session and `data.run_id`. With the same local state, start one background process per ID from a common directory.
 
 ```bash
-loaf wait RUN_ID --pull --into ./results --json
+loaf wait ID --pull --into ./results --json
 ```
 
-The host can wait indefinitely or set a positive `--timeout`. Read `data.run_id`
-and `data.status` for that task. A successful wait can report a
-failed job. Read any returned data even on a nonzero exit.
+The model can pause while this command runs. The host stays available to collect results and resume the matching session. If it disconnects, the remote queue continues. Start the wait again with the saved ID. Check [the outcome](json.md) before resuming. A completed job frees its slot independently of download and analysis.
 
-| Observed result | What the host does |
+## Inspect or adjust the queue
+
+| Command | Meaning |
 | --- | --- |
-| `succeeded` | Check `pull.destination` and `pull.missing_paths`. Resume that session with the results. If download failed, retry only `loaf pull RUN_ID --into ./results --json`. |
-| `failed`, `lost` or `stopped` | Resume that session with `reason` and any `log_tail`. Dispatch can fail before an exit code or webhook exists. |
-| `data.timed_out` is true or observation failed | Keep the ID. Recheck with `loaf status RUN_ID --json` or repeat the wait. Do not resubmit. |
+| `loaf queue --target gpu` | Show active and waiting work. Locally known rows include project name and optional job key. Unmatched rows retain their remote IDs. |
+| `loaf queue pause` | Accept new jobs and hold dispatch. Running jobs continue. |
+| `loaf queue resume` | Resume dispatch, including after a reboot. |
+| `loaf stop ID` | Cancel before launch when possible, otherwise stop the verified run. |
+| `loaf queue disable` | When idle, turn off queuing and its shutdown timer. Subsequent runs start directly. |
 
-When A finishes, B can use the GPU while A's agent reads its results. Session
-resumption belongs to the host. It must remain awake and connected to observe
-new results. A webhook is optional. With separate approval for shutdown, add
-`--idle-shutdown 15m` to the queue setup command. The timer cannot guarantee
-that an offline client has collected its results. Avoid per-project shutdown
-on a shared machine.
+The control commands use the selected machine unless given `--target`. A run uses the queue even when dispatch is paused. `run --priority 10` moves ahead of waiting jobs with lower priorities. Default priority is 0. Ties follow remote admission order. Existing reservations keep their slots.
 
-## Enable a GPU-aware queue
+`run --direct` deliberately bypasses the queue once. Exec, native SSH and other remote users can also compete for the same GPU. The queue cannot enforce exclusivity outside Loaf.
 
-Enable once for the remote machine and SSH user. Every project and alias
-then joins the same queue. The default is one slot. Pausing stops dispatch
-while still accepting submissions. `loaf queue disable --target gpu` returns
-to direct execution only when idle and cancels queue idle shutdown.
-History and results remain available.
+Use `queue reset` only to recover a stuck queue. On the same host it refuses live or uncertain launches and retains waiting jobs. On a clone it closes unfinished requests inherited from the original. It clears the queue webhook. Check [recovery](troubleshooting.md) first.
+
+## Multiple GPUs
 
 ```bash
-loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
-loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
+loaf queue enable --target gpu --slots 2 --gpus 0,1,2,3 --gpus-per-slot 2
+loaf queue enable --target gpu --idle-shutdown 0s
 ```
 
-- `--slots` sets how many queued runs may execute concurrently on the machine
-  (1–64).
-- `--gpus` lists the GPU IDs managed by the queue. When omitted, the remote
-  helper auto-detects NVIDIA GPUs via `nvidia-smi`.
-- `--gpus-per-slot` defaults to `max(1, len(gpus)/slots)` (integer division).
-  With GPUs present, requesting more GPUs per slot than are in the pool is
-  rejected. If `slots * gpus_per_slot <= len(gpus)`, slots get disjoint GPU
-  sets. Otherwise the assignment wraps around the GPU list in round-robin
-  order to balance sharing. Each run gets a free `slot_index` (`0..slots-1`)
-  and its slot's `CUDA_VISIBLE_DEVICES`, unless `[run.env]` or `run -e` sets it.
-  On CPU-only machines the queue only limits concurrency.
-- `--idle-shutdown <duration>` optionally shuts down the remote machine after
-  the queue has been empty with zero active runs for that duration (useful for
-  overnight cloud batches). Loaf activity locks
-  also block shutdown, including direct Supervisors, sync and upload work
-  outside the queue. The Coordinator sends any configured webhook, rechecks
-  queue eligibility, then shuts down. Use `queue enable --idle-shutdown 0s` to
-  disable the timer.
+The first line assigns devices 0,1 to one slot and 2,3 to the other. The second turns off only idle shutdown. **Updating an enabled queue keeps every omitted capacity setting.** To change the split, provide all affected values together.
 
-Projects and aliases pointing at the same SSH user/host share that machine's
-capacity ledger. Direct runs (`loaf run --direct`) and external SSH processes
-bypass cooperative queue limits.
+- First enable after setup or disable defaults to one slot, probes `nvidia-smi` and divides detected GPUs across slots, rounding down. With no GPUs it limits concurrency only.
+- Choose 1–64 slots and distinct device IDs. All slots must fit the pool. The queue sets `CUDA_VISIBLE_DEVICES`. Remove that variable from `run.env` and `-e` for queued runs. Wait for active reservations to finish before replacing their pool or width.
+- `queue list --limit N` returns up to 100 rows by default, at most 1000. `position` counts waiting jobs only. Local `status` remains a history view.
 
-## Submit queued work with `loaf run`
+## Shutdown requires separate permission
 
-A normal run checks the remote queue. A failed check aborts submission.
-Use `--direct` for a single exception. It bypasses slot allocation and can
-overlap other work, including while dispatch is paused.
+| Goal | Option |
+| --- | --- |
+| Limit a task, keep the host on | `run --max-runtime 2h` |
+| Shut down after the whole queue is idle | `queue enable --idle-shutdown 15m` |
+| Shut down after a dedicated direct run | `run --direct --auto-stop` |
+| Collect results before a supported cloud shutdown | `wait ID --pull --auto-stop` |
+| Set an AutoDL power deadline that may interrupt any work | [Provider timer](cloud.md) |
 
-```bash
-loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
+Single-run auto-stop applies after success, failure or a runtime limit. A foreground direct run can defer remote shutdown for retrieval. A disconnected client may leave the remote fallback armed. If a shutdown is skipped, inspect `auto_stop` and other work before acting. Queue idle checks include other Loaf activity. External work and offline downloads are outside that guarantee.
 
-loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
-loaf run --target gpu --priority 10 -- python3 check.py
-loaf run --target gpu --direct -- python3 quick_probe.py
-```
+## Optional HTTP notifications
 
-By default, runs start in the order the remote queue accepts their ready work
-copies. Use `--priority N` to change the order of waiting runs across projects.
-Higher integers go first, with FIFO for ties. The default is 0. Use a negative
-value for background work. Existing reservations and running jobs keep their
-slots. A steady stream of higher priorities can delay a lower one indefinitely.
-An explicit priority, even 0, requires an enabled queue and conflicts with `--direct`.
-
-Admission freezes the project's synced work copy, command,
-environment, output selection, and shared directory names at submission time.
-Later syncs do not change the work copy. Each `shared_dirs` mount still points
-to the same live `<project>/shared/<dir>`; treat it as read-only while jobs
-run concurrently. Shared dirs must be top-level names outside `outputs.paths`.
-
-Use `--max-runtime` (or `[run] max_runtime`) to cap execution on the remote
-host. The default `0s` is unlimited; the maximum is `168h`. Queue time and
-client waiting do not count toward this limit. The Supervisor stops the process
-group at the limit and reports `status: "stopped"` with
-`reason: "MAX_RUNTIME_EXCEEDED"`.
-
-The client saves the Run ID before sync. The queue admits only a completed
-work copy. A sync failure with `NOT_SUBMITTED` leaves no queue entry to cancel.
-A claimed job key stays bound to its original Run ID.
-If admission is uncertain, query `loaf status ID --json` before taking action.
-
-Queued tasks are first-class runs:
-- Check queued and dispatched runs with `loaf status ID` or
-  `loaf status --job-key KEY`. Add `--local` for saved facts only.
-- `loaf wait r_A --pull --json` uses bounded remote waits through queuing and execution,
-  downloads outputs on success, and inlines `log_tail` if available.
-  If the queue records a definitive dispatch failure before a run record
-  exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
-  and no exit code. A query failure or unconfirmed dispatch stays pending.
-- `loaf run --pull` waits through queuing and downloads successful outputs.
-- `loaf logs`, `loaf pull`, `loaf stop`, and `loaf clean` accept the same run ID.
-  Before dispatch, finite `logs --json` reports `status: "queued"` rather than
-  an unconfirmed launch.
-
-## Inspect, pause, resume, and reset a queue
-
-```bash
-loaf queue list --target gpu --json
-loaf queue pause --target gpu
-loaf queue resume --target gpu
-loaf queue reset --target gpu
-```
-
-- `queue list` reports capacity (`slots`, `gpus`, `gpus_per_slot`, `reserved`,
-  `queued`, `paused`, `idle_shutdown_millis`, `coordinator_running`) and active
-  and waiting requests with their project, Run ID, `slot_index` and `gpu_ids` when assigned.
-  The `priority` and 1-based `position` of waiting work also appear in live `status ID` and
-  `logs ID` results. Use `loaf status` for history.
-- `queue pause` stops new dispatches while letting running tasks finish.
-  `queue resume` wakes the Coordinator to dispatch waiting work.
-- The Coordinator wakes on `SIGUSR1`, sent to the process verified using
-  `coordinator.pid` and `coordinator.lock`. When idle without auto-shutdown,
-  it exits after 5 minutes. Queries never start dispatch or rebind the ledger.
-  If work remains after a reboot, use `queue resume`.
-- On a clone, `queue enable` can rebind an idle ledger. Unfinished work gives
-  `QUEUE_IDENTITY_MISMATCH`. Run `queue reset` on the **clone** to adopt the
-  ledger explicitly. It closes donor reservations and cancels queued
-  donor requests with `reason_code: "HOST_REBOUND"`; it keeps
-  history and never dispatches those requests on the clone.
-- On the **same host**, `queue reset` keeps queued work. It
-  refuses with `QUEUE_CAPACITY_BUSY` when dispatch is in progress or there
-  is a live Supervisor, live workload group, or unconfirmed startup.
-
-## Cancel queued runs and clean up
-
-Use the same two lifecycle verbs as direct runs:
-
-```bash
-loaf stop <run-id>
-loaf clean <run-id> --dry-run
-loaf clean <run-id> -y
-```
-
-- `loaf stop <run-id>` cancels a queued run if it has not been dispatched yet
-  (`status: "stopped"`, `reason: "QUEUE_CANCELED"`). If the Coordinator already
-  dispatched it, `stop` falls through seamlessly to terminating the running
-  process group.
-- `loaf clean <run-id> -y` removes a canceled or unstarted run's prepared
-  payload and writes a durable `no_start_at` fence, or cleans a finished run's
-  remote directory (`runs/<run-id>/`). Active runs are refused; `--force`
-  reclaims dead/lost records even if the remote machine is unreachable.
-
-## Choosing a shutdown policy
-
-| Goal | Command or option | Trigger |
-| --- | --- | --- |
-| Limit one run | `run --max-runtime 5h45m` | Stop that workload after its runtime limit. The machine can stay on. |
-| Shut down on completion | `run --direct --auto-stop` | Check eligibility after success, failure or runtime timeout. |
-| Shut down a finished run's machine | `cloud stop --run RUN_ID -i` | Check its original instance and other Loaf activity now. |
-| Wait and retrieve results | `wait RUN_ID --pull --auto-stop` | Wait for eligible outcomes, required downloads and an idle machine. |
-| Drain a queue | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | Shut down after the queue and machine stay idle. |
-| Set a hard deadline | `run --direct --shutdown-after 6h` | AutoDL shuts down the whole instance even during work or transfers. |
-
-On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `wait ID --timeout` only limits local waiting.
-
-```bash
-loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
-```
-
-Only direct AutoDL Standard pay-as-you-go runs support these deadline flags. Loaf sets and verifies the timer after sync and before launch. An unverified timer prevents launch. Once set, it can still fire if launch or pull fails or your client exits. To keep an earlier deadline, omit the timer flags. To change it, [edit the schedule](cloud.md). Queued runs reject both deadline flags.
-
-## Single-run & wait auto-stop (`--auto-stop`)
-
-When shutdown is authorized, use `--auto-stop` on a direct run or when waiting for a cloud run. Queued `run` rejects `--auto-stop`. Use `queue enable --idle-shutdown` for unattended
-shutdown of an idle queue.
-
-```bash
-# Foreground: pulls outputs, then stops the instance via the cloud power-off API
-loaf run --target gpu --pull --auto-stop -- python3 train.py
-loaf wait r_A --pull --auto-stop
-
-# Detached overnight: no local session required; remote Supervisor runs shutdown
-loaf run --target gpu --auto-stop -- python3 train.py
-```
-
-- **Eligible outcomes:** A run must have succeeded, failed, or stopped for
-  `MAX_RUNTIME_EXCEEDED`. User stops, canceled admissions and lost runs
-  do not qualify.
-- **Foreground cloud shutdown.** `run --wait --auto-stop`, `run --pull --auto-stop`
-  and `wait ID --auto-stop` require eligible results and successful requested pulls.
-  Loaf skips instances with queued or reserved work (`QUEUE_NOT_IDLE`) or an
-  unreadable queue (`QUEUE_STATUS_UNAVAILABLE`). Even without a queue, just
-  before requesting power-off it checks the original machine for unfinished
-  admissions, direct runs and transfers. A busy machine or an inconclusive
-  check skips the request (`MACHINE_NOT_IDLE` or `SHUTDOWN_UNVERIFIED`).
-  The check cannot protect unrelated SSH processes or work starting after
-  the check. Prefer one authorized queue idle timer on shared machines.
-- **Direct cloud runs.** The Supervisor keeps a 60s fallback after saving
-  the outcome and sending any terminal webhook, then waits for active pulls
-  and checks machine activity. If a pull fails or Loaf skips the cloud
-  request, the client tries to disarm the fallback. A disconnect can prevent
-  confirmation of cancellation.
-- **Waiting.** A canceled,
-  timed-out or failed observation skips shutdown.
-- **Detached direct runs and idle queues:** If you omit both `--wait` and `--pull`, a direct run with `--auto-stop` uses
-  remote `shutdown` after completion, any terminal webhook, and a short pull
-  grace period. An idle queue uses the Coordinator's configured timer and
-  queue webhook. Neither sends cloud credentials to the remote host.
-
-## Stateless HTTP webhooks
-
-Loaf supports an optional, stateless JSON webhook—no local bridge daemon or
-delivery database is required.
-
-Configure `[notify]` defaults for `run` and `queue enable` in
-`~/.config/loaf/config.toml`. Each `queue enable` applies the current notification settings, clearing the saved endpoint if none is configured.
+In your personal `config.toml`, reference a secret by environment variable name. Set it in the submitting shell or omit `bearer_env` for an unauthenticated endpoint.
 
 ```toml
-# ~/.config/loaf/config.toml
 [notify]
 webhook = "https://hooks.example/loaf"
-bearer_env = "LOAF_HOOK_TOKEN"  # User config.toml only; rejected in loaf.toml
-# allow_insecure_http = false   # Only needed for non-loopback http:// endpoints
+bearer_env = "LOAF_HOOK_TOKEN"
 ```
 
-```bash
-export LOAF_HOOK_TOKEN="secret-token"
-loaf run --target gpu --wait -- python3 train.py
-```
+Run uses the current settings. The queue captures its idle notification settings on fresh enable. To change them, disable the idle queue, update the file and enable again with the desired capacity and timer. Wait sends no webhook.
 
-Security and delivery rules:
-- The remote Supervisor owns configured run notifications for direct and
-  queued work. It sends the POST after saving the terminal result; the payload
-  includes `job_key` and `target` when set. The Supervisor scrubs
-  `WebhookBearer` before saving its terminal run result, and the queue ledger
-  clears the request's bearer when it completes or is canceled.
-- `wait` sends no notifications. The host can act on the returned result.
-- Delivery is a bounded HTTP `POST` (10s timeout, no redirects). Delivery
-  failures do not change the run or wait result.
-- `bearer_env` is allowed only in user `~/.config/loaf/config.toml` (never in
-  shared `loaf.toml`) and stores only the environment variable name; token
-  values are never written to TOML or public output, and changing the webhook
-  URL does not forward a `bearer_env` from a different endpoint.
-- Bearer authentication requires `https://`. Plain `http://` is allowed for
-  loopback addresses (`localhost`, `127.0.0.1`, `::1`); non-loopback `http://`
-  requires explicit `allow_insecure_http = true`. URLs with embedded
-  `user:pass@` credentials are rejected.
+A `run.completed` POST carries `run_id`, `status`, `occurred_at` and any available `exit_code` after the result is saved. The queue sends `queue.idle_shutdown` before its final idle check. Verify power state separately.
 
-Posted JSON payload fields:
-
-```json
-{
-  "event": "run.completed",
-  "run_id": "r_0123456789abcdef01234567",
-  "job_key": "sweep/lr-1e-4",
-  "name": "lr-1e-4",
-  "target": "gpu",
-  "status": "succeeded",
-  "exit_code": 0,
-  "auto_stopped": false,
-  "occurred_at": "2026-10-01T12:00:00Z"
-}
-```
-
-Failed or `lost` runs also include `reason` and up to 60 lines in `log_tail`.
-Idle-shutdown alerts set `auto_stopped: true`.
-
-## Where state lives when a remote disk is destroyed
-
-Formal `1.x` releases store local state in `stable-v1/state.db` (development and
-RC builds use `state-v4/state.db`), using local schema 7 (4 tables).
-
-| Data | Saved location | After the remote disk is destroyed |
-| --- | --- | --- |
-| Run locators, cached terminal status, project job keys, cloud receipts | Local SQLite (`stable-v1/state.db` / `state-v4/state.db`, schema 7) | Retained locally. `loaf status` serves cached terminal runs without SSH. |
-| Authoritative remote run control state | Project `<remote-dir>/.loaf-control-v3/state.sqlite3` (schema 6, 2 tables) | Removed with the remote disk. |
-| Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 6, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
-| Work copies, logs, outputs, shared dirs | Project `runs/<run-id>/` and `shared/` | Only outputs already pulled locally (or cloned to a new instance) remain. |
-
-Before releasing or destroying a remote instance, finish or stop active work and
-pull any outputs you need (`loaf pull <run-id>`).
+Delivery has a 10-second timeout, follows no redirects and cannot change the run outcome. A failure before dispatch may produce no notification. Payloads can include job keys and failure logs. Avoid printing secrets. Bearer tokens require HTTPS. Plain HTTP outside loopback requires explicit `allow_insecure_http = true`.

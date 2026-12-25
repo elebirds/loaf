@@ -1,372 +1,78 @@
-# Run and retrieve an experiment
+# Run a project on a Linux machine
 
-[Home](../../README.md) · [Command reference](commands.md) · [Queues and webhooks](async.md) · [简体中文](../zh-Hans/guide.md)
+[Home](../../README.md) · [Commands](commands.md) · [简体中文](../zh-Hans/guide.md)
 
-## Use one command workflow
+## Connect once
 
-Run experiments directly; the same commands serve people and coding agents:
-
-```bash
-loaf run --pull -- python3 train.py
-loaf status
-loaf logs RUN_ID -f
-loaf pull RUN_ID
-```
-
-Add `--json` for structured results, and `loaf help <command> --json` for
-machine-readable flags. `-i` / `--interactive` enables lightweight inline
-prompts only for commands that benefit (`loaf cloud acquire -i`,
-`loaf machine add -i`, login, and destructive confirmations). Ordinary queries
-stay finite even with `-i`; bare `loaf` and `loaf cloud` show offline help.
-`--json` never prompts and cannot combine with `-i`.
-
-## Set up a research machine
-
-From your project directory:
+Use an SSH host that already works in your terminal. From the directory you want to run, give the connection a short name and select it.
 
 ```bash
-# Register an SSH Host alias or pasted SSH command
 loaf machine add lab --ssh lab-gpu
-loaf machine add autodl --ssh "ssh -p 12345 root@example.com"
 loaf machine use lab
-
-# Inspect connectivity and available compute resources
 loaf check
 ```
 
-Connections with jump hosts, keys, ports, and `-F` configs work directly (use
-`--replace` to update an existing alias, or `loaf machine add -i` for inline
-prompts). Manage aliases locally with `loaf machine list`,
-`loaf machine show lab`, and
-`loaf machine remove lab`. Removing an alias keeps saved runs and remote files
-intact and removes its `Host` block from an existing `~/.ssh/config.d/loaf`.
+`--ssh` also accepts a quoted command such as `'ssh -p 2222 user@host'`. Set the storage base with `machine add --remote-dir '~/projects'`. A saved machine is available to all local projects. Each project remembers its own choice. Use `--target lab` for a single call.
 
-### Export native OpenSSH config (`ssh-config`)
+`loaf check` probes the OS, tools and resources. It also searches common installation directories, so a detected tool may need its absolute path in `exec` or `run`. Add `--runner` to verify or install the embedded helper. Ordinary runs handle this automatically. For a rented machine see [Cloud](cloud.md).
 
-Export saved targets for native `ssh`, `scp`, VS Code Remote, and Cursor:
+## Inspect the machine or run local code
 
-```bash
-loaf machine ssh-config           # Preview generated SSH config blocks
-loaf machine ssh-config --write   # Write ~/.ssh/config.d/loaf and Include it in ~/.ssh/config
-```
+| Need | Command | Effect |
+| --- | --- | --- |
+| Check a remote tool | `loaf exec -- nvidia-smi` | Foreground in the remote home. No sync, run ID or queue slot. |
+| Open a terminal | `loaf ssh` | Native interactive SSH. |
+| Expose a remote server locally | `loaf forward 6006 --local-port 16006` | Keeps a loopback tunnel open in the foreground. |
+| Submit and disconnect | `loaf run -- python3 train.py` | Syncs this project, makes a private copy and returns the accepted ID. |
+| See the outcome now | `loaf run --wait -- python3 test.py` | Waits through any queue and execution. |
+| Bring back results too | `loaf run --pull -- python3 train.py` | Waits and downloads on success. |
 
-Static targets emit standard `Host`/`HostName`/`User`/`Port`/`IdentityFile`
-entries; cloud targets emit `ProxyCommand "<loaf>" __ssh-proxy <alias>` so your
-IDE and terminal resolve the instance's current host and port. On AutoDL,
-[binding](cloud.md) also attempts to authorize your default public key for
-native clients.
+`exec --cwd DIR` selects a remote working directory. Exec and Run start with the noninteractive SSH PATH. Run also uses the [project environment](configuration.md). Put setup steps in the entry script. Run `loaf run -- bash train.sh` to use the local script you just edited.
 
-### Check machine health and runner deployment
+The first submission can take longer while the runner and project files transfer. Later calls update a cache. Each run uses its own copy, so editing a local file and submitting again leaves the previous copy alone. Concurrent submissions to one project wait for the copy in progress. For ordering across projects, enable a [machine queue](async.md).
 
-```bash
-loaf check --json
-loaf check --runner
-loaf check --target lab --timeout 20s --trace --json
-```
+## Follow one job
 
-- `loaf check` uses one SSH probe per target to check the platform and tools
-  and report CPU, RAM, disk space, and per-GPU readings. It shows the AutoDL
-  data disk when writable and GPU compute process counts when available.
-  [JSON](json.md) puts these observations in `report`.
-- `--runner` verifies the bundled Linux helper and deploys it if needed.
-  Plain `check` never installs it.
-
-Need an AutoDL GPU instead of a static SSH machine? See
-[Use AutoDL resources explicitly](cloud.md).
-
-## Run an experiment
+Keep the full ID from `run`. In the same local state you can use it from any directory, even if the machine alias changes.
 
 ```bash
-loaf run --job-key lr-1e-4 -e MODE=pilot --pull --json -- python3 train.py --lr 1e-4
+loaf status
+loaf status ID
+loaf logs ID -f
+loaf wait ID --timeout 30m --pull --into ./results
 ```
 
-`loaf run` checks prerequisites, deploys/verifies the cached Linux helper,
-syncs working files (with size guardrails), prepares an isolated CoW
-(`FICLONE`) work directory under the project lock, mounts any `shared_dirs`,
-and launches an event-driven detached Supervisor. No prior `init`, `check`, or
-`sync` is required.
+- Bare `status` lists this project's local history, newest first. Filter with `--target` or `--limit` (default 20, range 1–1000). `status ID --local` includes the original root and binding.
+- `status ID` and ordinary `wait ID` reuse a confirmed terminal result. Use `status ID --refresh` to ask the machine again. Logs and files still require access to the machine.
+- `logs ID` reads up to 100 lines by default. Use `-n 30` for less. Interrupting follow or wait leaves the run alone.
+- `wait` has no deadline unless you set `--timeout`. On timeout or disconnect, repeat the wait for that ID. Limit execution on the server with `run --max-runtime 2h`.
+- Optional `run --job-key baseline` prevents a second submission with that key in this project. Recover the ID with `status --job-key baseline`. See [recovery](troubleshooting.md) for a failed submission.
 
-Key flags on `loaf run`:
-- `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
-  key returns `JOB_KEY_EXISTS` and `error.existing_run_id`. Check the original
-  run with `loaf status --job-key KEY --json`.
-- `-e KEY=VALUE` / `--env KEY=VALUE`: repeat before `--` to set the workload's
-  environment for this run. The last value for a key wins over `[run.env]`;
-  `-e KEY=` sets an empty value. Loaf shows only names in previews and does not
-  echo the values into results or logs. Your workload can still print its own
-  environment.
-- `--priority N` requires an enabled queue. Higher integers go first among waiting runs. The default is 0. Ties use remote admission order.
-- `--direct` bypasses automatic queuing for this submission only.
-- `run` returns after submission. Add `--wait` to wait through queuing and execution.
-  `--pull` includes waiting, downloads successful outputs and reports `data.pull`.
-- For a local deadline or a custom download parent, submit first and use
-  `loaf wait ID --timeout 30m --pull --into DIR`. Resume with the same ID after a timeout.
-- `--max-runtime <duration>`: cap remote execution for a direct or queued run
-  (default `0s`, unlimited; maximum `168h`). The Supervisor stops the
-  workload and reports `status: "stopped"` and
-  `reason: "MAX_RUNTIME_EXCEEDED"` on expiry. Set a default in `[run] max_runtime`.
-- `--allow-large`: bypass the default 50 MiB/file and 200 MiB total sync
-  guardrail for this invocation.
-- Use `--shutdown-after 6h` or `--shutdown-at 2030-01-02T23:00:00+08:00` to schedule whole-instance shutdown before a direct run on AutoDL Standard pay-as-you-go. The deadline can interrupt jobs and transfers. See [shutdown options](async.md).
-- `--auto-stop`: authorize machine shutdown after a direct run succeeds, fails,
-  or hits `--max-runtime`. Queued runs reject this flag; use
-  `queue enable --idle-shutdown` or `wait --auto-stop` instead. See
-  [shutdown rules](async.md).
-- Configure terminal notifications in the user’s `[notify]` settings.
-- `--dry-run` previews the target, command, source counts and environment variable names
-  offline. Use `loaf sync --dry-run --json` for the full file list.
-
-### Recover from a failed submission
-
-Keep the run ID. If `loaf run` reports `NOT_SUBMITTED` during sync, this
-invocation sent no launch or enqueue request. Correct the problem before
-starting a new run. A claimed `--job-key` stays with its original ID.
-Use a fresh key for an intentional new attempt.
-
-For `PROJECT_MISMATCH`, preserve the other project's directory. Select a
-different storage root with `machine add --remote-dir`.
-
-For `submission: "uncertain"`, check `loaf status ID --json` and keep the
-same ID. A timeout, a failed query or a saved `preparing` record alone
-cannot tell you whether a task started.
-
-### Shared directories and the run environment
-
-Configure optional project defaults in `loaf.toml`:
-
-```toml
-shared_dirs = [".venv", "data"]
-
-[run]
-command = "python3 train.py"
-max_runtime = "2h"
-
-[run.env]
-EXPERIMENT_NAME = "baseline"
-```
-
-- **Persistent `shared_dirs`:** Use top-level directory names that do not
-  overlap `outputs.paths`. Each shared directory is created
-  under `<remote-project>/shared/<dir>` and symlinked into every run's isolated
-  `runs/<run-id>/work/<dir>`. Dependencies in `.venv` and datasets in `data/`
-  persist across runs without being re-uploaded or copied. Concurrent runs
-  see the same live directories; treat them as read-only while jobs overlap.
-- **Entry point.** Put preparation in a project script and launch it with
-  `loaf run -- bash train.sh`. You can also use `loaf run -- uv run python train.py`
-  or `loaf run -- conda run -n ml python train.py`. Use absolute paths for tools
-  outside the remote workload’s `PATH`. Loaf passes arguments after `--` literally.
-- **PATH and caches.** Run inherits the remote environment and adds only the
-  existing `<project>/shared/.venv/bin`. An explicit `PATH` in `[run.env]` or
-  `-e` wins, even if empty. Loaf defaults `PYTHONUNBUFFERED=1` and places
-  the caches for `UV_CACHE_DIR`, `PIP_CACHE_DIR`,
-  `HF_HOME`, and `TORCH_HOME` under the writable, user-owned project base's
-  `.cache/` (or `<remote-project>/shared/.cache/` if the parent is unsuitable).
-
-### Upload shared inputs once
-
-With `shared_dirs = ["data"]` in `loaf.toml`, put a local dataset on the
-selected machine before starting its consumers:
+## Collect, stop or delete
 
 ```bash
-loaf upload ./prepared-dataset data --dry-run
-loaf upload ./prepared-dataset data
-loaf run -- python3 train.py --input data/train.csv
+loaf pull ID
+loaf pull ID --path outputs/metrics.csv --path checkpoints --into ./results
+loaf stop ID --grace 30s
+loaf clean ID --dry-run
 ```
 
-`upload <local-path> <shared-dir>` copies a file by basename or merges a
-directory's **contents** into the declared shared directory. It overwrites
-matching files as needed but doesn't delete unrelated files. It uses the sync
-size limits (`--allow-large` overrides them) and supports `--checksum`.
-`--dry-run` validates the local selection without SSH or writes. Upload before
-starting runs that read the same shared files.
+`pull` copies the output paths saved at submission, defaulting to `outputs/`, into the original project's `loaf-results/ID/`. `--into` selects a different parent relative to the caller. Each ID keeps its own directory. Repeat `--path` to select literal work-relative paths. Symlink targets must stay inside the working copy. Missing paths can leave a partial download. Retry the download alone.
 
-Try the [CPU example](../../examples/cpu/), [project script](../../examples/script/),
-or [PyTorch GPU example](../../examples/torch/). Give coding agents
-[loaf](../../skills/loaf/SKILL.md) to run and retrieve workloads, and
-[loaf-cloud](../../skills/loaf-cloud/SKILL.md) only when managing AutoDL.
+`stop` cancels one waiting job or terminates its verified process group. After the grace period (default 10 seconds, range 0–5 minutes), remaining processes can be killed. It leaves the machine on.
 
-## Observe status, logs, and wait for a run
-
-```bash
-loaf status                                 # Local project history, no SSH
-loaf status <run-id> --json                 # Check once
-loaf wait <run-id> --timeout 5m --json      # Wait up to five minutes
-loaf status <run-id> --refresh --json       # Force remote re-check for terminal runs
-loaf status --limit 10 --json              # Offline saved facts
-loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
-loaf status <run-id> --local --json         # Saved binding and version, offline
-loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
-loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
-loaf wait r_A --pull --json         # Wait for this run and pull outputs
-```
-
-With the same local state, use full IDs from any directory for `status`,
-`logs`, `wait`, `pull`, `stop` and `clean`. Only `status` can omit
-the ID. It lists the current project and supports `--target` filtering or a `--job-key` lookup.
-Use `status ID --local` to find the submitting directory without SSH.
-
-- `loaf status` reads local project history without SSH. Each row shows
-  the submission time and the last observed state and time, if known.
-  An earlier queue admission does not prove a run is still waiting.
-  Use `status ID` or `status --job-key KEY` to check a single run. A saved
-  terminal result is reused unless you pass `--refresh`. Use `queue list`
-  for the selected machine’s live queue.
-- **Failure context** for one run includes up to 60 lines (32 KiB) of available
-  output in `log_tail`. Lists and successful waits omit logs. Use `loaf logs ID` to read logs or add `-f` to follow live output.
-- **Host reboot self-healing (`lost`):** If a remote host reboots (`boot_id`
-  mismatch), Loaf automatically transitions active records to terminal
-  `status: "lost"`, `reason: "HOST_REBOOTED"`, freeing any held queue slot.
-- **Capped remote logs:** The remote Supervisor caps `output.log` at 256 MiB
-  (rotating once to `output.log.prev`) so chatty progress bars never fill a
-  small system disk.
-- **Filtering history.** Use `--target` to select a machine. `--limit` bounds the number of rows shown (default 20,
-  range 1–1000).
-- **Waiting.** Start one wait per ID. Read `data.status` and `data.timed_out`.
-  A timeout returns `WAIT_TIMEOUT`.
-  Resume with `loaf wait ID` after a timeout, interruption or connection failure.
-  Canceling a wait or log stream leaves the runs alone. After a download
-  failure, retry only `loaf pull ID`.
-
-## Foreground machine commands, SSH, and port forwarding
-
-```bash
-loaf exec -- nvidia-smi
-loaf exec --cwd /root/autodl-tmp -- ls -la
-loaf ssh
-loaf forward 6006 --local-port 16006
-```
-
-- `loaf exec` runs a foreground command and also searches common user tool,
-  Conda and CUDA directories. It does not
-  sync code or create a run ID. `exec --json` streams bounded 32 KiB NDJSON
-  chunks; SSH 255 or cancellation returns `EXEC_UNCONFIRMED` (exit 3).
-- `loaf ssh` opens a native interactive shell. On AutoDL/cloud targets, it
-  automatically authenticates passwordlessly via Loaf's memory askpass helper.
-- `loaf forward <remote-port> [--local-port <port>]` opens a dedicated
-  foreground loopback tunnel (exiting removes the tunnel without stopping jobs).
-  `ssh` and `forward` reject `--json`.
-
-## Stop a task or cancel a queued run
-
-```bash
-loaf stop <run-id> --grace 30s --json
-```
-
-Use one ID per call. Interrupting a wait leaves the run active.
-
-- If the run is still queued and undispatched, `stop` cancels the queue request
-  atomically (`status: "stopped"`, `reason: "QUEUE_CANCELED"`).
-- If the run is already running, `stop` wakes the event-driven Supervisor
-  immediately (`SIGUSR1`), sends `SIGTERM` to the managed process group, waits
-  up to `--grace` (default `10s`, 0s–5m), and escalates to `SIGKILL` if needed.
-- If the Supervisor dies on the same boot but its child group is still alive,
-  status reports `unknown / SUPERVISOR_LOST_CHILD_ALIVE` and retains any queue
-  slot. Use `stop <run-id>`: it checks group ownership and, after confirming
-  exit, records `stopped / USER_STOPPED` and releases the slot.
-- Lost confirmation returns `STOP_UNCONFIRMED` (exit 3); query the same
-  `run_id` rather than starting a new run.
-
-## Retrieve experiment outputs
-
-```bash
-loaf pull <run-id> --json
-loaf pull <run-id> --path outputs --path checkpoints --into ./export
-```
-
-- Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
-  Each invocation downloads one run to `loaf-results/<run-id>` under its
-  original project. If the root is unavailable, use `--into DIR` to select
-  `DIR/<run-id>`. Relative paths start in the current directory.
-  Read `data.destination` for the resulting location.
-- **Symlinks in outputs:** `pull` allows symlinks—including
-  absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
-  pointers—provided `filepath.EvalSymlinks` resolves strictly inside
-  `runs/<run-id>/work`. Escaping links and special files are rejected.
-- Default change detection compares size and mtime (`--checksum` is opt-in).
-  A missing path returns `OUTPUT_MISSING` (exit 1). Files that downloaded
-  successfully remain in place.
-
-## Reclaim task data (`clean`)
-
-```bash
-loaf clean <run-id> --dry-run --json
-loaf clean <run-id> -i
-loaf clean <run-id> -y --json
-loaf clean <run-id> --force -y --json
-```
-
-`loaf clean` requires explicit run IDs and authorization (`-y` or `-i`
-confirmation). It unifies all run cleanup cases:
-- **Terminal runs** (`succeeded`, `failed`, `stopped`, `lost`): verifies no
-  live Supervisor (`owner.lock`, `boot_id`, `uid`), records a cleanup receipt,
-  and deletes only `runs/<run-id>/`.
-- **Unstarted preparations & canceled queued runs:** writes a durable
-  `no_start_at` fence so delayed requests can never start, then deletes any
-  prepared payload under `runs/<run-id>/`.
-- **Dead or unreachable machines (`--force`):** may record cleanup locally
-  when the remote host cannot be reached. It preserves any previously verified
-  terminal status, exit code, and reason.
-
-Cleanup never touches `cache/`, `shared/`, other runs, or local downloads in
-`loaf-results/`. While a same-boot workload group is still alive, even
-`clean --force` returns `CLEAN_BUSY`. Stop the run first.
-
-## Sync working code
-
-```bash
-loaf sync --dry-run
-loaf sync --allow-large
-```
-
-`sync` mirrors your project into `<remote_dir>/cache/` over native rsync using
-fast size/mtime comparison (`-rlpt`; pass `--checksum` to opt in). The first
-sync requires a new or empty project root; later syncs verify its project ID.
-On Unix/macOS/WSL2, both static and cloud targets share an invocation-scoped
-private OpenSSH ControlMaster.
-
-### Guardrails and exclusions
-
-- **Size guardrail (`SYNC_TOO_LARGE`):** By default, sync blocks any single
-  file larger than **50 MiB** or total selected source larger than **200 MiB**,
-  reporting the top-5 largest files. Adjust `[sync] max_file_size` /
-  `max_total_size`, add exclusions, move persistent assets into `shared_dirs`,
-  or pass `--allow-large` for one invocation.
-- **Git & defaults:** Git projects follow native Git tracking and `.gitignore`
-  rules; Git submodules are skipped gracefully and listed under `excluded`.
-- **Always-excluded secrets & control files:** `.git`, `loaf.toml`, `.env`,
-  `.env.*`, `.ssh/`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `*.pem`,
-  and `*.key` are always excluded and cannot be negated.
-- **Default exclusions with `!pattern` negation:** `.venv/`, `venv/`,
-  `__pycache__/`, caches, `node_modules/`, `*.pt`, `*.pth`, `*.ckpt`,
-  `*.safetensors`, `loaf-results/`, configured outputs, and `shared_dirs` are
-  excluded by default. You can re-include non-secret defaults in `sync.exclude`
-  with `!pattern` (e.g. `exclude = ["!weights/small.pt"]`).
+Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves shared data, caches and downloads. Use `--force` only after reviewing [lost or unreachable runs](troubleshooting.md).
 
 ## Construct arguments without guessing
 
 ```bash
-loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
-loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
-loaf sync --dry-run
-loaf run -- python3 train.py
-```
-
-`--json` after the `run --` or `exec --` separator belongs to the remote
-program, not Loaf. Quoted empty strings remain empty argv elements. Repeat `--path`
-for multiple literal paths. Loaf does not expand globs. `queue enable --gpus`
-and cloud `--gpu-model`, `--pool`, and `--region` accept
-CSV and repeated flags; `--region=` explicitly clears configured regions.
-
-Boolean overrides use `--checksum=false`.
-Omission inherits lower-precedence settings; explicit `false`, `0`, `0s`, and
-valid empty strings override them. Durations require units (`10s`, `30m`),
-memory floors use `GiB`, and compute price caps are decimal CNY strings.
-
-For shell syntax in `exec`, invoke a shell explicitly:
-
-```bash
+loaf run -e MODE=trial --json -- python3 train.py --label 'seed 1' --json
 loaf exec -- /bin/sh -c 'printf "%s\n" "$HOME"'
+loaf help run --json
 ```
 
-When a command returns `next_actions[].command`, execute that array directly as
-argv without splitting on spaces, and put Loaf flags like `--json` before `--`.
+The first `--json` belongs to Loaf. Every token after `--` belongs to the remote program, including the second `--json` and any quoted empty argument. Invoke a shell explicitly for expansion or pipes. Repeat `-e` and `--path` for literal values. GPU lists and cloud filters support CSV. Use durations with units such as `30m`.
+
+`loaf machine ssh-config` previews the OpenSSH blocks for IDEs. `--write` updates `~/.ssh/config.d/loaf` and its Include. `machine remove NAME` removes the alias and its managed block while retaining saved runs and remote files.
+
+For scripts, read the [JSON contract](json.md).

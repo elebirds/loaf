@@ -1,203 +1,82 @@
-# 单机排队与 Webhook 通知
+# 多个项目共享机器与接收通知
 
-[首页](../../README.zh-Hans.md) · [使用指南](guide.md) · [命令参考](commands.md) · [English](../en/async.md)
-
-当你想在单台机器上控制并发、为多张 GPU 自动分配 `CUDA_VISIBLE_DEVICES`，或在一批任务跑完后自动关机时，启用可选的机器队列。
-当你希望任务结束时给手机、群机器人或自动化接口发一条简洁的终态推送时，配置无状态 HTTP Webhook。
-
-直接执行 `loaf run` 既不需要队列，也不需要 Webhook。
+[首页](../../README.zh-Hans.md) · [命令参考](commands.md) · [English](../en/async.md)
 
 ## 多个项目共用一张显卡
 
-以下用别名 `gpu` 指代共享机器。AutoDL 原机缺卡时用 [`cloud start` 等原机](cloud.md#等原机-gpu-开机)，需要新租时用 `cloud acquire`。两者都要遵守授权和预算。机器就绪后，为同一远端 SSH 用户的所有项目启用单槽队列。
+针对这台机器和远端 SSH 用户启用一次队列。默认一个槽位，一次只运行一个任务。
 
 ```bash
 loaf queue enable --target gpu
 ```
 
-每个项目在自己的目录中提交一次。保留自动分配的独立远端目录，产物写入 `outputs/` 或配置 `outputs.paths`。
+每个项目在自己的目录里提交。指向同一远端用户的不同机器别名共用容量。
 
 ```bash
-loaf run --target gpu --json -- python3 train.py
+loaf run --target gpu --job-key baseline --json -- python3 train.py
 ```
 
-每次确认提交成功后，宿主记下**原会话和 `data.run_id`**。宿主和各项目使用同一本地状态库时，可以从同一个目录为每个任务分别启动一个后台等待进程。用完整 ID 替换 `RUN_ID`。Agent 此时可以暂停，产物会分别写入 `./results/<任务 ID>`。
+任务被接收后，宿主保存原会话和 `data.run_id`。使用同一本地状态库，从统一目录为每个 ID 启动一个后台进程。
 
 ```bash
-loaf wait RUN_ID --pull --into ./results --json
+loaf wait ID --pull --into ./results --json
 ```
 
-`wait` 默认不限时。宿主可以用 `--timeout 30m` 限制本地等待时间。单任务直接读 `data.run_id` 和 `data.status`。等待命令成功时，任务仍可能失败。命令返回非零退出码时也要查看已返回的任务信息。
+模型可以暂停，宿主负责接收结果并恢复对应会话。宿主断线后远端仍会继续派发，重新上线后用原 ID 续等。恢复会话前先检查[执行结果](json.md)。任务结束即释放槽位，下载和分析不占用下一项任务的时间。
 
-| 观察结果 | 宿主操作 |
+## 查看与调整队列
+
+| 命令 | 作用 |
 | --- | --- |
-| `succeeded` | 检查 `pull.destination` 和 `pull.missing_paths`，带着结果恢复对应会话。若下载失败，只重试 `loaf pull RUN_ID --into ./results --json`。 |
-| `failed`、`lost` 或 `stopped` | 把 `reason` 和可用的 `log_tail` 交给原会话。任务在启动前失败时，可能没有退出码和 Webhook。 |
-| `data.timed_out` 为真或查询失败 | 保留原 ID，用 `loaf status RUN_ID --json` 补查或再次等待。不要重复提交。 |
+| `loaf queue --target gpu` | 查看占用槽位和等待中的任务。本机认识的任务显示项目名和可选任务键，其他任务保留远端 ID |
+| `loaf queue pause` | 暂停派发，继续接收新任务，已运行的任务不受影响 |
+| `loaf queue resume` | 恢复派发，机器重启后也用这条命令 |
+| `loaf stop ID` | 未启动时尽量取消，已经启动则停止核验过的任务 |
+| `loaf queue disable` | 空闲时关闭队列与空闲关机计时，后续任务直接运行 |
 
-A 跑完后，B 可以接着使用显卡，A 的 Agent 同时分析结果。会话由宿主恢复，宿主需保持运行和联网才能及时收到新结果。无需配置 Webhook。单独获得关机授权后，可在启用队列时加 `--idle-shutdown 15m`。空闲计时无法保证离线客户端已经取回产物。共享机器应避免各项目单独关机。
+队列管理默认操作已选机器，也可用 `--target` 指定。暂停期间普通任务仍会入队。`run --priority 10` 会排在优先级较低的等待任务之前。默认优先级为 0，同级按远端入队顺序派发。已经占位的任务不会被抢占。
 
-## 启用 GPU 感知的队列
+`run --direct` 只为本次运行绕过队列。`exec`、原生 SSH 和其他远端用户的进程也可能使用同一张卡。Loaf 无法限制队列以外的程序。
 
-同一远端机器、同一 SSH 用户启用一次即可。所有项目和机器别名自动共用队列，默认一个槽位。暂停时仍可入队。`loaf queue disable --target gpu` 仅在空闲时关闭排队和队列空闲关机，保留历史和产物。
+仅在队列卡住时考虑 `queue reset`。原机上它会拒绝仍有活进程或启动情况不明的重置，保留等待任务。在克隆机上它会关闭继承的未完成请求。重置会清除队列通知配置。先看[故障恢复](troubleshooting.md)。
 
-```bash
-loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
-loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
-```
-
-- `--slots` 设置机器上允许同时执行的队列任务槽位数（1–64）。
-- `--gpus` 指定队列管理的 GPU ID 列表；省略时远端 helper 会通过 `nvidia-smi` 自动探测 NVIDIA GPU。
-- `--gpus-per-slot` 默认取 `max(1, len(gpus)/slots)`（整数除法）。有 GPU 时，每槽卡数不能超过卡池大小。若 `slots * gpus_per_slot <= len(gpus)`，各槽位互不共享 GPU；超出时按 GPU 列表循环分配，让各卡均衡分担槽位。派发时选择空闲的 `slot_index`（`0..slots-1`）并设置该槽的 `CUDA_VISIBLE_DEVICES`，但不覆盖 `[run.env]` 或 `run -e` 的显式设置。无 GPU 时仅限制并发数。
-- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时。
-
-同一 SSH 用户／主机下的多个项目与别名共享这份容量账本。直接提交（`loaf run --direct`）和外部 SSH 进程不经过协作队列限流。
-
-## 通过 `loaf run` 统一提交队列任务
-
-普通 `run` 自动查询远端队列，查询失败时中止提交。单次传 `--direct` 可绕过队列，即使暂停期间也能直跑，可能与其他任务同时使用 GPU。
+## 使用多张显卡
 
 ```bash
-loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
-
-loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
-loaf run --target gpu --priority 10 -- python3 check.py
-loaf run --target gpu --direct -- python3 quick_probe.py
+loaf queue enable --target gpu --slots 2 --gpus 0,1,2,3 --gpus-per-slot 2
+loaf queue enable --target gpu --idle-shutdown 0s
 ```
 
-入队时会冻结已同步的工作副本、命令、环境变量、输出路径与共享目录名称。后续同步不改变任务副本，但每个 `shared_dirs` 挂载仍指向同一个实时目录 `<project>/shared/<dir>`，并发运行时应只读。共享项只能是顶层目录名，不能与 `outputs.paths` 重叠。
+第一条让两个槽位分别使用 0、1 号卡和 2、3 号卡。第二条仅关闭空闲关机。**更新已启用的队列时，省略的容量设置保持原值。** 要重新分卡，把受影响的参数一起指定。
 
-默认按远端收到就绪工作副本并完成入队的顺序派发。用 `--priority N` 调整不同项目等待任务的顺序。整数越大越先派发，同级按入队顺序。默认值为 0，低优先级任务可用负数。已占槽或运行中的任务不受影响。若持续有高优先级任务入队，低优先级任务可能一直等待。显式指定优先级（包括 0）需要已启用队列，不能与 `--direct` 同用。
+- 首次启用或关闭后重新启用，默认一个槽位，通过 `nvidia-smi` 探测显卡，按槽位均分并向下取整。没有显卡时只限制并发数。
+- 槽位数为 1–64。GPU 编号不可重复，所有槽位需要的卡数不能超过卡池容量。排队任务由队列设置 `CUDA_VISIBLE_DEVICES`，请从 `run.env` 和 `-e` 移除该变量。更换卡池或每槽卡数前，先等已占用的槽位释放。
+- `queue list --limit N` 默认最多列出 100 条，上限 1000。`position` 只计算等待中的任务。`status` 仍用于查看本地历史。
 
-用 `--max-runtime`（或 `[run] max_runtime`）限制远端实际执行时长，默认 `0s` 表示不限制，上限 `168h`。排队与本地等待不计入执行时长。超限后由 Supervisor 停止进程组，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。
+## 关机需要单独授权
 
-客户端在同步前保存 Run ID，工作副本就绪后才入队。若同步失败并返回 `NOT_SUBMITTED`，队列中没有需要取消的任务，任务键仍绑定原 ID。入队结果未确认时，先用 `loaf status ID --json` 查询原任务。
+| 目的 | 参数 |
+| --- | --- |
+| 限制任务时长，保留机器 | `run --max-runtime 2h` |
+| 整个队列空闲一段时间后关机 | `queue enable --idle-shutdown 15m` |
+| 专用机器上的直跑任务结束后关机 | `run --direct --auto-stop` |
+| 下载后尝试关闭支持的云实例 | `wait ID --pull --auto-stop` |
+| 到点强制关闭 AutoDL 实例，可能中断其他工作 | [平台定时](cloud.md) |
 
-队列任务是一等公民：
-- 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
-- `loaf wait r_A --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
-- `loaf run --pull` 会等到本次排队任务结束，成功后下载产物。
-- `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。
+单任务自动关机适用于成功、失败或达到运行时限。前台直跑可为下载延迟关机，断线后远端兜底关机仍可能生效。若跳过关机，先检查 `auto_stop` 和其他工作。空闲关机会检查其他 Loaf 活动，无法覆盖外部程序，也不能保证离线客户端已取回结果。
 
-## 查看、暂停、恢复与重置队列
+## 可选 HTTP 通知
 
-```bash
-loaf queue list --target gpu --json
-loaf queue pause --target gpu
-loaf queue resume --target gpu
-loaf queue reset --target gpu
-```
-
-- `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与正在占用槽位和排队的任务、所属项目和 Run ID，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含`priority` 和实时计算的 `position`（从 1 开始）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。历史任务见 `loaf status`。
-- `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续派发等待任务。
-- Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。查询不会启动调度或重绑账本。重启后若仍有任务，请执行 `queue resume`。
-- 在**克隆机**上，`queue enable` 仅在没有占位或排队中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队请求，保留历史且不重放这些请求。
-- 在**原主机**上，`queue reset` 保留排队中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。
-
-## 取消排队任务与清理数据
-
-沿用与直连任务完全相同的两个生命周期命令：
-
-```bash
-loaf stop <run-id>
-loaf clean <run-id> --dry-run
-loaf clean <run-id> -y
-```
-
-- `loaf stop <run-id>`：若任务尚未派发，则原子取消排队（`status: "stopped"`、`reason: "QUEUE_CANCELED"`）；若已派发运行，则无缝转为向 Supervisor 发出停止请求终止进程组。
-- `loaf clean <run-id> -y`：对已取消或未启动的准备任务写入持久 `no_start_at` 围栏并删除准备副本，对已终态任务删除 `runs/<run-id>/`。运行中任务会被拒绝；传 `--force` 可清理机器已销毁／失联的僵死记录。
-
-## 如何选择关机方式
-
-| 目的 | 命令或参数 | 触发条件 |
-| --- | --- | --- |
-| 只限制任务时长 | `run --max-runtime 5h45m` | 从任务启动计时，到时终止任务，机器可继续运行 |
-| 任务结束就关机 | `run --direct --auto-stop` | 任务成功、失败或达到运行时限后，执行下文的关机检查 |
-| 忘记加自动关机 | `cloud stop --run RUN_ID -i` | 现在核验已结束任务的原机和其他 Loaf 活动 |
-| 等待并拉取结果 | `wait RUN_ID --pull --auto-stop` | 等待达到可关机终态、完成所需下载并检查整机的 Loaf 活动 |
-| 多个任务排队 | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | 队列和机器连续空闲后关机 |
-| 限制整机开机时间 | `run --direct --shutdown-after 6h` | 平台到点强制关机，可能中断其他任务或下载 |
-
-独占机器可以给任务收尾留出约 15 分钟。若任务提前结束，`--auto-stop` 可提前关机。`wait ID --timeout` 只控制本地等待时间。
-
-```bash
-loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
-```
-
-仅限 AutoDL 普通按量实例的直连任务。同步后、提交前，Loaf 会写入并核实平台定时。无法确认时不启动任务。定时确认后，即使提交失败、拉取失败或本地退出，它也可能生效。若已有更早的截止时间，省略任务的定时参数即可沿用，或[显式调整](cloud.md)。队列任务拒绝这两个定时参数。
-
-## 单任务与等待自动关机（`--auto-stop`）
-
-获得关机授权后，可对直连任务或云端单任务等待使用 `--auto-stop`。队列模式的 `run` 拒绝 `--auto-stop`。队列用 `queue enable --idle-shutdown` 在空闲后自动停机。
-
-```bash
-# 前台等待：先拉回产物，再直接调用云 API（power_off）关机
-loaf run --target gpu --pull --auto-stop -- python3 train.py
-loaf wait r_A --pull --auto-stop
-
-# 后台离手过夜：无需本机在线，由远端 Supervisor 兜底执行 shutdown
-loaf run --target gpu --auto-stop -- python3 train.py
-```
-
-- **可触发关机的结果：** 任务成功、失败，或因 `MAX_RUNTIME_EXCEEDED` 被停止。手动停止、取消排队和 `lost` 均不触发关机。
-- **前台云关机。** `run --wait --auto-stop`、`run --pull --auto-stop` 和 `wait ID --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有排队任务、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
-- **云目标直连任务。** Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动。前台拉取失败或跳过云关机时，客户端会尝试取消远端兜底。断线时可能无法确认取消结果。
-- **等待。** 取消等待、超时或查询失败均不发起关机。
-- **离手直连任务与空闲队列：** 带 `--auto-stop` 且省略 `--wait` 和 `--pull` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
-
-## 无状态 HTTP Webhook
-
-Loaf 提供极简无状态 JSON Webhook，无需本地常驻 Bridge 守护进程或投递数据库。
-
-在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。每次 `queue enable` 都应用当前通知配置，未配置时会清除已保存的队列通知地址。
+在个人 `config.toml` 中填写地址，通过环境变量名引用密钥。在提交命令的终端设置该变量。无需认证时省略 `bearer_env`。
 
 ```toml
-# ~/.config/loaf/config.toml
 [notify]
 webhook = "https://hooks.example/loaf"
-bearer_env = "LOAF_HOOK_TOKEN"  # 仅允许用户 config.toml，loaf.toml 中会被拒绝
-# allow_insecure_http = false   # 仅非回环 http:// 地址需要显式开启
+bearer_env = "LOAF_HOOK_TOKEN"
 ```
 
-```bash
-export LOAF_HOOK_TOKEN="secret-token"
-loaf run --target gpu --wait -- python3 train.py
-```
+每次运行读取当前通知配置。队列在首次启用时保存空闲关机通知配置。要修改它，等队列空闲后关闭，更新配置文件，再按所需容量和计时重新启用。`wait` 不发送通知。
 
-安全与发送规则：
-- 直连和队列任务的配置通知均由远端 Supervisor 发送。它先保存终态，再发送含 `job_key` 和 `target`（已设置时）的通知。Supervisor 保存终态前清除记录中的 `WebhookBearer`；队列请求完成或取消时，账本也会清除对应 Token。
-- `wait` 不发送通知。宿主可根据等待结果恢复会话。
-- HTTP `POST` 超时为 10 秒，不跟随重定向；投递失败不改变任务状态或 `wait` 结果。
-- `bearer_env` 仅允许写在用户 `~/.config/loaf/config.toml` 中（禁止出现在仓库共享的 `loaf.toml`），且只保存环境变量名；Token 值不会写入 TOML 或公开输出，覆盖 Webhook URL 时也不会把原端点的 `bearer_env` 发往其他域名。
-- 使用 Bearer 认证时强制要求 `https://`；纯 `http://` 默认仅允许回环地址（`localhost`、`127.0.0.1`、`::1`），非回环 `http://` 需显式配置 `allow_insecure_http = true`。URL 禁止内嵌 `user:pass@` 凭据。
+远端保存结果后通过 JSON POST 发送 `run.completed`，包含 `run_id`、`status`、`occurred_at` 和可用的 `exit_code`。队列在最后一次空闲检查前发送 `queue.idle_shutdown`，是否已关机需另行核实。
 
-发送的 JSON 载荷字段示例：
-
-```json
-{
-  "event": "run.completed",
-  "run_id": "r_0123456789abcdef01234567",
-  "job_key": "sweep/lr-1e-4",
-  "name": "lr-1e-4",
-  "target": "gpu",
-  "status": "succeeded",
-  "exit_code": 0,
-  "auto_stopped": false,
-  "occurred_at": "2026-10-01T12:00:00Z"
-}
-```
-
-失败或 `lost` 任务会附带 `reason` 和最多 60 行 `log_tail`；队列空闲关机通知中 `auto_stopped` 为 `true`。
-
-## 远端磁盘销毁前的数据归属
-
-正式 `1.x` 构建将本地状态保存在 `stable-v1/state.db`（开发版与 RC 使用 `state-v4/state.db`），采用本地 schema 7（4 张表）。
-
-| 数据 | 保存位置 | 远端磁盘销毁后 |
-| --- | --- | --- |
-| 任务定位、本地终态缓存、项目内唯一的任务键、云操作收据 | 本地 SQLite（`stable-v1/state.db`／`state-v4/state.db`，schema 7） | 保留在本地；`loaf status` 直接读取终态缓存，无需连旧机。 |
-| 远端权威任务控制状态 | 项目 `<remote-dir>/.loaf-control-v3/state.sqlite3`（schema 6，2 张表） | 随远端磁盘移除。 |
-| 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 6，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
-| 工作副本、日志、产物、共享目录 | 项目 `runs/<run-id>/` 与 `shared/` | 仅保留已拉回本地（或已克隆到新实例）的文件。 |
-
-在释放或销毁远端实例前，请先确认任务结束并拉回所需产物（`loaf pull <run-id>`）。
+投递超时为 10 秒，不跟随重定向，失败不影响任务结果。派发前失败可能没有通知。载荷可能包含任务键和失败日志，程序应避免打印秘密信息。Bearer 认证要求 HTTPS。回环地址以外的明文 HTTP 需要显式设置 `allow_insecure_http = true`。

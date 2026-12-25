@@ -1,166 +1,56 @@
-# Build and develop Loaf
+# Build and test Loaf
 
-[Home](../../README.md) · [Command reference](commands.md) · [简体中文](../zh-Hans/development.md)
+[Home](../../README.md) · [Commands](commands.md) · [简体中文](../zh-Hans/development.md)
 
-## Architecture
-
-Loaf is a single-module Go monolith (`go.mod`) with two executables and no
-required daemon or API server:
-
-```text
-loaf: Kong declarations → command adapters / inline huh prompts / rendering
-                        → client.Projects / Machines / Queues / Resources
-                        → run / cloud / queue / webhook / sync
-                        → OpenSSH / rsync / AutoDL / SQLite state / credentials
-                                      │
-loaf-runner: short control request ← SSH / rsync (ControlMaster + runner cache)
-          → cache/ + shared/ + runs/<id>/work (FICLONE CoW)
-          → event-driven Supervisor (process group + SIGUSR1 + runtime cap)
-          → on-demand Coordinator (SIGUSR1 + coordinator.pid + GPU slots)
-          → project SQLite (.loaf-control-v3) + machine queue SQLite (per release series)
-```
-
-The CLI is the shared workflow for people and agents. Only GPU acquisition
-(`loaf cloud acquire -i`) uses a focused 4-step inline `huh` prompt flow;
-login, machine registration, and destructive confirmations use single inline
-prompts. There is no full-screen wizard, dashboard, or cross-command menu.
-Configuration is a command-local snapshot; a Resources workflow refreshes its
-own settings after an explicit save.
-
-### Responsibilities and dependencies
-
-- `cmd/loaf` composes concrete dependencies and process cancellation (including
-  the hidden `__ssh-proxy` helper for `machine ssh-config`). `internal/cli`
-  converts declared arguments into typed requests and renders finite results,
-  NDJSON streams, stderr progress lines, or native streams. `internal/cli/prompt`
-  supplies inline `huh` and plain-terminal input; forms and progress use
-  stderr, and JSON never prompts. `command_display.go` only POSIX-quotes
-  public argv for display and rejects control bytes; it neither expands shell
-  syntax nor reparses the CLI grammar at runtime. Use the argv array in JSON.
-- `internal/client` owns complete local workflows: **Projects** plans, submits,
-  observes, stops, pulls, and cleans runs, and handles shared uploads;
-  **Machines** manages aliases, run modes, `ssh-config`, checks, and
-  foreground operations; **Queues** coordinates
-  optional machine queues; **Resources** handles AutoDL discovery, acquisition,
-  cloning, binding, power, release, and authentication.
-- `internal/run` owns execution semantics, `ResolveExecution` (command,
-  `env`, `shared_dirs`, outputs), cached terminal history, and unified
-  stop/clean. `internal/cloud` owns resource requirements, `--pool` priority
-  tiers, lifecycle intents, and provider capabilities. `internal/queue` defines
-  admission and dispatch contracts; `internal/webhook` sends stateless terminal
-  JSON HTTP POSTs; `internal/sync` owns selection, `!pattern` negation, and
-  size guardrails (`SYNC_TOO_LARGE`). Consumer-owned interfaces isolate real
-  side effects.
-- `internal/ssh`, `internal/autodl`, and `internal/credentials` implement
-  external boundaries. Unix/macOS/WSL2 use invocation-scoped private OpenSSH
-  ControlMasters for both static and cloud targets, per-process runner
-  verification caching, and memory askpass for cloud `loaf ssh`.
-- `internal/task` holds frozen run locators, metadata, and `--job-key`
-  validation. `internal/config` reads TOML, discovers projects, and merges
-  preferences. `internal/state/db`, `internal/state/local`,
-  `internal/state/remote`, and `internal/state/queue` use `database/sql` and
-  `modernc.org/sqlite` directly without an ORM.
-- `internal/remote` owns Linux directories, `FICLONE` CoW snapshots,
-  `shared_dirs` mounts, unified `bash` + `exec "$@"` execution, event-driven
-  Supervisors, on-demand GPU Coordinators,
-  output validation (including internal absolute symlinks inside `work`), and
-  unified stop/clean. It does not depend on CLI, local configuration, or cloud
-  accounts. `cmd/loaf-runner` dispatches control requests, Supervisors, and
-  Coordinators.
-
-### Deploy or reuse the Linux runner
-
-`scripts/build.sh` builds Linux amd64 and arm64 runners, compresses them into
-`internal/bundle/assets/loaf-runner-linux-*.gz`, and embeds those gzip streams
-in the CLI. First deployment streams gzip over SSH, checks the decompressed
-length, publishes the executable atomically at its versioned remote path,
-and verifies its identity. Loaf sends the raw binary only if the remote
-explicitly reports that `gzip` is unavailable.
-
-On a warm target, `run`, queue setup, `sync` and `upload` use a minimal
-`loaf-probe-4` shell response to check prerequisites and verify the installed
-runner's exact version in one SSH round trip. The full `check` probe includes
-tool and resource observations in the same response. Rsync and launch are
-separate operations.
-
-### Submission, state schemas, and cleanup
-
-The client saves the Run ID and frozen binding as `preparing` before sync.
-Under the project lock, rsync populates `cache/`. Only a successful transfer
-can produce an independent work copy (`runs/<id>/work`) under that same lock.
-The client records `uncertain` before sending a launch or enqueue
-request, then records acceptance as `submitted` or `queued`, respectively.
-An unstarted preparation stays out of history and waits. If a response is
-lost, observe the same ID rather than replaying the mutation.
-
-SQLite layouts in v1.0:
-- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 7**,
-  4 tables (`meta`, `projects`, `runs`, `cloud_requests`), using a
-  pooled `*sql.DB` per store lifecycle.
-- **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 6**,
-  2 tables (`ownership`, `runs`).
-- **Remote machine queue database** (under `~/.local/share/loaf`):
-  `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
-  for development and RC. **schema 6**, 2 tables (`queue_owner`,
-  `queue_requests`), with `FileControlPersistWAL`.
-
-SQL transactions cover short metadata updates only; they never span SSH, HTTP,
-file copying, or process lifetimes. `internal/state/queue.Store.Reserve`
-computes free capacity, selects queued rows by priority then arrival
-(`ORDER BY priority DESC, sequence LIMIT ?`), assigns free GPU slots, and persists
-reservations in a single SQLite transaction. The Coordinator launches
-after commit.
-
-OS locks own sync/copy, Supervisor lifetimes, and payload deletion.
-`Clean` verifies ownership, no live Supervisor, and no live same-boot child
-group. It records a tombstone or `no_start_at` fence while erasing private
-request data, and deletes only `runs/<id>` via `os.OpenRoot`.
-
-### Formal release compatibility
-
-Starting with formal `v1.0.0`, newer formal `1.x` clients manage earlier formal
-`1.x` work through supported wire, record, and database formats. Validate those
-formats before checking software compatibility; preserve the origin version and
-frozen binding instead of rewriting them. Active Supervisors keep their
-original process and binary. Development, `0.x`, and RC state is never imported
-or migrated; see [upgrading](upgrading.md).
-
-## Product boundaries
-
-Keep direct execution simple: `loaf run` handles checking, runner deployment,
-sync, snapshot preparation, and submission in one step. Inline prompts and
-flags call the same typed workflows. Optional FIFO queuing, `--auto-stop`,
-`--idle-shutdown`, and stateless webhooks do not authorize experiment retries,
-preemption, DAGs, multi-node scheduling, or a central control daemon.
-
-## Development
+Use the Go version pinned in `mise.toml` (1.27.5), Git, Bash, OpenSSH and rsync. On Windows use Git Bash or MSYS2 Bash. Race tests need a C compiler.
 
 ```bash
-go run ./scripts/format.go    # Four-space Go formatting (never standalone gofmt)
-go tool depguard ./...        # Package dependency boundaries (depguard.toml)
-bash scripts/check.sh         # Format, depguard, unit tests, vet, race, govulncheck, diff check
-bash scripts/build.sh         # Sole complete build (embeds gzipped Linux runners)
-bash scripts/integration.sh   # Isolated Docker SSH/Linux/credential integration suite
-bash scripts/integration.sh -run TestProjectRunWaitAndRecovery
-LOAF_V1_COMPAT=1 bash scripts/integration.sh  # Include formal v1 upgrade acceptance
+bash scripts/build.sh
+export PATH="$PWD/dist:$PATH"
+loaf version --json
 ```
 
-When changing CLI grammar in `internal/cli/schema.go` or help copy, regenerate
-and verify the bilingual command reference:
+The build embeds both Linux runners and writes the client, archives and checksums to `dist/`. A plain `go install` omits the runners. Override `VERSION` for a specific build identity or set `LOAF_BUILD_TARGETS='linux/amd64 darwin/arm64 windows/amd64'` to cross-package.
+
+## Follow one run through the code
+
+1. `cmd/loaf` wires dependencies. `internal/cli` parses flags, collects optional inline input and renders results in the selected language. `internal/client` connects project, machine, queue and cloud operations to local configuration and transports.
+2. `internal/run` freezes a run's target, command and output paths. `internal/sync` selects files. `internal/ssh` uses OpenSSH and rsync to reach `loaf-runner`. Remote code in `internal/remote` holds the project lock from receipt into `cache/` through the independent copy at `runs/<id>/work`.
+3. Direct launches go to a Supervisor. An enabled machine queue first reserves capacity in SQLite, then its Coordinator dispatches the original ID. Each Supervisor owns a process group and records the outcome before any terminal webhook.
+4. The local client follows that ID through [status and wait](guide.md). A waiting process may exit while work continues. See [JSON results](json.md) for submission, execution, query and save outcomes.
+
+## Persistent state
+
+The first path in each pair is for formal 1.x. The second is for development and prereleases. See [local directories](installation.md) and [upgrade boundaries](upgrading.md).
+
+| Owner | SQLite file | Schema |
+| --- | --- | --- |
+| Local history and cloud receipts | `<state>/stable-v1/state.db` or `<state>/state-v4/state.db` | 7 |
+| Remote project ownership and runs | `<project>/.loaf-control-v3/state.sqlite3` | 6 |
+| Remote SSH user's machine queue | Under `~/.local/share/loaf/` in `queue-stable-v1/state.sqlite3` or `queue-v2/state.sqlite3` | 6 |
+
+`internal/state` uses short transactions. File locks span transfers and process lifetimes. Read-only queries never start work.
+
+## Check a change
+
+```bash
+go run ./scripts/format.go -- internal/cli
+go test ./internal/cli
+go tool depguard ./cmd/... ./internal/... ./scripts/... ./tests/...
+bash scripts/check.sh
+```
+
+Use the repository's four-space formatter on the files you edited. The full check adds formatting validation, vet, race tests, govulncheck and a diff check. After editing CLI grammar or help, regenerate both command references.
 
 ```bash
 LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
 go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
 ```
 
-The integration fixture runs isolated Docker SSH containers with temporary keys
-and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, literal argv
-handling, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
-assignment, orphan stop and runtime limits, `boot_id` recovery, shared
-uploads with `run -e`, `wait --pull` and `--timeout`, `stop ID`, native
-SSH config, health summaries, gzip deployment and warm runner reuse.
-AutoDL flows use simulated providers.
+For process, file or transport changes the Docker suite runs packaged binaries, real SSH and rsync, temporary keys and CPU workloads. Provider tests use simulated responses. Select one test, the full suite or the formal upgrade check as needed.
 
-Maintainers publish by pushing a `vX.Y.Z` or prerelease tag; the release
-workflow runs CI and SSH checks, calls `scripts/build.sh`, attests archives,
-and creates the GitHub Release.
+```bash
+bash scripts/integration.sh -run TestProjectRunWaitAndRecovery
+bash scripts/integration.sh
+LOAF_V1_COMPAT=1 bash scripts/integration.sh
+```

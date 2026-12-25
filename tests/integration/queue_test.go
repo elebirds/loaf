@@ -43,9 +43,10 @@ func TestSingleSlotProjectHandoff(t *testing.T) {
 echo ready > ready
 while [ ! -f "$HOME/release-$1" ]; do sleep .05; done
 mkdir -p outputs
-printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
+printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     submit := func(project, name string) execution.View {
         t.Helper()
+        sourceFile(t, project, "input.txt", name)
         alias := "lab"
         if name == "second" {
             alias = "alias"
@@ -95,6 +96,12 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     waitRunFile(t, f, first, "work/ready")
     queueCLI(t, home, "pause")
     second := submit(b, "second")
+    history, err := commandFor(b, "status", "--json").Output()
+    var list struct{ Data execution.History }
+    if err != nil || json.Unmarshal(history, &list) != nil || len(list.Data.Runs) != 1 ||
+        list.Data.Runs[0].ID != second.ID || list.Data.Runs[0].Submission != "queued" || list.Data.Runs[0].Status != "unknown" {
+        t.Fatalf("local history confused queue admission with live state: %v %s", err, history)
+    }
     direct := runCLI(t, home, "run", "--direct", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
     if direct.Queue != nil || direct.Status != "succeeded" {
         t.Fatal(direct)
@@ -154,7 +161,11 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     failed := submit(a, "missing")
     f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
         "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
-    third, fourth := submit(t.TempDir(), "third"), submit(t.TempDir(), "fourth")
+    // Update B's source twice while one run is active and the next is waiting.
+    third, fourth := submit(b, "third"), submit(b, "fourth")
+    if third.RemoteDir != second.RemoteDir || fourth.RemoteDir != second.RemoteDir {
+        t.Fatal("expected all three submissions to share the same project cache")
+    }
     observe("C", third.ID)
     observe("D", fourth.ID)
     finish("B", "second", second.ID)

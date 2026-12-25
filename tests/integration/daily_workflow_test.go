@@ -59,12 +59,9 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     }
     // A removed alias still identifies the original bound historical runs.
     code, out := cli(t, project, "status", "--target", "lab", "--json")
-    var list struct {
-        Data struct {
-            Runs []execution.View `json:"runs"`
-        } `json:"data"`
-    }
-    if code != 0 || json.Unmarshal(out, &list) != nil || len(list.Data.Runs) != 1 || list.Data.Runs[0].ID != latest.ID {
+    var list struct{ Data execution.History }
+    if code != 0 || json.Unmarshal(out, &list) != nil || len(list.Data.Runs) != 2 ||
+        list.Data.Runs[0].ID != latest.ID || list.Data.Runs[1].ID != older.ID {
         t.Fatal(code, string(out))
     }
     if code, out := cli(t, project, "clean", latest.ID, "--dry-run", "--json"); code != 0 {

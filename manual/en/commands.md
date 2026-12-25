@@ -21,7 +21,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | Command | Minimal call | Purpose |
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | Sync and start a durable background task. |
-| `loaf status` | `loaf status` | Check a full run ID from any directory. Job keys and lists use the current project. |
+| `loaf status` | `loaf status` | List local project history or check one run by ID or project job key. |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop one or more runs by ID. |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |

@@ -197,7 +197,7 @@ func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t 
         t.Fatalf("status regressed: %q err=%v", status, err)
     }
 
-    // Runs() must return VERSION_MISMATCH / BAD_FORMAT instead of silently skipping rows.
+    // Run() must return VERSION_MISMATCH / BAD_FORMAT instead of silently skipping rows.
     rec := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_bad_ver"}, Status: "running", Phase: "command", CreatedAt: now}
     if err := s.CreateRun(rec); err != nil {
         t.Fatal(err)
@@ -205,8 +205,8 @@ func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t 
     if _, err := s.db.Exec(`UPDATE runs SET request=replace(request, '"version":"dev"', '"version":"incompatible-v0"') WHERE run_id='r_bad_ver'`); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Runs([]string{"r_bad_ver"}); err == nil || err.Error() != "VERSION_MISMATCH" {
-        t.Fatalf("Runs silently skipped incompatible version: %v", err)
+    if _, err := s.Run("r_bad_ver"); err == nil || err.Error() != "VERSION_MISMATCH" {
+        t.Fatalf("Run silently skipped incompatible version: %v", err)
     }
 
     rec2 := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "r_bad_id"}, Status: "running", Phase: "command", CreatedAt: now}
@@ -216,8 +216,8 @@ func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t 
     if _, err := s.db.Exec(`UPDATE runs SET request=replace(request, '"run_id":"r_bad_id"', '"run_id":"r_wrong"') WHERE run_id='r_bad_id'`); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Runs([]string{"r_bad_id"}); err == nil || err.Error() != "BAD_FORMAT" {
-        t.Fatalf("Runs silently skipped mismatched run_id: %v", err)
+    if _, err := s.Run("r_bad_id"); err == nil || err.Error() != "BAD_FORMAT" {
+        t.Fatalf("Run silently skipped mismatched run_id: %v", err)
     }
 }
 

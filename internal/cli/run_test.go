@@ -202,32 +202,6 @@ func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
     }
 }
 
-func TestBatchWarningsOnlyReportActualGaps(t *testing.T) {
-    for _, lang := range []string{"en", "zh-Hans"} {
-        locale, _ := i18n.New(lang, nil)
-        for _, tc := range []struct {
-            data any
-            warn bool
-        }{
-            {data: execution.History{}},
-            {data: execution.History{StateErrors: 1}, warn: true},
-            {data: execution.History{Eligible: 2, Examined: 1}, warn: true},
-        } {
-            out := &bytes.Buffer{}
-            if err := printResult(out, tc.data, locale, true); err != nil {
-                t.Fatal(err)
-            }
-            label := "Local save failures:"
-            if lang == "zh-Hans" {
-                label = "本地保存失败："
-            }
-            if strings.Contains(out.String(), label) != tc.warn {
-                t.Fatal(tc.data, out)
-            }
-        }
-    }
-}
-
 type runSender struct{ err error }
 
 func (s runSender) Sync(context.Context, config.Target, string, string, ssh.SyncInput, bool) (ssh.Transfer, error) {
@@ -256,16 +230,6 @@ func (r *runRemote) Observe(_ context.Context, _ config.Target, _ string, req wi
         return wire.Observation{}, fault.New("SSH_FAILED", "ssh_failed", nil)
     }
     return wire.Observation{Record: r.record(req), Log: wire.LogChunk{Text: "中文 log\n", Offset: 11}}, nil
-}
-
-func (r *runRemote) StatusBatch(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, error) {
-    records := make(map[string]*wire.RunRecord, len(req.RunIDs))
-    for _, id := range req.RunIDs {
-        item := req
-        item.RunID = id
-        records[id] = r.record(item)
-    }
-    return records, nil
 }
 
 func (r *runRemote) Follow(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, emit func(wire.LogEvent) error) error {
@@ -350,39 +314,6 @@ func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
         if code != 2 || stderr != "" || !strings.Contains(out, input.message) || remote.req.RunID != launched {
             t.Fatal(input, code, out, stderr, remote.req)
         }
-    }
-}
-
-func TestPartialStatusKeepsSuccessfulRows(t *testing.T) {
-    o, remote := runFixture(t)
-    for _, root := range []string{"/remote/original", "/remote/another"} {
-        o.Runs.Check = checkReport(ssh.Report{Arch: "aarch64", RemoteDir: root})
-        if code, out, stderr := run(t, o, "run", "--json", "--", "python", "train.py"); code != 0 {
-            t.Fatal(code, out, stderr)
-        }
-    }
-    remote.failID = remote.req.RunID
-    code, out, stderr := run(t, o, "status", "--json")
-    var response struct {
-        Data  execution.History `json:"data"`
-        Error errorView         `json:"error"`
-    }
-    if err := json.Unmarshal([]byte(out), &response); err != nil || code != 1 || stderr != "" || response.Error.Code != "QUERY_PARTIAL" || len(response.Data.Runs) != 2 {
-        t.Fatal(code, out, stderr, err)
-    }
-    successes, unreachable := 0, 0
-    for _, v := range response.Data.Runs {
-        if v.QueryError != "" {
-            unreachable++
-            if v.Status != "unknown" {
-                t.Fatal(v)
-            }
-        } else {
-            successes++
-        }
-    }
-    if successes != 1 || unreachable != 1 {
-        t.Fatal(out)
     }
 }
 

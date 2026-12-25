@@ -333,36 +333,6 @@ func (s *Store) Run(id string) (*wire.RunRecord, error) {
     return scanRunRecord(s.db.QueryRow("SELECT run_id,"+runColumns+" FROM runs WHERE run_id=?", id).Scan)
 }
 
-// Runs returns a batch of run records in a single query.
-func (s *Store) Runs(ids []string) (map[string]*wire.RunRecord, error) {
-    result := make(map[string]*wire.RunRecord, len(ids))
-    if len(ids) == 0 {
-        return result, nil
-    }
-    placeholders := make([]string, len(ids))
-    args := make([]any, len(ids))
-    for i, id := range ids {
-        placeholders[i] = "?"
-        args[i] = id
-    }
-    rows, err := s.db.Query("SELECT run_id,"+runColumns+" FROM runs WHERE run_id IN ("+strings.Join(placeholders, ",")+")", args...)
-    if err != nil {
-        return nil, errors.New("BAD_FORMAT")
-    }
-    defer rows.Close()
-    for rows.Next() {
-        record, err := scanRunRecord(rows.Scan)
-        if errors.Is(err, errRunNotFound) {
-            continue
-        }
-        if err != nil {
-            return nil, err
-        }
-        result[record.Request.RunID] = record
-    }
-    return result, rows.Err()
-}
-
 func timeValue(t *time.Time) any {
     if t == nil {
         return nil

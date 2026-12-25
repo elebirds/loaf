@@ -208,11 +208,11 @@ func TestPublicJSONContractExamples(t *testing.T) {
         if err := decoder.Decode(&e); err != nil || e.Schema != 1 {
             t.Fatal(file, err)
         }
-        if strings.Contains(file, "partial-history") {
+        if strings.Contains(file, "local-history") {
             var h execution.History
             decoder = json.NewDecoder(bytes.NewReader(e.Data))
             decoder.DisallowUnknownFields()
-            if err := decoder.Decode(&h); err != nil || h.Examined != 2 || h.Unresolved != 1 || len(h.Runs) != 2 || e.OK {
+            if err := decoder.Decode(&h); err != nil || h.Source != "local" || h.Total != 2 || len(h.Runs) != 2 || !e.OK || h.Runs[0].LastObservation == nil {
                 t.Fatal(file, err, h)
             }
         } else {

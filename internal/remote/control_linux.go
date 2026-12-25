@@ -51,8 +51,6 @@ func Serve(in io.Reader, out io.Writer) int {
         result, queueErr := QueueControl(ctx, req)
         response.Queue = &result
         err = queueErr
-    } else if err == nil && req.Action == "status-batch" {
-        response.Records, err = StatusBatch(req)
     } else if err == nil && req.Action == "clean" {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
@@ -156,49 +154,6 @@ func Handle(req wire.Request) (*wire.RunRecord, error) {
     default:
         return nil, errors.New("BAD_ACTION")
     }
-}
-
-// StatusBatch returns status records for multiple runs in one SSH call.
-func StatusBatch(req wire.Request) (map[string]*wire.RunRecord, error) {
-    if req.FormatVersion != wire.FormatVersion {
-        return nil, errors.New("BAD_FORMAT")
-    }
-    if !wire.CompatibleVersion(wire.Version, req.Version) {
-        return nil, errors.New("VERSION_MISMATCH")
-    }
-    if !identifier.MatchString(req.ProjectID) || len(req.RunIDs) == 0 || len(req.RunIDs) > 1000 {
-        return nil, errors.New("BAD_REQUEST")
-    }
-    root, err := resolveSafeRoot(req.Root)
-    if err != nil {
-        return nil, err
-    }
-    state, err := remotestate.Open(root, false)
-    if err != nil {
-        return nil, err
-    }
-    if err := state.VerifyProject(req.ProjectID); err != nil {
-        state.Close()
-        return nil, err
-    }
-    rawRecords, err := state.Runs(req.RunIDs)
-    state.Close()
-    if err != nil {
-        return nil, err
-    }
-    records := make(map[string]*wire.RunRecord, len(rawRecords))
-    runsDir := filepath.Join(root, "runs")
-    for _, id := range req.RunIDs {
-        r, ok := rawRecords[id]
-        if !ok || r == nil {
-            continue
-        }
-        dir := filepath.Join(runsDir, id)
-        evaluated := evaluateLiveStatus(dir, r)
-        stripPrivateRecord(evaluated)
-        records[id] = evaluated
-    }
-    return records, nil
 }
 
 func runPath(req wire.Request) (string, error) {

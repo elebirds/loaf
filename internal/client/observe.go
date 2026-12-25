@@ -14,14 +14,14 @@ import (
 
 // PSInput selects either one run or a bounded project history.
 type PSInput struct {
-    ID             string
-    JobKey         *string
-    Local          bool
-    Refresh        bool
-    Limit          *int
-    Target         *string
-    Statuses, Tags []string
-    Policy         CallPolicy
+    ID      string
+    JobKey  *string
+    Local   bool
+    Refresh bool
+    Limit   *int
+    Target  *string
+    Tags    []string
+    Policy  CallPolicy
 }
 
 // PSResult preserves distinct single-run, offline and list contracts.
@@ -38,15 +38,21 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "ps_selection")
     }
     single := in.ID != "" || in.JobKey != nil
-    if single && (in.Target != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
+    if single && (in.Target != nil || in.Limit != nil || in.Tags != nil) {
         selector := "run-id"
         if in.JobKey != nil {
             selector = "--job-key"
         }
         return PSResult{}, fault.Invalid(selector, "conflicting_arguments", "ps_list_only")
     }
+    if !single && (in.Local || in.Refresh) {
+        return PSResult{}, fault.Invalid("--local/--refresh", "missing_argument", "ps_single_only")
+    }
+    if in.Local && in.Refresh {
+        return PSResult{}, fault.Invalid("--local/--refresh", "conflicting_arguments", "ps_source_conflict")
+    }
     service := c.Runs
-    if in.Local {
+    if !single || in.Local {
         service = &execution.Service{Index: c.State, Observations: c.State}
     }
     if service == nil {
@@ -93,20 +99,14 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if in.Limit != nil {
         limit = *in.Limit
     }
-    if limit < 1 || limit > 1000 {
-        return PSResult{}, fault.Invalid("--limit", "out_of_range", "ps_invalid_limit")
-    }
-    filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Tags: in.Tags, Refresh: in.Refresh}
     if in.Target != nil && !config.ValidName(*in.Target) {
         return PSResult{}, fault.New("BAD_CONFIG", "invalid_target", nil)
     }
-    var history execution.History
-    if in.Local {
-        history, err = service.LocalHistory(ctx, project.ID, filters, limit)
-    } else {
-        history, err = service.History(ctx, project.ID, filters, limit, in.Policy.Batch)
+    history, err := service.History(project.ID, value(in.Target), in.Tags, limit)
+    if err != nil {
+        return PSResult{}, err
     }
-    return PSResult{History: &history}, err
+    return PSResult{History: &history}, nil
 }
 
 // WaitInput configures waiting with optional download and cloud shutdown.

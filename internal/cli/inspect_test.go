@@ -25,23 +25,11 @@ func TestRunTagsAndLocalFilters(t *testing.T) {
     if len(remote.req.Args) != 3 || remote.req.Args[1] != "--name" {
         t.Fatal(remote.req)
     }
-    for _, local := range []bool{false, true} {
-        args := []string{"status", "--tag", "ab", "--tag", "seed1", "--json"}
-        if local {
-            args = append(args, "--local")
-        }
-        code, out, stderr = run(t, o, args...)
-        var list struct {
-            Data execution.History `json:"data"`
-        }
-        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &list) != nil || len(list.Data.Runs) != 1 || list.Data.Runs[0].ID != accepted.Data.ID {
-            t.Fatal(code, out, stderr)
-        }
-        if local && (list.Data.Source != "local" || list.Data.Runs[0].Status != "unknown") {
-            t.Fatal(out)
-        }
+    if code, list := psResult(t, o, "status", "--tag", "ab", "--tag", "seed1"); code != 0 || list.Source != "local" ||
+        len(list.Runs) != 1 || list.Runs[0].ID != accepted.Data.ID || list.Runs[0].Status != "unknown" {
+        t.Fatal(code, list)
     }
-    if code, out, stderr := run(t, o, "status", "--local", "--tag", "absent", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"runs":[]`) {
+    if code, out, stderr := run(t, o, "status", "--tag", "absent", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"runs":[]`) {
         t.Fatal(code, out, stderr)
     }
 }
@@ -146,7 +134,7 @@ func TestOfflinePreparationIdentityDoesNotReplaceLatest(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
     }
-    code, out, stderr := run(t, o, "status", "--local", "--json")
+    code, out, stderr := run(t, o, "status", "--json")
     if code != 0 || stderr != "" || strings.Contains(out, preparation.ID) || remote.calls != 0 {
         t.Fatal("preparation changed navigation or contacted remote", code, out, stderr, remote.calls)
     }
@@ -243,7 +231,7 @@ func TestMissingIDNeverSelectsOtherAgentsRun(t *testing.T) {
             t.Fatal(args, code, out, stderr)
         }
     }
-    if code, list := psResult(t, o, "status", "--local"); code != 0 || list.Total != 0 {
+    if code, list := psResult(t, o, "status"); code != 0 || list.Total != 0 {
         t.Fatal(code, list)
     }
     if code, out, stderr := run(t, o, "wait", "--tag", "sweep", "--json"); code != 2 || stderr != "" {

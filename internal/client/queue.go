@@ -122,7 +122,7 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, request wire.Request
         return result, queueFailure(remote.Code, err)
     }
     switch command.Action {
-    case "list", "show", "status", wire.QueueActionListRuns:
+    case "list", "show", "status":
         return result, err
     case "enqueue":
         // Typed rejections can also be returned by adapters. SSH transport
@@ -330,41 +330,6 @@ func validAdmission(req queue.Request, ref task.RunRef) bool {
     default:
         return false
     }
-}
-
-// ListQueue reads admission state in one RPC for runs on the same frozen
-// connection and queue. Different queue targets fall back to per-run reads.
-func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) (map[string]queue.Request, error) {
-    var first task.RunRef
-    ids := make([]string, 0, len(refs))
-    saved := make(map[string]task.RunRef, len(refs))
-    for _, ref := range refs {
-        if ref.QueueTargetID == "" {
-            continue
-        }
-        if first.QueueTargetID == "" {
-            first = ref
-            first.ID = "" // This request targets the frozen ledger, not one run.
-        }
-        if ref.QueueTargetID == first.QueueTargetID && ref.ProjectID == first.ProjectID {
-            ids = append(ids, ref.ID)
-            saved[ref.ID] = ref
-        }
-    }
-    if len(ids) == 0 {
-        return nil, nil
-    }
-    result, err := q.call(ctx, first, wire.Request{Queue: &queue.Command{Action: wire.QueueActionListRuns, TargetID: first.QueueTargetID}, RunIDs: ids}, batch)
-    if err != nil {
-        return nil, err
-    }
-    requests := make(map[string]queue.Request, len(ids))
-    for _, req := range result.Requests {
-        if ref, ok := saved[req.RunID]; ok && validAdmission(req, ref) {
-            requests[req.RunID] = req
-        }
-    }
-    return requests, nil
 }
 
 // CancelQueuedRun durably cancels a queued/preparing run before dispatch, or returns

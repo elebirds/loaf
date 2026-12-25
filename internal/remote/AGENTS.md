@@ -25,7 +25,7 @@ or owning state. Command details live in the public guide and nearby tests.
   ownership and lifetime locks before signaling; `kill -0` alone is not sufficient.
   Cancellation of a client or log stream does not stop accepted work.
 - Host reboot (`current_boot_id != record.BootID`) is authoritative proof the old
-  process is dead: `status`/`status-batch` converge non-terminal records to terminal
+  process is dead: `status` converges non-terminal records to terminal
   `status="lost", reason="HOST_REBOOTED"`, unlocking queue slots and enabling clean.
   On the same boot, a live child group after Supervisor loss is
   `unknown / SUPERVISOR_LOST_CHILD_ALIVE`; keep its reservation until the group exits.

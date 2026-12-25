@@ -312,7 +312,7 @@ other = "完整任务 ID"
 other = "同步项目并启动可找回的后台任务。"
 
 [ps_short]
-other = "在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。"
+other = "列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。"
 
 [logs_short]
 other = "按完整任务 ID 查看或跟踪日志。"
@@ -324,7 +324,7 @@ other = "等待本次任务结束。省略时确认提交后返回。"
 other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
 
 [flag_limit]
-other = "最多查询多少条最近任务（1 到 1000）。"
+other = "本地历史显示条数上限（1–1000）。"
 
 [flag_tail]
 other = "初始日志尾部行数（0 到 10000）；每次响应还限制字节数。"
@@ -371,10 +371,7 @@ other = "已取消查看。远端已接管任务继续运行，可稍后查询�
 other = "检查 SSH 访问后再次查询原任务 ID；查询失败不代表训练失败。"
 
 [run_query_partial]
-other = "部分任务查询失败，已保留其他任务的成功结果。"
-
-[run_state_partial]
-other = "已保留任务观察结果，但部分本地状态保存失败。请检查 state_error 字段和本地状态目录权限。"
+other = "等待结束时尚未确认执行结果。请查询原任务 ID。"
 
 [run_state_save_failed]
 other = "本地状态保存失败：{{.Code}}"
@@ -383,10 +380,7 @@ other = "本地状态保存失败：{{.Code}}"
 other = "本地没有匹配该 ID 的任务。请核对完整 ID，并使用提交时的本地状态目录。"
 
 [run_not_found]
-other = "当前项目没有匹配的任务。用 loaf status --local 查看列表，或用 loaf status ID --local 找回原项目目录。"
-
-[runs_empty]
-other = "当前项目尚无已提交任务。"
+other = "当前项目没有匹配的任务。用 loaf status 查看列表，或用 loaf status ID --local 找回原项目目录。"
 
 [runs_truncated]
 other = "仅显示最近任务；可用 --limit 或已保存的任务 ID 查询更早任务。"
@@ -607,29 +601,18 @@ other = "已移除本地机器别名 {{.Target}}，保留任务和远端文件�
 [remove_reselect]
 other = "当前项目仍引用已移除的别名。发起新的远程操作前，请使用 loaf machine use <名称> 重新选择。"
 
-[ps_flag_status]
-other = "按状态筛选，可重复指定多个状态；查询失败的任务仍会显示。"
-
 [ps_flag_target]
 other = "列表模式按已保存的机器别名筛选，不改变任务连接。"
 
-[ps_invalid_status]
-other = "状态必须为 queued、starting、running、succeeded、failed、stopped、lost 或 unknown；可重复指定 --status。"
-
 [ps_invalid_limit]
-other = "status.limit 和 --limit 必须在 1 到 1000 之间；零不表示无限查询。"
+other = "--limit 的范围为 1 到 1000。"
 
 [ps_list_only]
-other = "--status、--tag、--target 和 --limit 只用于列表。请省略任务 ID 或 --job-key。"
+other = "--tag、--target 和 --limit 只用于历史列表。请省略任务 ID 或 --job-key。"
 
 [ps_no_matches]
-other = "本次有界查询中没有匹配的观测结果。"
+other = "本项目没有匹配的本地任务记录。"
 
-[ps_scan_summary]
-other = "已查询 {{.Total}} 个符合本地筛选条件的任务中的 {{.Count}} 个，匹配 {{.Matched}} 个。"
-
-[ps_unresolved]
-other = "保留查询失败的任务；无法确认它们是否符合状态筛选。"
 [clean_ids_arg]
 other = "<任务 ID>..."
 [clean_short]
@@ -1289,13 +1272,10 @@ other = "最多使用 16 个非空标签，每个标签限 64 个可打印字符
 other = "任务标签，可重复传入字面值；筛选时要求全部匹配。"
 
 [flag_ps_local]
-other = "只读本地任务资料，不连接或查询执行状态。"
+other = "离线查看单个任务的绑定和观测记录。"
 
 [ps_flag_tag]
 other = "要求包含此标签；重复指定时须全部匹配。"
-
-[ps_local_status]
-other = "本地资料不能满足实时状态筛选，请去掉 --status 或 --local。"
 
 [inspect_instance]
 other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{.ID}}。"
@@ -1629,9 +1609,6 @@ other = "查看状态：{{.Value}}"
 
 [run_next_follow]
 other = "持续日志：{{.Value}}"
-
-[batch_state_errors]
-other = "本地保存失败：{{.Count}}；未检查：{{.Total}}。"
 
 [preview_outputs]
 other = "输出：{{.Paths}}"
@@ -2378,7 +2355,7 @@ other = "调用云 API 自动关闭 {{.Target}} 失败（{{.Code}}）。"
 [run_auto_stop_skipped]
 other = "已跳过 {{.Target}} 的自动关机（{{.Code}}）。"
 [flag_ps_refresh]
-other = "强制向远端复查状态，忽略已缓存的终态结果。"
+other = "即使已缓存终态也从远端复查该任务。"
 [flag_queue_gpus]
 other = "队列管理的逗号分隔 GPU ID（省略时自动探测）。"
 [flag_queue_gpus_per_slot]
@@ -2485,9 +2462,6 @@ other = "已在本地强制清理记录"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "监督进程在任务退出前终止"
-
-[operation_stage_status-batch]
-other = "批量查询任务状态"
 
 [cloud_failure_canceled]
 other = "观察已取消。"
@@ -2905,3 +2879,12 @@ other = "从本机已登录的 google-colab-cli 导入 OAuth 凭证到 Loaf 凭�
 
 [cloud_colab_operation_unsupported]
 other = "Google Colab 运行时不支持此操作。请改用 cloud acquire、info、keepalive 或 release。"
+
+[ps_single_only]
+other = "--local 或 --refresh 需要任务 ID 或 --job-key。直接执行 loaf status 即可离线查看列表。"
+
+[ps_source_conflict]
+other = "--local 和 --refresh 只能选一个。"
+
+[ps_unobserved]
+other = "尚未观测"

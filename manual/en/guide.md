@@ -195,11 +195,11 @@ or [PyTorch GPU example](../../examples/torch/). Give coding agents
 ## Observe status, logs, and wait for a run
 
 ```bash
-loaf status                                 # Recent runs (cached for terminal runs)
+loaf status                                 # Local project history, no SSH
 loaf status <run-id> --json                 # Check once
 loaf wait <run-id> --timeout 5m --json      # Wait up to five minutes
-loaf status --refresh --json                # Force remote re-check for terminal runs
-loaf status --local --tag sweep --json      # Offline saved facts
+loaf status <run-id> --refresh --json       # Force remote re-check for terminal runs
+loaf status --tag sweep --json             # Offline saved facts
 loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
 loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
@@ -212,12 +212,12 @@ With the same local state, use full IDs from any directory for `status`,
 the ID. It lists the current project and supports `--tag` and `--job-key`.
 Use `status ID --local` to find the submitting directory without SSH.
 
-- **Fast status with terminal caching & batch RPC:** `loaf status` returns
-  already confirmed terminal runs (`succeeded`, `failed`, `stopped`, `lost`,
-  `cleaned`) directly from local SQLite—preventing dead/destroyed cloud
-  instances from causing permanent `QUERY_PARTIAL` errors. Active runs on the
-  same machine are queried together via a single `status-batch` RPC. Pass
-  `--refresh` to re-query remote hosts for terminal runs.
+- `loaf status` reads local project history without SSH. Each row shows
+  the submission time and the last observed state and time, if known.
+  An earlier queue admission does not prove a run is still waiting.
+  Use `status ID` or `status --job-key KEY` to check a single run. A saved
+  terminal result is reused unless you pass `--refresh`. Use `queue list`
+  for the selected machine’s live queue.
 - **Failure context** for one run includes up to 60 lines (32 KiB) of available
   output in `log_tail`. Lists and successful JSON waits omit logs.
   Use `loaf logs ID` to read them.
@@ -228,8 +228,8 @@ Use `status ID --local` to find the submitting directory without SSH.
   (rotating once to `output.log.prev`) so chatty progress bars never fill a
   small system disk.
 - **Filtering history.** `--target` and repeated `--tag` flags narrow the selection.
-  Loaf checks up to `--limit` runs (default 20, range 1–1000) and then filters
-  by `--status`. All supplied tags must match.
+  All tags must match. `--limit` bounds the number of rows shown (default 20,
+  range 1–1000).
 - **Waiting.** Start one wait per ID. Read `data.status` and `data.timed_out`.
   A timeout returns `WAIT_TIMEOUT`.
   Resume with `loaf wait ID` after a timeout, interruption or connection failure.
@@ -370,7 +370,7 @@ loaf run -- python3 train.py
 
 `--json` after the `run --` or `exec --` separator belongs to the remote
 program, not Loaf. Quoted empty strings remain empty argv elements. `--path`,
-`--tag`, and `--status` take literal values and repeat for
+and `--tag` take literal values and repeat for
 multiple items (no glob expansion on `--path`). `queue enable --gpus`
 and cloud `--gpu-model`, `--pool`, and `--region` accept
 CSV and repeated flags; `--region=` explicitly clears configured regions.

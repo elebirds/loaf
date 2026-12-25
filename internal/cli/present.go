@@ -75,30 +75,15 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     case execution.WaitResult:
         printRunDetail(out, r.View, l, true)
     case execution.History:
-        if r.Source == "local" {
-            fmt.Fprintln(out, l.Text("inspect_local"))
-        }
+        fmt.Fprintln(out, l.Text("inspect_local"))
         for _, run := range r.Runs {
             printRunRow(out, run, l)
         }
         if len(r.Runs) == 0 {
-            if len(r.Filters.Statuses) > 0 || r.Filters.Target != "" || len(r.Filters.Tags) > 0 {
-                fmt.Fprintln(out, l.Text("ps_no_matches"))
-            } else {
-                fmt.Fprintln(out, l.Text("runs_empty"))
-            }
-        }
-        if len(r.Filters.Statuses) > 0 || r.Filters.Target != "" || len(r.Filters.Tags) > 0 || r.Truncated {
-            fmt.Fprintln(out, l.Text("ps_scan_summary", map[string]any{"Count": r.Examined, "Total": r.Eligible, "Matched": r.Matched}))
-        }
-        if r.Unresolved > 0 {
-            fmt.Fprintln(out, l.Text("ps_unresolved"))
+            fmt.Fprintln(out, l.Text("ps_no_matches"))
         }
         if r.Truncated {
             fmt.Fprintln(out, l.Text("runs_truncated"))
-        }
-        if unexamined := max(0, r.Eligible-r.Examined); r.StateErrors > 0 || unexamined > 0 {
-            fmt.Fprintln(out, l.Text("batch_state_errors", map[string]any{"Count": r.StateErrors, "Total": unexamined}))
         }
     case checkResult:
         printCheck(out, r, l)

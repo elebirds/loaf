@@ -68,10 +68,9 @@ func runCheck(report ssh.Report) checkerStub {
 }
 
 type remoteStub struct {
-    control     func(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
-    observe     func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    statusBatch func(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error)
-    follow      func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
+    control func(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
+    observe func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
+    follow  func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
 func (r remoteStub) Control(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
@@ -80,10 +79,6 @@ func (r remoteStub) Control(ctx context.Context, target config.Target, runner st
 
 func (r remoteStub) Observe(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.Observation, error) {
     return r.observe(ctx, target, runner, req, batch)
-}
-
-func (r remoteStub) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
-    return r.statusBatch(ctx, target, runner, req, batch)
 }
 
 func (r remoteStub) Follow(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool, emit func(wire.LogEvent) error) error {
@@ -103,15 +98,6 @@ func testRunRemote(status, reason string) remoteStub {
         observe: func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.Observation, error) {
             record, err := control(ctx, target, runner, req, batch)
             return wire.Observation{Record: record}, err
-        },
-        statusBatch: func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
-            records := make(map[string]*wire.RunRecord, len(req.RunIDs))
-            for _, id := range req.RunIDs {
-                item := req
-                item.RunID = id
-                records[id], _ = control(ctx, target, runner, item, batch)
-            }
-            return records, nil
         },
         follow: func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
             return nil

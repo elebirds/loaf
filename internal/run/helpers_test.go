@@ -13,10 +13,9 @@ import (
 
 // A missing callback fails the test if the workflow makes an unexpected call.
 type remoteStub struct {
-    control     func(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
-    observe     func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    statusBatch func(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error)
-    follow      func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
+    control func(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
+    observe func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
+    follow  func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
 func (r remoteStub) Control(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (*wire.RunRecord, error) {
@@ -25,10 +24,6 @@ func (r remoteStub) Control(ctx context.Context, target config.Target, runner st
 
 func (r remoteStub) Observe(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.Observation, error) {
     return r.observe(ctx, target, runner, req, batch)
-}
-
-func (r remoteStub) StatusBatch(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (map[string]*wire.RunRecord, error) {
-    return r.statusBatch(ctx, target, runner, req, batch)
 }
 
 func (r remoteStub) Follow(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool, emit func(wire.LogEvent) error) error {
@@ -58,16 +53,11 @@ func followEvents(events []wire.LogEvent) func(context.Context, config.Target, s
 
 type queueObserverStub struct {
     observe func(context.Context, task.RunRef, bool) (*queue.Request, error)
-    list    func(context.Context, []task.RunRef, bool) (map[string]queue.Request, error)
     cancel  func(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 
 func (q queueObserverStub) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
     return q.observe(ctx, ref, batch)
-}
-
-func (q queueObserverStub) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) (map[string]queue.Request, error) {
-    return q.list(ctx, refs, batch)
 }
 
 func (q queueObserverStub) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {

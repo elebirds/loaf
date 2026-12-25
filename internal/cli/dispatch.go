@@ -47,8 +47,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         v := g.PS
         result, err := c.app.Projects.PS(ctx, client.PSInput{
             ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Limit: v.Limit,
-            Target:   g.Target,
-            Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
+            Target: g.Target, Tags: v.Tag, Policy: c.policy,
         })
         if result.View != nil {
             p.outsideProject = result.OutsideProject

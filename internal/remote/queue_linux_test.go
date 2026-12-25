@@ -461,49 +461,6 @@ func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T)
     }
 }
 
-func TestQueueListRunsNeverWakesOrAdoptsAndChecksFrozenIdentity(t *testing.T) {
-    dir, donor, store := queueFixture(t)
-    ctx := t.Context()
-    now := time.Now().UTC()
-    for _, name := range []string{"project", "other"} {
-        req := queue.Request{FormatVersion: queue.Version, RunID: "r_" + name, ProjectID: name, TargetID: store.TargetID, CreatedAt: now}
-        if _, err := store.Prepare(ctx, req, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
-            t.Fatal(err)
-        }
-        if _, err := store.Admit(ctx, req.RunID); err != nil {
-            t.Fatal(err)
-        }
-    }
-    request := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, ProjectID: "project",
-        RunIDs: []string{"r_project", "r_missing", "r_other"}, Queue: &queue.Command{Action: wire.QueueActionListRuns, TargetID: store.TargetID}}
-    read := func(identity queuestate.Identity) (queue.Result, error) {
-        return queueControlAt(ctx, request, dir, identity, func(string) error {
-            t.Fatal("per-run batch read woke the Coordinator")
-            return nil
-        })
-    }
-    result, err := read(donor)
-    if err != nil || len(result.Requests) != 1 || result.Requests[0].RunID != "r_project" || result.Requests[0].State != "queued" {
-        t.Fatalf("batch read: %+v %v", result, err)
-    }
-    request.Queue.TargetID = "wrong-ledger"
-    _, err = read(donor)
-    expectCode(t, err, "QUEUE_IDENTITY_MISMATCH")
-    request.Queue.TargetID = store.TargetID
-    for _, id := range []string{"r_project", "r_other"} {
-        if _, err := store.Cancel(ctx, id); err != nil {
-            t.Fatal(err)
-        }
-    }
-    clone := donor
-    clone.Host += "-clone"
-    _, err = read(clone)
-    expectCode(t, err, "QUEUE_IDENTITY_MISMATCH")
-    if _, err := read(donor); err != nil {
-        t.Fatalf("original ledger changed: %v", err)
-    }
-}
-
 func TestQueuePreparationRejectsOverlappingOutputsBeforeSync(t *testing.T) {
     q := queue.Request{RunID: "r_sample", ProjectID: "project"}
     spec := wire.Request{Action: "launch", Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}

@@ -27,7 +27,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 
 ## Observe, stop, or reclaim by ID
 
-- Use full IDs from any directory in the same local state for `status`, `logs`, `wait`, `pull`, `stop` and `clean`. Only `status` accepts no ID and then lists the current project. Downloads default to the original project's `loaf-results/ID`. Use `--into DIR` if that project has moved.
+- Use full IDs from any directory in the same local state for `status`, `logs`, `wait`, `pull`, `stop` and `clean`. Bare `status` lists local project history only. Read `last_observation` with its timestamp. Check `status ID` for the current outcome or `queue list` for the machine queue. Downloads default to the original project's `loaf-results/ID`. Use `--into DIR` if that project has moved.
 - Use `loaf stop ID --json` for one run, or `loaf stop ID1 ID2 --json` for an authorized batch. Check each row's `outcome`; canceling a wait or log stream never stops work.
 - With explicit permission for the whole cloud instance, `loaf cloud stop --run ID -y --json` checks a finished run's original machine. Use `loaf cloud start --run ID -y --json` for an authorized restart of a stopped original instance. See [loaf-cloud](../loaf-cloud/SKILL.md) for GPU waiting and disk quotes.
 - For `SUPERVISOR_LOST_CHILD_ALIVE`, stop the original ID; even force cleanup refuses the live group. Preview `loaf clean ID --dry-run --json`; delete with `-y` only after explicit authorization.

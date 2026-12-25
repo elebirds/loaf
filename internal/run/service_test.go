@@ -73,10 +73,6 @@ func (r *localRemote) Follow(context.Context, config.Target, string, wire.Reques
     return nil
 }
 
-func (*localRemote) StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error) {
-    panic("unexpected batch status")
-}
-
 func executionFixture(t *testing.T) (Service, SubmitInput, *localSender, *localRemote) {
     t.Helper()
     store := local.New(t.TempDir())

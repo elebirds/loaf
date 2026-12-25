@@ -17,6 +17,10 @@ type ObservationStore interface {
 
 func (s Service) localView(ref task.RunRef) (View, error) {
     v := view(ref, nil)
+    if ref.Cleanup == nil {
+        // Admission to a queue does not prove the run is still waiting.
+        v.Status = "unknown"
+    }
     if s.Observations != nil {
         observation, err := s.Observations.RunObservation(ref.ProjectID, ref.ID)
         if err != nil {

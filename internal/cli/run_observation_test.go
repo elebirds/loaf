@@ -206,7 +206,7 @@ func TestWaitCLIAndOfflineObservations(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr = run(t, o, "status", "--local", "--lang", lang)
+        code, out, stderr = run(t, o, "status", "--lang", lang)
         if code != 0 || stderr != "" || out == "" {
             t.Fatal(code, out, stderr)
         }
@@ -248,8 +248,11 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
                 t.Fatal("terminal result lost its reason", tc, out)
             }
             out.Reset()
+            stamp := time.Now().UTC()
+            view.CreatedAt = stamp.Add(-time.Minute)
+            view.LastObservation = &task.ObservedRun{Status: tc.status, Phase: tc.phase, ObservedAt: stamp}
             printRunRow(out, view, locale)
-            if !strings.Contains(out.String(), phase) {
+            if !strings.Contains(out.String(), phase) || !strings.Contains(out.String(), stamp.Format(time.RFC3339)) {
                 t.Fatal(out)
             }
             for _, active := range []string{"running command", "running setup", "copying source", "starting supervisor", "执行命令", "准备环境", "复制源码", "启动监督进程"} {

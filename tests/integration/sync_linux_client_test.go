@@ -91,7 +91,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     var history struct {
         Data execution.History `json:"data"`
     }
-    if out := invoke("status", "--status", "failed", "--target", "self", "--json"); json.Unmarshal(out, &history) != nil || history.Data.Matched != 1 || history.Data.Unresolved != 0 || len(history.Data.Runs) != 1 || history.Data.Runs[0].ID != failed.ID {
+    if out := invoke("status", "--target", "self", "--json"); json.Unmarshal(out, &history) != nil || history.Data.Source != "local" || len(history.Data.Runs) != 1 || history.Data.Runs[0].ID != failed.ID {
         t.Fatal(string(out))
     }
     invoke("status", ran.Data.ID, "--json")

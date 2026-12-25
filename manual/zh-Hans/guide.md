@@ -122,11 +122,11 @@ loaf run -- python3 train.py --input data/train.csv
 ## 观察状态、日志与单任务等待
 
 ```bash
-loaf status                                 # 最近任务（已终态走本地缓存）
+loaf status                                 # 本地项目历史，无需连接远端
 loaf status <run-id> --json                 # 查询一次
 loaf wait <run-id> --timeout 5m --json      # 最多等待五分钟
-loaf status --refresh --json                # 强制远端复查已终态任务
-loaf status --local --tag sweep --json      # 离线查看本地保存事实
+loaf status <run-id> --refresh --json       # 强制远端复查已终态任务
+loaf status --tag sweep --json             # 离线查看本地保存事实
 loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务状态
 loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
@@ -136,11 +136,11 @@ loaf wait r_A --pull --json         # 等待该任务并自动拉回产物
 
 使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
 
-- **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
+- `loaf status` 仅读取本项目的本地历史，显示提交时间和上次观测的状态与时间。入队回执无法证明任务仍在等待。用 `status ID` 或 `status --job-key KEY` 查询单个任务，已知终态默认使用缓存，加 `--refresh` 可远端复查。用 `queue list` 查看所选机器的实时队列。
 - **失败日志**在单个任务的 `log_tail` 中，最多 60 行（32 KiB）。列表和等待成功的 JSON 结果省略日志。查看输出用 `loaf logs ID`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
-- **筛选历史。** `--target` 和 `--tag` 先筛选任务，多个标签需全部匹配。Loaf 最多检查 `--limit` 条（默认 20，范围 1–1000），再按 `--status` 过滤。
+- **筛选历史。** `--target` 和 `--tag` 先筛选任务，多个标签需全部匹配。筛选后最多显示 `--limit` 条（默认 20，范围 1–1000）。
 - **等待任务。** 每个任务分别执行一次等待。读取 `data.status` 和 `data.timed_out`。超时返回 `WAIT_TIMEOUT`。超时、中断或断线后用 `loaf wait ID` 续等。取消等待或日志跟踪不会停止远端执行。下载失败时只需重试 `loaf pull ID`。
 
 ## 前台机器操作、交互 SSH 与端口转发
@@ -225,7 +225,7 @@ loaf sync --dry-run
 loaf run -- python3 train.py
 ```
 
-`run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path`、`--tag`、`--status` 接收字面值并可重复传入（`--path` 不做通配符展开）。`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。
+`run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path` 和 `--tag` 接收字面值并可重复传入（`--path` 不做通配符展开）。`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。
 
 布尔显式覆盖使用 `--checksum=false`。省略会继承低优先级配置，而显式 `false`、`0`、`0s` 和允许的空字符串会覆盖它们。时长必须带单位（`10s`、`30m`），内存下限使用 `GiB`，算力价格上限使用人民币十进制字符串。
 

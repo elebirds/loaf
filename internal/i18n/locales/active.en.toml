@@ -312,7 +312,7 @@ other = "Full run ID"
 other = "Sync and start a durable background task."
 
 [ps_short]
-other = "Check a full run ID from any directory. Job keys and lists use the current project."
+other = "List local project history or check one run by ID or project job key."
 
 [logs_short]
 other = "Read or follow logs by full run ID."
@@ -324,7 +324,7 @@ other = "Wait for this run to finish. Omit to return after submission."
 other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
 
 [flag_limit]
-other = "Maximum recent runs to query (1 to 1000)."
+other = "Maximum local runs to show (1–1000)."
 
 [flag_tail]
 other = "Initial log tail lines (0 to 10000); each response is also byte-bounded."
@@ -371,10 +371,7 @@ other = "Observation canceled. Accepted remote work continues; query the saved r
 other = "Query the saved run ID again after checking SSH access. A query failure does not mean training failed."
 
 [run_query_partial]
-other = "Some runs could not be queried; successful rows are included."
-
-[run_state_partial]
-other = "Run observations are included, but some local state updates failed. Check the state_error fields and local state permissions."
+other = "The wait ended without a confirmed outcome. Check the original run ID."
 
 [run_state_save_failed]
 other = "local state save failed: {{.Code}}"
@@ -383,10 +380,7 @@ other = "local state save failed: {{.Code}}"
 other = "No saved run matches this ID. Check the full ID and use the same local state directory as the submission."
 
 [run_not_found]
-other = "No matching run in this project. Use loaf status --local to list runs or loaf status ID --local to find the original project."
-
-[runs_empty]
-other = "No submitted runs in this project."
+other = "No matching run in this project. Use loaf status to list runs or loaf status ID --local to find the original project."
 
 [runs_truncated]
 other = "Showing recent runs only. Use --limit or a saved run ID for older tasks."
@@ -607,29 +601,18 @@ other = "Removed local machine alias {{.Target}}. Runs and remote files were kep
 [remove_reselect]
 other = "This project still names the removed alias. Select another with loaf machine use <name> before new remote operations."
 
-[ps_flag_status]
-other = "Keep observations with this status; repeat for alternatives. Query failures remain visible."
-
 [ps_flag_target]
 other = "Filter saved machine aliases in list mode; never redirect a run."
 
-[ps_invalid_status]
-other = "Status must be queued, starting, running, succeeded, failed, stopped, lost, or unknown; repeat --status for alternatives."
-
 [ps_invalid_limit]
-other = "status.limit and --limit must be between 1 and 1000; zero is not an unlimited query."
+other = "--limit must be between 1 and 1000."
 
 [ps_list_only]
-other = "--status, --tag, --target and --limit apply only to lists. Omit the run ID or --job-key."
+other = "--tag, --target and --limit only apply to project history. Omit the run ID or --job-key."
 
 [ps_no_matches]
-other = "No matching observations in this bounded scan."
+other = "No matching runs in local project history."
 
-[ps_scan_summary]
-other = "Examined {{.Count}} of {{.Total}} eligible saved runs; {{.Matched}} matched."
-
-[ps_unresolved]
-other = "Rows with query errors are retained; their status filter match could not be confirmed."
 [clean_ids_arg]
 other = "<run-id>..."
 [clean_short]
@@ -1289,13 +1272,10 @@ other = "Use up to 16 printable, nonempty tags of at most 64 characters each."
 other = "Task tag; repeat for multiple literal tags (selection requires all tags)."
 
 [flag_ps_local]
-other = "Read saved task facts only; do not connect or query execution status."
+other = "Show the saved binding and observations for one run offline."
 
 [ps_flag_tag]
 other = "Require this saved tag; repeat to require all tags."
-
-[ps_local_status]
-other = "Local task facts cannot satisfy live status filters. Omit --status or --local."
 
 [inspect_instance]
 other = "Bound instance: {{.Provider}}/{{.Product}}, account {{.Account}}, ID {{.ID}}."
@@ -1629,9 +1609,6 @@ other = "Status: {{.Value}}"
 
 [run_next_follow]
 other = "Live log: {{.Value}}"
-
-[batch_state_errors]
-other = "Local save failures: {{.Count}}; unexamined: {{.Total}}."
 
 [preview_outputs]
 other = "Outputs: {{.Paths}}"
@@ -2378,7 +2355,7 @@ other = "Cloud API auto-stop failed for {{.Target}} ({{.Code}})."
 [run_auto_stop_skipped]
 other = "Skipped auto-stop for {{.Target}} ({{.Code}})."
 [flag_ps_refresh]
-other = "Force a live remote check even for cached terminal runs."
+other = "Query one run remotely even if its final state is cached."
 [flag_queue_gpus]
 other = "Comma-separated GPU IDs managed by the queue (auto-detected if omitted)."
 [flag_queue_gpus_per_slot]
@@ -2485,9 +2462,6 @@ other = "record force-cleaned locally"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "supervisor terminated before exit"
-
-[operation_stage_status-batch]
-other = "batch status query"
 
 [cloud_failure_canceled]
 other = "Observation canceled."
@@ -2905,3 +2879,12 @@ other = "Import an existing google-colab-cli OAuth token into Loaf's credential 
 
 [cloud_colab_operation_unsupported]
 other = "This operation is not supported for Google Colab runtimes. Use cloud acquire, info, keepalive, or release instead."
+
+[ps_single_only]
+other = "Use --local or --refresh with a run ID or --job-key. Bare status already lists saved runs offline."
+
+[ps_source_conflict]
+other = "Choose either --local or --refresh."
+
+[ps_unobserved]
+other = "No observation yet"

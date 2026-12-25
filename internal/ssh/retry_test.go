@@ -105,7 +105,7 @@ func TestSilentReadFailureRetriesOnlyAfterItsPrivateMasterExited(t *testing.T) {
 
 func TestReadRecoveryNeverReplaysMutations(t *testing.T) {
     for action, want := range map[string]int{
-        "version": 2, "status": 2, "status-batch": 2, "observe": 2, "outputs": 2,
+        "version": 2, "status": 2, "observe": 2, "outputs": 2,
         "launch": 1, "stop": 1, "clean": 1,
     } {
         t.Run(action, func(t *testing.T) {

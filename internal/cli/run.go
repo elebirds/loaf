@@ -201,29 +201,17 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
 
 // printRunRow keeps navigation compact without hiding errors or dated facts.
 func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
-    fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, localizedRunState(v.Status, l))
-    printRunDuration(out, v, l)
+    fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, v.CreatedAt.Format(time.RFC3339))
+    if v.CleanedAt != nil {
+        fmt.Fprint(out, "  "+localizedRunState(v.Status, l))
+    } else if last := v.LastObservation; last != nil {
+        fmt.Fprint(out, l.Text("last_observation", map[string]any{"Value": localizedRunState(last.Status, l), "Code": localizedRunPhase(last.Phase, l), "Stage": last.ObservedAt.Format(time.RFC3339)}))
+    } else {
+        fmt.Fprint(out, "  "+l.Text("ps_unobserved"))
+    }
     fmt.Fprintln(out)
-    if !v.CreatedAt.IsZero() {
-        fmt.Fprintln(out, "  "+v.CreatedAt.Format(time.RFC3339))
-    }
-    if v.Phase != "" {
-        fmt.Fprintln(out, "  "+localizedRunPhase(v.Phase, l))
-    }
-    if v.Reason != "" {
-        fmt.Fprintln(out, "  "+localizedRunReason(v.Reason, l))
-    }
     if v.Submission == "uncertain" {
         fmt.Fprintln(out, "  "+l.Text("run_submission_uncertain"))
-    }
-    if v.QueryError != "" {
-        fmt.Fprintln(out, "  "+l.Text("run_query")+": "+v.QueryError)
-    }
-    if v.StateError != "" {
-        fmt.Fprintln(out, "  "+l.Text("run_state_save_failed", map[string]any{"Code": v.StateError}))
-    }
-    if v.LastObservation != nil {
-        fmt.Fprintln(out, l.Text("last_observation", map[string]any{"Value": localizedRunState(v.LastObservation.Status, l), "Code": localizedRunPhase(v.LastObservation.Phase, l), "Stage": v.LastObservation.ObservedAt.Format(time.RFC3339)}))
     }
     if v.LastQueryFailure != nil {
         fmt.Fprintln(out, l.Text("last_query_failure", map[string]any{"Code": v.LastQueryFailure.Code, "Stage": v.LastQueryFailure.Stage, "Value": v.LastQueryFailure.ObservedAt.Format(time.RFC3339)}))

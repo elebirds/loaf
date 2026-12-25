@@ -48,10 +48,10 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
         }
         return code, response.Data
     }
-    if code, data := list("--status", "failed", "--limit", "1"); code != 0 || data.Examined != 1 || data.Matched != 0 || !data.Truncated || len(data.Runs) != 0 {
+    if code, data := list("--limit", "1"); code != 0 || data.Total != 3 || !data.Truncated || len(data.Runs) != 1 || data.Runs[0].ID != other.ID {
         t.Fatal(code, data)
     }
-    if code, data := list("--status", "failed", "--target", "lab"); code != 0 || data.Eligible != 2 || data.Matched != 1 || data.Truncated || len(data.Runs) != 1 || data.Runs[0].ID != failed.ID {
+    if code, data := list("--target", "lab"); code != 0 || data.Total != 2 || data.Truncated || len(data.Runs) != 2 || data.Runs[0].ID != failed.ID || data.Runs[0].LastObservation == nil || data.Runs[0].LastObservation.Status != "failed" {
         t.Fatal(code, data)
     }
     settings := config.New(project, filepath.Join(project, "config"), filepath.Join(project, "state"))
@@ -83,7 +83,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if kept := runCLI(t, project, "logs", failed.ID, "--json"); kept.ID != failed.ID || kept.Log == nil || !strings.Contains(kept.Log.Text, "saved-log") {
         t.Fatal(kept)
     }
-    if code, data := list("--target", "lab"); code != 0 || data.Matched != 2 {
+    if code, data := list("--target", "lab"); code != 0 || data.Total != 2 {
         t.Fatal(code, data)
     }
     // Replacing a connection must not redirect previously saved observations.
@@ -97,8 +97,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if err != nil || !reflect.DeepEqual(refs, after) {
         t.Fatal(after, err)
     }
-    // An authentication failure on another saved target leaves real successful
-    // observations intact, including when a status filter cannot match it yet.
+    // An unavailable target must not trigger SSH or a partial list failure.
     unavailable := refs[0]
     unavailable.ID = "r_ffffffffffffffffffffffff"
     unavailable.Target = "unavailable"
@@ -109,9 +108,9 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if err := store.SaveRun(context.Background(), unavailable); err != nil {
         t.Fatal(err)
     }
-    if code, data := list("--status", "failed", "--limit", "4"); code != 1 || data.Unresolved != 1 || data.Matched != 1 || len(data.Runs) != 2 || data.Runs[0].Status != "unknown" || data.Runs[0].QueryError == "" || data.Runs[1].ID != failed.ID {
+    if code, data := list("--target", "unavailable"); code != 0 || len(data.Runs) != 1 || data.Runs[0].Status != "unknown" || data.Runs[0].LastQueryFailure != nil || data.Runs[0].ID != unavailable.ID {
         t.Fatal(code, data)
     }
     f.shell(`test -s "$1/runs/$2/output.log"; test -d "$1/runs/$2/work"`, failed.RemoteDir, failed.ID)
-    t.Log("packaged CLI: bounded filters, inclusive attempt times, partial SSH failures, removed defaults and frozen connection bindings passed")
+    t.Log("packaged CLI: offline history, saved observations, removed defaults and frozen connection bindings passed")
 }

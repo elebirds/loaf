@@ -21,7 +21,7 @@
 | 命令 | 最简调用 | 用途 |
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
-| `loaf status` | `loaf status` | 在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。 |
+| `loaf status` | `loaf status` | 列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。 |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
 | `loaf stop` | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止一个或多个任务。 |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |

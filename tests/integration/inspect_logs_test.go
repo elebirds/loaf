@@ -97,15 +97,15 @@ func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
     })
 
     // Listing runs omits logs and preserves failure tails for single-ID reads.
-    code, out = cli(t, project, "status", "--status", "failed", "--refresh", "--json")
+    code, out = cli(t, project, "status", "--json")
     var history struct {
         Data execution.History `json:"data"`
     }
     if code != 0 || json.Unmarshal(out, &history) != nil || len(history.Data.Runs) != 2 {
-        t.Fatalf("status list --refresh --json failed: code=%d out=%s", code, string(out))
+        t.Fatalf("status list --json failed: code=%d out=%s", code, string(out))
     }
     for _, r := range history.Data.Runs {
-        if r.LogTail != "" || r.Log != nil || r.LastObservation != nil {
+        if r.LogTail != "" || r.Log != nil || r.LastObservation == nil || r.LastObservation.Status != "failed" || r.LastObservation.LogTail != "" {
             t.Fatalf("list repeated failure details: %+v", r)
         }
         cached := runCLI(t, project, "status", r.ID, "--json")

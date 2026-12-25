@@ -111,11 +111,10 @@ type runCommand struct {
 
 type psCommand struct {
     ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
-    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --tag"`
+    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --target --tag"`
     Limit   *int     `help:"flag_limit" builtin-default:"20"`
-    Status  []string `sep:"none" help:"ps_flag_status" ux-group:"conditions"`
-    Local   bool     `help:"flag_ps_local"`
-    Refresh bool     `help:"flag_ps_refresh" ux-group:"advanced"`
+    Local   bool     `help:"flag_ps_local" conflicts-with:"--refresh"`
+    Refresh bool     `help:"flag_ps_refresh" conflicts-with:"--local" ux-group:"advanced"`
     Tag     []string `sep:"none" help:"ps_flag_tag" ux-group:"conditions"`
 }
 

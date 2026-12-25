@@ -89,18 +89,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     }
     command := req.Queue
     machineQuery := command.Action == "status" || command.Action == "list"
-    runQuery := command.Action == "show" || command.Action == wire.QueueActionListRuns
-    write := !machineQuery && !runQuery
-    if command.Action == wire.QueueActionListRuns {
-        if command.TargetID == "" || !identifier.MatchString(req.ProjectID) || len(req.RunIDs) == 0 || len(req.RunIDs) > 1000 {
-            return result, errors.New("QUEUE_BAD_REQUEST")
-        }
-        for _, id := range req.RunIDs {
-            if !identifier.MatchString(id) {
-                return result, errors.New("QUEUE_BAD_REQUEST")
-            }
-        }
-    }
+    write := !machineQuery && command.Action != "show"
     path := filepath.Join(root, "state.sqlite3")
     if command.Action != "enable" && command.Action != "reset" {
         if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
@@ -273,21 +262,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         for _, e := range entries {
             result.Requests = append(result.Requests, e.Request)
         }
-    case wire.QueueActionListRuns:
-        result.Requests = []queue.Request{}
-        for _, id := range req.RunIDs {
-            e, err := store.Run(ctx, id)
-            if errors.Is(err, sql.ErrNoRows) {
-                continue
-            }
-            if err != nil {
-                return queue.Result{}, err
-            }
-            if e.Request.ProjectID == req.ProjectID {
-                result.Requests = append(result.Requests, e.Request)
-            }
-        }
-        return result, nil
     case "cancel":
         r := command.Request
         if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || r.FormatVersion != queue.Version || r.CreatedAt.IsZero() || !identifier.MatchString(r.RunID) || !identifier.MatchString(r.ProjectID) || !filepath.IsAbs(req.Root) {

@@ -72,13 +72,13 @@ func TestWaitReturnsQueryFailureWithoutWaitingForTimeout(t *testing.T) {
 
 func TestCanceledWaitNeverLaunches(t *testing.T) {
     refs := historyRefs()[:3]
-    remote := &historyRemote{}
+    remote := observedRun("running", context.Canceled)
     s := Service{Index: historyIndex{refs}, Remote: remote}
     ctx, cancel := context.WithCancel(t.Context())
     cancel()
     _, err := s.Wait(ctx, refs[0], WaitOptions{})
-    if errorCode(err) != "OBSERVATION_CANCELED" || remote.launches != 0 {
-        t.Fatal(err, remote.launches)
+    if errorCode(err) != "OBSERVATION_CANCELED" {
+        t.Fatal(err)
     }
     lookup := func(id string) (task.RunRef, error) { return s.Index.Run("project", id) }
     for _, ids := range [][]string{{}, {"run-0", "run-0"}, {"missing"}} {

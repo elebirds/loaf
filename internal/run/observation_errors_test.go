@@ -146,22 +146,6 @@ func TestFollowConfirmationSaveFailureDoesNotConsumeOrReconnect(t *testing.T) {
     }
 }
 
-func TestBatchObservationSeparatesLocalStateFailures(t *testing.T) {
-    refs := historyRefs()[:2]
-    remote := &historyRemote{status: map[string]string{"run-0": "failed", "run-1": "succeeded"}}
-    service := Service{Index: historyIndex{refs}, Remote: remote, Observations: failingObservations{}}
-    history, err := service.History(context.Background(), "project", HistoryFilters{Statuses: []string{"succeeded"}}, 2, true)
-    if errorCode(err) != "STATE_PARTIAL" || history.Unresolved != 0 || history.StateErrors != 2 || history.Matched != 1 || len(history.Runs) != 2 {
-        t.Fatal(history, err)
-    }
-    for _, ref := range refs {
-        v, err := service.Wait(context.Background(), ref, WaitOptions{Timeout: time.Second, Batch: true})
-        if err == nil || v.QueryError != "" || v.StateError != "BAD_CONFIG" || v.ObservedAt.IsZero() || !wire.Terminal(v.Status) {
-            t.Fatal(v, err)
-        }
-    }
-}
-
 func TestFollowPreparationFailureKeepsQueryErrorWhenRememberAlsoFails(t *testing.T) {
     for _, failSave := range []bool{false, true} {
         service, input, _, _ := executionFixture(t)

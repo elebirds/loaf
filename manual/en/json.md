@@ -85,7 +85,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 - `query_error`: remote observation failed; not a training failure.
 - `state_error`: local persistence failed; verified remote status/exit still
   counts.
-- `--local` shows dated saved facts in `last_observation`. Regular status
+- Lists and `status ID --local` show dated saved facts in `last_observation`. Single-run status
   reports a cached terminal outcome once at the top level.
   `last_query_failure` records the most recent query failure.
 
@@ -105,7 +105,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | --- | --- |
 | `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
 | `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
-| `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
+| `status` | `source` is `local`. `runs` contains up to `limit` entries. `total` counts all local matches before the limit. `truncated` means more entries matched. Read `last_observation.status` and `last_observation.observed_at` for saved facts. A missing observation means no known reading. |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
 | `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `tags`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
@@ -296,5 +296,5 @@ results verified by contract tests:
 - [Successful experiment](../examples/succeeded.json): operation exit 0.
 - [Failed experiment, successful query](../examples/training-failed.json): operation exit 0, training exit 7.
 - [Accepted task, observation failure](../examples/accepted-unreachable.json): operation exit 1; keep the ID.
-- [Partial history](../examples/partial-history.json): operation exit 1; keep both rows.
+- [Local history](../examples/local-history.json) shows runs with and without a saved observation.
 - [Verified result, local save failure](../examples/state-error.json): operation exit 2; keep the verified outcome.

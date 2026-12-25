@@ -34,14 +34,12 @@ type RunIndex interface {
 type Remote interface {
     Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
     Observe(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error)
-    StatusBatch(context.Context, config.Target, string, wire.Request, bool) (map[string]*wire.RunRecord, error)
     Follow(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error
 }
 
 // QueueObserver reads and cancels admission facts for a frozen queued Run.
 type QueueObserver interface {
     ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error)
-    ListQueue(context.Context, []task.RunRef, bool) (map[string]queue.Request, error)
     CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 

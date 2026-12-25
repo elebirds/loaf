@@ -139,6 +139,7 @@ loaf run --target gpu --wait --pull --json -- python3 train.py
 Waiting has no default deadline. Add `--timeout 30m` to limit local waiting.
 After a timeout, continue with `loaf wait RUN_ID --pull --json` from any directory using the same local state.
 Use `loaf pull ID1 ID2` to retrieve several runs later. Add `--into DIR` to download one or more runs to `DIR/<run-id>`.
+`loaf status` lists local project history offline. Check one run with `loaf status ID` or view the machine queue with `loaf queue list`.
 If you submitted with a job key and only have that key, use
 `loaf status --job-key KEY --json` to get the original ID and status together.
 If a sync fails with `data.reason = "NOT_SUBMITTED"`, fix the reported problem

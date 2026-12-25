@@ -113,6 +113,7 @@ loaf run --target gpu --wait --pull --json -- python3 train.py
 ```
 
 默认等到任务结束。加 `--timeout 30m` 可限制本地等待时间。超时后，共用同一本地状态库的任意目录都可用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`。单个或多个任务都可加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
+`loaf status` 离线列出本项目的历史。用 `loaf status ID` 查询单个任务，用 `loaf queue list` 查看机器队列。
 若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 若同步失败且 `data.reason` 为 `NOT_SUBMITTED`，先解决提示的问题，再提交新任务。提交结果未确认时，用 `loaf status ID --json` 查询原 ID。详见[提交失败后的处理](manual/zh-Hans/guide.md#提交失败后的处理)。
 

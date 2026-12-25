@@ -58,7 +58,7 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
         }
     }
     // A removed alias still identifies the original bound historical runs.
-    code, out := cli(t, project, "status", "--target", "lab", "--status", "succeeded", "--json")
+    code, out := cli(t, project, "status", "--target", "lab", "--json")
     var list struct {
         Data struct {
             Runs []execution.View `json:"runs"`

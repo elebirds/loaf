@@ -62,7 +62,7 @@ own settings after an explicit save.
   `modernc.org/sqlite` directly without an ORM.
 - `internal/remote` owns Linux directories, `FICLONE` CoW snapshots,
   `shared_dirs` mounts, unified `bash` + `exec "$@"` execution, event-driven
-  Supervisors, on-demand GPU Coordinators, `status-batch`,
+  Supervisors, on-demand GPU Coordinators,
   output validation (including internal absolute symlinks inside `work`), and
   unified stop/clean. It does not depend on CLI, local configuration, or cloud
   accounts. `cmd/loaf-runner` dispatches control requests, Supervisors, and

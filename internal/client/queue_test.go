@@ -118,17 +118,6 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
         for _, e := range entries {
             result.Requests = append(result.Requests, e.Request)
         }
-    case wire.QueueActionListRuns:
-        if c.TargetID == "" || c.TargetID != r.store.TargetID {
-            return result, errors.New("unbound queue list")
-        }
-        for _, id := range req.RunIDs {
-            e, eErr := r.store.Run(ctx, id)
-            if eErr != nil {
-                return result, eErr
-            }
-            result.Requests = append(result.Requests, e.Request)
-        }
     default:
         return result, errors.New("unexpected action")
     }
@@ -165,13 +154,13 @@ func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T)
         public = append(public, got.Run)
     }
     c.Settings.Targets["lab"] = config.Target{Destination: "replacement-host"}
-    order := len(*remote.order)
-    result, err := q.ListQueue(t.Context(), refs, true)
-    if err != nil || len(result) != 2 || !slices.Equal((*remote.order)[order:], []string{wire.QueueActionListRuns}) ||
-        remote.targets[len(remote.targets)-1] != "original-host" {
-        t.Fatalf("batch admission read: %+v %v, calls=%v, targets=%v", result, err, *remote.order, remote.targets)
+    for _, ref := range refs {
+        result, err := q.ObserveQueue(t.Context(), ref, true)
+        if err != nil || result.RunID != ref.ID || remote.targets[len(remote.targets)-1] != "original-host" {
+            t.Fatalf("admission read: %+v %v, targets=%v", result, err, remote.targets)
+        }
+        public = append(public, result)
     }
-    public = append(public, result)
     encoded, err := json.Marshal(public)
     if err != nil {
         t.Fatal(err)
@@ -336,7 +325,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
         t.Fatalf("did not recover original request: %+v %v", recovered, err)
     }
     history, err := q.Projects.PS(ctx, PSInput{})
-    if err != nil || len(history.History.Runs) != 1 || history.History.Runs[0].Status != "queued" || history.History.Runs[0].ID != ref.ID {
+    if err != nil || len(history.History.Runs) != 1 || history.History.Runs[0].Submission != "uncertain" || history.History.Runs[0].Status != "unknown" || history.History.Runs[0].ID != ref.ID {
         t.Fatalf("status did not expose the original uncertain admission: %+v %v", history.History, err)
     }
     if remote.targets[len(remote.targets)-1] != "original-host" {

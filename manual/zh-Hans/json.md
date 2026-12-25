@@ -42,7 +42,7 @@
 - `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
 - `query_error`：远端查询失败，不代表训练失败。
 - `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。
-- `--local` 在 `last_observation` 中显示带时间戳的本地记录。普通查询命中终态缓存时只在顶层显示一次结果。`last_query_failure` 单独记录最近一次查询失败。
+- 列表和 `status ID --local` 在 `last_observation` 中显示带时间戳的本地记录。普通查询命中终态缓存时只在顶层显示一次结果。`last_query_failure` 单独记录最近一次查询失败。
 
 已保存任务的 `version` 保留来源软件版本。从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端兼容较早正式 `1.x` 格式，详见[升级说明](upgrading.md)。
 
@@ -54,7 +54,7 @@
 | --- | --- |
 | `run`、`status ID`、`status --job-key KEY`、`stop ID`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
 | `stop ID1 ID2 …` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
-| `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
+| `status` | `source` 为 `local`。`runs` 最多返回 `limit` 条记录，`total` 为筛选后、截断前的总数，`truncated` 表示还有更多记录。用 `last_observation.status` 和 `last_observation.observed_at` 读取上次观测，缺失表示没有观测记录。 |
 | `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
 | `run --dry-run` | `run_mode`（`auto` 或 `direct`）、`wait`（布尔值）、可选 `timeout_millis`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、可选 `pull`、`job_key`、`tags`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
@@ -159,5 +159,5 @@ loaf help run --json
 - [实验成功](../examples/succeeded.json)：操作退出码 0。
 - [实验失败但查询成功](../examples/training-failed.json)：操作退出码 0，训练退出码 7。
 - [已接管但查询失败](../examples/accepted-unreachable.json)：操作退出码 1，保留原 ID。
-- [部分历史查询失败](../examples/partial-history.json)：操作退出码 1，保留全部行。
+- [本地历史](../examples/local-history.json) 展示有观测记录和没有观测记录的两种情况。
 - [结果已确认但本地保存失败](../examples/state-error.json)：操作退出码 2，保留已确认结果。

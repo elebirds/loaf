@@ -17,10 +17,6 @@ const ActionCheckIdle = "check-idle"
 // ActionCancelAutoStop disarms the remote shutdown authorized for one run.
 const ActionCancelAutoStop = "cancel-autostop"
 
-// QueueActionListRuns reads selected runs' queue admissions without waking
-// dispatch or rebinding the saved queue identity.
-const QueueActionListRuns = "list-runs"
-
 // Stop defaults apply to new supervisors; existing runs keep their bound runner.
 const (
     DefaultStopGrace = 10 * time.Second
@@ -39,7 +35,6 @@ type Request struct {
     Root                     string            `json:"root,omitempty"`
     ProjectID                string            `json:"project_id,omitempty"`
     RunID                    string            `json:"run_id,omitempty"`
-    RunIDs                   []string          `json:"run_ids,omitempty"`
     QueueTargetID            string            `json:"queue_target_id,omitempty"`
     JobKey                   string            `json:"job_key,omitempty"`
     Target                   string            `json:"target,omitempty"`
@@ -89,17 +84,16 @@ type Error struct {
 
 // Response is the single control response on SSH stdout.
 type Response struct {
-    QueueAbsent   bool                  `json:"queue_absent,omitempty"`
-    Queue         *queue.Result         `json:"queue,omitempty"`
-    FormatVersion int                   `json:"format_version"`
-    Version       string                `json:"version"`
-    OK            bool                  `json:"ok"`
-    Record        *RunRecord            `json:"record,omitempty"`
-    Records       map[string]*RunRecord `json:"records,omitempty"`
-    Error         *Error                `json:"error,omitempty"`
-    Log           *LogChunk             `json:"log,omitempty"`
-    Outputs       *OutputSelection      `json:"outputs,omitempty"`
-    Cleanup       *CleanupReceipt       `json:"cleanup,omitempty"`
+    QueueAbsent   bool             `json:"queue_absent,omitempty"`
+    Queue         *queue.Result    `json:"queue,omitempty"`
+    FormatVersion int              `json:"format_version"`
+    Version       string           `json:"version"`
+    OK            bool             `json:"ok"`
+    Record        *RunRecord       `json:"record,omitempty"`
+    Error         *Error           `json:"error,omitempty"`
+    Log           *LogChunk        `json:"log,omitempty"`
+    Outputs       *OutputSelection `json:"outputs,omitempty"`
+    Cleanup       *CleanupReceipt  `json:"cleanup,omitempty"`
 }
 
 // OutputSelection is a transient read-only selection, not an artifact inventory.

@@ -78,24 +78,21 @@ func psResult(t *testing.T, o testOptions, args ...string) (int, execution.Histo
 
 func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
     o, remote, refs := psFixture(t)
-    code, list := psResult(t, o, "status", "--status", "failed", "--status", "succeeded", "--limit", "2")
-    if code != 0 || list.Examined != 2 || list.Matched != 1 || !list.Truncated || list.Total != 4 || len(list.Runs) != 1 || list.Runs[0].ID != refs[1].ID || remote.calls != 2 {
+    o.Runs = nil
+    code, list := psResult(t, o, "status", "--limit", "2")
+    if code != 0 || list.Source != "local" || !list.Truncated || list.Total != 4 || len(list.Runs) != 2 ||
+        list.Runs[0].ID != refs[0].ID || list.Runs[0].Status != "unknown" || list.Runs[0].LastObservation != nil || remote.calls != 0 {
         t.Fatal(code, list, remote.calls)
     }
     for _, args := range [][]string{{"status", "--target", "retired"}, {"--target", "retired", "status"}} {
         code, list = psResult(t, o, args...)
-        if code != 0 || list.Eligible != 1 || list.Matched != 1 || list.Runs[0].ID != refs[3].ID {
+        if code != 0 || list.Total != 1 || len(list.Runs) != 1 || list.Runs[0].ID != refs[3].ID {
             t.Fatal(code, list)
         }
     }
-    remote.failID = refs[0].ID
-    code, list = psResult(t, o, "status", "--status", "failed")
-    if code != 1 || list.Unresolved != 1 || list.Matched != 2 || len(list.Runs) != 3 || list.Runs[0].QueryError != "SSH_FAILED" || list.Runs[0].Status != "unknown" {
-        t.Fatal(code, list)
-    }
     for _, lang := range []string{"en", "zh-Hans"} {
         code, out, stderr := run(t, o, "--lang", lang, "status", "--help")
-        if code != 0 || stderr != "" || !strings.Contains(out, "--status") || !strings.Contains(out, "--target") {
+        if code != 0 || stderr != "" || strings.Contains(out, "--status") || !strings.Contains(out, "--target") {
             t.Fatal(code, out, stderr)
         }
         code, out, stderr = run(t, o, "--lang", lang, "status", "--tag", "absent")
@@ -110,11 +107,11 @@ func TestPSPreferencesAndInvalidCombinations(t *testing.T) {
     if code, list := psResult(t, o, "status"); code != 0 || list.Limit != 20 {
         t.Fatal(code, list)
     }
-    if code, list := psResult(t, o, "status", "--limit", "2"); code != 0 || list.Examined != 2 || list.Limit != 2 {
+    if code, list := psResult(t, o, "status", "--limit", "2"); code != 0 || len(list.Runs) != 2 || list.Limit != 2 {
         t.Fatal(code, list)
     }
     for _, args := range [][]string{
-        {"status", "--limit", "0"}, {"status", "--status", "complete"}, {"status", "--status", "failed,succeeded"},
+        {"status", "--limit", "0"}, {"status", "--status", "failed"}, {"status", "--refresh"}, {"status", "--local"}, {"status", refs[0].ID, "--local", "--refresh"},
         {"status", "--since", "2026-10-21T00:00:00Z"}, {"status", "--until", "2026-10-21T00:00:00Z"}, {"status", "--name", "x"},
         {"status", "--target", ""}, {"status", "--wait", "1s"},
     } {

@@ -1,19 +1,9 @@
 {
   "schema_version": 1,
-  "ok": false,
+  "ok": true,
   "data": {
+    "source": "local",
     "runs": [
-      {
-        "run_id": "r_0123456789abcdef01234567",
-        "version": "example-build",
-        "target": "lab",
-        "remote_dir": "/home/researcher/projects/example",
-        "status": "succeeded",
-        "submission": "submitted",
-        "phase": "command",
-        "created_at": "2026-01-01T00:00:00Z",
-        "exit_code": 0
-      },
       {
         "run_id": "r_0123456789abcdef01234567",
         "version": "example-build",
@@ -23,21 +13,26 @@
         "submission": "submitted",
         "created_at": "2026-01-01T00:00:00Z",
         "exit_code": null,
-        "query_error": "SSH_FAILED"
+        "last_observation": {
+          "observed_at": "2026-01-01T00:01:00Z",
+          "status": "succeeded",
+          "phase": "command",
+          "exit_code": 0
+        }
+      },
+      {
+        "run_id": "r_0123456789abcdef01234568",
+        "version": "example-build",
+        "target": "lab",
+        "remote_dir": "/home/researcher/projects/example",
+        "status": "unknown",
+        "submission": "submitted",
+        "created_at": "2026-01-01T00:00:00Z",
+        "exit_code": null
       }
     ],
     "total": 2,
-    "truncated": false,
-    "eligible": 2,
-    "examined": 2,
     "limit": 20,
-    "matched": 1,
-    "unresolved": 1,
-    "state_errors": 0,
-    "filters": {}
-  },
-  "error": {
-    "code": "QUERY_PARTIAL",
-    "message": "Some runs could not be queried; successful rows are included."
+    "truncated": false
   }
 }

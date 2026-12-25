@@ -1,9 +1,11 @@
 package integration
 
 import (
+    "bytes"
     "context"
     "encoding/json"
     "os"
+    "os/exec"
     "path/filepath"
     "slices"
     "strconv"
@@ -16,6 +18,112 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/wire"
 )
+
+// Each project has a separate working directory but shares the host's machine
+// settings and run index. A waiting process stands in for each paused session.
+func TestSingleSlotProjectHandoff(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    home := stopProject(t, f)
+    queueCLI(t, home, "enable", "--slots", "1", "--gpus", "0")
+    if code, out := cli(t, home, "machine", "set", "lab", "--run-mode", "queue", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+    defer cancel()
+    commandFor := func(project string, args ...string) *exec.Cmd {
+        cmd := stopCLICommand(ctx, home, args...)
+        cmd.Dir = project
+        return cmd
+    }
+    const program = `set -eu
+echo ready > ready
+while [ ! -f "$HOME/release-$1" ]; do sleep .05; done
+mkdir -p outputs
+printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
+    submit := func(project, name string) execution.View {
+        t.Helper()
+        out, err := commandFor(project, "run", "--target", "lab", "--wait", "0s", "--json", "--", "/bin/sh", "-c", program, "_", name).Output()
+        var reply struct{ Data execution.View }
+        if err != nil || json.Unmarshal(out, &reply) != nil || reply.Data.Submission != "queued" || reply.Data.ID == "" {
+            t.Fatalf("submit %s: %v %s", name, err, out)
+        }
+        return reply.Data
+    }
+    type completion struct {
+        project string
+        out     []byte
+        err     error
+    }
+    done := make(chan completion, 3)
+    observe := func(project, id string) {
+        t.Helper()
+        cmd := commandFor(project, "wait", id, "--pull", "--timeout", "30s", "--json")
+        var out bytes.Buffer
+        cmd.Stdout = &out
+        if err := cmd.Start(); err != nil {
+            t.Fatal(err)
+        }
+        go func() {
+            err := cmd.Wait()
+            done <- completion{project, out.Bytes(), err}
+        }()
+    }
+    receive := func(project, id string) execution.View {
+        t.Helper()
+        event := <-done
+        var reply struct{ Data execution.WaitResult }
+        if event.err != nil || event.project != project || json.Unmarshal(event.out, &reply) != nil ||
+            reply.Data.Completed != 1 || len(reply.Data.Runs) != 1 || reply.Data.Runs[0].ID != id {
+            t.Fatalf("expected %s in %s, got %s: %v %s", id, project, event.project, event.err, event.out)
+        }
+        return reply.Data.Runs[0]
+    }
+    a, b := t.TempDir(), t.TempDir()
+    sourceFile(t, b, "loaf.toml", "[run]\nwait = '30s'\n")
+    first := submit(a, "first")
+    waitRunFile(t, f, first, "work/ready")
+    second := submit(b, "second")
+    if s := queueCLI(t, home, "list").Status; s.Reserved != 1 || s.Queued != 1 || first.RemoteDir == second.RemoteDir {
+        t.Fatalf("expected one shared slot and isolated roots: %+v", s)
+    }
+    // A bounded wait can expire while B is queued. Reattach to that same ID.
+    out, err := commandFor(b, "wait", second.ID, "--pull", "--timeout", "1s", "--json").Output()
+    var pending struct{ Data execution.WaitResult }
+    if err == nil || json.Unmarshal(out, &pending) != nil || !pending.Data.TimedOut || pending.Data.Pending != 1 ||
+        len(pending.Data.Runs) != 1 || pending.Data.Runs[0].ID != second.ID || pending.Data.Runs[0].Pull != nil {
+        t.Fatalf("expected B to remain pending: %v %s", err, out)
+    }
+    observe(a, first.ID)
+    observe(b, second.ID)
+    finish := func(project, name, id string) {
+        t.Helper()
+        f.shell(`touch "$HOME/release-$1"`, name)
+        result := receive(project, id)
+        if result.Status != "succeeded" || result.Pull == nil || result.Pull.RunID != id || len(result.Pull.MissingPaths) != 0 {
+            t.Fatalf("missing successful pull: %+v", result)
+        }
+        data, err := os.ReadFile(filepath.Join(project, "loaf-results", id, "outputs", "result.txt"))
+        if err != nil || string(data) != name+":0" {
+            t.Fatalf("wrong result for %s: %q %v", id, data, err)
+        }
+    }
+    finish(a, "first", first.ID)
+    waitRunFile(t, f, second, "work/ready")
+
+    // Remove only this fixture's prepared record before dispatch. No
+    // Supervisor will exist to send a completion webhook.
+    failed := submit(a, "missing")
+    f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
+        "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
+    finish(b, "second", second.ID)
+    observe(a, failed.ID)
+    if v := receive(a, failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
+        t.Fatalf("did not receive the pre-launch failure: %+v", v)
+    }
+}
 
 func TestQueueFIFOAndLifecycle(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {

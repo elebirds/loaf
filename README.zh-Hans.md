@@ -97,6 +97,10 @@ loaf cloud info gpu
 loaf cloud stop gpu --extend 1h -i
 ```
 
+### 两个项目共用一张显卡
+
+[设置单槽队列](manual/zh-Hans/async.md#多个项目共用一张显卡)后，各 Agent 在自己的项目目录提交。宿主在对应目录分别运行 `loaf wait RUN_ID --pull --json`，谁先结束就恢复谁的会话，无需公网 Webhook 接收端。
+
 ### Coding Agent 单轮闭环
 
 给 Coding Agent 使用 [loaf](skills/loaf/SKILL.md) 执行任务；需要管理 AutoDL 时再用 [loaf-cloud](skills/loaf-cloud/SKILL.md)。

@@ -6,7 +6,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 # Loaf execution
 
 - Use `--json`, not `-i`. Keep Loaf flags before `--`; everything after it is literal workload argv. Discover options with `loaf help COMMAND --json`.
-- Check `data.status` and `data.exit_code` even on `ok: true`. Outputs are at `data.pull.destination`; read failure context from `data.log.text` or `data.log_tail`.
+- For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. Standalone `pull ID` uses `data.destination`, and `pull ID --into DIR` uses `data.runs[].result.destination`.
 - On `JOB_KEY_EXISTS`, use `error.existing_run_id` rather than submitting again. For exit 3 or `submission: "uncertain"`, observe the original ID with `loaf status ID --json`; recover it offline with `loaf inspect --job-key KEY --json`.
 
 ## Submit and retrieve work
@@ -15,8 +15,14 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 - Direct run: `loaf run --target lab --job-key KEY -e MODE=pilot --max-runtime 2h --wait 30m --pull --json -- python3 train.py`. Repeat `-e/--env KEY=VALUE` to override `[run.env]` for this run. The remote runtime limit is separate from the local wait budget.
 - `--max-runtime` limits one workload. With separate authorization, `--auto-stop` asks for shutdown on eligible completion. On dedicated Standard pay-as-you-go targets `run --direct --shutdown-after 6h` sets a provider deadline before launch that can interrupt other jobs and pulls. A confirmed timer may remain even if launch fails. Check `cloud info`. On shared machines prefer one authorized queue idle timer. If foreground auto-stop reports `skipped`, keep the run and pull results and leave the instance alone. See [shutdown options](../../manual/en/async.md).
 - Shared data: declare top-level names in `shared_dirs` in `loaf.toml`, outside `outputs.paths`. Use `loaf upload <local> <shared-dir> --json` (or preview with `--dry-run`). The upload merges without deleting siblings; finish it before starting readers.
-- FIFO: `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. Enabling leaves the local alias unchanged. Confirm the suggested `machine set lab --run-mode queue` with the user before changing the default for all projects. Submit with `run --queue --tag sweep --job-key KEY` using a distinct key per job; `queue list --target lab --json` shows positions.
+- Enable FIFO with `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. Enabling leaves the local alias unchanged. Use the suggested `machine set lab --run-mode queue` only when the user wants queueing by default for all projects using that alias. Submit with `run --queue --tag sweep --job-key KEY` using a distinct key per job. Check positions with `queue list --target lab --json`.
 - Wait in the submitting project: `loaf wait --tag sweep --fail-fast --pull --json`. `failed_fast: true` ends observation, not sibling runs. `--into DIR` downloads to `DIR/<run-id>` on `pull`, `run --pull` and `wait --pull`.
+
+## Share one GPU across sessions
+
+- [Configure one slot](../../manual/en/async.md#share-one-gpu-across-projects) and use the same queued alias. Submit in each project with `loaf run --target gpu --wait 0s --json -- python3 train.py`.
+- Once accepted, hand the host the session, submitting directory and `data.run_id`. The host runs `loaf wait ID --pull --json` separately in each original directory and resumes only the matching session. Use `data.runs[]` even for one ID. Check each row's `status`, `reason`, `pull.destination` and `pull.missing_paths` as available.
+- On timeout or a query error, observe the same ID again. On download failure after success, retry only `pull ID`. Dispatch can fail without a webhook or exit code.
 
 ## Observe, stop, or reclaim by ID
 

@@ -1,4 +1,4 @@
-# Queue work across GPUs and send webhooks
+# Queue work on one machine and send webhooks
 
 [Home](../../README.md) · [Guide](guide.md) · [Commands](commands.md) · [简体中文](../zh-Hans/async.md)
 
@@ -8,6 +8,51 @@ shutdown after a batch finishes. Use a stateless HTTP webhook when you want a
 terminal notification on your phone, chat tool, or automation endpoint.
 
 Direct `loaf run` needs neither a queue nor a webhook.
+
+## Share one GPU across projects
+
+Use one local alias `gpu` and one remote SSH user. With approval and a budget,
+[wait for a GPU on the original AutoDL instance](cloud.md#wait-for-gpus-on-the-original-standard-host)
+with `cloud start` or rent a new instance with `cloud acquire`. Once connected,
+configure the queue and set the default for all local projects using `gpu`.
+
+```bash
+loaf queue enable --target gpu --slots 1
+loaf machine set gpu --run-mode queue
+```
+
+For each project, run the following in its own directory. Keep the default
+separate remote roots. Write results under `outputs/` or configure
+`outputs.paths`. The explicit zero wait overrides any project wait preference.
+
+```bash
+loaf run --target gpu --wait 0s --json -- python3 train.py
+```
+
+For each accepted run the host saves the **session, project directory and
+`data.run_id`**. Start a separate background process in that directory with
+the full ID in place of `RUN_ID`. The agent can pause while the host waits.
+
+```bash
+loaf wait RUN_ID --pull --json
+```
+
+Each `wait` observes the run for up to 30 minutes by default. Use the matching
+entry in `data.runs[]` even for a single ID. A successful wait can report a
+failed job. Read any returned data even on a nonzero exit.
+
+| Observed result | What the host does |
+| --- | --- |
+| `succeeded` | Check `pull.destination` and `pull.missing_paths`. Resume that session with the results. If download failed, retry only `loaf pull RUN_ID --json`. |
+| `failed`, `lost` or `stopped` | Resume that session with `reason` and any `log_tail`. Dispatch can fail before an exit code or webhook exists. |
+| `data.timed_out` is true or observation failed | Keep the ID. Recheck with `loaf status RUN_ID --json` or repeat the wait. Do not resubmit. |
+
+When A finishes, B can use the GPU while A's agent reads its results. Session
+resumption belongs to the host. It must remain awake and connected to observe
+new results. A webhook is optional. With separate approval for shutdown, add
+`--idle-shutdown 15m` to the queue setup command. The timer cannot guarantee
+that an offline client has collected its results. Avoid per-project shutdown
+on a shared machine.
 
 ## Enable a GPU-aware FIFO queue
 

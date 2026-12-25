@@ -120,6 +120,10 @@ loaf cloud info gpu
 loaf cloud stop gpu --extend 1h -i
 ```
 
+### Two projects on one GPU
+
+[Set up a single slot](manual/en/async.md#share-one-gpu-across-projects) and let each agent submit from its own project. The host can run `loaf wait RUN_ID --pull --json` in each original directory and resume the matching session as soon as its result arrives. No public webhook endpoint is required.
+
 ### Coding Agent 1-turn loop
 
 Give your coding agent [loaf](skills/loaf/SKILL.md) for execution and

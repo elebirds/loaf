@@ -1,11 +1,42 @@
-# 多卡排队与 Webhook 通知
+# 单机排队与 Webhook 通知
 
 [首页](../../README.zh-Hans.md) · [使用指南](guide.md) · [命令参考](commands.md) · [English](../en/async.md)
 
-当你想在单台机器上控制 FIFO 并发、为多张 GPU 自动分配 `CUDA_VISIBLE_DEVICES`，或在一批任务跑完后自动关机停计费时，启用可选的机器队列。
+当你想在单台机器上控制 FIFO 并发、为多张 GPU 自动分配 `CUDA_VISIBLE_DEVICES`，或在一批任务跑完后自动关机时，启用可选的机器队列。
 当你希望任务结束时给手机、群机器人或自动化接口发一条简洁的终态推送时，配置无状态 HTTP Webhook。
 
 直接执行 `loaf run` 既不需要队列，也不需要 Webhook。
+
+## 多个项目共用一张显卡
+
+使用同一个本地别名 `gpu` 和远端 SSH 用户。AutoDL 原机缺卡时用 [`cloud start` 等原机](cloud.md#等原机-gpu-开机)，需要新租时用 `cloud acquire`。两者都要遵守授权和预算。机器就绪后启用队列，并将所有使用 `gpu` 别名的本地项目设为默认排队。
+
+```bash
+loaf queue enable --target gpu --slots 1
+loaf machine set gpu --run-mode queue
+```
+
+每个项目在自己的目录中提交一次。保留自动分配的独立远端目录，产物写入 `outputs/` 或配置 `outputs.paths`。显式传 `--wait 0s` 可以覆盖项目原有的等待偏好。
+
+```bash
+loaf run --target gpu --wait 0s --json -- python3 train.py
+```
+
+每次确认提交成功后，宿主记下**原会话、项目目录和 `data.run_id`**。宿主分别在对应的项目目录后台执行下列命令，用完整 ID 替换 `RUN_ID`。Agent 此时可以暂停。
+
+```bash
+loaf wait RUN_ID --pull --json
+```
+
+每次 `wait` 默认最多等待 30 分钟。即使只等一个任务，也从 `data.runs[]` 读取对应 ID 的结果。等待命令成功时，任务仍可能失败。命令返回非零退出码时也要查看已返回的任务信息。
+
+| 观察结果 | 宿主操作 |
+| --- | --- |
+| `succeeded` | 检查 `pull.destination` 和 `pull.missing_paths`，带着结果恢复对应会话。若下载失败，只重试 `loaf pull RUN_ID --json`。 |
+| `failed`、`lost` 或 `stopped` | 把 `reason` 和可用的 `log_tail` 交给原会话。任务在启动前失败时，可能没有退出码和 Webhook。 |
+| `data.timed_out` 为真或查询失败 | 保留原 ID，用 `loaf status RUN_ID --json` 补查或再次等待。不要重复提交。 |
+
+A 跑完后，B 可以接着使用显卡，A 的 Agent 同时分析结果。会话由宿主恢复，宿主需保持运行和联网才能及时收到新结果。无需配置 Webhook。单独获得关机授权后，可在启用队列时加 `--idle-shutdown 15m`。空闲计时无法保证离线客户端已经取回产物。共享机器应避免各项目单独关机。
 
 ## 启用 GPU 感知的 FIFO 队列
 

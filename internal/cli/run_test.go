@@ -209,11 +209,8 @@ func TestBatchWarningsOnlyReportActualGaps(t *testing.T) {
             warn bool
         }{
             {data: execution.History{}},
-            {data: execution.WaitResult{}},
             {data: execution.History{StateErrors: 1}, warn: true},
             {data: execution.History{Eligible: 2, Examined: 1}, warn: true},
-            {data: execution.WaitResult{StateErrors: 1}, warn: true},
-            {data: execution.WaitResult{Unexamined: 1}, warn: true},
         } {
             out := &bytes.Buffer{}
             if err := printResult(out, tc.data, locale, true); err != nil {
@@ -310,10 +307,10 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
         if len(remote.req.Args) != 4 || remote.req.Args[1] != "a b.py" || remote.req.Args[3] != "not-a-cli-flag" {
             t.Fatal(remote.req)
         }
-        var waited struct{ Data waitedRun }
+        var waited struct{ Data execution.WaitResult }
         code, resumed, stderr := run(t, o, "wait", response.Data.ID, "--json")
         if code != 0 || stderr != "" || json.Unmarshal([]byte(resumed), &waited) != nil || waited.Data.ID != response.Data.ID ||
-            !waited.Data.Examined || waited.Data.TimedOut || waited.Data.Log != nil || response.Data.Log != nil ||
+            waited.Data.TimedOut || waited.Data.Log != nil || response.Data.Log != nil ||
             waited.Data.LogTail != "中文 log\n" || waited.Data.LogTail != response.Data.LogTail || !strings.Contains(out, `"timed_out":false`) {
             t.Fatal(out, resumed, stderr)
         }

@@ -9,8 +9,8 @@
 ```bash
 loaf run --wait --pull -- python3 train.py
 loaf status
-loaf logs -f
-loaf pull
+loaf logs RUN_ID -f
+loaf pull RUN_ID
 ```
 
 加 `--json` 获取结构化结果，用 `loaf help <命令> --json` 查看参数元数据。`-i`／`--interactive` 仅为适合交互的命令开启轻量化行内提示（`loaf cloud acquire -i`、`loaf machine add -i`、登录与删除确认）；普通查询即使带 `-i` 也保持有限查询，裸 `loaf` 与 `loaf cloud` 显示离线帮助。`--json` 永不交互且不可与 `-i` 合用。
@@ -120,7 +120,7 @@ loaf run -- python3 train.py --input data/train.csv
 
 可试用 [CPU 示例](../../examples/cpu/)、[准备命令示例](../../examples/setup/) 或 [PyTorch GPU 示例](../../examples/torch/)。Coding Agent 用 [loaf](../../skills/loaf/SKILL.md) 提交和取回任务；需要管理 AutoDL 实例时再使用 [loaf-cloud](../../skills/loaf-cloud/SKILL.md)。
 
-## 观察状态、日志与批量等待
+## 观察状态、日志与单任务等待
 
 ```bash
 loaf status                                 # 最近任务（已终态走本地缓存）
@@ -132,7 +132,7 @@ loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务
 loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
 loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
-loaf wait r_A r_B --pull --json         # 等待选定任务并自动拉回产物
+loaf wait r_A --pull --json         # 等待该任务并自动拉回产物
 ```
 
 使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
@@ -142,7 +142,7 @@ loaf wait r_A r_B --pull --json         # 等待选定任务并自动拉回产�
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
 - **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
-- **等待任务。** 传入 1–1000 个不同的 ID。某个任务失败时会继续等其他任务。单任务直接读 `data.status` 和 `data.timed_out`，多个任务读 `data.runs[]`。超时返回 `WAIT_TIMEOUT`。超时、中断或断线后用 `loaf wait ID` 续等。取消等待或日志跟踪不会停止远端执行。下载失败时只需重试 `loaf pull ID`。
+- **等待任务。** 每个任务分别执行一次等待。读取 `data.status` 和 `data.timed_out`。超时返回 `WAIT_TIMEOUT`。超时、中断或断线后用 `loaf wait ID` 续等。取消等待或日志跟踪不会停止远端执行。下载失败时只需重试 `loaf pull ID`。
 
 ## 前台机器操作、交互 SSH 与端口转发
 

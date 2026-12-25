@@ -381,9 +381,9 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     if err != nil || len(history.History.Runs) != 0 {
         t.Fatalf("interrupted preparation in status: %+v %v", history.History, err)
     }
-    waited, err := q.Projects.Wait(t.Context(), WaitInput{IDs: []string{ref.ID}, Timeout: new(time.Second)}, nil)
+    waited, err := q.Projects.Wait(t.Context(), WaitInput{ID: ref.ID, Timeout: new(time.Second)})
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "RUN_NOT_FOUND" || waited.Selected != 0 {
+    if !errors.As(err, &failure) || failure.Code != "RUN_NOT_FOUND" || waited.ID != "" {
         t.Fatalf("interrupted preparation polluted wait: %+v %v", waited, err)
     }
     canceled, err := q.CancelQueuedRun(t.Context(), ref, true)

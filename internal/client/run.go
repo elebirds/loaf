@@ -287,10 +287,10 @@ func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, in Ru
     if feedback.Log != nil {
         progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: ref.ID})
     }
-    waited, err := service.Wait(ctx, []task.RunRef{ref}, execution.WaitOptions{
+    waited, err := service.Wait(ctx, ref, execution.WaitOptions{
         Timeout: value(in.Timeout), Batch: in.Policy.Batch, Log: feedback.Log,
-    }, nil)
-    run := &waited.Runs[0]
+    })
+    run := &waited.View
     run.Shutdown = result.Run.Shutdown
     result.Run, result.TimedOut = run, waited.TimedOut
     if err != nil {
@@ -298,7 +298,7 @@ func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, in Ru
     }
     if in.Pull {
         input := PullInput{Into: in.Into, Policy: in.Policy}
-        if err := c.pullWaitOutputs(ctx, input, feedback.Progress, waited.Runs); err != nil {
+        if err := c.pullWaitOutputs(ctx, input, feedback.Progress, run); err != nil {
             if in.AutoStop {
                 _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
             }

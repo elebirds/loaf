@@ -147,7 +147,7 @@ type outputsCommand struct {
 }
 
 type waitCommand struct {
-    IDs      []string       `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    ID       string         `arg:"" help:"run_id_arg" value-type:"run-id"`
     Timeout  *time.Duration `help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
     Pull     bool           `help:"flag_wait_pull" ux-group:"common"`
     Into     *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`

@@ -9,7 +9,6 @@ import (
     "os"
     "os/exec"
     "path/filepath"
-    "slices"
     "strings"
     "testing"
     "time"
@@ -355,7 +354,7 @@ func TestStopSelectedIDsAfterWaitTimeout(t *testing.T) {
 
     ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "wait", sibling.ID, failing.ID, "--timeout", "3s", "--json")
+    cmd := stopCLICommand(ctx, project, "wait", sibling.ID, "--timeout", "3s", "--json")
     f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
     out, err := cmd.Output()
     var waited struct {
@@ -363,14 +362,12 @@ func TestStopSelectedIDsAfterWaitTimeout(t *testing.T) {
         Data execution.WaitResult `json:"data"`
     }
     if err == nil || json.Unmarshal(out, &waited) != nil || waited.OK ||
-        !waited.Data.TimedOut || waited.Data.Selected != 2 ||
-        waited.Data.Completed != 1 || waited.Data.Pending != 1 || len(waited.Data.Runs) != 2 {
-        t.Fatalf("wait did not preserve both runs on timeout: %v %s", err, out)
+        !waited.Data.TimedOut || waited.Data.ID != sibling.ID {
+        t.Fatalf("wait timeout: %v %s", err, out)
     }
-    if !slices.ContainsFunc(waited.Data.Runs, func(row execution.View) bool {
-        return row.ID == failing.ID && row.Status == "failed" && row.ExitCode != nil && *row.ExitCode == 7
-    }) {
-        t.Fatalf("wait lost the triggering failure: %s", out)
+    failed := runCLI(t, project, "wait", failing.ID, "--timeout", "5s", "--json")
+    if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 7 {
+        t.Fatalf("wait lost the triggering failure: %+v", failed)
     }
     if live := runCLI(t, project, "status", sibling.ID, "--json"); live.Status != "running" {
         t.Fatalf("wait timeout changed the sibling run: %+v", live)

@@ -25,7 +25,7 @@
 
 共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`outputs`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
 
-任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure`、`observed_at` 与 `query_interrupted`。
+任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure` 与 `observed_at`。
 
 - `status`：`preparing`、`queued`、`starting`、`running`、`succeeded`、`failed`、`stopped`、`lost`、`cleaned` 或 `unknown`。
   - `queued` 表示仍在等候派发；即使尚无任务日志，有限的 `logs` 查询也能返回此状态。
@@ -66,8 +66,7 @@
 | `pull ID [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
 | `pull ID1 ID2 … [--into DIR]` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。多目标使用 `checks[]` 和计数。 |
-| `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`、`examined`，可选 `pull` 和 `auto_stop` |
-| `wait`（多个任务） | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
+| `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`，可选 `pull` 和 `auto_stop` |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
 | `queue list/enable/disable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
 | `cloud search` | `plan`、`matches[]`、`offers: null`、`examined`、`complete`、`observed_at`，可选 `scan_offset`／`next_offset`／`has_more`、`rejected_summary`（原因 → 数量），加 `--show-rejected` 后另有 `rejected`（报价 ID → 原因数组） |
@@ -109,7 +108,7 @@
 
 - **输入／配置（退出码 2）：** `BAD_CONFIG`（附带 `reason`、`argument`、`help_command`，可选 `location` 与 `issues[]`）。
 - **同步／Job Key（退出码 1）：** `SYNC_TOO_LARGE`（`detail` 列出超出 50 MiB／文件或 200 MiB 总量限制的前 5 个最大文件）、`JOB_KEY_EXISTS`（`error.existing_run_id` 是原任务 ID，`data` 返回原任务视图）、`JOB_KEY_NOT_FOUND`、`OUTPUT_MISSING`、`RUN_CLEANED`、`RUN_NOT_FOUND`、`QUERY_PARTIAL`、`WAIT_TIMEOUT`、`CHECK_PARTIAL`、`EXEC_FAILED`。
-- **跳过云端自动关机（退出码 1）。** 原因可为 `QUEUE_NOT_IDLE`、`QUEUE_STATUS_UNAVAILABLE`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`。`run` 和单任务 `wait` 查看 `data.auto_stop`，多任务 `wait` 查看 `data.auto_stops[]`。`status` 为 `skipped` 时，`error` 说明原因，任务和拉取结果仍可使用。
+- **跳过云端自动关机（退出码 1）。** 原因可为 `QUEUE_NOT_IDLE`、`QUEUE_STATUS_UNAVAILABLE`、`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`。`run` 和 `wait` 查看 `data.auto_stop`。`status` 为 `skipped` 时，`error` 说明原因，任务和拉取结果仍可使用。
 - **云资源（退出码 1）：** `NO_STOCK`、`NO_MATCH`、`PRICE_UNVERIFIABLE`、`CLOUD_AUTH_REQUIRED`、`AUTH_CHALLENGE_REQUIRED`、`CLOUD_ACCOUNT_RESTRICTED`、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`、`CLOUD_PRECONDITION_FAILED`、`CLOUD_QUOTA_PROJECT_DENIED`、`CLONE_FAILED`、`CLONE_SOURCE_NOT_STOPPED`、`UNSUPPORTED_CAPABILITY`。
 - **未确认变更（退出码 3）：** `SUBMISSION_UNKNOWN`、`STOP_UNCONFIRMED`、`EXEC_UNCONFIRMED`、`CLEAN_UNCONFIRMED`、`CLOUD_UNCONFIRMED`、`QUEUE_*_UNCONFIRMED`。请先查询或对账原 ID，不要自动重放。被待处理云收据阻塞时，可用 `error.blocking_request_id` 查找该收据。
 

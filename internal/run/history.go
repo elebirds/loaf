@@ -183,10 +183,9 @@ func (f HistoryFilters) matchesStatus(status string) bool {
 }
 
 type historyObservation struct {
-    view        View
-    err         error
-    examined    bool
-    interrupted bool
+    view     View
+    err      error
+    examined bool
 }
 
 func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, refresh bool) []historyObservation {
@@ -357,7 +356,7 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
                 }
                 observed, err := s.ObserveCached(ctx, refs[idx], 0, 0, batch, refresh)
                 observed.Log = nil
-                observations[idx] = historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil && observed.ObservedAt.IsZero()}
+                observations[idx] = historyObservation{view: observed, err: err, examined: true}
             }
         }()
     }
@@ -390,7 +389,7 @@ func (s Service) batchObservation(ctx context.Context, ref task.RunRef, v View, 
     if queryErr != nil {
         v.QueryError = errorCode(queryErr)
         if ctx.Err() != nil {
-            return historyObservation{view: v, err: queryErr, examined: true, interrupted: true}
+            return historyObservation{view: v, err: queryErr, examined: true}
         }
     }
     saveErr := recordStateError(&v, s.remember(ctx, ref, v, queryErr))

@@ -154,13 +154,10 @@ func TestBatchObservationSeparatesLocalStateFailures(t *testing.T) {
     if errorCode(err) != "STATE_PARTIAL" || history.Unresolved != 0 || history.StateErrors != 2 || history.Matched != 1 || len(history.Runs) != 2 {
         t.Fatal(history, err)
     }
-    waited, err := service.Wait(context.Background(), refs, WaitOptions{Timeout: time.Second, Batch: true}, nil)
-    if errorCode(err) != "STATE_PARTIAL" || waited.Completed != 2 || waited.Pending != 0 || waited.QueryErrors != 0 || waited.StateErrors != 2 {
-        t.Fatal(waited, err)
-    }
-    for _, v := range waited.Runs {
-        if v.QueryError != "" || v.StateError != "BAD_CONFIG" || v.ObservedAt.IsZero() {
-            t.Fatal(v)
+    for _, ref := range refs {
+        v, err := service.Wait(context.Background(), ref, WaitOptions{Timeout: time.Second, Batch: true})
+        if err == nil || v.QueryError != "" || v.StateError != "BAD_CONFIG" || v.ObservedAt.IsZero() || !wire.Terminal(v.Status) {
+            t.Fatal(v, err)
         }
     }
 }

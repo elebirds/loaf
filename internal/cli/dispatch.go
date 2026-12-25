@@ -73,23 +73,12 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return nil, err
     case "wait":
         v := g.Wait
-        var changed func(execution.View)
-        if !p.json && len(v.IDs) > 1 {
-            changed = func(view execution.View) { printRunDetail(p.err, view, p.locale, true) }
-        }
         result, err := c.app.Projects.Wait(ctx, client.WaitInput{
-            IDs: v.IDs, Timeout: v.Timeout,
-            Pull: v.Pull, Into: v.Into, AutoStop: v.AutoStop, Policy: c.policy,
-        }, changed)
-        if len(result.Runs) == 0 {
+            ID: v.ID, Timeout: v.Timeout, Pull: v.Pull, Into: v.Into,
+            AutoStop: v.AutoStop, Policy: c.policy,
+        })
+        if result.ID == "" {
             return nil, err
-        }
-        if len(v.IDs) == 1 {
-            run := result.Runs[0]
-            if len(result.AutoStops) != 0 {
-                run.AutoStop = &result.AutoStops[0]
-            }
-            return waitedRun{View: run, TimedOut: result.TimedOut, Examined: result.Examined == 1}, err
         }
         return result, err
     case "logs":

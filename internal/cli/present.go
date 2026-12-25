@@ -10,12 +10,6 @@ import (
     sources "github.com/elebirds/loaf/internal/sync"
 )
 
-type waitedRun struct {
-    execution.View
-    TimedOut bool `json:"timed_out"`
-    Examined bool `json:"examined"`
-}
-
 func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     if handled, err := printQueue(out, data, l); handled {
         return err
@@ -80,19 +74,8 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printLocalDetails(out, r, l)
     case execution.View:
         printRun(out, r, l)
-    case waitedRun:
-        printRunDetail(out, r.View, l, true)
     case execution.WaitResult:
-        for _, v := range r.Runs {
-            printRunDetail(out, v, l, true)
-        }
-        if r.StateErrors > 0 || r.Unexamined > 0 {
-            fmt.Fprintln(out, l.Text("batch_state_errors", map[string]any{"Count": r.StateErrors, "Total": r.Unexamined}))
-        }
-        fmt.Fprintln(out, l.Text("wait_summary", map[string]any{"Count": r.Completed, "Total": r.Selected, "Value": r.QueryErrors, "Matched": r.Examined, "Bytes": r.Interrupted}))
-        for _, stop := range r.AutoStops {
-            printAutoStop(out, stop, l)
-        }
+        printRunDetail(out, r.View, l, true)
     case execution.History:
         if r.Source == "local" {
             fmt.Fprintln(out, l.Text("inspect_local"))

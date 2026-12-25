@@ -384,12 +384,10 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n")
     second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
 
-    code, out := cli(t, project, "wait", first.ID, second.ID, "--timeout", "10s", "--json")
-    var waited struct {
-        Data execution.WaitResult `json:"data"`
-    }
-    if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.Completed != 2 || waited.Data.Selected != 2 || waited.Data.Examined != 2 {
-        t.Fatalf("wait for tagged runs: exit=%d %s", code, out)
+    for _, id := range []string{first.ID, second.ID} {
+        if v := runCLI(t, project, "wait", id, "--timeout", "10s", "--json"); v.Status != "succeeded" {
+            t.Fatal(v)
+        }
     }
     byKey := runCLI(t, project, "status", "--job-key", "comparison/first", "--refresh", "--json")
     if byKey.ID != first.ID || byKey.Status != "succeeded" {
@@ -444,7 +442,7 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         {"comparison", []string{"--into", "comparison"}},
     } {
         destination := filepath.Join(project, test.parent)
-        code, out = cli(t, project, append([]string{"pull", first.ID, second.ID, "--json"}, test.flags...)...)
+        code, out := cli(t, project, append([]string{"pull", first.ID, second.ID, "--json"}, test.flags...)...)
         if code != 0 || !strings.Contains(string(out), `"completed":2`) {
             t.Fatalf("batch download: exit=%d %s", code, out)
         }
@@ -479,7 +477,7 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         t.Fatal(string(data), err)
     }
     into := filepath.Join(project, "batch export")
-    code, out = cli(t, project, "pull", first.ID, second.ID, "--path", "outputs/模型 [1]*?,.txt", "--into", into, "--checksum=false", "--json")
+    code, out := cli(t, project, "pull", first.ID, second.ID, "--path", "outputs/模型 [1]*?,.txt", "--into", into, "--checksum=false", "--json")
     var batch struct {
         Data struct {
             Completed, Failed, Unexamined int

@@ -4,7 +4,6 @@ import (
     "context"
     "time"
 
-    "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/localpath"
@@ -126,7 +125,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
 
 // WaitInput configures waiting with optional download and cloud shutdown.
 type WaitInput struct {
-    IDs      []string
+    ID       string
     Timeout  *time.Duration
     Pull     bool
     Into     *string
@@ -134,8 +133,8 @@ type WaitInput struct {
     Policy   CallPolicy
 }
 
-// Wait observes a frozen set, then applies the requested download and cloud shutdown.
-func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(execution.View)) (execution.WaitResult, error) {
+// Wait observes one run, then applies the requested download and cloud shutdown.
+func (c *Projects) Wait(ctx context.Context, in WaitInput) (execution.WaitResult, error) {
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
         return execution.WaitResult{}, err
     }
@@ -145,51 +144,26 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if c.Runs == nil {
         return execution.WaitResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    refs, err := c.savedAttempts(in.IDs)
+    ref, _, err := c.State.LookupRun(in.ID)
     if err != nil {
         return execution.WaitResult{}, err
     }
-    var cloudTargets []task.RunRef
-    if in.AutoStop {
-        seen := map[cloud.Ref]bool{}
-        for _, ref := range refs {
-            if ref.Connection.Cloud == nil || seen[ref.Connection.Cloud.Ref] {
-                continue
-            }
-            seen[ref.Connection.Cloud.Ref] = true
-            cloudTargets = append(cloudTargets, ref)
-        }
-        if len(cloudTargets) == 0 || c.Cloud == nil {
-            return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
-        }
+    if !ref.Visible() {
+        return execution.WaitResult{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
-    result, waitErr := c.Runs.Wait(ctx, refs, execution.WaitOptions{
-        Timeout: value(in.Timeout), Batch: in.Policy.Batch,
-    }, changed)
-    var pullErr error
-    if in.Pull {
-        pullErr = c.pullWaitOutputs(ctx, PullInput{Into: in.Into, Policy: in.Policy}, nil, result.Runs)
+    if in.AutoStop && (ref.Connection.Cloud == nil || c.Cloud == nil) {
+        return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
     }
-    if waitErr != nil {
-        return result, waitErr
+    result, err := c.Runs.Wait(ctx, ref, execution.WaitOptions{Timeout: value(in.Timeout), Batch: in.Policy.Batch})
+    if err == nil && in.Pull {
+        err = c.pullWaitOutputs(ctx, PullInput{Into: in.Into, Policy: in.Policy}, nil, &result.View)
     }
-    if pullErr != nil || !in.AutoStop {
-        return result, pullErr
+    if err == nil && in.AutoStop && wire.AutoStopEligible(result.Status, result.Reason) {
+        stop, stopErr := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
+        result.AutoStop = &stop
+        return result, stopErr
     }
-    for _, v := range result.Runs {
-        if !wire.AutoStopEligible(v.Status, v.Reason) {
-            return result, nil
-        }
-    }
-    var stopErr error
-    for _, ref := range cloudTargets {
-        res, err := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
-        result.AutoStops = append(result.AutoStops, res)
-        if err != nil && stopErr == nil {
-            stopErr = err
-        }
-    }
-    return result, stopErr
+    return result, err
 }
 
 // LogsInput describes bounded log reading or streaming follow.

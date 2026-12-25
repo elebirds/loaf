@@ -1399,7 +1399,7 @@ other = "只读恢复"
 other = "日志接收端处理失败，已停止观察且未确认当前块；远端任务继续运行。"
 
 [wait_short]
-other = "按 ID 等待一个或多个任务。"
+other = "等待一个指定 ID 的任务。"
 
 [flag_wait_timeout]
 other = "限制本地等待时间，须为正数。省略时不限时，超时不会停止远端任务。"
@@ -1414,10 +1414,7 @@ other = "请指定 1 至 1000 个不同的任务 ID。"
 other = "--timeout 必须大于 0s。省略此参数可一直等待。"
 
 [wait_timed_out]
-other = "本地等待超时，未停止远端任务。使用相同的任务 ID 执行 loaf wait 可继续等待。"
-
-[wait_summary]
-other = "已完成 {{.Count}}/{{.Total}}；已观察 {{.Matched}}，查询错误 {{.Value}}，末轮中断 {{.Bytes}}。"
+other = "本地等待超时。用原任务 ID 执行 loaf wait 续等。"
 
 [last_observation]
 other = "  上次观察 {{.Stage}}：{{.Value}} / {{.Code}}"
@@ -1586,9 +1583,6 @@ other = "远端基础目录：{{.Root}}；已解析项目位置：{{.Remote}}"
 
 [run_preview_pull]
 other = "下载父目录：{{.Root}}"
-
-[wait_interrupted_row]
-other = "末轮查询中断；保留带时间的上次观察"
 
 [trace_reason_observation_timeout]
 other = "观察预算已耗尽"
@@ -2475,9 +2469,9 @@ other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
 other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
 [flag_wait_auto_stop]
-other = "等待和下载完成后，仅关闭已确认空闲的原云实例。"
+other = "等待和下载完成后，确认原云实例空闲才关机。"
 [wait_auto_stop_cloud_only]
-other = "wait --auto-stop 需要至少一个云托管目标。"
+other = "wait 的 --auto-stop 仅适用于云端目标。"
 [wait_auto_stop_queue_busy]
 other = "{{.Target}} 仍有排队或活跃任务，已保留运行。"
 [wait_auto_stop_queue_check]
@@ -2511,7 +2505,7 @@ other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引�
 [flag_sync_checksum]
 other = "按校验和而非大小和修改时间比对文件。"
 [flag_wait_pull]
-other = "将成功任务的产物下载到各自的原项目，或用 --into DIR 指定目录。"
+other = "任务成功后下载产物。"
 [flag_webhook]
 other = "远端任务结束时发送通知的 Webhook 地址。"
 [health_autodl_tmp]

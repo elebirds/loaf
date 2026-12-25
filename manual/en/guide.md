@@ -9,8 +9,8 @@ Run experiments directly; the same commands serve people and coding agents:
 ```bash
 loaf run --wait --pull -- python3 train.py
 loaf status
-loaf logs -f
-loaf pull
+loaf logs RUN_ID -f
+loaf pull RUN_ID
 ```
 
 Add `--json` for structured results, and `loaf help <command> --json` for
@@ -193,7 +193,7 @@ or [PyTorch GPU example](../../examples/torch/). Give coding agents
 [loaf](../../skills/loaf/SKILL.md) to run and retrieve workloads, and
 [loaf-cloud](../../skills/loaf-cloud/SKILL.md) only when managing AutoDL.
 
-## Observe status, logs, and batch waits
+## Observe status, logs, and wait for a run
 
 ```bash
 loaf status                                 # Recent runs (cached for terminal runs)
@@ -205,7 +205,7 @@ loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
 loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
 loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
-loaf wait r_A r_B --pull --json         # Wait for the selected runs and pull outputs
+loaf wait r_A --pull --json         # Wait for this run and pull outputs
 ```
 
 With the same local state, use full IDs from any directory for `status`,
@@ -230,9 +230,8 @@ Use `status ID --local` to find the submitting directory without SSH.
 - **Filtering history:** Filter `loaf status` with `--status`, `--name`,
   `--tag` (repeatable, AND-matched), `--target`, `--since`, `--until`
   (RFC3339), and `--limit` (default 20, range 1–1000).
-- **Waiting.** Pass 1–1000 distinct IDs. Loaf waits for all selected runs,
-  including when one fails. For one run, read `data.status` and `data.timed_out`.
-  For several runs, read `data.runs[]`. A timeout returns `WAIT_TIMEOUT`.
+- **Waiting.** Start one wait per ID. Read `data.status` and `data.timed_out`.
+  A timeout returns `WAIT_TIMEOUT`.
   Resume with `loaf wait ID` after a timeout, interruption or connection failure.
   Canceling a wait or log stream leaves the runs alone. After a download
   failure, retry only `loaf pull ID`.

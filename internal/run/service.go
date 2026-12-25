@@ -134,7 +134,6 @@ type View struct {
     LastObservation  *task.ObservedRun     `json:"last_observation,omitempty"`
     LastQueryFailure *task.QueryFailure    `json:"last_query_failure,omitempty"`
     ObservedAt       time.Time             `json:"observed_at,omitzero"`
-    QueryInterrupted bool                  `json:"query_interrupted,omitempty"`
     Ref              task.RunRef           `json:"-"`
 }
 

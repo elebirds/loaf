@@ -129,9 +129,9 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
     // Wait is a separate invocation, so it may prepare the helper for saved work.
     c.Runs.Runner = nil
     waited, err := c.Wait(t.Context(), WaitInput{
-        IDs: []string{keyed.Run.ID},
-    }, nil)
-    if err != nil || waited.Runs[0].LogTail != observed.Run.LogTail || waited.Completed != 1 || len(waited.AutoStops) != 0 || len(provider.stopped) != 0 {
+        ID: keyed.Run.ID,
+    })
+    if err != nil || waited.LogTail != observed.Run.LogTail || waited.ID == "" || waited.AutoStop != nil || len(provider.stopped) != 0 {
         t.Fatalf("wait should return the same failure tail without powering off: %+v %v", waited, err)
     }
     encoded, err := json.Marshal(append(public, waited))
@@ -355,8 +355,8 @@ func TestRunAndWaitAutoStopOnRuntimeLimitButNotManualStop(t *testing.T) {
                 t.Fatalf("unexpected direct auto-stop: %v", provider.stopped)
             }
             provider.stopped = nil
-            waited, err := projects.Wait(t.Context(), WaitInput{IDs: []string{result.Run.ID}, Timeout: new(time.Second), AutoStop: true}, nil)
-            if err != nil || waited.Completed != 1 || (len(waited.AutoStops) == 1) != eligible {
+            waited, err := projects.Wait(t.Context(), WaitInput{ID: result.Run.ID, Timeout: new(time.Second), AutoStop: true})
+            if err != nil || waited.ID == "" || (waited.AutoStop != nil) != eligible {
                 t.Fatalf("wait eligibility did not match terminal reason: %+v %v", waited, err)
             }
             if eligible && !slices.Equal(provider.stopped, []cloud.Ref{binding.Ref}) || !eligible && len(provider.stopped) != 0 {
@@ -428,11 +428,11 @@ func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
                     if err != nil {
                         t.Fatal(err)
                     }
-                    waited, waitErr := a.Wait(ctx, WaitInput{IDs: []string{result.Run.ID}, Timeout: new(time.Second), AutoStop: true}, nil)
-                    if waited.Completed != 1 || len(waited.AutoStops) != 1 {
+                    waited, waitErr := a.Wait(ctx, WaitInput{ID: result.Run.ID, Timeout: new(time.Second), AutoStop: true})
+                    if waited.ID == "" || waited.AutoStop == nil {
                         t.Fatal(waited, waitErr)
                     }
-                    stop, err = &waited.AutoStops[0], waitErr
+                    stop, err = waited.AutoStop, waitErr
                 } else if result.Run.Status != "succeeded" || remote.request.Action != wire.ActionCancelAutoStop {
                     t.Errorf("lost result or did not disarm fallback: %s %s", result.Run.Status, remote.request.Action)
                 }
@@ -497,11 +497,11 @@ func TestWaitAutoStopChecksQueueOnTheFrozenCloudInstance(t *testing.T) {
                 }
                 return queue.Result{Status: &queue.Status{TargetID: "target-test", Slots: 1, Queued: tc.queued, Reserved: tc.reserved}}, nil
             }))
-            waited, err := projects.Wait(t.Context(), WaitInput{IDs: []string{result.Run.ID}, Timeout: new(time.Second), AutoStop: true}, nil)
-            if waited.Completed != 1 || len(waited.AutoStops) != 1 || probes != 1 {
+            waited, err := projects.Wait(t.Context(), WaitInput{ID: result.Run.ID, Timeout: new(time.Second), AutoStop: true})
+            if waited.ID == "" || waited.AutoStop == nil || probes != 1 {
                 t.Fatalf("missing attempted stop or queue status check: %+v probes=%d err=%v", waited, probes, err)
             }
-            stop := waited.AutoStops[0]
+            stop := waited.AutoStop
             if stop.Method != "cloud_api" || stop.Target != "gpu" || stop.Instance != binding.Ref.ID {
                 t.Fatalf("auto-stop lost the frozen binding: %+v", stop)
             }
@@ -561,9 +561,9 @@ func TestRunAndWaitAutoStopUseCloudPowerOffAPI(t *testing.T) {
     // wait --auto-stop calls cloud Stop API once after waited runs finish.
     p.stopped = nil
     waitRes, err := projects.Wait(context.Background(), WaitInput{
-        IDs: []string{res.Run.ID}, Timeout: new(time.Minute), AutoStop: true, Policy: CallPolicy{Batch: true},
-    }, nil)
-    if err != nil || len(waitRes.AutoStops) != 1 || waitRes.AutoStops[0].Method != "cloud_api" || !reflect.DeepEqual(p.stopped, []cloud.Ref{oldBinding.Ref}) {
+        ID: res.Run.ID, Timeout: new(time.Minute), AutoStop: true, Policy: CallPolicy{Batch: true},
+    })
+    if err != nil || waitRes.AutoStop == nil || waitRes.AutoStop.Method != "cloud_api" || !reflect.DeepEqual(p.stopped, []cloud.Ref{oldBinding.Ref}) {
         t.Fatalf("wait --auto-stop failed: res=%+v err=%v stopped=%v", waitRes, err, p.stopped)
     }
 
@@ -576,8 +576,8 @@ func TestRunAndWaitAutoStopUseCloudPowerOffAPI(t *testing.T) {
         t.Fatalf("static run failed: %v", err)
     }
     if _, err := projects.Wait(context.Background(), WaitInput{
-        IDs: []string{staticRes.Run.ID}, Timeout: new(time.Minute), AutoStop: true, Policy: CallPolicy{Batch: true},
-    }, nil); err == nil {
+        ID: staticRes.Run.ID, Timeout: new(time.Minute), AutoStop: true, Policy: CallPolicy{Batch: true},
+    }); err == nil {
         t.Fatal("expected wait --auto-stop to reject static non-cloud target")
     }
 }

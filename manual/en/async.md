@@ -38,7 +38,7 @@ loaf wait RUN_ID --pull --into ./results --json
 ```
 
 The host can wait indefinitely or set a positive `--timeout`. Read `data.run_id`
-and `data.status` directly for one task, or `data.runs[]` for several. A successful wait can report a
+and `data.status` for that task. A successful wait can report a
 failed job. Read any returned data even on a nonzero exit.
 
 | Observed result | What the host does |
@@ -124,8 +124,8 @@ If admission is uncertain, query `loaf status ID --json` before taking action.
 Queued tasks are first-class runs:
 - Check queued and dispatched runs with `loaf status ID` or
   `loaf status --job-key KEY`. Add `--local` for saved facts only.
-- `loaf wait r_A r_B --pull --json` waits through queuing and execution,
-  auto-pulls outputs for succeeded runs, and inlines `log_tail` if available.
+- `loaf wait r_A --pull --json` waits through queuing and execution,
+  downloads outputs on success, and inlines `log_tail` if available.
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
   and no exit code. A query failure or unconfirmed dispatch stays pending.
@@ -208,14 +208,13 @@ Only direct AutoDL Standard pay-as-you-go runs support these deadline flags. Loa
 
 ## Single-run & wait auto-stop (`--auto-stop`)
 
-When shutdown is authorized, use `--auto-stop` on a direct run or on a cloud
-batch wait. Queued `run` rejects `--auto-stop`. Use `queue enable --idle-shutdown` for unattended
-shutdown of an idle queue, or `wait --auto-stop` for a cloud batch.
+When shutdown is authorized, use `--auto-stop` on a direct run or when waiting for a cloud run. Queued `run` rejects `--auto-stop`. Use `queue enable --idle-shutdown` for unattended
+shutdown of an idle queue.
 
 ```bash
 # Foreground: pulls outputs, then stops the instance via the cloud power-off API
 loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
-loaf wait r_A r_B --pull --auto-stop
+loaf wait r_A --pull --auto-stop
 
 # Detached overnight: no local session required; remote Supervisor runs shutdown
 loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python3 train.py
@@ -238,7 +237,7 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
   and checks machine activity. If a pull fails or Loaf skips the cloud
   request, the client tries to disarm the fallback. A disconnect can prevent
   confirmation of cancellation.
-- **Batch waits.** `wait` checks each original instance separately. A canceled,
+- **Waiting.** A canceled,
   timed-out or failed observation skips shutdown.
 - **Detached direct runs and idle queues:** A direct run with `--auto-stop` and no `--wait` uses
   remote `shutdown` after completion, any terminal webhook, and a short pull

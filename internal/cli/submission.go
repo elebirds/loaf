@@ -63,7 +63,7 @@ func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, er
             view.LogTail = ""
         }
         if result.Observed {
-            return waitedRun{View: view, TimedOut: result.TimedOut, Examined: true}, err
+            return execution.WaitResult{View: view, TimedOut: result.TimedOut}, err
         }
         return view, err
     }

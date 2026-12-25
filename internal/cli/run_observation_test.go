@@ -145,25 +145,17 @@ func TestWaitTimeoutKeepsPendingRunsAndShowsDuration(t *testing.T) {
             FormatVersion: wire.FormatVersion, Request: req, Status: "failed", CompletedAt: &completedAt, ExitCode: new(7),
         }}, nil
     }}
-    args := []string{"wait", failed, pending, "--timeout=100ms"}
-    code, out, stderr := run(t, o, append(args, "--json")...)
-    var response struct {
-        OK   bool
-        Data execution.WaitResult
-    }
-    if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || response.OK ||
-        !response.Data.TimedOut || response.Data.Completed != 1 || response.Data.Pending != 1 ||
-        len(response.Data.Runs) != 2 || response.Data.Runs[0].ID != failed ||
-        deref(response.Data.Runs[0].DurationMillis) != 65000 || response.Data.Runs[1].ID != pending ||
-        response.Data.Runs[1].Status != "unknown" {
+    code, out, stderr := run(t, o, "wait", failed, pending, "--json")
+    if code == 0 || !strings.Contains(out, "BAD_CONFIG") {
         t.Fatal(code, out, stderr)
     }
+    args := []string{"wait", failed, "--timeout=1s"}
     for _, tc := range []struct{ lang, duration string }{
         {"en", "duration: 1m05s"},
         {"zh-Hans", "耗时：1m05s"},
     } {
         code, out, stderr = run(t, o, append([]string{"--lang", tc.lang}, args...)...)
-        if code != 1 || !strings.Contains(out, tc.duration) || !strings.Contains(out, pending) {
+        if code != 0 || !strings.Contains(out, tc.duration) || !strings.Contains(out, failed) {
             t.Fatal(code, out, stderr)
         }
         code, out, stderr = run(t, o, "--lang", tc.lang, "status", failed)
@@ -182,9 +174,9 @@ func TestWaitOneRunReturnsTaskAndWaitOutcome(t *testing.T) {
         want    int
     }{{refs[2].ID, "1s", 0}, {refs[0].ID, "50ms", 1}} {
         code, out, stderr := run(t, o, "wait", tc.id, "--pull", "--timeout", tc.timeout, "--json")
-        var reply struct{ Data waitedRun }
+        var reply struct{ Data execution.WaitResult }
         if code != tc.want || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil ||
-            reply.Data.ID != tc.id || !reply.Data.Examined || strings.Contains(out, `"runs":`) {
+            reply.Data.ID != tc.id || strings.Contains(out, `"runs":`) {
             t.Fatal(code, out, stderr)
         }
         if tc.want == 0 {
@@ -201,9 +193,12 @@ func TestWaitCLIAndOfflineObservations(t *testing.T) {
     o, remote, refs := psFixture(t)
     o.Runs.Observations = o.State
     remote.failID = refs[0].ID
-    code, out, stderr := run(t, o, "wait", refs[0].ID, refs[1].ID, "--timeout", "20ms", "--json")
-    if code != 1 || stderr != "" || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"query_errors":1`) {
+    code, out, stderr := run(t, o, "wait", refs[0].ID, "--timeout", "20ms", "--json")
+    if code != 1 || stderr != "" || !strings.Contains(out, `"query_error":`) {
         t.Fatal(code, out, stderr)
+    }
+    if code, out, _ := run(t, o, "wait", refs[1].ID, "--json"); code != 0 {
+        t.Fatal(code, out)
     }
     o.Runs = nil
     code, out, stderr = run(t, o, "status", refs[1].ID, "--local", "--json")

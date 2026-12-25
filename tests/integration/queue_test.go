@@ -263,25 +263,12 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
 
     f.shell(`touch "$HOME/fifo-release"`)
     for i, project := range projects {
-        code, out := cli(t, project, "wait", runs[i].ID, runs[i+2].ID, runs[i+4].ID, "--pull", "--timeout", "30s", "--json")
-        var waited struct {
-            Data execution.WaitResult `json:"data"`
-        }
-        if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.TimedOut ||
-            waited.Data.Selected != 3 || waited.Data.Completed != 3 || len(waited.Data.Runs) != 3 {
-            t.Fatalf("%s did not complete and pull its batch: exit=%d out=%s", tags[i], code, out)
-        }
-        expected := make(map[string]int)
         for j := i; j < len(runs); j += len(projects) {
-            expected[runs[j].ID] = j
-        }
-        for _, view := range waited.Data.Runs {
-            j, ok := expected[view.ID]
-            if !ok || view.Status != "succeeded" || view.ExitCode == nil || *view.ExitCode != 0 ||
+            view := runCLI(t, project, "wait", runs[j].ID, "--pull", "--timeout", "30s", "--json")
+            if view.ID != runs[j].ID || view.Status != "succeeded" || view.ExitCode == nil || *view.ExitCode != 0 ||
                 view.Pull == nil || view.Pull.Destination == "" {
                 t.Fatalf("%s did not pull its own successful run: %+v", tags[i], view)
             }
-            delete(expected, view.ID)
             file := filepath.Join(project, "loaf-results", view.ID, "outputs", "result.txt")
             payload, err := os.ReadFile(file)
             marker, gpu, found := strings.Cut(strings.TrimSpace(string(payload)), ":")

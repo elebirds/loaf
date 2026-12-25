@@ -149,10 +149,8 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
     if result.Run.Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("run changed its download directory: %s", result.Run.Pull.Destination)
     }
-    waited, err := c.Wait(t.Context(), WaitInput{IDs: []string{id}, Timeout: new(time.Second), Pull: true}, func(execution.View) {
-        setBase("third")
-    })
-    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil || waited.Runs[0].Pull.Destination != filepath.Join(root, "loaf-results", id) {
+    waited, err := c.Wait(t.Context(), WaitInput{ID: id, Timeout: new(time.Second), Pull: true})
+    if err != nil || waited.ID == "" || waited.Pull == nil || waited.Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("wait changed its download directory: %+v %v", waited, err)
     }
     pulled, err := c.Pull(t.Context(), PullInput{IDs: []string{id}}, nil)
@@ -179,52 +177,13 @@ func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
         t.Fatalf("run --into: got %q, want %q", got, want)
     }
     waited, err := c.Wait(t.Context(), WaitInput{
-        IDs: []string{id}, Timeout: new(time.Second), Pull: true, Into: new("wait-downloads"),
-    }, nil)
-    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil {
+        ID: id, Timeout: new(time.Second), Pull: true, Into: new("wait-downloads"),
+    })
+    if err != nil || waited.ID == "" || waited.Pull == nil {
         t.Fatalf("wait pull failed: %+v %v", waited, err)
     }
-    if got, want := waited.Runs[0].Pull.Destination, filepath.Join(cwd, "wait-downloads", id); got != want {
+    if got, want := waited.Pull.Destination, filepath.Join(cwd, "wait-downloads", id); got != want {
         t.Fatalf("wait --into: got %q, want %q", got, want)
-    }
-}
-
-func TestWaitPullBatchesSuccessfulRunsAndMapsRows(t *testing.T) {
-    for _, into := range []*string{nil, new("../wait-results")} {
-        c, refs, _ := pullPlanFixture(t)
-        t.Cleanup(func() { c.State.Close() })
-        c.Runs.Remote = testRunRemote("succeeded", "")
-        peer := make(chan struct{})
-        c.Puller = pullerStub(func(ctx context.Context, ref task.RunRef, dest string, paths []string, policy config.PullPolicy, _ bool) (sources.PullResult, error) {
-            if ref.ID == refs[0].ID {
-                select {
-                case <-peer:
-                case <-ctx.Done():
-                    return sources.PullResult{}, ctx.Err()
-                }
-            } else {
-                close(peer)
-            }
-            return sources.PullResult{RunID: ref.ID, Destination: dest, Paths: paths, Policy: policy}, nil
-        })
-        ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-        waited, err := c.Wait(ctx, WaitInput{
-            IDs: []string{refs[0].ID, refs[1].ID}, Timeout: new(time.Second), Pull: true, Into: into, Policy: CallPolicy{Batch: true},
-        }, nil)
-        cancel()
-        if err != nil || waited.Completed != 2 {
-            t.Fatalf("wait did not batch its pulls: %+v %v", waited, err)
-        }
-        base := "loaf-results"
-        if into != nil {
-            base = "wait-results"
-        }
-        for i, v := range waited.Runs {
-            dest := filepath.Join(filepath.Dir(c.CWD), base, refs[i].ID)
-            if v.Pull == nil || v.Pull.RunID != refs[i].ID || v.Pull.Destination != dest {
-                t.Fatalf("pull row %d: got %+v, want %q", i, v.Pull, dest)
-            }
-        }
     }
 }
 
@@ -344,23 +303,20 @@ func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
             t.Fatal("unsafe batch", into, err, puller.refs)
         }
     }
-    in := WaitInput{IDs: ids, Timeout: new(time.Second), Pull: true, Into: new("results")}
-    waited, err := c.Wait(t.Context(), in, func(execution.View) {
-        if err := os.WriteFile(filepath.Join(firstRoot, "loaf.toml"), []byte("[pull]\nchecksum=true\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(firstRoot, "loaf.toml"), []byte("[pull]\nchecksum=true\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    for _, id := range ids {
+        row, err := c.Wait(t.Context(), WaitInput{ID: id, Timeout: new(time.Second), Pull: true, Into: new("results")})
+        if err != nil {
             t.Fatal(err)
         }
-    })
-    if err != nil || waited.Completed != 2 || len(puller.refs) != 2 {
-        t.Fatal(waited, puller, err)
-    }
-    for i, id := range ids {
-        row := waited.Runs[i]
         if row.ID != id || row.Pull == nil || row.Pull.RunID != id || row.Pull.Policy.Checksum ||
             row.Pull.Destination != filepath.Join(c.CWD, "results", id) {
             t.Fatal(row, row.Pull)
         }
     }
-    if puller.refs[0].Connection.Destination != "other" || puller.refs[1].Connection.Destination != "original" {
+    if len(puller.refs) != 2 || puller.refs[0].Connection.Destination != "other" || puller.refs[1].Connection.Destination != "original" {
         t.Fatal(puller.refs)
     }
     pulled, err := c.Pull(t.Context(), PullInput{IDs: ids, Into: new("results"), Checksum: new(false)}, nil)

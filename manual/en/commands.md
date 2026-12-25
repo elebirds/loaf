@@ -25,7 +25,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop one or more runs by ID. |
 | `loaf outputs` | `loaf outputs r_0123456789abcdef01234567` | List a task's output files. |
-| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one or more runs by ID. |
+| `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
 | `loaf pull` | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync` | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |

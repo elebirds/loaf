@@ -66,6 +66,7 @@ loaf run --job-key lr-1e-4 -e MODE=pilot --pull --json -- python3 train.py --lr 
 `loaf run` 核心参数：
 - `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。用 `loaf status --job-key KEY --json` 直接查询原任务。
 - `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
+- `--priority N` 需要已启用队列。整数越大，等待任务越先派发。默认 0，同级按远端入队顺序。
 - `--direct` 仅本次绕过自动排队。
 - `run` 确认提交后返回。加 `--wait` 等到本次任务结束，包含排队时间。加 `--pull` 会自动等待，成功后下载产物并返回 `data.pull`。
 - 需要限制本地等待时间或指定下载父目录时，先提交，再用 `loaf wait ID --timeout 30m --pull --into DIR`。等待超时后可以用原 ID 继续等待。

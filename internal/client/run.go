@@ -25,6 +25,7 @@ type RunInput struct {
     Env        []string
     JobKey     *string
     Direct     bool
+    Priority   *int
     Pull       bool
     AllowLarge *bool
     Checksum   *bool
@@ -75,7 +76,10 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 
 // Run plans locally, submits once, then optionally observes and pulls that same binding.
 func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
-    submit := execution.SubmitInput{Batch: in.Policy.Batch, JobKey: value(in.JobKey), AutoStop: in.AutoStop}
+    if in.Direct && in.Priority != nil {
+        return RunResult{}, fault.Invalid("--priority", "conflicting_arguments", "run_priority_direct")
+    }
+    submit := execution.SubmitInput{Batch: in.Policy.Batch, JobKey: value(in.JobKey), AutoStop: in.AutoStop, Priority: in.Priority}
     in.Wait = in.Wait || in.Pull
     root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
@@ -252,6 +256,7 @@ func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview 
         DryRun:           true,
         Target:           submit.Target,
         Direct:           in.Direct,
+        Priority:         in.Priority,
         Args:             spec.Args,
         EnvironmentKeys:  spec.EnvironmentKeys(),
         SharedDirs:       spec.SharedDirs,

@@ -1,6 +1,6 @@
 ---
 name: loaf
-description: Run and retrieve remote Loaf experiments by SSH; check targets, submit direct or FIFO queued runs, and inspect their results.
+description: Run and retrieve remote Loaf experiments by SSH; check targets, submit direct or queued runs, and inspect their results.
 ---
 
 # Loaf execution
@@ -17,7 +17,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 - Put environment preparation in a project script and run `loaf run -- bash train.sh`. Run uses the remote PATH with the existing project `shared/.venv/bin` first, unless you set PATH explicitly. Use an absolute path for tools outside it.
 - `--max-runtime` limits one workload. With separate authorization, `--auto-stop` asks for shutdown on eligible completion. On dedicated Standard pay-as-you-go targets `run --direct --shutdown-after 6h` sets a provider deadline before launch that can interrupt other jobs and pulls. A confirmed timer may remain even if launch fails. Check `cloud info`. On shared machines prefer one authorized queue idle timer. If foreground auto-stop reports `skipped`, keep the run and pull results and leave the instance alone. See [shutdown options](../../manual/en/async.md).
 - Shared data: declare top-level names in `shared_dirs` in `loaf.toml`, outside `outputs.paths`. Use `loaf upload <local> <shared-dir> --json` (or preview with `--dry-run`). The upload merges without deleting siblings; finish it before starting readers.
-- Enable FIFO with `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. All projects and aliases using the same remote SSH user then queue automatically. Use `run --direct` only for an intentional one-off bypass. It may overlap other GPU work. Use `queue disable` to turn off an idle queue and its idle shutdown. Match `queue list --target lab --json` live entries by `run_id`. Use `status` for history and `queue resume` to restart dispatch after a reboot.
+- Enable the machine queue with `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. All projects and aliases using the same remote SSH user then queue automatically. Waiting runs use FIFO within each priority. Higher integers go first. Use `run --priority 10 -- ...` to go before the default 0. Existing reservations keep their slots. Use `run --direct` only for an intentional one-off bypass. It may overlap other GPU work. Use `queue disable` to turn off an idle queue and its idle shutdown. Match `queue list --target lab --json` live entries by `run_id`. Use `status` for history and `queue resume` to restart dispatch after a reboot.
 - Wait by ID with `loaf wait ID --pull --json`. Check each result even when the command succeeds. Use `loaf pull ID --json` to download one run. On `pull` and `wait ID --pull`, `--into DIR` overrides the parent and keeps the ID subdirectories.
 
 ## Share one GPU across sessions

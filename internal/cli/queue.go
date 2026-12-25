@@ -114,9 +114,7 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
 
 func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s  %s  %s", req.RunID, req.ProjectID, localizedQueueState(req.State, l))
-    if req.Position != nil {
-        fmt.Fprintf(out, "  %s", l.Text("queue_position", map[string]any{"Value": *req.Position}))
-    }
+    printQueueOrder(out, req, l)
     if len(req.GPUIDs) > 0 {
         fmt.Fprintf(out, "  GPU=%s", strings.Join(req.GPUIDs, ","))
     }
@@ -124,6 +122,15 @@ func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
         fmt.Fprintf(out, "  %s", req.ReasonCode)
     }
     fmt.Fprintln(out)
+}
+
+func printQueueOrder(out io.Writer, req queue.Request, l *i18n.Localizer) {
+    if req.Priority != 0 {
+        fmt.Fprintf(out, "  %s", l.Text("queue_priority", map[string]any{"Value": req.Priority}))
+    }
+    if req.Position != nil {
+        fmt.Fprintf(out, "  %s", l.Text("queue_position", map[string]any{"Value": *req.Position}))
+    }
 }
 
 func localizedQueueState(state string, l *i18n.Localizer) string {

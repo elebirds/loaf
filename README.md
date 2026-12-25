@@ -13,7 +13,7 @@ researchers, and coding agents. Keep your editor and workflow on your laptop;
 put the compute on a lab server or cloud GPU.
 
 Loaf brings cloud GPU acquisition, SSH access, fast code sync, persistent
-environments, multi-GPU FIFO queuing, background execution, and output retrieval
+environments, multi-GPU queuing, background execution, and output retrieval
 into one CLI. Run your working files, disconnect while the job continues, and
 return to the same task ID for status, logs, and outputs.
 
@@ -29,8 +29,9 @@ return to the same task ID for status, logs, and outputs.
 - **One-turn Agent loop.** Structured `--json` responses, `--pull` in a
   single command, automatic 60-line `log_tail` on failure, idempotent `--job-key`,
   and a concise [execution Skill](skills/loaf/SKILL.md).
-- **Multi-GPU FIFO queue & auto-shutdown.** Opt-in per-machine queue with
-  automatic `CUDA_VISIBLE_DEVICES` slot assignment and visible FIFO positions.
+- **Multi-GPU queue & auto-shutdown.** Opt-in per-machine queue with
+  automatic `CUDA_VISIBLE_DEVICES` assignment. FIFO by default. Higher
+  `--priority` values go first among waiting runs.
   Cap a run with `--max-runtime`, or shut down an empty queue with
   `--idle-shutdown`.
 - **AutoDL lifecycle built in.** Multi-tier `--pool` sniping, in-place
@@ -109,9 +110,10 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 # Dedicated instance. Pull results, then request shutdown if Loaf is idle.
 loaf run --target gpu --pull --auto-stop -- python3 train.py
 
-# Enable FIFO once for the remote SSH user. Add --direct for a one-off bypass.
+# Enable the queue once for the remote SSH user. Add --direct for a one-off bypass.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m
 loaf run --target gpu -- python3 train.py
+loaf run --target gpu --priority 10 -- python3 check.py
 ```
 
 On a dedicated Standard pay-as-you-go instance, combine a run limit, shutdown on completion and an AutoDL deadline. The deadline can interrupt every job and download. See [shutdown options](manual/en/async.md).

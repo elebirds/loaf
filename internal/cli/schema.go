@@ -95,7 +95,8 @@ type runCommand struct {
     DryRun        bool           `help:"flag_run_dry"`
     JobKey        *string        `help:"flag_job_key"`
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
-    Direct        bool           `help:"flag_run_direct" ux-group:"common"`
+    Direct        bool           `help:"flag_run_direct" conflicts-with:"--priority" ux-group:"common"`
+    Priority      *int           `help:"flag_run_priority" conflicts-with:"--direct" ux-group:"common"`
     Wait          bool           `help:"flag_wait" ux-group:"common"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull          bool           `help:"flag_run_pull" ux-group:"common"`

@@ -349,6 +349,22 @@ func TestHumanWaitShowsFailureTailOnce(t *testing.T) {
     }
 }
 
+func TestRunPriorityIsOptionalAndCannotBypassTheQueue(t *testing.T) {
+    o, _ := runFixture(t)
+    for _, n := range []int{-1, 0, 10} {
+        code, out, stderr := run(t, o, "run", "--dry-run", "--priority", fmt.Sprint(n), "--json", "--", "train", "--priority", "123")
+        var result struct{ Data execution.RunPreview }
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.Priority == nil ||
+            *result.Data.Priority != n || !slices.Equal(result.Data.Args, []string{"train", "--priority", "123"}) {
+            t.Fatal(code, out, stderr)
+        }
+    }
+    code, out, stderr := run(t, o, "run", "--dry-run", "--priority", "0", "--direct", "--json", "--", "true")
+    if code == 0 || !strings.Contains(out, "conflicting_arguments") {
+        t.Fatal(code, out, stderr)
+    }
+}
+
 func TestRunPreviewIncludesExplicitSubmissionPolicy(t *testing.T) {
     o, _ := runFixture(t)
     configureRunWebhook(t, o)

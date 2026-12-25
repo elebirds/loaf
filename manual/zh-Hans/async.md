@@ -2,7 +2,7 @@
 
 [首页](../../README.zh-Hans.md) · [使用指南](guide.md) · [命令参考](commands.md) · [English](../en/async.md)
 
-当你想在单台机器上控制 FIFO 并发、为多张 GPU 自动分配 `CUDA_VISIBLE_DEVICES`，或在一批任务跑完后自动关机时，启用可选的机器队列。
+当你想在单台机器上控制并发、为多张 GPU 自动分配 `CUDA_VISIBLE_DEVICES`，或在一批任务跑完后自动关机时，启用可选的机器队列。
 当你希望任务结束时给手机、群机器人或自动化接口发一条简洁的终态推送时，配置无状态 HTTP Webhook。
 
 直接执行 `loaf run` 既不需要队列，也不需要 Webhook。
@@ -37,7 +37,7 @@ loaf wait RUN_ID --pull --into ./results --json
 
 A 跑完后，B 可以接着使用显卡，A 的 Agent 同时分析结果。会话由宿主恢复，宿主需保持运行和联网才能及时收到新结果。无需配置 Webhook。单独获得关机授权后，可在启用队列时加 `--idle-shutdown 15m`。空闲计时无法保证离线客户端已经取回产物。共享机器应避免各项目单独关机。
 
-## 启用 GPU 感知的 FIFO 队列
+## 启用 GPU 感知的队列
 
 同一远端机器、同一 SSH 用户启用一次即可。所有项目和机器别名自动共用队列，默认一个槽位。暂停时仍可入队。`loaf queue disable --target gpu` 仅在空闲时关闭排队和队列空闲关机，保留历史和产物。
 
@@ -61,10 +61,13 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
 loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
 loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
+loaf run --target gpu --priority 10 -- python3 check.py
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
 
 入队时会冻结已同步的工作副本、命令、环境变量、输出路径与共享目录名称。后续同步不改变任务副本，但每个 `shared_dirs` 挂载仍指向同一个实时目录 `<project>/shared/<dir>`，并发运行时应只读。共享项只能是顶层目录名，不能与 `outputs.paths` 重叠。
+
+默认按远端收到就绪工作副本并完成入队的顺序派发。用 `--priority N` 调整不同项目等待任务的顺序。整数越大越先派发，同级按入队顺序。默认值为 0，低优先级任务可用负数。已占槽或运行中的任务不受影响。若持续有高优先级任务入队，低优先级任务可能一直等待。显式指定优先级（包括 0）需要已启用队列，不能与 `--direct` 同用。
 
 用 `--max-runtime`（或 `[run] max_runtime`）限制远端实际执行时长，默认 `0s` 表示不限制，上限 `168h`。排队与本地等待不计入执行时长。超限后由 Supervisor 停止进程组，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。
 
@@ -85,8 +88,8 @@ loaf queue resume --target gpu
 loaf queue reset --target gpu
 ```
 
-- `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与正在占用槽位和排队的任务、所属项目和 Run ID，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含实时计算的 FIFO `position`（从 1 开始）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。历史任务见 `loaf status`。
-- `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续按 FIFO 派发。
+- `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与正在占用槽位和排队的任务、所属项目和 Run ID，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含`priority` 和实时计算的 `position`（从 1 开始）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。历史任务见 `loaf status`。
+- `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续派发等待任务。
 - Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。查询不会启动调度或重绑账本。重启后若仍有任务，请执行 `queue resume`。
 - 在**克隆机**上，`queue enable` 仅在没有占位或排队中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队请求，保留历史且不重放这些请求。
 - 在**原主机**上，`queue reset` 保留排队中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。

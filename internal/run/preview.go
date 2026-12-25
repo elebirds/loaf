@@ -9,6 +9,7 @@ type RunPreview struct {
     DryRun           bool                `json:"dry_run"`
     Target           string              `json:"target"`
     Direct           bool                `json:"direct,omitempty"`
+    Priority         *int                `json:"priority,omitempty"`
     Args             []string            `json:"args"`
     EnvironmentKeys  []string            `json:"environment_keys,omitempty"`
     SharedDirs       []string            `json:"shared_dirs,omitempty"`

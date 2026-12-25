@@ -25,6 +25,7 @@ func (c *invocation) run(ctx context.Context) (any, error) {
         Env:        v.Env,
         JobKey:     v.JobKey,
         Direct:     v.Direct,
+        Priority:   v.Priority,
         Pull:       v.Pull,
         AllowLarge: v.AllowLarge,
         Checksum:   v.Checksum,

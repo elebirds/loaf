@@ -24,6 +24,9 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
         state = localizedQueueState(v.Queue.State, l)
     }
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, state)
+    if v.Queue != nil {
+        printQueueOrder(out, *v.Queue, l)
+    }
     if v.Status == "unknown" && v.Submission == "submitted" {
         fmt.Fprintf(out, "  %s", l.Text("run_submission_confirmed"))
     }

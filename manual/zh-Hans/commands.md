@@ -29,10 +29,10 @@
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync` | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
 | `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
-| `loaf queue` | `loaf queue` | 将任务加入可选的单机 FIFO 队列。 |
+| `loaf queue` | `loaf queue` | 管理单机共享队列。 |
 | `loaf queue list` | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
-| `loaf queue enable` | `loaf queue enable --target gpu` | 为这台机器的当前 SSH 用户启用自动排队。 |
-| `loaf queue disable` | `loaf queue disable --target gpu` | 仅在机器空闲时关闭排队及队列空闲关机。 |
+| `loaf queue enable` | `loaf queue enable --target gpu` | 为当前机器和 SSH 用户启用队列。 |
+| `loaf queue disable` | `loaf queue disable --target gpu` | 空闲时关闭队列和空闲关机。 |
 | `loaf queue pause` | `loaf queue pause` | 暂停新派发，运行中任务继续。 |
 | `loaf queue resume` | `loaf queue resume` | 从持久队列恢复派发。 |
 | `loaf queue reset` | `loaf queue reset` | 重置孤立或克隆迁移后的目标队列。 |

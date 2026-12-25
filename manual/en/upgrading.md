@@ -67,6 +67,11 @@ saved work. The v1.0 SQLite layouts are:
   `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC.
   **schema 6**, 2 tables (`queue_owner`, `queue_requests`).
 
+This build refuses development queue schema 5. Use the original binary to
+finish and disable the old queue. Once its Coordinator has exited, preserve
+the entire old `queue-v2` directory under another name before enabling a new
+queue. Changing the project root alone leaves the machine queue in place.
+
 Every database records its formal or development compatibility series. Copying a
 development database into the formal directory does not convert it into formal
 state; unknown series and schemas are rejected before any write.

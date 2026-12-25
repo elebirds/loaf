@@ -36,6 +36,8 @@ loaf pull RUN_ID
 - **远端项目数据库**（`<远端项目>/.loaf-control-v3/state.sqlite3`）：**schema 6**，2 张表（`ownership`、`runs`）。
 - **远端机器队列账本**：正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。均为 **schema 6**，2 张表（`queue_owner`、`queue_requests`）。
 
+当前构建拒绝打开 schema 5 的开发版队列。请保留原程序，等旧队列任务结束后用原程序禁用队列。确认 Coordinator 退出后，将整个旧 `queue-v2` 目录改名保留，再启用新队列。仅更换项目目录不会更换机器队列。
+
 每个数据库均记录正式或开发兼容系列。把开发库复制到正式目录不会使其成为受支持的正式状态；任何未知系列或 schema 都会在写入前被拒绝。
 
 从开发版切换到正式 `v1.0.0` 时，请使用新的受管远端项目根。正式与开发队列各用独立账本，彼此不协调 GPU 容量；在同一机器启用正式队列前，先让开发队列收尾并退役。Coordinator 仍在使用的账本须保留。

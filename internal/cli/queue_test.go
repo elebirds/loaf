@@ -110,12 +110,12 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
             Status: &queue.Status{TargetID: "gpu", Slots: 2, GPUs: []string{"0", "1"}, GPUsPerSlot: 1, IdleShutdownMillis: (15 * time.Minute).Milliseconds(), Reserved: 1, Queued: 1},
             Requests: []queue.Request{
                 {RunID: "r_1", State: "submitted", GPUIDs: []string{"0"}},
-                {RunID: "r_2", ProjectID: "my_project", State: "queued", Position: new(1)},
+                {RunID: "r_2", ProjectID: "my_project", Priority: 10, State: "queued", Position: new(1)},
             },
         }
         code, out, stderr = run(t, o, "--lang", lang, "queue", "list", "--limit", "50")
         position := map[string]string{"en": "pos=#1", "zh-Hans": "第 1 位"}[lang]
-        if code != 0 || stderr != "" || !strings.Contains(out, "r_1") || !strings.Contains(out, "my_project") || !strings.Contains(out, "queue resume") || !strings.Contains(out, "GPU=0") || !strings.Contains(out, "15m0s") || !strings.Contains(out, position) || q.listed.Limit != 50 {
+        if code != 0 || stderr != "" || !strings.Contains(out, "r_1") || !strings.Contains(out, "=10") || !strings.Contains(out, "my_project") || !strings.Contains(out, "queue resume") || !strings.Contains(out, "GPU=0") || !strings.Contains(out, "15m0s") || !strings.Contains(out, position) || q.listed.Limit != 50 {
             t.Fatal(lang, code, out, stderr, q.listed)
         }
     }

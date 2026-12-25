@@ -14,6 +14,9 @@ import (
 func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text("run_preview_heading"))
     fmt.Fprintln(out, l.Text("run_preview_target", map[string]any{"Target": r.Target}))
+    if r.Priority != nil {
+        fmt.Fprintln(out, l.Text("queue_priority", map[string]any{"Value": *r.Priority}))
+    }
     if r.Direct {
         fmt.Fprintln(out, l.Text("machine_run_mode", map[string]any{"Mode": "direct"}))
     }

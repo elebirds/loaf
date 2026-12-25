@@ -188,6 +188,56 @@ printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
 
 }
 
+func TestQueuePriorityAcrossProjects(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    a, b := stopProject(t, f), stopProject(t, f)
+    queueCLI(t, a, "enable", "--gpus", "0")
+    running := runCLI(t, a, "run", "--priority", "-5", "--json", "--", "/bin/sh", "-c",
+        `touch ready; while [ ! -f "$HOME/release" ]; do sleep .05; done; echo running >> "$HOME/order"`)
+    waitRunFile(t, f, running, "work/ready")
+    inputs := []struct{ dir, name, priority string }{
+        {a, "normal", ""}, {b, "first", "10"}, {b, "low", "-1"}, {a, "second", "10"},
+    }
+    var runs []execution.View
+    for _, in := range inputs {
+        args := []string{"run", "--json"}
+        if in.priority != "" {
+            args = append(args, "--priority", in.priority)
+        }
+        v := runCLI(t, in.dir, append(args, "--", "/bin/sh", "-c", `echo "$1" >> "$HOME/order"`, "_", in.name)...)
+        if v.Queue == nil || v.Queue.State != "queued" {
+            t.Fatal(v)
+        }
+        runs = append(runs, v)
+    }
+    listed := queueCLI(t, b, "list").Requests
+    if len(listed) != 5 || listed[0].RunID != running.ID || listed[0].Priority != -5 {
+        t.Fatal("running work was displaced", listed)
+    }
+    for i, index := range []int{1, 3, 0, 2} {
+        r := listed[i+1]
+        want := []int{10, 10, 0, -1}[i]
+        if r.RunID != runs[index].ID || r.Priority != want || r.Position == nil || *r.Position != i+1 {
+            t.Fatal("incorrect queue order", listed)
+        }
+    }
+    low := runCLI(t, b, "status", runs[2].ID, "--json")
+    if low.Queue == nil || low.Queue.Priority != -1 || low.Queue.Position == nil || *low.Queue.Position != 4 {
+        t.Fatal(low)
+    }
+    f.shell(`touch "$HOME/release"`)
+    if result := runCLI(t, b, "wait", low.ID, "--timeout", "30s", "--json"); result.Status != "succeeded" {
+        t.Fatal(result)
+    }
+    if got := strings.Fields(f.shell(`cat "$HOME/order"`)); !slices.Equal(got, []string{"running", "first", "second", "normal", "low"}) {
+        t.Fatal("actual execution order", got)
+    }
+    wait(t, 5*time.Second, func() bool { return len(queueCLI(t, a, "list").Requests) == 0 })
+}
+
 func TestQueueFIFOAndLifecycle(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")

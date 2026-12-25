@@ -2,7 +2,7 @@
 
 [Home](../../README.md) · [Guide](guide.md) · [Commands](commands.md) · [简体中文](../zh-Hans/async.md)
 
-Use the optional machine queue when you want FIFO concurrency control, automatic
+Use the optional machine queue when you want concurrency control, automatic
 `CUDA_VISIBLE_DEVICES` assignment across multiple GPUs, or automatic remote
 shutdown after a batch finishes. Use a stateless HTTP webhook when you want a
 terminal notification on your phone, chat tool, or automation endpoint.
@@ -54,7 +54,7 @@ new results. A webhook is optional. With separate approval for shutdown, add
 that an offline client has collected its results. Avoid per-project shutdown
 on a shared machine.
 
-## Enable a GPU-aware FIFO queue
+## Enable a GPU-aware queue
 
 Enable once for the remote machine and SSH user. Every project and alias
 then joins the same queue. The default is one slot. Pausing stops dispatch
@@ -100,8 +100,16 @@ overlap other work, including while dispatch is paused.
 loaf run --target gpu --job-key lr-1e-4 -- python3 train.py --lr 1e-4
 
 loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
+loaf run --target gpu --priority 10 -- python3 check.py
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
+
+By default, runs start in the order the remote queue accepts their ready work
+copies. Use `--priority N` to change the order of waiting runs across projects.
+Higher integers go first, with FIFO for ties. The default is 0. Use a negative
+value for background work. Existing reservations and running jobs keep their
+slots. A steady stream of higher priorities can delay a lower one indefinitely.
+An explicit priority, even 0, requires an enabled queue and conflicts with `--direct`.
 
 Admission freezes the project's synced work copy, command,
 environment, output selection, and shared directory names at submission time.
@@ -123,7 +131,7 @@ If admission is uncertain, query `loaf status ID --json` before taking action.
 Queued tasks are first-class runs:
 - Check queued and dispatched runs with `loaf status ID` or
   `loaf status --job-key KEY`. Add `--local` for saved facts only.
-- `loaf wait r_A --pull --json` waits through queuing and execution,
+- `loaf wait r_A --pull --json` uses bounded remote waits through queuing and execution,
   downloads outputs on success, and inlines `log_tail` if available.
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
@@ -145,10 +153,10 @@ loaf queue reset --target gpu
 - `queue list` reports capacity (`slots`, `gpus`, `gpus_per_slot`, `reserved`,
   `queued`, `paused`, `idle_shutdown_millis`, `coordinator_running`) and active
   and waiting requests with their project, Run ID, `slot_index` and `gpu_ids` when assigned.
-  The 1-based `position` of waiting work also appears in live `status ID` and
+  The `priority` and 1-based `position` of waiting work also appear in live `status ID` and
   `logs ID` results. Use `loaf status` for history.
 - `queue pause` stops new dispatches while letting running tasks finish.
-  `queue resume` wakes the Coordinator to dispatch pending FIFO work.
+  `queue resume` wakes the Coordinator to dispatch waiting work.
 - The Coordinator wakes on `SIGUSR1`, sent to the process verified using
   `coordinator.pid` and `coordinator.lock`. When idle without auto-shutdown,
   it exits after 5 minutes. Queries never start dispatch or rebind the ledger.

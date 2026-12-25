@@ -1581,19 +1581,19 @@ other = "{{.Argument}} 超出支持的数值范围。"
 other = "内置：{{.Value}}"
 
 [queue_short]
-other = "将任务加入可选的单机 FIFO 队列。"
+other = "管理单机共享队列。"
 
 [queue_list_short]
 other = "列出所选机器的队列和共享并发额度。"
 
 [queue_disable_short]
-other = "仅在机器空闲时关闭排队及队列空闲关机。"
+other = "空闲时关闭队列和空闲关机。"
 
 [queue_disabled]
 other = "已关闭"
 
 [queue_enable_short]
-other = "为这台机器的当前 SSH 用户启用自动排队。"
+other = "为当前机器和 SSH 用户启用队列。"
 
 [queue_pause_short]
 other = "暂停新派发，运行中任务继续。"
@@ -1704,7 +1704,7 @@ other = "GPU 利用率"
 other = "队列操作未能完成（{{.Code}}）。重试前请检查已保存的请求。"
 
 [queue_not_enabled]
-other = "此机器和远端用户尚未启用队列。需要 FIFO 调度时，请以已获准的并发数显式执行 loaf queue enable --slots N。直接使用 loaf run 不需要队列。"
+other = "当前机器和 SSH 用户尚未启用队列。执行 loaf queue enable 开启单槽队列，或用 loaf queue enable --slots N 设置并发数。默认 loaf run 直接运行。"
 
 [cloud_catalog_short]
 other = "查找 GPU、地区和镜像选项。"
@@ -2835,3 +2835,15 @@ other = "调度进程已停止。在这台机器上执行 loaf queue resume 恢�
 
 [queue_truncated]
 other = "用 --limit 查看更多占用槽位或等待中的任务。"
+
+[flag_run_priority]
+other = "队列优先级，整数，默认 0。数值越大越先派发，同级按入队顺序。"
+
+[run_priority_direct]
+other = "--priority 不能与 --direct 同时使用。"
+
+[run_priority_requires_queue]
+other = "--priority 需要已启用的队列。请在目标机器上执行 loaf queue enable，或去掉 --priority。"
+
+[queue_priority]
+other = "优先级={{.Value}}"

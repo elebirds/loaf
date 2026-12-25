@@ -59,7 +59,7 @@ type Service struct {
 // Admission checks the remote queue before any local claim or launch.
 type Admission interface {
     QueueTarget(context.Context, task.RunRef, bool) (string, error)
-    Enqueue(context.Context, task.RunRef, wire.Request, bool) (View, error)
+    Enqueue(context.Context, task.RunRef, wire.Request, *int, bool) (View, error)
 }
 
 // SubmitInput carries the execution and metadata resolved during local planning.
@@ -73,6 +73,7 @@ type SubmitInput struct {
     Plan                sources.Plan
     Batch               bool
     JobKey              string
+    Priority            *int
     MaxRuntimeMillis    int64
     AutoStop            bool
     AutoStopDelayMillis int64
@@ -301,6 +302,9 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             }
         }
     }
+    if in.Priority != nil && ref.QueueTargetID == "" {
+        return View{}, fault.Invalid("--priority", "invalid_value", "run_priority_requires_queue")
+    }
     if err := s.Index.SaveRun(ctx, ref); err != nil {
         var f *fault.Error
         if errors.As(err, &f) && f.Code == "JOB_KEY_EXISTS" {
@@ -320,7 +324,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         return prepared, err
     }
     if ref.QueueTargetID != "" {
-        return in.Admission.Enqueue(ctx, ref, req, in.Batch)
+        return in.Admission.Enqueue(ctx, ref, req, in.Priority, in.Batch)
     }
     if in.BeforeLaunch != nil {
         if err := in.BeforeLaunch(ctx, ref); err != nil {

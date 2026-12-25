@@ -29,10 +29,10 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync` | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
 | `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |
-| `loaf queue` | `loaf queue` | Queue work on one machine with optional FIFO dispatch. |
+| `loaf queue` | `loaf queue` | Manage the shared machine queue. |
 | `loaf queue list` | `loaf queue list` | List the selected machine’s queue and shared capacity. |
-| `loaf queue enable` | `loaf queue enable --target gpu` | Enable automatic FIFO for this machine and SSH user. |
-| `loaf queue disable` | `loaf queue disable --target gpu` | Disable FIFO and idle shutdown when the machine is idle. |
+| `loaf queue enable` | `loaf queue enable --target gpu` | Enable queuing for this machine and SSH user. |
+| `loaf queue disable` | `loaf queue disable --target gpu` | Disable queuing and idle shutdown when the machine is idle. |
 | `loaf queue pause` | `loaf queue pause` | Pause new dispatch; running tasks continue. |
 | `loaf queue resume` | `loaf queue resume` | Resume dispatch from the saved queue. |
 | `loaf queue reset` | `loaf queue reset` | Reset an orphaned or migrated target queue. |

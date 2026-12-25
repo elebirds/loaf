@@ -95,6 +95,7 @@ Key flags on `loaf run`:
   `-e KEY=` sets an empty value. Loaf shows only names in previews and does not
   echo the values into results or logs. Your workload can still print its own
   environment.
+- `--priority N` requires an enabled queue. Higher integers go first among waiting runs. The default is 0. Ties use remote admission order.
 - `--direct` bypasses automatic queuing for this submission only.
 - `run` returns after submission. Add `--wait` to wait through queuing and execution.
   `--pull` includes waiting, downloads successful outputs and reports `data.pull`.

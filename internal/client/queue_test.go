@@ -211,11 +211,11 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
         }
         return nil
     }
-    result, err := q.Projects.Run(ctx, RunInput{JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")}, nil)
+    result, err := q.Projects.Run(ctx, RunInput{JobKey: new("sweep/pilot-1"), Priority: new(-3), MaxRuntime: new("90s")}, nil)
     if err != nil {
         t.Fatal(err)
     }
-    if result.Run == nil || result.Run.Queue == nil || result.Run.Queue.State != "queued" || result.Run.Submission != "queued" {
+    if result.Run == nil || result.Run.Queue == nil || result.Run.Queue.State != "queued" || result.Run.Queue.Priority != -3 || result.Run.Submission != "queued" {
         t.Fatalf("admission status unexpected: %+v", result)
     }
     if !slices.Equal(*remote.order, []string{"status", "sync", "enqueue"}) {
@@ -367,6 +367,18 @@ func TestQueueInterruptedSyncLeavesNoRemoteWork(t *testing.T) {
     canceled, err := q.CancelQueuedRun(t.Context(), ref, true)
     if err != nil || canceled.State != "canceled" {
         t.Fatalf("preparation cannot be canceled: %+v %v", canceled, err)
+    }
+}
+
+func TestPriorityRequiresQueueBeforeSync(t *testing.T) {
+    q, remote, _, _, _ := queueClientFixture(t)
+    q.Remote = stopQueueProbe(func(config.Target, string, wire.Request) (queue.Result, error) {
+        return queue.Result{}, &ssh.RemoteError{Code: "QUEUE_NOT_ENABLED"}
+    })
+    got, err := q.Projects.Run(t.Context(), RunInput{Priority: new(0)}, nil)
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Message != "run_priority_requires_queue" || got.Run != nil || len(*remote.order) != 0 {
+        t.Fatal(got, err, *remote.order)
     }
 }
 

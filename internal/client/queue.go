@@ -229,7 +229,7 @@ func (q *Queues) queueStatus(ctx context.Context, ref task.RunRef, batch bool) (
     return *result.Status, nil
 }
 
-func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Request, batch bool) (execution.View, error) {
+func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Request, priority *int, batch bool) (execution.View, error) {
     saved := execution.SavedView(ref)
     if err := ctx.Err(); err != nil {
         return saved, err
@@ -242,7 +242,9 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Reque
         return saved, err
     }
     saved = execution.SavedView(ref)
-    launch.Queue = &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
+    r := queueRequest(ref)
+    r.Priority = value(priority)
+    launch.Queue = &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID, Request: &r}
     admitted, err := q.call(ctx, ref, launch, batch)
     saved.Queue = admitted.Request
     if err != nil {

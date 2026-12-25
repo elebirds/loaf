@@ -1581,19 +1581,19 @@ other = "{{.Argument}} is outside the supported numeric range."
 other = "built-in: {{.Value}}"
 
 [queue_short]
-other = "Queue work on one machine with optional FIFO dispatch."
+other = "Manage the shared machine queue."
 
 [queue_list_short]
 other = "List the selected machine’s queue and shared capacity."
 
 [queue_disable_short]
-other = "Disable FIFO and idle shutdown when the machine is idle."
+other = "Disable queuing and idle shutdown when the machine is idle."
 
 [queue_disabled]
 other = "disabled"
 
 [queue_enable_short]
-other = "Enable automatic FIFO for this machine and SSH user."
+other = "Enable queuing for this machine and SSH user."
 
 [queue_pause_short]
 other = "Pause new dispatch; running tasks continue."
@@ -1704,7 +1704,7 @@ other = "GPU utilization"
 other = "The queue operation could not be completed ({{.Code}}). Inspect the saved request before retrying."
 
 [queue_not_enabled]
-other = "The queue is not enabled for this machine and remote user. If FIFO dispatch is wanted, explicitly run loaf queue enable --slots N with the permitted concurrency. Direct loaf run does not require a queue."
+other = "No queue is enabled for this machine and SSH user. Use loaf queue enable for one slot or loaf queue enable --slots N for more. Plain loaf run starts directly."
 
 [cloud_catalog_short]
 other = "Discover GPU, region and image choices."
@@ -2835,3 +2835,15 @@ other = "Coordinator stopped. Run loaf queue resume on this target to restart di
 
 [queue_truncated]
 other = "Use --limit to list more active and waiting runs."
+
+[flag_run_priority]
+other = "Queue priority (integer, default 0). Higher values run first. Ties use arrival order."
+
+[run_priority_direct]
+other = "--priority and --direct cannot be used together."
+
+[run_priority_requires_queue]
+other = "--priority requires a queue. Enable it with loaf queue enable on this target or omit --priority."
+
+[queue_priority]
+other = "priority={{.Value}}"

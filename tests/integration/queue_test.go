@@ -196,7 +196,7 @@ func TestQueuePriorityAcrossProjects(t *testing.T) {
     a, b := stopProject(t, f), stopProject(t, f)
     queueCLI(t, a, "enable", "--gpus", "0")
     running := runCLI(t, a, "run", "--priority", "-5", "--json", "--", "/bin/sh", "-c",
-        `touch ready; while [ ! -f "$HOME/release" ]; do sleep .05; done; echo running >> "$HOME/order"`)
+        `echo ready > ready; while [ ! -f "$HOME/release" ]; do sleep .05; done; echo running >> "$HOME/order"`)
     waitRunFile(t, f, running, "work/ready")
     inputs := []struct{ dir, name, priority string }{
         {a, "normal", ""}, {b, "first", "10"}, {b, "low", "-1"}, {a, "second", "10"},

@@ -22,7 +22,7 @@ loaf pull RUN_ID
 
 停止和清理保持原有的授权与适用条件。旧的兼容正式 Coordinator 可以继续派发原队列，新 CLI 可通过共享操作集查询、控制和提交任务。仅当新功能依赖旧组件不具备的能力时才需显式升级该组件，不影响原有操作。
 
-软件身份与 JSON、wire 和数据库格式独立管理。`loaf inspect ID` 同时展示任务的原始 `version` 和当前 `client_version`，`compatible` 检查格式与系列兼容性，而不是简单比较版本字符串相等。部署仍按版本化路径验证精确的内置 helper；新控制 helper 绝不会热替换或重启运行中的 Supervisor、重发启动或改写保存的 Run 绑定。
+软件身份与 JSON、wire 和数据库格式独立管理。`loaf status ID --local` 同时展示任务的原始 `version` 和当前 `client_version`，`compatible` 检查格式与系列兼容性，而不是简单比较版本字符串相等。部署仍按版本化路径验证精确的内置 helper；新控制 helper 绝不会热替换或重启运行中的 Supervisor、重发启动或改写保存的 Run 绑定。
 
 该承诺只涵盖更新的正式 `1.x` 客户端管理较早正式 `1.x` 工作；旧客户端读取新格式、降级和跨主版本升级不在承诺范围内。未知格式会被明确拒绝，绝不覆盖原数据。
 

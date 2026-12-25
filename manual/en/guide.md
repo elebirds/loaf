@@ -93,8 +93,8 @@ Key flags on `loaf run`:
 - `--name` / `--tag` (repeatable): immutable local metadata for filtering and
   batch waiting (`loaf wait --tag sweep`).
 - `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
-  key returns `JOB_KEY_EXISTS` with `error.existing_run_id` rather than
-  launching again. Look up the original with `loaf inspect --job-key <key> --json`.
+  key returns `JOB_KEY_EXISTS` and `error.existing_run_id`. Check the original
+  run with `loaf status --job-key KEY --json`.
 - `-e KEY=VALUE` / `--env KEY=VALUE`: repeat before `--` to set the workload's
   environment for this run. The last value for a key wins over `[run.env]`;
   `-e KEY=` sets an empty value. Loaf shows only names in previews and does not
@@ -188,14 +188,17 @@ loaf status                                 # Recent runs (cached for terminal r
 loaf status <run-id> --wait 5m --json       # Live status / bounded wait
 loaf status --refresh --json                # Force remote re-check for terminal runs
 loaf status --local --tag sweep --json      # Offline saved facts
-loaf inspect <run-id> --json                # Offline binding & version details
-loaf inspect --job-key lr-1e-4 --json       # Offline lookup by job key
+loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
+loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
 loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
 loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull outputs
 loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
+- Select one run by ID or by its project-scoped `--job-key`. Add `--local`
+  to either form for saved details without SSH. Existing `inspect ID` and
+  `inspect --job-key KEY` calls remain offline aliases.
 - **Fast status with terminal caching & batch RPC:** `loaf status` returns
   already confirmed terminal runs (`succeeded`, `failed`, `stopped`, `lost`,
   `cleaned`) directly from local SQLite—preventing dead/destroyed cloud

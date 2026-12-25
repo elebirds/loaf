@@ -324,7 +324,7 @@ loaf cloud start --run RUN_ID -i
 loaf cloud stop --run RUN_ID --wait 2m -i
 ```
 
-Use `loaf inspect RUN_ID` offline to check the original instance and see if
+Use `loaf status RUN_ID --local` offline to check the original instance and see if
 the alias now points to another cloud instance.
 
 Both commands use the run's saved account, product and instance even after

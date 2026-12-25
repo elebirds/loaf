@@ -4,7 +4,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/cloud"
-    "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -25,16 +25,12 @@ type LocalDetails struct {
 }
 
 // Inspect works offline and across software versions without preparing a helper.
-func (s Service) Inspect(project config.Project, id string) (LocalDetails, error) {
-    ref, err := s.Select(project.ID, id)
-    if err != nil {
-        return LocalDetails{}, err
-    }
+func (s Service) Inspect(root string, ref task.RunRef) (LocalDetails, error) {
     local, err := s.localView(ref)
     if err != nil {
         return LocalDetails{}, err
     }
-    details := LocalDetails{View: local, Source: "local", ProjectID: ref.ProjectID, ProjectRoot: project.Root, AttemptedAt: ref.AttemptedAt, Outputs: append([]string(nil), ref.Outputs...), ClientVersion: wire.Version, Compatible: wire.CompatibleVersion(wire.Version, ref.Version), Destination: ref.Connection.Destination}
+    details := LocalDetails{View: local, Source: "local", ProjectID: ref.ProjectID, ProjectRoot: root, AttemptedAt: ref.AttemptedAt, Outputs: append([]string(nil), ref.Outputs...), ClientVersion: wire.Version, Compatible: wire.CompatibleVersion(wire.Version, ref.Version), Destination: ref.Connection.Destination}
     if ref.Connection.Cloud != nil {
         instance := ref.Connection.Cloud.Ref
         details.Instance = &instance

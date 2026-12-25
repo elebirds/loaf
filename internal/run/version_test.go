@@ -67,7 +67,7 @@ func TestFormalUpgradeRetainsRunOriginAndCleanup(t *testing.T) {
     if err != nil || result.Version != "v1.0.0" || result.ID != ref.ID {
         t.Fatal("new CLI lost the original Run", result, err)
     }
-    details, err := service.Runs.Inspect(config.Project{ID: ref.ProjectID}, ref.ID)
+    details, err := service.Runs.Inspect("", ref)
     if err != nil || !details.Compatible || details.ClientVersion != "v1.1.0" || details.Version != "v1.0.0" {
         t.Fatal(details, err)
     }

@@ -28,7 +28,7 @@ argument values and config excerpts.
 | --- | --- |
 | `SYNC_TOO_LARGE` | Selected files exceed the sync guardrail (default 50 MiB/file or 200 MiB total). Inspect the top-5 largest files printed in the error, exclude large assets in `loaf.toml` (`[sync] exclude`), move persistent datasets/venvs to `shared_dirs`, or pass `--allow-large` once. |
 | `status: "lost"`, `reason: "HOST_REBOOTED"` | The remote host rebooted (`boot_id` changed) while the task was running. Loaf auto-converged it to terminal `lost`, freed any queue slot, and attached up to 60 lines in `log_tail`. Inspect `logs` or clean with `loaf clean <id> -y`. |
-| `JOB_KEY_EXISTS` | That `--job-key` was already claimed in this project. Run `loaf inspect --job-key <key> --json` to retrieve the original `run_id` and continue with `status`/`wait`/`pull`. |
+| `JOB_KEY_EXISTS` | That `--job-key` was already claimed in this project. Use `loaf status ID --json` with `error.existing_run_id`. If only the key is available, run `loaf status --job-key KEY --json`. |
 | `SUBMISSION_UNKNOWN` / `STOP_UNCONFIRMED` / `CLEAN_UNCONFIRMED` (exit 3) | Confirmation was lost over SSH. Never start a replacement run; query the same `run_id` (`loaf status <id> --json`) or retry the same explicit `clean` ID. |
 | Dead/destroyed cloud machine in history | `loaf status` serves cached terminal runs locally without SSH (use `--refresh` to force a live query). To clean a non-terminal or stuck record whose machine is permanently gone, run `loaf clean <id> --force -y`. |
 | `QUEUE_IDENTITY_MISMATCH` after cloning a container | Run `loaf queue reset --target <alias>` (or re-run `loaf queue enable`) to rebind the new container identity and clear stale slot reservations. |

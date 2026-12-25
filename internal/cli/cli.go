@@ -292,7 +292,10 @@ func (p *presenter) finish(data any, err error) int {
     run, isRun := data.(execution.View)
     var actionErr error
     if view != nil && view.ExistingRunID != "" {
-        p.nextActions, actionErr = existingRunNextActions(view.ExistingRunID)
+        action, err := newNextAction("status", []string{"loaf", "status", view.ExistingRunID}, false)
+        if err == nil {
+            p.nextActions = []nextAction{action}
+        }
     } else if isRun && (p.command == "run" || p.command == "status") {
         p.nextActions, actionErr = runNextActions(run)
     }

@@ -36,7 +36,7 @@ feature unavailable in an older component requires upgrading that component
 explicitly; it does not break existing operations.
 
 Software identity is separate from supported JSON, wire, and database formats.
-`loaf inspect ID` shows both the Run's origin `version` and the current
+`loaf status ID --local` shows both the Run's origin `version` and the current
 `client_version`; `compatible` checks format/series compatibility rather than
 exact version-string equality. Helper deployment still verifies the exact
 packaged helper at its versioned path. A new control helper never hot-replaces

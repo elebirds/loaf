@@ -19,7 +19,7 @@ loaf help run --json
 | --- | --- |
 | `SYNC_TOO_LARGE` | 选中源码超出同步体积护栏（默认单文件 50 MiB 或总计 200 MiB）。查看错误信息列出的前 5 个最大文件，在 `loaf.toml` 的 `[sync] exclude` 中排除大文件、将数据集／虚拟环境移至 `shared_dirs`，或单次传 `--allow-large` 放行。 |
 | `status: "lost"`, `reason: "HOST_REBOOTED"` | 任务运行期间远端主机重启（`boot_id` 变化）。Loaf 已自动将其收敛为终态 `lost`、释放队列槽位并附带最多 60 行 `log_tail`。可用 `loaf logs` 排查或用 `loaf clean <id> -y` 清理。 |
-| `JOB_KEY_EXISTS` | 该 `--job-key` 已在当前项目中被占用。执行 `loaf inspect --job-key <key> --json` 找回原 `run_id`，再继续 `status`／`wait`／`pull`。 |
+| `JOB_KEY_EXISTS` | 该 `--job-key` 已在当前项目中被占用。用 `error.existing_run_id` 执行 `loaf status ID --json`。只知道任务键时，执行 `loaf status --job-key KEY --json`。 |
 | `SUBMISSION_UNKNOWN` / `STOP_UNCONFIRMED` / `CLEAN_UNCONFIRMED`（退出码 3） | SSH 确认丢失。切勿重开替代任务；查询同一个 `run_id`（`loaf status <id> --json`），或使用同一个显式 ID 重试 `clean`。 |
 | 历史中的旧云机已停机或销毁 | `loaf status` 对已确认终态任务直接读取本地缓存、不连旧机（需远端复查时加 `--refresh`）。若需清理机器已永久消失的僵死记录，执行 `loaf clean <id> --force -y`。 |
 | 克隆容器后出现 `QUEUE_IDENTITY_MISMATCH` | 执行 `loaf queue reset --target <alias>`（或重新 `loaf queue enable`）重绑新容器指纹并释放旧占位。 |

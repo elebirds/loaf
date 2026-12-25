@@ -17,6 +17,7 @@ import (
 // PSInput selects either one run or a bounded project history.
 type PSInput struct {
     ID                         string
+    JobKey                     *string
     Local                      bool
     Refresh                    bool
     Wait                       string
@@ -39,11 +40,19 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if err != nil {
         return PSResult{}, err
     }
-    if (in.ID == "" || in.Local) && budget > 0 {
+    if in.ID != "" && in.JobKey != nil {
+        return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
+    }
+    single := in.ID != "" || in.JobKey != nil
+    if (!single || in.Local) && budget > 0 {
         return PSResult{}, fault.Invalid("--wait", "conflicting_arguments", "ps_wait_single")
     }
-    if in.ID != "" && (in.Target != nil || in.Name != nil || in.Since != nil || in.Until != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
-        return PSResult{}, fault.Invalid("run-id", "conflicting_arguments", "ps_list_only")
+    if single && (in.Target != nil || in.Name != nil || in.Since != nil || in.Until != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
+        selector := "run-id"
+        if in.JobKey != nil {
+            selector = "--job-key"
+        }
+        return PSResult{}, fault.Invalid(selector, "conflicting_arguments", "ps_list_only")
     }
     service := c.Runs
     if in.Local {
@@ -56,17 +65,28 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if err != nil {
         return PSResult{}, err
     }
-    if in.ID != "" {
+    if single {
+        var ref task.RunRef
+        if in.JobKey != nil {
+            ref, err = c.State.FindJob(ctx, project.ID, *in.JobKey)
+            if err == nil && ref.ID == "" {
+                return PSResult{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
+            }
+        } else {
+            ref, err = service.Select(project.ID, in.ID)
+        }
+        if err != nil {
+            return PSResult{}, err
+        }
         if in.Local {
-            detail, err := c.inspectLocal(project, in.ID)
+            detail, err := service.Inspect(project.Root, ref)
             if err != nil {
                 return PSResult{}, err
             }
+            if current := c.Settings.Targets[ref.Target].Cloud; current != nil && detail.Instance != nil && current.Ref != *detail.Instance {
+                detail.CurrentInstance = new(current.Ref)
+            }
             return PSResult{Details: &detail}, nil
-        }
-        ref, err := service.Select(project.ID, in.ID)
-        if err != nil {
-            return PSResult{}, err
         }
         tail := 0
         if budget > 0 {
@@ -114,40 +134,6 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         history, err = service.History(ctx, project.ID, filters, limit, in.Policy.Batch)
     }
     return PSResult{History: &history}, err
-}
-
-// Inspect reads only the current project's saved public facts.
-func (c *Projects) Inspect(ctx context.Context, id string) (execution.LocalDetails, error) {
-    project, _, err := c.boundProject(ctx)
-    if err != nil {
-        return execution.LocalDetails{}, err
-    }
-    return c.inspectLocal(project, id)
-}
-
-func (c *Projects) inspectLocal(project config.Project, id string) (execution.LocalDetails, error) {
-    service := execution.Service{Index: c.State, Observations: c.State}
-    details, err := service.Inspect(project, id)
-    if current := c.Settings.Targets[details.Target].Cloud; current != nil && details.Instance != nil && current.Ref != *details.Instance {
-        details.CurrentInstance = new(current.Ref)
-    }
-    return details, err
-}
-
-// InspectJob resolves a caller key offline before reading the original locator.
-func (c *Projects) InspectJob(ctx context.Context, key string) (execution.LocalDetails, error) {
-    project, _, err := c.boundProject(ctx)
-    if err != nil {
-        return execution.LocalDetails{}, err
-    }
-    ref, err := c.State.FindJob(ctx, project.ID, key)
-    if err != nil {
-        return execution.LocalDetails{}, err
-    }
-    if ref.ID == "" {
-        return execution.LocalDetails{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
-    }
-    return c.inspectLocal(project, ref.ID)
 }
 
 // WaitInput configures bounded waiting with optional auto-pull, cloud auto-stop, and webhook notification.

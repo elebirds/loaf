@@ -150,7 +150,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
     if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
         kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
     } else if v.Submission == "preparing" {
-        kind, argv = "inspect", []string{"loaf", "inspect", v.ID}
+        kind, argv = "inspect", []string{"loaf", "status", v.ID, "--local"}
     } else if v.Submission == "uncertain" || v.QueryError != "" || v.Status == "unknown" {
         kind = "query"
     } else if v.Status == "succeeded" {
@@ -174,18 +174,6 @@ func runNextActions(v execution.View) ([]nextAction, error) {
         actions = append(actions, follow)
     }
     return append(actions, shutdown...), nil
-}
-
-func existingRunNextActions(id string) ([]nextAction, error) {
-    actions := make([]nextAction, 0, 2)
-    for _, command := range []string{"inspect", "status"} {
-        action, err := newNextAction(command, []string{"loaf", command, id}, false)
-        if err != nil {
-            return nil, err
-        }
-        actions = append(actions, action)
-    }
-    return actions, nil
 }
 
 // printRunRow keeps navigation compact without hiding errors or dated facts.

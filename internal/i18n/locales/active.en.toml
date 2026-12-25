@@ -110,7 +110,7 @@ other = "Runner deployment or version verification failed. Check the private exe
 [runner_version_mismatch]
 other = "The task or runner version {{.Actual}} does not match CLI version {{.Expected}}."
 [runner_version_hint]
-other = "Use the CLI version required by the saved task (see loaf inspect ID). Current helper deployment is automatic; do not replace active supervisors."
+other = "Use the CLI version required by the saved task (see loaf status ID --local). Current helper deployment is automatic; do not replace active supervisors."
 [invalid_flags]
 other = "Cannot parse command options. Check option names and values."
 [invalid_command]
@@ -304,7 +304,7 @@ other = "[run-id]"
 other = "Sync and start a durable background task."
 
 [ps_short]
-other = "Query a run or list recent runs in this project."
+other = "Check a run by ID or job key, or list recent runs in this project."
 
 [logs_short]
 other = "Read a bounded log tail or follow one run."
@@ -316,7 +316,7 @@ other = "Wait up to this duration after acceptance; never stop the task."
 other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
 
 [flag_ps_wait]
-other = "With a run ID, wait up to this duration for completion (0s to 24h)."
+other = "Wait for one run selected by ID or job key (0s to 24h)."
 
 [flag_limit]
 other = "Maximum recent runs to query (1 to 1000)."
@@ -630,7 +630,7 @@ other = "--since must not be later than --until."
 other = "status.limit and --limit must be between 1 and 1000; zero is not an unlimited query."
 
 [ps_list_only]
-other = "--status, --name, --tag, --since, --until, --target, and --limit apply only to status without a run ID."
+other = "--status, --name, --tag, --since, --until, --target and --limit apply only to lists. Omit the run ID or --job-key."
 
 [ps_no_matches]
 other = "No matching observations in this bounded scan."
@@ -1314,7 +1314,7 @@ other = "Require this saved tag; repeat to require all tags."
 other = "Local task facts cannot satisfy live status filters. Omit --status or --local."
 
 [inspect_short]
-other = "Inspect saved task details offline."
+other = "Alias for status --local with a run ID or --job-key."
 
 [inspect_instance]
 other = "Bound instance: {{.Provider}}/{{.Product}}, account {{.Account}}, ID {{.ID}}."
@@ -1680,7 +1680,7 @@ other = "--target cannot redirect this operation; use its saved binding or expli
 other = "Configuration: {{.Path}}"
 
 [ps_wait_single]
-other = "--wait requires one task ID and a live query; it is not supported by lists or --local."
+other = "--wait requires a run ID or --job-key. Omit --local to check the remote status."
 
 [type_string]
 other = "text"
@@ -1839,7 +1839,7 @@ other = "Caller key for finding the original submission in this project"
 other = "Use 1–128 characters for --job-key, starting with a letter or digit and using only letters, digits, dots, underscores, hyphens, or slashes."
 
 [job_key_exists]
-other = "This job key already belongs to the returned Run. Continue with that ID or inspect the key offline. Use a new key only for an intentional new attempt."
+other = "This job key is taken. Check the returned run ID. Use a new key only for an intentional new attempt."
 
 [job_key_not_found]
 other = "No Run is saved under this job key in the current project."

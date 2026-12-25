@@ -45,6 +45,40 @@ func TestNamedRunsAndLocalLabelFilters(t *testing.T) {
     }
 }
 
+func TestStatusByJobKeyUsesOneSavedRun(t *testing.T) {
+    o, remote := runFixture(t)
+    if code, out, stderr := run(t, o, "run", "--job-key", "pilot/1", "--json", "--", "train"); code != 0 {
+        t.Fatal(code, out, stderr)
+    }
+    id := remote.req.RunID
+    if code, out, stderr := run(t, o, "run", "--json", "--", "other"); code != 0 || remote.req.RunID == id {
+        t.Fatal(code, out, stderr)
+    }
+    code, out, stderr := run(t, o, "status", "--job-key", "pilot/1", "--wait", "1s", "--json")
+    var live struct{ Data execution.View }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &live) != nil || live.Data.ID != id || live.Data.Status != "failed" {
+        t.Fatal(code, out, stderr)
+    }
+    for _, args := range [][]string{{"status", id, "--job-key", "pilot/1"}, {"status", "--job-key", "pilot/1", "--tag", "a"}, {"status", "--job-key="}, {"inspect"}, {"inspect", id, "--job-key", "pilot/1"}} {
+        if code, out, stderr := run(t, o, append(args, "--json")...); code != 2 || stderr != "" || !json.Valid([]byte(out)) {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    o.Runs = nil
+    code, local, stderr := run(t, o, "status", "--local", "--job-key", "pilot/1", "--json")
+    var offline struct{ Data execution.LocalDetails }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(local), &offline) != nil || offline.Data.ID != id || offline.Data.Source != "local" {
+        t.Fatal(code, local, stderr)
+    }
+    if code, out, stderr := run(t, o, "inspect", "--job-key", "pilot/1", "--json"); code != 0 || stderr != "" || out != local {
+        t.Fatal(code, out, stderr)
+    }
+    o.CWD = t.TempDir()
+    if code, out, stderr := run(t, o, "status", "--local", "--job-key", "pilot/1", "--json"); code != 1 || stderr != "" || !strings.Contains(out, `"code":"JOB_KEY_NOT_FOUND"`) {
+        t.Fatal(code, out, stderr)
+    }
+}
+
 func TestOfflineInspectionSurvivesVersionAndAliasChangesWithoutSSH(t *testing.T) {
     o, remote, refs := psFixture(t)
     old := refs[0]

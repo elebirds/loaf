@@ -21,10 +21,9 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | Command | Minimal call | Purpose |
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | Sync and start a durable background task. |
-| `loaf status` | `loaf status` | Query a run or list recent runs in this project. |
+| `loaf status` | `loaf status` | Check a run by ID or job key, or list recent runs in this project. |
 | `loaf logs` | `loaf logs` | Read a bounded log tail or follow one run. |
 | `loaf stop` | `loaf stop` | Stop the latest run, specific run IDs, or runs matching all given tags. |
-| `loaf inspect` | `loaf inspect --job-key pilot/a/1` | Inspect saved task details offline. |
 | `loaf outputs` | `loaf outputs` | List a task's output files. |
 | `loaf wait` | `loaf wait --tag experiment` | Wait for selected tasks to finish. |
 | `loaf pull` | `loaf pull` | Download selected outputs from a saved run. |

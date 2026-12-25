@@ -67,7 +67,7 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 
 `loaf run` 核心参数：
 - `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和批量等待（`loaf wait --tag sweep`）。
-- `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。可用 `loaf inspect --job-key <key> --json` 离线查询原任务。
+- `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。用 `loaf status --job-key KEY --json` 直接查询原任务。
 - `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
 - `--queue` / `--direct`：单次强制走队列或直连（覆盖 `loaf machine set <alias> --run-mode`）。
 - `--wait <时长>` + `--pull [--into <目录>]`：等待最多指定时长（0s–24h），若以 `succeeded` 结束则自动拉回输出并在同一 JSON 中返回 `data.pull`。
@@ -120,14 +120,15 @@ loaf status                                 # 最近任务（已终态走本地�
 loaf status <run-id> --wait 5m --json       # 实时状态／有界等待
 loaf status --refresh --json                # 强制远端复查已终态任务
 loaf status --local --tag sweep --json      # 离线查看本地保存事实
-loaf inspect <run-id> --json                # 离线查看绑定与版本信息
-loaf inspect --job-key lr-1e-4 --json       # 按 job key 离线反查
+loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务状态
+loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
 loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
 loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动拉回产物
 loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
+- 单个任务可按 ID 或当前项目的 `--job-key` 查询。两种写法都可以加 `--local`，只读本地记录，不连接 SSH。旧命令 `inspect ID` 和 `inspect --job-key KEY` 仍可用于离线查询。
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
 - **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。

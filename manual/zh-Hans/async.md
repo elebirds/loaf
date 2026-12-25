@@ -73,7 +73,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 用 `--max-runtime`（或 `[run] max_runtime`）限制远端实际执行时长，默认 `0s` 表示不限制，上限 `168h`。排队与本地等待不计入执行时长。超限后由 Supervisor 停止进程组，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。
 
 队列任务是一等公民：
-- `loaf status`、`loaf status <run-id> --wait 5m`、`loaf inspect <run-id>`（或 `--job-key <key>`）均可直接看到排队中和已派发的任务。
+- 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
 - `loaf wait --tag sweep --pull --json` 等待排队和运行结束，自动拉回成功产物，并附带可用的失败日志 `log_tail`。若队列已确认派发失败但尚无任务记录，`wait` 返回 `failed` 和队列原因（如 `START_FAILED`），没有退出码。查询失败或派发未确认时仍保持待定。
 - `loaf run --queue --wait 30m --pull` 与直连 `run --wait` 行为完全一致。
 - `loaf logs`、`loaf pull`、`loaf stop` 与 `loaf clean` 接受同一个 Run ID。派发前，有限的 `logs --json` 查询返回 `status: "queued"`，而不是启动未确认。

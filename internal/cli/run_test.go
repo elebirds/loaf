@@ -50,7 +50,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
         {name: "succeeded", view: execution.View{Status: "succeeded"}, want: [][]string{{"loaf", "pull", id}}},
         {name: "failed", view: execution.View{Status: "failed"}, want: [][]string{{"loaf", "logs", id}}},
         {name: "lost", view: execution.View{Status: "lost", Reason: "HOST_REBOOTED"}, want: [][]string{{"loaf", "logs", id}}},
-        {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "inspect", id}}},
+        {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "status", id, "--local"}}},
         {name: "unconfirmed", view: execution.View{Submission: "uncertain", Status: "running"}, want: [][]string{{"loaf", "status", id}}},
         {name: "query-failed", view: execution.View{Status: "unknown", QueryError: "SSH_FAILED"}, want: [][]string{{"loaf", "status", id}}},
         {name: "cleaned-success", view: execution.View{Status: "succeeded", CleanedAt: &now}},
@@ -180,17 +180,15 @@ func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
         }
         if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil ||
             result.Error.Code != "JOB_KEY_EXISTS" || result.Error.ExistingRunID != id || result.Data.ID != id ||
-            len(result.NextActions) != 2 || !slices.Equal(remote.req.Args, []string{"original"}) {
+            len(result.NextActions) != 1 || !slices.Equal(remote.req.Args, []string{"original"}) {
             t.Fatal(code, out, stderr, remote.req)
         }
-        for i, command := range []string{"inspect", "status"} {
-            action := result.NextActions[i]
-            if action.Kind != command || action.RequiresConfirmation || !slices.Equal(action.Command, []string{"loaf", command, id}) {
-                t.Fatalf("wrong recovery command: %+v", action)
-            }
+        action := result.NextActions[0]
+        if action.Kind != "status" || action.RequiresConfirmation || !slices.Equal(action.Command, []string{"loaf", "status", id}) {
+            t.Fatalf("wrong recovery command: %+v", action)
         }
         code, out, stderr = run(t, o, slices.Concat(args, []string{"--lang", lang, "--", "duplicate"})...)
-        if code != 1 || stderr == "" || !strings.Contains(out, "loaf inspect "+id) || !strings.Contains(out, "loaf status "+id) {
+        if code != 1 || stderr == "" || strings.Contains(out, "loaf inspect ") || !strings.Contains(out, "loaf status "+id) {
             t.Fatal(code, out, stderr)
         }
     }

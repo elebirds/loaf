@@ -104,15 +104,14 @@ loaf cloud stop gpu --extend 1h -i
 ### Coding Agent 单轮闭环
 
 给 Coding Agent 使用 [loaf](skills/loaf/SKILL.md) 执行任务；需要管理 AutoDL 时再用 [loaf-cloud](skills/loaf-cloud/SKILL.md)。
-先探测磁盘与 GPU 健康，再用幂等 `--job-key` 提交任务，在一次有界等待中拉回成功产物或读取失败日志：
+机器就绪后，一条命令即可提交、等待并下载成功产物。
 
 ```bash
-loaf check --target gpu --json
-loaf run --target gpu --tag sweep --job-key lr-1e-4 --max-runtime 2h --wait 30m --pull --json -- python3 train.py --lr 1e-4
-loaf wait --tag sweep --pull --json
+loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
-若 `--wait` 到期任务仍在运行，保留原 ID，稍后再用 `wait`。失败或 `lost` 的任务会在 `data.log_tail` 内联最多 60 行日志。
+等待到期后，用 `loaf wait RUN_ID --pull --json` 继续等待。若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
+失败或 `lost` 的任务会在 `data.log_tail` 内联最多 60 行日志。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 
 ## 兼容性

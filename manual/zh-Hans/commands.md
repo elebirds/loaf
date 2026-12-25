@@ -21,10 +21,9 @@
 | 命令 | 最简调用 | 用途 |
 | --- | --- | --- |
 | `loaf run` | `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
-| `loaf status` | `loaf status` | 查询指定任务或列出当前项目最近的任务。 |
+| `loaf status` | `loaf status` | 按 ID 或任务键查询任务，或列出当前项目最近的任务。 |
 | `loaf logs` | `loaf logs` | 读取有限日志尾部或持续查看任务日志。 |
 | `loaf stop` | `loaf stop` | 停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。 |
-| `loaf inspect` | `loaf inspect --job-key pilot/a/1` | 离线查看已保存任务的详情。 |
 | `loaf outputs` | `loaf outputs` | 查看任务的输出文件。 |
 | `loaf wait` | `loaf wait --tag experiment` | 等待选定任务完成。 |
 | `loaf pull` | `loaf pull` | 下载已保存任务的选定输出。 |

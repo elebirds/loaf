@@ -117,8 +117,8 @@ group at the limit and reports `status: "stopped"` with
 `reason: "MAX_RUNTIME_EXCEEDED"`.
 
 Queued tasks are first-class runs:
-- `loaf status`, `loaf status <run-id> --wait 5m`, and `loaf inspect <run-id>`
-  (or `--job-key <key>`) all show queued and dispatched runs directly.
+- Check queued and dispatched runs with `loaf status ID` or
+  `loaf status --job-key KEY`. Add `--local` for saved facts only.
 - `loaf wait --tag sweep --pull --json` waits through queuing and execution,
   auto-pulls outputs for succeeded runs, and inlines `log_tail` if available.
   If the queue records a definitive dispatch failure before a run record

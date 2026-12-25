@@ -49,10 +49,10 @@
 
 | 命令 | 有限响应 `data` 结构 |
 | --- | --- |
-| `run`、`status ID`、`stop [ID]`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
+| `run`、`status ID`、`status --job-key KEY`、`stop [ID]`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
 | `stop ID1 ID2 …`、`stop --tag TAG` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
-| `inspect ID`、`inspect --job-key KEY`、`status ID --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
+| `status ID --local`、`status --job-key KEY --local`（兼容 `inspect ID`、`inspect --job-key KEY`） | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
 | `run --dry-run` | `run_mode`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` 及逐字段 `provenance` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
 | `machine add/use/remove` | 保存的别名、项目选择或删除结果 |
@@ -124,7 +124,7 @@ loaf help run --json
 
 常见示例：
 - 若本地别名默认直跑，成功的 `queue enable` 会建议 `set_queue_default`，并标记 `requires_confirmation: true`。执行建议会影响本地所有使用该别名的项目。
-- `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，准备中建议 `inspect`；已清理任务不建议数据操作。
+- `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，准备中建议 `status ID --local`（动作类型仍为 `inspect`）。任务键重复时直接建议查询原任务 `status ID`。已清理任务不建议数据操作。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
 - 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
 - `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。

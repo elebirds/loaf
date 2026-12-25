@@ -128,16 +128,15 @@ loaf cloud stop gpu --extend 1h -i
 
 Give your coding agent [loaf](skills/loaf/SKILL.md) for execution and
 [loaf-cloud](skills/loaf-cloud/SKILL.md) only when it needs to manage AutoDL.
-The agent can check health, submit with an idempotent job key, and pull results
-or inspect failure logs within a single bounded run call:
+On a configured machine, submit, wait and download in one call.
 
 ```bash
-loaf check --target gpu --json
-loaf run --target gpu --tag sweep --job-key lr-1e-4 --max-runtime 2h --wait 30m --pull --json -- python3 train.py --lr 1e-4
-loaf wait --tag sweep --pull --json
+loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
-If a run is still active when `--wait` ends, keep its ID and use `wait` later.
+If the wait expires, continue with `loaf wait RUN_ID --pull --json`.
+If you submitted with a job key and only have that key, use
+`loaf status --job-key KEY --json` to get the original ID and status together.
 Failed and `lost` runs include up to 60 lines in `data.log_tail`. See
 `loaf help <cmd> --json`, the [JSON reference](manual/en/json.md), and the
 [command list](manual/en/commands.md).

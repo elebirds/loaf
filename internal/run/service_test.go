@@ -120,7 +120,11 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     if !errors.As(err, &f) || f.Hint != "run_sync_retry" || syncFailure.Hint != "sync_retry" {
         t.Fatal(err)
     }
-    saved, err := service.Inspect(input.Project, preparation.ID)
+    ref, err := service.Select(input.Project.ID, preparation.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+    saved, err := service.Inspect(input.Project.Root, ref)
     if err != nil || preparation.ID == "" || saved.ID != preparation.ID || saved.Submission != "preparing" || saved.Status != "unknown" {
         t.Fatal("lost preparation identity", preparation, saved, err)
     }

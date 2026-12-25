@@ -25,7 +25,7 @@ type grammar struct {
     PS          psCommand      `cmd:"" name:"status" group:"experiments" help:"ps_short" example:"loaf status"`
     Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs"`
     Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop"`
-    Inspect     inspectCommand `cmd:"" group:"experiments" help:"inspect_short" example:"loaf inspect --job-key pilot/a/1"`
+    Inspect     inspectCommand `cmd:"" hidden:"" group:"experiments" help:"inspect_short" example:"loaf inspect --job-key pilot/a/1"`
     Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs"`
     Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait --tag experiment"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull"`
@@ -130,6 +130,7 @@ type runCommand struct {
 
 type psCommand struct {
     ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
+    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --name --tag --since --until"`
     Wait    string   `default:"0s" help:"flag_ps_wait" builtin-default:"0s" value-type:"duration" ux-group:"advanced"`
     Limit   *int     `help:"flag_limit" builtin-default:"20" config:"status.limit"`
     Status  []string `sep:"none" help:"ps_flag_status" ux-group:"conditions"`

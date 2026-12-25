@@ -110,7 +110,7 @@ other = "远端封装部署或版本验证失败，请检查私有目录的执�
 [runner_version_mismatch]
 other = "任务或远端封装版本 {{.Actual}} 与本地 CLI 版本 {{.Expected}} 不一致。"
 [runner_version_hint]
-other = "请使用保存任务所需的 CLI 版本（见 loaf inspect ID）。当前 helper 自动部署；不要替换运行中的监督器。"
+other = "请使用保存任务所需的 CLI 版本（见 loaf status ID --local）。当前 helper 自动部署；不要替换运行中的监督器。"
 [invalid_flags]
 other = "无法解析命令选项，请检查选项名称及取值。"
 [invalid_command]
@@ -304,7 +304,7 @@ other = "[任务 ID]"
 other = "同步项目并启动可找回的后台任务。"
 
 [ps_short]
-other = "查询指定任务或列出当前项目最近的任务。"
+other = "按 ID 或任务键查询任务，或列出当前项目最近的任务。"
 
 [logs_short]
 other = "读取有限日志尾部或持续查看任务日志。"
@@ -316,7 +316,7 @@ other = "远端接管后最多等待此时长；到期不停止任务。"
 other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
 
 [flag_ps_wait]
-other = "指定任务 ID 时最多等待此时长（0s 到 24h）。"
+other = "按 ID 或任务键查询单个任务时最多等待此时长（0s 到 24h）。"
 
 [flag_limit]
 other = "最多查询多少条最近任务（1 到 1000）。"
@@ -630,7 +630,7 @@ other = "--since 不能晚于 --until。"
 other = "status.limit 和 --limit 必须在 1 到 1000 之间；零不表示无限查询。"
 
 [ps_list_only]
-other = "--status、--name、--tag、--since、--until、--target 和 --limit 仅适用于不带任务 ID 的 status 列表。"
+other = "--status、--name、--tag、--since、--until、--target 和 --limit 仅适用于任务列表。请去掉任务 ID 或 --job-key。"
 
 [ps_no_matches]
 other = "本次有界查询中没有匹配的观测结果。"
@@ -1314,7 +1314,7 @@ other = "要求包含此标签；重复指定时须全部匹配。"
 other = "本地资料不能满足实时状态筛选，请去掉 --status 或 --local。"
 
 [inspect_short]
-other = "离线查看已保存任务的详情。"
+other = "兼容旧命令，等同于带任务 ID 或 --job-key 的 status --local。"
 
 [inspect_instance]
 other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{.ID}}。"
@@ -1680,7 +1680,7 @@ other = "此操作不接受 --target 改向；请使用已保存的绑定或明�
 other = "配置：{{.Path}}"
 
 [ps_wait_single]
-other = "--wait 需要单个任务 ID 和实时查询，不能用于列表或 --local。"
+other = "--wait 需要任务 ID 或 --job-key。请去掉 --local 以查询远端状态。"
 
 [type_string]
 other = "文本"
@@ -1839,7 +1839,7 @@ other = "在本项目找回原提交的调用方任务键"
 other = "--job-key 需为 1–128 个字符，以英文字母或数字开头，仅可包含英文字母、数字、点、下划线、连字符或斜线。"
 
 [job_key_exists]
-other = "该任务键已绑定到返回的 Run。请用原 ID 继续，或离线检查该键；只有明确重跑时才换新键。"
+other = "该任务键已被占用。请查询返回的原任务 ID，只有明确重跑时才换新键。"
 
 [job_key_not_found]
 other = "当前项目没有保存该任务键对应的 Run。"

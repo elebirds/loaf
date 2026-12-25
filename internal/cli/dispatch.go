@@ -43,10 +43,17 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.upload(ctx)
     case "run":
         return c.run(ctx)
-    case "status":
+    case "status", "inspect":
         v := g.PS
+        if path == "inspect" {
+            // Preserve the original offline-only spelling and required selector.
+            v.ID, v.JobKey, v.Local = g.Inspect.ID, g.Inspect.JobKey, true
+            if v.ID == "" && v.JobKey == nil {
+                return nil, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
+            }
+        }
         result, err := c.app.Projects.PS(ctx, client.PSInput{
-            ID: v.ID, Local: v.Local, Refresh: v.Refresh, Wait: v.Wait, Limit: v.Limit,
+            ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Wait: v.Wait, Limit: v.Limit,
             Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until,
             Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
         })
@@ -60,22 +67,6 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
             return *result.History, err
         }
         return nil, err
-    case "inspect":
-        id, key := g.Inspect.ID, g.Inspect.JobKey
-        if (id == "") == (key == nil) {
-            return nil, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
-        }
-        var result execution.LocalDetails
-        var err error
-        if key != nil {
-            result, err = c.app.Projects.InspectJob(ctx, *key)
-        } else {
-            result, err = c.app.Projects.Inspect(ctx, id)
-        }
-        if result.ID == "" {
-            return nil, err
-        }
-        return result, err
     case "stop":
         v := g.Stop
         result, err := c.app.Projects.StopMany(ctx, client.StopInput{IDs: v.IDs, Tags: v.Tag, Grace: v.Grace, Policy: c.policy}, c.progress)

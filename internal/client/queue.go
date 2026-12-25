@@ -104,7 +104,7 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, request wire.Request
     command.HostBinding = queueHostBinding(ref.Connection)
     request.FormatVersion, request.Version, request.Action = wire.FormatVersion, wire.Version, "queue"
     request.Root, request.ProjectID, request.RunID = ref.RemoteDir, ref.ProjectID, ref.ID
-    bounded, cancel := context.WithTimeout(ctx, 25*time.Second)
+    bounded, cancel := context.WithTimeout(ctx, 25*time.Second+time.Duration(request.WaitMillis)*time.Millisecond)
     defer cancel()
     result, err := q.Remote.QueueControl(bounded, ref.Connection, ref.Runner, request, batch)
     if result.Request != nil && (ref.ProjectID != "" && result.Request.ProjectID != ref.ProjectID || ref.ID != "" && result.Request.RunID != ref.ID || command.TargetID != "" && result.Request.TargetID != command.TargetID) {
@@ -291,11 +291,11 @@ func queueRequest(ref task.RunRef) queue.Request {
 
 // ObserveQueue uses the already prepared control helper and the saved queue
 // identity. It does not recheck today's machine alias or wake the Coordinator.
-func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
+func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, wait time.Duration, batch bool) (*queue.Request, error) {
     if ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    result, err := q.call(ctx, ref, wire.Request{Queue: &queue.Command{Action: "show", TargetID: ref.QueueTargetID}}, batch)
+    result, err := q.call(ctx, ref, wire.Request{WaitMillis: wait.Milliseconds(), Queue: &queue.Command{Action: "show", TargetID: ref.QueueTargetID}}, batch)
     if err != nil {
         return nil, err
     }

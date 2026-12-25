@@ -42,21 +42,21 @@ func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
     })
 }
 
-func TestQueuedWaitBacksOffAndStillObservesCancellation(t *testing.T) {
+func TestQueuedWaitUsesOneRemoteWaitForCancellation(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
         start, calls := time.Now(), 0
         ref := waitRef()
         ref.Submission, ref.QueueTargetID, ref.AttemptedAt = "queued", "queue", nil
-        s := Service{Queue: queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) {
+        s := Service{Queue: queueObserverStub{observe: func(_ context.Context, _ task.RunRef, wait time.Duration, _ bool) (*queue.Request, error) {
             calls++
-            state := "queued"
-            if time.Since(start) >= time.Minute {
-                state = "canceled"
+            if wait != 66*time.Second {
+                t.Fatalf("wrong remote budget %s", wait)
             }
-            return &queue.Request{RunID: ref.ID, State: state}, nil
+            time.Sleep(time.Minute)
+            return &queue.Request{RunID: ref.ID, State: "canceled"}, nil
         }}}
         result, err := s.Wait(t.Context(), ref, WaitOptions{Timeout: 66 * time.Second})
-        if err != nil || !result.QueueCanceled() || calls > 16 || time.Since(start) > 65*time.Second {
+        if err != nil || !result.QueueCanceled() || calls != 1 || time.Since(start) > 65*time.Second {
             t.Fatal(result, err, calls, time.Since(start))
         }
     })

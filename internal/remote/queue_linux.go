@@ -213,6 +213,14 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, err
         }
     case "show", "enqueue":
+        if command.Action == "show" {
+            if err = validateObservation(req); err != nil {
+                return result, err
+            }
+            if err = store.WaitForDispatch(ctx, req.RunID, time.Duration(req.WaitMillis)*time.Millisecond); err != nil {
+                return result, err
+            }
+        }
         e, entryErr := store.Run(ctx, req.RunID)
         if entryErr != nil {
             return result, entryErr

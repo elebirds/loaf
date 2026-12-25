@@ -101,12 +101,12 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
             return result, errors.New("confirmation lost")
         }
     case "show":
-        e, eErr := r.store.Run(ctx, req.RunID)
-        result.Request = &e.Request
-        err = eErr
         if r.onShow != nil {
             r.onShow()
         }
+        e, eErr := r.store.Run(ctx, req.RunID)
+        result.Request = &e.Request
+        err = eErr
     case "cancel":
         e, eErr := r.store.CancelUnprepared(ctx, *c.Request, wire.Request{Version: wire.Version, Root: req.Root})
         result.Request = &e.Request
@@ -155,7 +155,7 @@ func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T)
     }
     c.Settings.Targets["lab"] = config.Target{Destination: "replacement-host"}
     for _, ref := range refs {
-        result, err := q.ObserveQueue(t.Context(), ref, true)
+        result, err := q.ObserveQueue(t.Context(), ref, 0, true)
         if err != nil || result.RunID != ref.ID || remote.targets[len(remote.targets)-1] != "original-host" {
             t.Fatalf("admission read: %+v %v, targets=%v", result, err, remote.targets)
         }
@@ -319,7 +319,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
         t.Fatalf("unconfirmed admission vanished from wait: %+v %v", saved, err)
     }
     q.Projects.Settings.Targets = map[string]config.Target{"other": {Destination: "wrong-host", RemoteBase: "/other"}}
-    recovered, err := q.ObserveQueue(ctx, result.Run.Ref, true)
+    recovered, err := q.ObserveQueue(ctx, result.Run.Ref, 0, true)
     if err != nil || recovered.State != "queued" || recovered.RunID != result.Run.ID {
         t.Fatalf("did not recover original request: %+v %v", recovered, err)
     }
@@ -583,7 +583,7 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
             }
             q.Projects.Runs.Remote = remoteStub{follow: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, _ func(wire.LogEvent) error) error {
                 follows++
-                if shows < 2 || req.WaitMillis != 0 {
+                if shows != 1 || req.WaitMillis != 0 {
                     t.Fatalf("logs -f must wait for dispatch and follow without a duration cap: shows=%d wait=%d", shows, req.WaitMillis)
                 }
                 return nil

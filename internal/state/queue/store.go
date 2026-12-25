@@ -534,6 +534,27 @@ func (s *Store) Run(ctx context.Context, id string) (Entry, error) {
     return rankedEntry(s.database.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE run_id=?", id))
 }
 
+// WaitForDispatch keeps the wait on the remote machine. Each read releases
+// the database before sleeping. Only the final snapshot needs a queue rank.
+func (s *Store) WaitForDispatch(ctx context.Context, id string, wait time.Duration) error {
+    deadline := time.Now().Add(wait)
+    for time.Now().Before(deadline) {
+        var state string
+        if err := s.database.QueryRowContext(ctx, "SELECT state FROM queue_requests WHERE run_id=?", id).Scan(&state); err != nil {
+            return err
+        }
+        if state != "queued" && state != "dispatching" {
+            return nil
+        }
+        select {
+        case <-ctx.Done():
+            return ctx.Err()
+        case <-time.After(min(time.Second, time.Until(deadline))):
+        }
+    }
+    return nil
+}
+
 // List returns only live work, across project aliases.
 func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     if limit < 1 || limit > 1000 {

@@ -81,7 +81,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         runner = prepared.Runner
     }
     if ref.QueueTargetID != "" && ref.Submission != "submitted" && s.Runs.Queue != nil {
-        admission, err := s.Runs.Queue.ObserveQueue(ctx, ref, batch)
+        admission, err := s.Runs.Queue.ObserveQueue(ctx, ref, 0, batch)
         if err != nil {
             return result, cleanupFault(errorCode(err), err)
         }

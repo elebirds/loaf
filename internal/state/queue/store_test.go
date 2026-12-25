@@ -3,6 +3,7 @@ package queuestate
 import (
     "context"
     "database/sql"
+    "errors"
     "fmt"
     "path/filepath"
     "slices"
@@ -519,6 +520,38 @@ func TestQueueDatabasePrivateAndUnknownSchemaUnchanged(t *testing.T) {
     database.QueryRow("PRAGMA user_version").Scan(&version)
     if version != 99 {
         t.Fatal("unknown schema overwritten")
+    }
+}
+
+func TestRemoteWaitReleasesLedgerAndHonorsCancellation(t *testing.T) {
+    s := newStore(t)
+    ctx := t.Context()
+    prepare(t, s, "r_wait", "project")
+    if _, err := s.Admit(ctx, "r_wait"); err != nil {
+        t.Fatal(err)
+    }
+    canceled, cancel := context.WithCancel(ctx)
+    cancel()
+    if err := s.WaitForDispatch(canceled, "r_wait", time.Minute); !errors.Is(err, context.Canceled) {
+        t.Fatal(err)
+    }
+    done := make(chan error, 1)
+    go func() { done <- s.WaitForDispatch(ctx, "r_wait", time.Minute) }()
+    select {
+    case err := <-done:
+        t.Fatalf("returned while still queued: %v", err)
+    case <-time.After(20 * time.Millisecond):
+    }
+    if _, err := s.Cancel(ctx, "r_wait"); err != nil {
+        t.Fatal(err)
+    }
+    select {
+    case err := <-done:
+        if err != nil {
+            t.Fatal(err)
+        }
+    case <-time.After(3 * time.Second):
+        t.Fatal("cancel did not end remote wait")
     }
 }
 

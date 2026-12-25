@@ -41,7 +41,7 @@ type Remote interface {
 
 // QueueObserver reads and cancels admission facts for a frozen queued Run.
 type QueueObserver interface {
-    ObserveQueue(context.Context, task.RunRef, bool) (*queue.Request, error)
+    ObserveQueue(context.Context, task.RunRef, time.Duration, bool) (*queue.Request, error)
     CancelQueuedRun(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 
@@ -461,36 +461,28 @@ func (s Service) ObserveCached(ctx context.Context, ref task.RunRef, wait time.D
     return s.observe(ctx, ref, wait, tail, batch, true, refresh)
 }
 
-// awaitDispatch reads the frozen queue request. A reserved slot (even after a
-// launch attempt is recorded) is not yet a Run ready for log observation.
-// poll=false takes one snapshot; poll=true with no deadline waits until canceled.
-func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline time.Time, poll, batch bool) (View, error) {
+// awaitDispatch asks the remote runner to wait in bounded slices. A reserved
+// slot alone does not establish that the Supervisor accepted the Run.
+func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline time.Time, follow, batch bool) (View, error) {
     result := view(ref, nil)
     if s.Queue == nil {
         failure := fault.New("SSH_FAILED", "ssh_missing", nil)
         result.QueryError = failure.Code
         return result, failure
     }
-    interval := time.Second
     for {
+        wait := time.Duration(0)
+        if follow {
+            wait = maxObserveSlice
+            if !deadline.IsZero() {
+                wait = min(wait, max(0, time.Until(deadline)))
+            }
+        }
+        admission, err := s.Queue.ObserveQueue(ctx, ref, wait, batch)
         if ctx.Err() != nil {
             return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
         }
-        until := time.Now().Add(20 * time.Second)
-        if !deadline.IsZero() && deadline.Before(until) {
-            until = deadline
-        }
-        query, cancel := context.WithDeadline(ctx, until)
-        admission, err := s.Queue.ObserveQueue(query, ref, batch)
-        waitExpired := query.Err() != nil && until.Equal(deadline)
-        cancel()
         if err != nil {
-            if ctx.Err() != nil {
-                return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
-            }
-            if waitExpired {
-                return result, nil
-            }
             if fault.Stage(err) == "local_state" {
                 return result, recordStateError(&result, err)
             }
@@ -503,34 +495,9 @@ func (s Service) awaitDispatch(ctx context.Context, ref task.RunRef, deadline ti
             return result, failure
         }
         result = queueSnapshot(ref, admission, time.Now().UTC())
-        step := interval
-        switch admission.State {
-        case "queued", "preparing":
-            // The remote Coordinator dispatches independently of this observer.
-            interval = min(interval+time.Second, 5*time.Second)
-        case "dispatching":
-            step = 200 * time.Millisecond
-        default:
+        if wait < maxObserveSlice || !deadline.IsZero() && !time.Now().Before(deadline) ||
+            (admission.State != "queued" && admission.State != "dispatching") {
             return result, nil
-        }
-        if !poll {
-            return result, nil
-        }
-        if !deadline.IsZero() {
-            step = min(step, time.Until(deadline))
-            if step <= 0 {
-                return result, nil
-            }
-        }
-        timer := time.NewTimer(step)
-        select {
-        case <-ctx.Done():
-            timer.Stop()
-            return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
-        case <-timer.C:
-            if !deadline.IsZero() && !time.Now().Before(deadline) {
-                return result, nil
-            }
         }
     }
 }

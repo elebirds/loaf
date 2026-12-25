@@ -52,12 +52,12 @@ func followEvents(events []wire.LogEvent) func(context.Context, config.Target, s
 }
 
 type queueObserverStub struct {
-    observe func(context.Context, task.RunRef, bool) (*queue.Request, error)
+    observe func(context.Context, task.RunRef, time.Duration, bool) (*queue.Request, error)
     cancel  func(context.Context, task.RunRef, bool) (*queue.Request, error)
 }
 
-func (q queueObserverStub) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    return q.observe(ctx, ref, batch)
+func (q queueObserverStub) ObserveQueue(ctx context.Context, ref task.RunRef, wait time.Duration, batch bool) (*queue.Request, error) {
+    return q.observe(ctx, ref, wait, batch)
 }
 
 func (q queueObserverStub) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {

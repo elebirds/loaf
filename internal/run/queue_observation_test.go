@@ -34,7 +34,7 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
             if reason == "HOST_REBOUND" {
                 admission.AttemptedAt = nil // Reset also completes reserved but unattempted donor work.
             }
-            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) { return admission, nil }}
+            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, time.Duration, bool) (*queue.Request, error) { return admission, nil }}
             service.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
                 return wire.Observation{}, &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
             }}
@@ -86,17 +86,17 @@ func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
                 t.Fatal(err)
             }
             shows, observes := 0, 0
-            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, bool) (*queue.Request, error) {
+            service.Queue = queueObserverStub{observe: func(context.Context, task.RunRef, time.Duration, bool) (*queue.Request, error) {
                 shows++
                 state := "dispatching"
-                if tc.settle && shows > 1 {
+                if tc.settle {
                     state = "submitted"
                 }
                 return &queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, State: state, AttemptedAt: &now}, nil
             }}
             service.Remote = remoteStub{observe: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
                 observes++
-                if !tc.settle || shows != 2 || req.WaitMillis <= 0 {
+                if !tc.settle || shows != 1 || req.WaitMillis <= 0 {
                     t.Fatalf("status RPC before dispatch settled or without a budget: shows=%d wait=%d", shows, req.WaitMillis)
                 }
                 req.QueueTargetID, req.AttemptedAt = ref.QueueTargetID, &now

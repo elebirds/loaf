@@ -42,8 +42,7 @@ type SyncResult struct {
     Excluded        []sources.Exclusion `json:"excluded"`
 }
 
-// Only suggest removing remote_dir if the submitting project actually set it.
-func projectSyncError(err error, remoteDir string) error {
+func projectSyncError(err error) error {
     var failure *fault.Error
     if !errors.As(err, &failure) || failure.Code != "PROJECT_MISMATCH" || fault.Stage(err) != "sync" {
         return err
@@ -51,9 +50,6 @@ func projectSyncError(err error, remoteDir string) error {
     copy := *failure
     copy.Cause = err
     copy.Hint = "sync_new_directory"
-    if remoteDir != "" {
-        copy.Hint = "sync_remove_remote_dir"
-    }
     return &copy
 }
 
@@ -76,15 +72,11 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
         return result, err
     }
     syncOverride := config.SyncSettings{Mode: value(in.Mode), RespectGitignore: in.RespectGitignore, Exclude: in.Exclude, Checksum: in.Checksum, AllowLarge: in.AllowLarge}
-    policy, err := config.ResolveSync(c.Settings.Sync, file.Sync, syncOverride)
+    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
     if err != nil {
         return result, err
     }
-    pull, err := config.ResolvePull(c.Settings.Pull, file.Pull)
-    if err != nil {
-        return result, err
-    }
-    plan, err := c.sourcePlan(ctx, root, file, policy, pull)
+    plan, err := c.sourcePlan(ctx, root, file, policy)
     if err != nil {
         return result, err
     }
@@ -97,7 +89,7 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    name, machine, err := config.Resolve(value(in.Target), personal, file, c.Settings)
+    name, machine, err := config.Resolve(value(in.Target), personal, c.Settings)
     if err != nil {
         return result, err
     }
@@ -108,14 +100,11 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    remote := file.RemoteDir
-    if remote == "" {
-        remote = path.Join(machine.RemoteBase, personal.ID)
-    }
+    remote := path.Join(machine.RemoteBase, personal.ID)
     progress(emit, Progress{Stage: "sync", Target: name, Count: result.SelectedFiles})
     synced, err := c.Syncer.Sync(ctx, machine, personal.ID, remote, plan, in.Policy.Batch)
     if err != nil {
-        return result, projectSyncError(err, file.RemoteDir)
+        return result, projectSyncError(err)
     }
     result.Target, result.ProjectID, result.RemoteDir = name, personal.ID, synced.RemoteDir
     result.ChangedFiles = &synced.ChangedFiles
@@ -178,7 +167,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     if in.AllowLarge {
         overrides.AllowLarge = &in.AllowLarge
     }
-    policy, err := config.ResolveSync(c.Settings.Sync, file.Sync, overrides)
+    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, overrides)
     if err != nil {
         return UploadResult{}, err
     }
@@ -200,7 +189,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     if err != nil {
         return result, err
     }
-    name, machine, err := config.Resolve(value(in.Target), personal, file, c.Settings)
+    name, machine, err := config.Resolve(value(in.Target), personal, c.Settings)
     if err != nil {
         return result, err
     }
@@ -208,10 +197,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     if err != nil {
         return result, err
     }
-    remote := file.RemoteDir
-    if remote == "" {
-        remote = path.Join(machine.RemoteBase, personal.ID)
-    }
+    remote := path.Join(machine.RemoteBase, personal.ID)
     result.Target, result.ProjectID = name, personal.ID
     progress(emit, Progress{Stage: "upload", Target: name, Count: plan.Files})
     sent, err := c.Syncer.Upload(ctx, machine, personal.ID, remote, dir, plan, in.Policy.Batch)

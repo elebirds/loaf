@@ -8,6 +8,7 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/state/local"
     sources "github.com/elebirds/loaf/internal/sync"
 )
 
@@ -91,7 +92,7 @@ func (c *Machines) UseTarget(ctx context.Context, name string) (UseResult, error
     if _, ok := settings.Targets[name]; !ok {
         return UseResult{}, fault.New("BAD_CONFIG", "target_unknown", map[string]any{"Target": name})
     }
-    root, _, err := config.Discover(ctx, c.CWD)
+    root, err := config.Root(ctx, c.CWD)
     if err != nil {
         return UseResult{}, err
     }
@@ -100,7 +101,7 @@ func (c *Machines) UseTarget(ctx context.Context, name string) (UseResult, error
 }
 
 func (c *Machines) projectChoice(ctx context.Context) (TargetChoice, error) {
-    root, file, err := config.Discover(ctx, c.CWD)
+    root, err := config.Root(ctx, c.CWD)
     if err != nil {
         return TargetChoice{}, err
     }
@@ -108,10 +109,7 @@ func (c *Machines) projectChoice(ctx context.Context) (TargetChoice, error) {
     if err != nil {
         return TargetChoice{}, err
     }
-    choice := TargetChoice{Root: root, ProjectID: personal.ID, Target: file.Target, Source: "none"}
-    if file.Target != "" {
-        choice.Source = "project"
-    }
+    choice := TargetChoice{Root: root, ProjectID: personal.ID, Source: "none"}
     if personal.Target != "" {
         choice.Target, choice.Source = personal.Target, "personal"
     }
@@ -160,33 +158,30 @@ func (c *Machines) RemoveTarget(ctx context.Context, name string) (RemoveResult,
     return RemoveResult{Target: name, Selected: choice.Target == name}, nil
 }
 
-func (c *Projects) boundProject(ctx context.Context) (config.Project, config.ProjectFile, error) {
-    root, file, err := config.Discover(ctx, c.CWD)
+func (c *Projects) boundProject(ctx context.Context) (config.Project, error) {
+    root, err := config.Root(ctx, c.CWD)
     if err != nil {
-        return config.Project{}, file, err
+        return config.Project{}, err
     }
-    personal, err := c.State.Existing(root)
-    return personal, file, err
+    return c.State.Existing(root)
 }
 
-func (c *Machines) machine(ctx context.Context, explicit string) (string, config.Target, config.Project, config.ProjectFile, error) {
-    root, file, err := config.Discover(ctx, c.CWD)
-    if err != nil {
-        return "", config.Target{}, config.Project{}, file, err
+func machine(ctx context.Context, explicit, cwd string, state *local.Store, settings config.Global) (string, config.Target, error) {
+    var project config.Project
+    if explicit == "" {
+        root, err := config.Root(ctx, cwd)
+        if err != nil {
+            return "", config.Target{}, err
+        }
+        project, err = state.Existing(root)
+        if err != nil {
+            return "", config.Target{}, err
+        }
     }
-    project, err := c.State.Existing(root)
-    if err != nil {
-        return "", config.Target{}, config.Project{}, file, err
-    }
-    name, target, err := config.Resolve(explicit, project, file, c.Settings)
-    return name, target, project, file, err
+    return config.Resolve(explicit, project, settings)
 }
 
-func (c *Projects) sourcePlan(ctx context.Context, root string, file config.ProjectFile, policy config.SyncPolicy, pull config.PullPolicy) (sources.Plan, error) {
-    resultBase, err := config.PullBase(root, pull)
-    if err != nil {
-        return sources.Plan{}, err
-    }
+func (c *Projects) sourcePlan(ctx context.Context, root string, file config.ProjectFile, policy config.SyncPolicy) (sources.Plan, error) {
     shared := append([]string(nil), file.Shared...)
     return sources.Select(ctx, root, sources.SelectOptions{
         Mode:              policy.Mode,
@@ -195,7 +190,7 @@ func (c *Projects) sourcePlan(ctx context.Context, root string, file config.Proj
         Exclude:           policy.Exclude,
         Outputs:           file.Outputs.Paths,
         SharedDirs:        shared,
-        ResultsDir:        resultBase,
+        ResultsDir:        filepath.Join(root, config.ResultsDir),
         PrivatePaths:      []string{filepath.Dir(c.Config.ConfigFile), c.State.Dir},
         MaxFileSizeBytes:  policy.MaxFileSizeBytes,
         MaxTotalSizeBytes: policy.MaxTotalSizeBytes,

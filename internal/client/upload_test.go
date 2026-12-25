@@ -46,7 +46,7 @@ func (s *uploadTransfer) Upload(_ context.Context, target config.Target, runner,
 
 func TestUploadValidatesLocallyThenTransfersOnlyToDeclaredMount(t *testing.T) {
     root := t.TempDir()
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("target='lab'\nshared_dirs=['data/']\n[sync]\nmode='mirror'\nmax_file_size='5B'\nmax_total_size='9B'\nchecksum=true\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("shared_dirs=['data/']\n[sync]\nmode='mirror'\nmax_file_size='5B'\nmax_total_size='9B'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     dir := filepath.Join(root, "input folder")
@@ -65,7 +65,7 @@ func TestUploadValidatesLocallyThenTransfersOnlyToDeclaredMount(t *testing.T) {
     c := Projects{State: state, CWD: root, Settings: config.Global{
         Targets: map[string]config.Target{"lab": {Destination: "fixture", RemoteBase: "/remote/projects"}},
     }, Syncer: sources.Service{Check: transport, Send: transport}}
-    preview, err := c.Upload(t.Context(), UploadInput{LocalPath: "input folder", SharedDir: "data/", DryRun: true}, nil)
+    preview, err := c.Upload(t.Context(), UploadInput{LocalPath: "input folder", SharedDir: "data/", Checksum: new(true), DryRun: true}, nil)
     if err != nil || !preview.DryRun || preview.SharedDir != "data" || preview.SelectedFiles != 2 || preview.SelectedBytes != 9 || !preview.Checksum || preview.ChangedFiles != nil {
         t.Fatalf("preview: %+v %v", preview, err)
     }
@@ -101,7 +101,7 @@ func TestUploadValidatesLocallyThenTransfersOnlyToDeclaredMount(t *testing.T) {
         t.Fatalf("preview or validation wrote local state: %v", err)
     }
     result, err := c.Upload(t.Context(), UploadInput{
-        LocalPath: "input folder", SharedDir: "data", Checksum: new(false), AllowLarge: true, Policy: CallPolicy{Batch: true},
+        LocalPath: "input folder", SharedDir: "data", Target: new("lab"), Checksum: new(false), AllowLarge: true, Policy: CallPolicy{Batch: true},
     }, nil)
     if err != nil || transport.calls != 1 || !transport.req.Directory || transport.req.SharedDir != "data" || transport.req.Checksum ||
         result.ProjectID == "" || result.Target != "lab" || result.ChangedFiles == nil || *result.ChangedFiles != 1 ||

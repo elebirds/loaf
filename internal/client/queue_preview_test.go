@@ -2,6 +2,7 @@ package client
 
 import (
     "context"
+    "github.com/elebirds/loaf/internal/state/local"
     "os"
     "slices"
     "testing"
@@ -10,9 +11,10 @@ import (
 func TestUXHQueuePreviewStaysOffline(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
     q.Remote, q.Projects.Runs = nil, nil
+    q.Projects.State = local.New(t.TempDir())
     args := []string{"printf", "space here", "$(literal)", ""}
     yes := true
-    input := RunInput{Queue: &yes, DryRun: true, Args: args, Name: "trial", Tags: []string{"seed 1", "baseline", "seed 1"}}
+    input := RunInput{Target: new("lab"), Queue: &yes, DryRun: true, Args: args, Name: "trial", Tags: []string{"seed 1", "baseline", "seed 1"}}
     result, err := q.Projects.Run(context.Background(), input, RunFeedback{})
     if err != nil || result.Preview == nil || result.Run != nil || len(*remote.order) != 0 {
         t.Fatal(result, err)

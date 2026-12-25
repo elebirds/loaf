@@ -47,13 +47,12 @@ loaf machine ssh-config --write   # 写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/co
 ```bash
 loaf check --json
 loaf check --runner
-loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
+loaf check --targets lab-a,lab-b --timeout 20s --trace --json
 ```
 
 - `loaf check` 对每台机器执行一次 SSH 探测，检查平台和工具，并报告 CPU、内存、磁盘和逐卡 GPU 数据。AutoDL 数据盘可写时显示其状态，能读取 GPU 计算进程数时一并显示。所有读数位于 [JSON](json.md) 的 `report` 中。
 - `--runner` 校验内置 Linux Runner，必要时才部署。不加此选项的 `check` 不安装 Runner。
 - `--targets` 并发检查 1–32 个别名（批量模式最多 4 并发）。
-- `--report` 原子写入脱敏 `0600` 白名单诊断报告（不含别名、地址、路径、命令与凭据）。
 
 需要新租或克隆 AutoDL GPU？见[显式使用 AutoDL 资源](cloud.md)。
 
@@ -76,13 +75,13 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 - `--shutdown-after 6h` 或 `--shutdown-at 2030-01-02T23:00:00+08:00` 在直连任务启动前设置 AutoDL 普通按量实例的整机关机时间。到点即关机，可能中断任务与下载。详见[关机方式](async.md)。
 - `--auto-stop`：授权在直连任务成功、失败或达到 `--max-runtime` 后停机。队列任务拒绝此参数，请改用 `queue enable --idle-shutdown` 或 `wait --auto-stop`，详见[关机规则](async.md)。
 - `--webhook <url>`：单次覆盖 `[notify] webhook` 接收终态通知。
-- `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**及逐字段来源。
+- `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**。
 
 ### 提交失败后的处理
 
 保留任务 ID。若 `loaf run` 在同步阶段返回 `NOT_SUBMITTED`，本次没有发送启动或入队请求。修正问题后可以提交新任务。已占用的 `--job-key` 仍绑定原 ID，重新提交时请使用新键。
 
-遇到 `PROJECT_MISMATCH` 时，保留另一项目的远端目录。移除当前项目 `loaf.toml` 顶层的 `remote_dir` 可自动分配独立目录。如果原本就没设置，请显式指定一个独立的空目录。队列模式下，如需放弃已登记的准备记录，获得授权后在原项目执行 `loaf stop ID`。
+遇到 `PROJECT_MISMATCH` 时，保留原目录，用 `machine add --remote-dir` 指定其他存储根目录。队列模式下，如需放弃已登记的准备记录，获得授权后在原项目执行 `loaf stop ID`。
 
 若 `submission` 为 `uncertain`，用 `loaf status ID --json` 查询原任务，不要重提。仅凭超时、查询失败或本地的 `preparing` 记录，无法判断任务是否启动。
 
@@ -96,7 +95,6 @@ shared_dirs = [".venv", "data"]
 [run]
 command = "python3 train.py"
 setup = "conda activate ml"
-wait = "30s"
 max_runtime = "2h"
 
 [run.env]

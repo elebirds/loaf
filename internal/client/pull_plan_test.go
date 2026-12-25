@@ -37,7 +37,7 @@ func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) 
     if err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[pull]\nbase_dir='project-results'\nchecksum=false\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[broken"), 0600); err != nil {
         t.Fatal(err)
     }
     cwd := filepath.Join(root, "source")
@@ -60,7 +60,7 @@ func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) 
         refs = append(refs, ref)
     }
     puller := &recordingPuller{}
-    c := &Projects{Config: store, State: state, CWD: cwd, Runs: &execution.Service{Index: state}, Puller: puller, Settings: config.Global{Pull: config.PullSettings{BaseDir: "user-results", Checksum: new(true)}, Targets: map[string]config.Target{"saved": {Destination: "replacement"}}}}
+    c := &Projects{Config: store, State: state, CWD: cwd, Runs: &execution.Service{Index: state}, Puller: puller, Settings: config.Global{Targets: map[string]config.Target{"saved": {Destination: "replacement"}}}}
     return c, refs, puller
 }
 

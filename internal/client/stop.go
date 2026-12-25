@@ -42,10 +42,7 @@ func (c *Projects) StopMany(ctx context.Context, in StopInput, emit ProgressFunc
     if c.Runs == nil {
         return StopResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    if in.Grace != nil && *in.Grace == "" {
-        return StopResult{}, fault.New("BAD_CONFIG", "invalid_stop_grace", nil)
-    }
-    grace, err := config.ResolveStopGrace(config.StopSettings{Grace: value(in.Grace)})
+    grace, err := config.ResolveStopGrace(in.Grace)
     if err != nil {
         return StopResult{}, err
     }

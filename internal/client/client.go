@@ -71,7 +71,6 @@ type Dependencies struct {
     Auth       *cloud.Authentication
     LookupEnv  func(string) (string, bool)
     CWD        string
-    Trace      *ssh.Trace
 }
 
 // Projects owns project planning and durable run workflows.
@@ -98,7 +97,6 @@ type Machines struct {
     Checker    Checker
     Runner     RunnerVerifier
     Operations MachineOperations
-    Trace      *ssh.Trace
     CWD        string
     HomeDir    string // Optional override for native SSH configuration.
 }
@@ -127,13 +125,10 @@ type App struct {
 
 // New constructs focused services from an already loaded configuration snapshot.
 func New(d Dependencies, settings config.Global) *App {
-    if d.Trace == nil {
-        d.Trace = &ssh.Trace{}
-    }
     return &App{
         Queue:     d.Queue,
         Projects:  &Projects{Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Outputs: d.Outputs, Puller: d.Puller, Cloud: d.Cloud, LookupEnv: d.LookupEnv, CWD: d.CWD},
-        Machines:  &Machines{Config: d.Config, State: d.State, Settings: settings, Checker: d.Checker, Runner: d.Runner, Operations: d.Operations, Trace: d.Trace, CWD: d.CWD},
+        Machines:  &Machines{Config: d.Config, State: d.State, Settings: settings, Checker: d.Checker, Runner: d.Runner, Operations: d.Operations, CWD: d.CWD},
         Resources: &Resources{Runs: d.Runs, Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
     }
 }

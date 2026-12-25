@@ -147,13 +147,8 @@ chmod 755 /usr/bin/nvidia-smi "$gzip"`)
     if code != 0 {
         t.Fatal(code, string(out))
     }
-    report := filepath.Join(t.TempDir(), "diagnostic.json")
-    code, out = cli(t, project, "check", "--targets", "lab,bad", "--timeout", "3s", "--trace", "--report", report, "--json")
+    code, out = cli(t, project, "check", "--targets", "lab,bad", "--timeout", "3s", "--trace", "--json")
     if code != 1 || !strings.Contains(string(out), `"completed":1`) || !strings.Contains(string(out), `"failed":1`) {
         t.Fatal(code, string(out))
-    }
-    data, err := os.ReadFile(report)
-    if err != nil || !json.Valid(data) || strings.Contains(string(data), "127.0.0.1") || strings.Contains(string(data), project) || strings.Contains(string(data), "researcher") {
-        t.Fatal(string(data), err)
     }
 }

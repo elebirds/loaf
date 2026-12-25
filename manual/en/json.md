@@ -107,7 +107,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
-| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook`, and per-field `provenance` |
+| `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
 | `machine set` | `target` and `run_mode` (`direct` or `queue`) |

@@ -92,7 +92,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
     }
-    text := "target='shared'\nremote_dir='~/project space'\n[sync]\nexclude=['data/']\n[outputs]\npaths=['results']\n"
+    text := "[sync]\nexclude=['data/']\n[outputs]\npaths=['results']\n"
     if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(text), 0600); err != nil {
         t.Fatal(err)
     }
@@ -108,7 +108,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
     originalID := ""
     for _, alias := range []string{"shared", "personal", "explicit"} {
         args := []string{"sync", "--json"}
-        if alias == "personal" {
+        if alias != "explicit" {
             if code, out, stderr := run(t, o, "machine", "use", alias, "--json"); code != 0 {
                 t.Fatal(code, out, stderr)
             }
@@ -117,7 +117,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
             args = append(args, "--target", alias)
         }
         code, out, stderr := run(t, o, args...)
-        if code != 0 || stderr != "" || syncer.Target.Destination != alias || !syncer.Batch || syncer.Remote != "~/project space" {
+        if code != 0 || stderr != "" || syncer.Target.Destination != alias || !syncer.Batch || !strings.HasSuffix(syncer.Remote, "/"+syncer.ID) {
             t.Fatal(code, out, stderr, syncer)
         }
         if originalID == "" {
@@ -170,11 +170,11 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
     if err := os.MkdirAll(filepath.Dir(o.Config.ConfigFile), 0700); err != nil {
         t.Fatal(err)
     }
-    global := "format_version = 1\n[sync]\nmode = 'update'\nrespect_gitignore = false\nexclude = ['global.py']\n"
+    global := "format_version = 1\n[sync]\nexclude = ['global.py']\n"
     if err := os.WriteFile(o.Config.ConfigFile, []byte(global), 0600); err != nil {
         t.Fatal(err)
     }
-    project := "[sync]\nmode = 'mirror'\nexclude = ['project.py']\n"
+    project := "[sync]\nmode = 'mirror'\nrespect_gitignore = false\nexclude = ['project.py']\n"
     if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(project), 0600); err != nil {
         t.Fatal(err)
     }
@@ -233,7 +233,7 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
     o := fixture(t)
     uploader := &cliSharedUploader{}
     o.Syncer = uploader
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("shared_dirs = ['checkpoints/']\n[sync]\nmax_file_size = '3B'\nchecksum = true\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("shared_dirs = ['checkpoints/']\n[sync]\nmax_file_size = '3B'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     source := "weights fixture.bin"

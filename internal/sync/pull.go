@@ -165,12 +165,9 @@ func validOutputSelection(paths []string, selected wire.OutputSelection) bool {
 }
 
 // DownloadParent resolves a command override from cwd or a configured base from the project.
-func DownloadParent(project, cwd, into string, policy config.PullPolicy) (string, error) {
+func DownloadParent(project, cwd, into string) (string, error) {
     if into == "" {
-        base, err := config.PullBase(project, policy)
-        if err != nil {
-            return "", err
-        }
+        base := filepath.Join(project, config.ResultsDir)
         return Destination(project, base)
     }
     if !filepath.IsAbs(into) {

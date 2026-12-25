@@ -26,7 +26,7 @@ func machinesFixture(t *testing.T, checker Checker) *Machines {
     for _, name := range []string{"one", "two", "three"} {
         settings.Targets[name] = config.Target{Destination: name, RemoteBase: "~/projects"}
     }
-    return &Machines{Settings: settings, Config: store, State: local.New(store.StateDir), Checker: checker, Trace: &ssh.Trace{}, CWD: root}
+    return &Machines{Settings: settings, Config: store, State: local.New(store.StateDir), Checker: checker, CWD: root}
 }
 
 func TestUXBCheckDeadlinePreservesOriginalFaultAndReport(t *testing.T) {
@@ -213,21 +213,21 @@ func TestMachinesRemoveTargetUpdatesOnlyExistingSSHConfig(t *testing.T) {
     }
 }
 
-func TestMachinesExecPassesKnownProjectRoot(t *testing.T) {
+func TestMachinesExecSkipsBrokenProject(t *testing.T) {
     var input ssh.ExecInput
     machines := machinesFixture(t, nil)
     machines.Operations = execStub{exec: func(_ context.Context, _ config.Target, in ssh.ExecInput, _ io.Reader, _, _ io.Writer) (ssh.ExecResult, error) {
         input = in
         return ssh.ExecResult{Status: "succeeded", ExitCode: new(0)}, nil
     }}
-    if err := os.WriteFile(filepath.Join(machines.CWD, "loaf.toml"), []byte("target = 'one'\nremote_dir = '/root/autodl-tmp/proj'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(machines.CWD, "loaf.toml"), []byte("[broken"), 0600); err != nil {
         t.Fatal(err)
     }
-    if _, err := machines.Exec(context.Background(), ExecInput{Args: []string{"python", "-V"}}, Streams{}); err != nil {
+    if _, err := machines.Exec(context.Background(), ExecInput{Target: "one", Args: []string{"python", "-V"}}, Streams{}); err != nil {
         t.Fatal(err)
     }
-    if input.ProjectRoot != "/root/autodl-tmp/proj" {
-        t.Fatalf("got ProjectRoot=%q, want /root/autodl-tmp/proj", input.ProjectRoot)
+    if input.CWD != "" {
+        t.Fatal(input)
     }
 }
 
@@ -261,9 +261,8 @@ func TestProjectsSourcePlanEnforcesPolicyLimitsAndSharedDirs(t *testing.T) {
         MaxFileSizeBytes:  256,
         MaxTotalSizeBytes: 1024,
     }
-    pull := config.PullPolicy{BaseDir: "loaf-results"}
     // train.py is 512 bytes > 256 bytes, while data/ and .venv/ are auto-excluded as shared dirs.
-    _, err := projects.sourcePlan(context.Background(), root, file, policy, pull)
+    _, err := projects.sourcePlan(context.Background(), root, file, policy)
     var f *fault.Error
     if !errors.As(err, &f) || f.Code != "SYNC_TOO_LARGE" {
         t.Fatalf("expected SYNC_TOO_LARGE, got %v", err)
@@ -272,7 +271,7 @@ func TestProjectsSourcePlanEnforcesPolicyLimitsAndSharedDirs(t *testing.T) {
         t.Fatalf("unexpected large-file detail:\n%s", detail)
     }
     policy.AllowLarge = true
-    plan, err := projects.sourcePlan(context.Background(), root, file, policy, pull)
+    plan, err := projects.sourcePlan(context.Background(), root, file, policy)
     if err != nil || len(plan.Files) != 1 || plan.Files[0].Path != "train.py" {
         t.Fatalf("unexpected allowed plan: %+v %v", plan, err)
     }

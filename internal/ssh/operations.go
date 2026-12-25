@@ -14,10 +14,9 @@ import (
 
 // ExecInput describes a foreground machine operation, not a durable Loaf run.
 type ExecInput struct {
-    Args        []string
-    CWD         string
-    ProjectRoot string
-    Batch       bool
+    Args  []string
+    CWD   string
+    Batch bool
 }
 
 // ExecResult reports only results confirmed by OpenSSH's exit status.
@@ -36,7 +35,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     }
     defer session.close()
     target, in.Batch = session.target, session.batch
-    command, err := execCommand(in.Args, in.CWD, in.ProjectRoot)
+    command, err := execCommand(in.Args, in.CWD)
     if err != nil {
         return result, err
     }
@@ -140,11 +139,11 @@ func forwardArguments(target config.Target, local, remote int, batch bool) []str
     return append(args, "--", target.Destination)
 }
 
-func execCommand(args []string, cwd, projectRoot string) (string, error) {
-    if len(args) == 0 || args[0] == "" || strings.ContainsRune(cwd, 0) || strings.ContainsRune(projectRoot, 0) {
+func execCommand(args []string, cwd string) (string, error) {
+    if len(args) == 0 || args[0] == "" || strings.ContainsRune(cwd, 0) {
         return "", fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd, projectRoot}
+    words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd}
     for _, arg := range args {
         if strings.ContainsRune(arg, 0) {
             return "", fault.New("BAD_CONFIG", "exec_command", nil)
@@ -158,20 +157,12 @@ func execCommand(args []string, cwd, projectRoot string) (string, error) {
 }
 
 const execPreamble = `_loaf_dir=$1
-_loaf_proj=$2
-shift 2
+shift
 case "$_loaf_dir" in
     ''|'~') _loaf_dir=$HOME ;;
     '~/'*) _loaf_dir="$HOME/${_loaf_dir#\~/}" ;;
     /*) ;;
     *) _loaf_dir="$HOME/$_loaf_dir" ;;
-esac
-case "$_loaf_proj" in
-    '') ;;
-    '~') _loaf_proj=$HOME ;;
-    '~/'*) _loaf_proj="$HOME/${_loaf_proj#\~/}" ;;
-    /*) ;;
-    *) _loaf_proj="$HOME/$_loaf_proj" ;;
 esac
 _loaf_prefix=
 _loaf_add_path() {
@@ -185,9 +176,6 @@ _loaf_add_path() {
         _loaf_prefix=$1
     fi
 }
-if [ -n "$_loaf_proj" ]; then
-    _loaf_add_path "$_loaf_proj/shared/.venv/bin"
-fi
 if [ -n "${HOME:-}" ]; then
     _loaf_add_path "$HOME/.local/bin"
 fi

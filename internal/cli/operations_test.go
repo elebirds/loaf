@@ -81,14 +81,14 @@ func TestExecUsesMachineWithoutProjectStateOrSync(t *testing.T) {
     if _, err := os.Stat(o.State.Path); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("exec created project state", err)
     }
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target = 'demo'\n[exec]\ncwd = 'project folder'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[broken"), 0600); err != nil {
         t.Fatal(err)
     }
-    code, _, _ = run(t, o, "exec", "--", "pwd")
+    code, _, _ = run(t, o, "exec", "--target", "demo", "--cwd", "project folder", "--", "pwd")
     if code != 0 || f.input.CWD != "project folder" {
         t.Fatal(f.input, code)
     }
-    code, _, _ = run(t, o, "exec", "--cwd", "", "--", "pwd")
+    code, _, _ = run(t, o, "exec", "--target", "demo", "--cwd", "", "--", "pwd")
     if code != 0 || f.input.CWD != "" {
         t.Fatal("empty flag must restore home", f.input, code)
     }

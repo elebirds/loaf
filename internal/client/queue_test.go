@@ -191,7 +191,7 @@ func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T)
 func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *queueCheck, string) {
     t.Helper()
     root := t.TempDir()
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("target='lab'\n[run]\ncommand='python3 train.py'\n[run.env]\nTOKEN='not-public'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\ncommand='python3 train.py'\n[run.env]\nTOKEN='not-public'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     if err := os.WriteFile(filepath.Join(root, "input.txt"), []byte("original"), 0600); err != nil {
@@ -200,6 +200,13 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
     settings := config.Global{Targets: map[string]config.Target{"lab": {Destination: "original-host", RemoteBase: "/remote/projects"}}}
     state := local.New(t.TempDir())
     t.Cleanup(func() { state.Close() })
+    canonical, err := filepath.EvalSymlinks(root)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if _, err := state.Select(t.Context(), canonical, "lab"); err != nil {
+        t.Fatal(err)
+    }
     order := []string{}
     transfer := &queueTransfer{order: &order, snapshots: map[string][]byte{}}
     checker := &queueCheck{}
@@ -419,19 +426,6 @@ func TestQueueEnqueueOnlyRollsBackOnDefiniteRejection(t *testing.T) {
                 t.Fatalf("enqueue state: %+v %v, want %q", saved, err, tc.want)
             }
         })
-    }
-}
-
-func TestQueueDryRunDoesNotRequireRemoteOrWriteState(t *testing.T) {
-    q, _, _, _, _ := queueClientFixture(t)
-    q.Remote = nil
-    q.Projects.Runs = nil
-    result, err := submitQueuedForTest(context.Background(), q, RunInput{DryRun: true})
-    if err != nil || result.Preview == nil || result.Run != nil {
-        t.Fatalf("preview=%+v error=%v", result, err)
-    }
-    if _, err = os.Stat(q.Projects.State.Path); !os.IsNotExist(err) {
-        t.Fatalf("preview wrote state: %v", err)
     }
 }
 

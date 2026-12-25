@@ -82,7 +82,7 @@ func (c *Projects) planPull(in PullInput) (pullPlan, error) {
     if err != nil {
         return pullPlan{}, err
     }
-    policy := config.PullPolicy{BaseDir: "loaf-results", Checksum: value(in.Checksum)}
+    policy := config.PullPolicy{BaseDir: config.ResultsDir, Checksum: value(in.Checksum)}
     roots := make(map[string]string)
     refs, err := execution.SelectAttempts(in.IDs, func(id string) (task.RunRef, error) {
         ref, root, err := c.State.LookupRun(id)
@@ -103,7 +103,7 @@ func (c *Projects) planPull(in PullInput) (pullPlan, error) {
                 return pullPlan{}, fault.Invalid("--into", "missing_argument", "pull_root_missing")
             }
         }
-        parent, err := sources.DownloadParent(root, cwd, value(in.Into), policy)
+        parent, err := sources.DownloadParent(root, cwd, value(in.Into))
         if err != nil {
             return pullPlan{}, err
         }

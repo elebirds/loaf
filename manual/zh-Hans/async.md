@@ -150,7 +150,7 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
 
 Loaf 提供极简无状态 JSON Webhook，无需本地常驻 Bridge 守护进程或投递数据库。
 
-为 `run` 与 `queue enable` 设置默认通知时，可在 `~/.config/loaf/config.toml` 中配置 `[notify]`，项目 `loaf.toml` 则可设置 `webhook` 和 `allow_insecure_http`。单次使用其他端点可传 `--webhook`：
+在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。单次覆盖用 `--webhook`。
 
 ```toml
 # ~/.config/loaf/config.toml

@@ -95,7 +95,7 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
 
 func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
     o, remote := runFixture(t)
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\nwait='1m'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(""), 0600); err != nil {
         t.Fatal(err)
     }
     for _, args := range [][]string{
@@ -117,7 +117,7 @@ func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
             t.Fatal(flags, code, out, stderr)
         }
     }
-    if code, out, stderr := run(t, o, "run", "--dry-run", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"wait_millis":60000`) || remote.req.Action != "" {
+    if code, out, stderr := run(t, o, "run", "--dry-run", "--wait", "1m", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"wait_millis":60000`) || remote.req.Action != "" {
         t.Fatal(code, out, stderr)
     }
 }
@@ -137,14 +137,10 @@ func TestPullStringArgumentsDoNotBecomeGlobalOptions(t *testing.T) {
 
 func TestConfiguredResultBaseIsExcludedBySync(t *testing.T) {
     o, _ := runFixture(t)
-    text := "[pull]\nbase_dir='exports'\n"
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(text), 0600); err != nil {
+    if err := os.MkdirAll(filepath.Join(o.CWD, "loaf-results", "old-run"), 0700); err != nil {
         t.Fatal(err)
     }
-    if err := os.MkdirAll(filepath.Join(o.CWD, "exports", "old-run"), 0700); err != nil {
-        t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(o.CWD, "exports", "old-run", "data.txt"), []byte("result"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf-results", "old-run", "data.txt"), []byte("result"), 0600); err != nil {
         t.Fatal(err)
     }
     syncer := &fakeSyncer{}
@@ -154,7 +150,7 @@ func TestConfiguredResultBaseIsExcludedBySync(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     for _, file := range syncer.Plan.Files {
-        if strings.HasPrefix(file.Path, "exports/") {
+        if strings.HasPrefix(file.Path, "loaf-results/") {
             t.Fatal("downloaded output selected for upload", file)
         }
     }

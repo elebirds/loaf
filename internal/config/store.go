@@ -28,20 +28,17 @@ type Target struct {
 
 // Global is the user-owned configuration, independent of project TOML.
 type Global struct {
-    FormatVersion int                      `toml:"format_version"`
-    Language      string                   `toml:"language,omitempty"`
-    Sync          SyncSettings             `toml:"sync,omitempty"`
-    Run           RunPreferences           `toml:"run,omitempty"`
-    Status        StatusSettings           `toml:"status,omitempty"`
-    Logs          LogSettings              `toml:"logs,omitempty"`
-    Stop          StopSettings             `toml:"stop,omitempty"`
-    Pull          PullSettings             `toml:"pull,omitempty"`
-    Exec          ExecSettings             `toml:"exec,omitempty"`
-    Notify        NotifySettings           `toml:"notify,omitempty"`
-    Cloud         cloud.Settings           `toml:"cloud,omitzero"`
-    Resources     map[string]cloud.Profile `toml:"resources,omitempty"`
-    Targets       map[string]Target        `toml:"targets"`
-    RunModes      map[string]RunMode       `toml:"run_modes,omitempty"`
+    FormatVersion int    `toml:"format_version"`
+    Language      string `toml:"language,omitempty"`
+    Sync          struct {
+        Exclude []string `toml:"exclude,omitempty"`
+    }   `toml:"sync,omitzero"`
+    Run       RunPreferences           `toml:"run,omitempty"`
+    Notify    NotifySettings           `toml:"notify,omitempty"`
+    Cloud     cloud.Settings           `toml:"cloud,omitzero"`
+    Resources map[string]cloud.Profile `toml:"resources,omitempty"`
+    Targets   map[string]Target        `toml:"targets"`
+    RunModes  map[string]RunMode       `toml:"run_modes,omitempty"`
 }
 
 // Project is one local working directory and its personal default target.
@@ -103,28 +100,10 @@ func (s *Store) Load() (c Global, err error) {
     if c.Targets == nil {
         c.Targets = map[string]Target{}
     }
-    if _, err := ResolveSync(c.Sync); err != nil {
-        return c, err
-    }
-    if _, err := ResolveWait(c.Run.Wait); err != nil {
+    if _, err := ResolveSync(SyncSettings{Exclude: c.Sync.Exclude}); err != nil {
         return c, err
     }
     if _, err := ResolveMaxRuntime(c.Run.MaxRuntime); err != nil {
-        return c, err
-    }
-    if _, err := ResolveStatusLimit(c.Status); err != nil {
-        return c, err
-    }
-    if _, err := ResolveTail(c.Logs); err != nil {
-        return c, err
-    }
-    if _, err := ResolveStopGrace(c.Stop); err != nil {
-        return c, err
-    }
-    if _, err := ResolvePull(c.Pull); err != nil {
-        return c, err
-    }
-    if _, err := ResolveExecCWD(c.Exec); err != nil {
         return c, err
     }
     if err := ValidateNotify(c.Notify); err != nil {
@@ -218,14 +197,11 @@ func (s *Store) Add(ctx context.Context, name string, target Target, replace boo
     })
 }
 
-// Resolve applies command-line, personal project, then shared TOML precedence.
-func Resolve(explicit string, personal Project, file ProjectFile, global Global) (string, Target, error) {
+// Resolve applies a one-off target or the personal selection.
+func Resolve(explicit string, personal Project, global Global) (string, Target, error) {
     name := explicit
     if name == "" {
         name = personal.Target
-    }
-    if name == "" {
-        name = file.Target
     }
     if name == "" {
         return "", Target{}, fault.New("BAD_CONFIG", "target_required", nil)

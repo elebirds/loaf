@@ -180,8 +180,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     }
     f := newFixture(t)
     project := t.TempDir()
-    root := "/home/researcher/packaged sync 中文"
-    sourceFile(t, project, "loaf.toml", "remote_dir = '"+root+"'\n[sync]\nmode = 'mirror'\nexclude = ['project.py']\n")
+    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nmode = 'mirror'\nexclude = ['project.py']\n")
     for _, name := range []string{"train.py", "old.py", "archive.py", "ignored.py", "global.py", "project.py", ".env", "outputs/result", "checkpoints/model.pt"} {
         sourceFile(t, project, name, "working contents")
     }
@@ -192,7 +191,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     if code != 0 {
         t.Fatal(string(out))
     }
-    f.shell(`test ! -e "$HOME/.local/share/loaf"; test ! -e "$1"`, root)
+    f.shell(`test ! -e "$HOME/.local/share/loaf"`)
     spaced := filepath.Join(f.dir, `SSH 中文 config`, `config 'quoted'`)
     data, err := os.ReadFile(f.config)
     if err != nil {
@@ -217,7 +216,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    _, err = file.WriteString("\n[sync]\nmode = 'update'\nrespect_gitignore = false\nexclude = ['global.py']\n")
+    _, err = file.WriteString("\n[sync]\nexclude = ['global.py']\n")
     closeErr := file.Close()
     if err != nil || closeErr != nil {
         t.Fatal(err, closeErr)
@@ -230,6 +229,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
         }
         return out
     }
+    root := fixtureProjectDir(t, project)
     out = syncCLI()
     var result struct {
         Data struct {
@@ -246,7 +246,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     }
     syncCLI("--mode", "update", "--exclude", "archive.py")
     f.shell(`test -f "$1/cache/old.py"; test -f "$1/cache/archive.py"`, root)
-    sourceFile(t, project, "loaf.toml", "remote_dir = '"+root+"'\n[sync]\nmode = 'mirror'\nexclude = ['project.py', 'archive.py']\n")
+    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nmode = 'mirror'\nexclude = ['project.py', 'archive.py']\n")
     syncCLI()
     f.shell(`test ! -e "$1/cache/old.py"; test ! -e "$1/cache/archive.py"`, root)
     for _, alias := range []string{"uri", "jump"} {
@@ -255,9 +255,8 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
             t.Fatal(alias, string(out))
         }
     }
-    foreign := "/home/researcher/foreign directory"
-    f.shell(`mkdir -p "$1"; printf original >"$1/user-data"`, foreign)
-    sourceFile(t, project, "loaf.toml", "remote_dir = '"+foreign+"'\n")
+    foreign := root
+    f.shell(`mv "$1" "$1.saved"; mkdir -p "$1"; printf original >"$1/user-data"`, foreign)
     code, out = cli(t, project, "sync", "--json")
     if code != 1 || !strings.Contains(string(out), `"code":"PROJECT_UNOWNED"`) {
         t.Fatal(code, string(out))
@@ -365,8 +364,8 @@ func TestSyncGuardrailsAndExcludeNegation(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    remoteRoot := "/home/researcher/sync-guardrails"
-    sourceFile(t, project, "loaf.toml", "remote_dir = '"+remoteRoot+"'\n[sync]\nmode = 'mirror'\nexclude = ['*.bin', '!keep.bin']\n")
+    remoteRoot := fixtureProjectDir(t, project)
+    sourceFile(t, project, "loaf.toml", "[sync]\nmode = 'mirror'\nexclude = ['*.bin', '!keep.bin']\n")
     sourceFile(t, project, "train.py", "print('ok')\n")
     sourceFile(t, project, "drop.bin", "should-be-excluded")
     sourceFile(t, project, "keep.bin", "negated-keep")

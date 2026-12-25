@@ -16,8 +16,8 @@ const (
 type SyncSettings struct {
     Mode             string   `toml:"mode,omitempty"`
     RespectGitignore *bool    `toml:"respect_gitignore,omitempty"`
-    Checksum         *bool    `toml:"checksum,omitempty"`
-    AllowLarge       *bool    `toml:"allow_large,omitempty"`
+    Checksum         *bool    `toml:"-"`
+    AllowLarge       *bool    `toml:"-"`
     MaxFileSize      string   `toml:"max_file_size,omitempty"`
     MaxTotalSize     string   `toml:"max_total_size,omitempty"`
     Exclude          []string `toml:"exclude,omitempty"`

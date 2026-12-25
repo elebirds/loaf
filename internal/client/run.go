@@ -73,17 +73,11 @@ type runPlan struct {
     existing         task.RunRef
 }
 
-func resolveWebhook(global config.NotifySettings, project config.ProjectNotifySettings, flagURL *string, lookup func(string) (string, bool)) (webhook.Config, error) {
+func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(string) (string, bool)) (webhook.Config, error) {
     if err := config.ValidateNotify(global); err != nil {
         return webhook.Config{}, err
     }
     effective := global
-    if project.Webhook != "" {
-        effective.Webhook = project.Webhook
-    }
-    if project.AllowInsecureHTTP {
-        effective.AllowInsecureHTTP = true
-    }
     if flagURL != nil {
         effective.Webhook = strings.TrimSpace(*flagURL)
     }
@@ -127,7 +121,7 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    p.webhook, err = resolveWebhook(c.Settings.Notify, p.file.Notify, in.Webhook, c.LookupEnv)
+    p.webhook, err = resolveWebhook(c.Settings.Notify, in.Webhook, c.LookupEnv)
     if err != nil {
         return p, err
     }
@@ -150,11 +144,7 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    waits := []string{c.Settings.Run.Wait, p.file.Run.Wait}
-    if in.Wait != nil {
-        waits = append(waits, *in.Wait)
-    }
-    p.wait, err = config.ResolveWait(waits...)
+    p.wait, err = config.ResolveWait(value(in.Wait))
     if err != nil {
         return p, err
     }
@@ -178,20 +168,14 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if in.Pull && p.wait == 0 {
         return p, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
     }
-    p.tail, err = config.ResolveTail(c.Settings.Logs, p.file.Logs)
-    if err != nil {
-        return p, err
-    }
+    p.tail = 100
     syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
-    policy, err := config.ResolveSync(c.Settings.Sync, p.file.Sync, syncOverride)
+    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, p.file.Sync, syncOverride)
     if err != nil {
         return p, err
     }
-    p.pull, err = config.ResolvePull(c.Settings.Pull, p.file.Pull)
-    if err != nil {
-        return p, err
-    }
-    p.target, p.machine, err = config.Resolve(value(in.Target), p.project, p.file, c.Settings)
+    p.pull = config.PullPolicy{BaseDir: config.ResultsDir}
+    p.target, p.machine, err = config.Resolve(value(in.Target), p.project, c.Settings)
     if err != nil {
         return p, err
     }
@@ -212,7 +196,7 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if in.AutoStop && p.mode == config.RunQueue {
         return p, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
     }
-    p.source, err = c.sourcePlan(ctx, p.root, p.file, policy, p.pull)
+    p.source, err = c.sourcePlan(ctx, p.root, p.file, policy)
     return p, err
 }
 
@@ -256,7 +240,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     result := RunResult{}
     if submitted.ID != "" {
         if submitted.Reason == "NOT_SUBMITTED" {
-            err = projectSyncError(err, p.file.RemoteDir)
+            err = projectSyncError(err)
         }
         result.Run = &submitted
     }
@@ -267,8 +251,8 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
 }
 
 func (p runPlan) remoteDir() string {
-    if p.file.RemoteDir != "" || p.project.ID == "" {
-        return p.file.RemoteDir
+    if p.project.ID == "" {
+        return ""
     }
     return path.Join(p.machine.RemoteBase, p.project.ID)
 }
@@ -425,79 +409,6 @@ func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch b
 
 func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     keys := p.execution.EnvironmentKeys()
-    source := func(explicit, project, user bool) []string {
-        switch {
-        case explicit:
-            return []string{"flag"}
-        case project:
-            return []string{"project"}
-        case user:
-            return []string{"user"}
-        default:
-            return []string{"default"}
-        }
-    }
-    targetSource := "project"
-    if p.project.Target != "" {
-        targetSource = "local_selection"
-    }
-    if in.Target != nil {
-        targetSource = "flag"
-    }
-    modeSource := "default"
-    if _, ok := c.Settings.RunModes[p.target]; ok {
-        modeSource = "user"
-    }
-    if (in.Queue != nil && *in.Queue) || (in.Direct != nil && *in.Direct) {
-        modeSource = "flag"
-    }
-    f, g := p.file, c.Settings
-    provenance := map[string][]string{
-        "target": {targetSource}, "run_mode": {modeSource},
-        "command":                source(len(in.Args) > 0, len(in.Args) == 0, false),
-        "wait":                   source(in.Wait != nil, f.Run.Wait != "", g.Run.Wait != ""),
-        "logs.tail":              source(false, f.Logs.Tail != nil, g.Logs.Tail != nil),
-        "sync.mode":              source(false, f.Sync.Mode != "", g.Sync.Mode != ""),
-        "sync.respect_gitignore": source(false, f.Sync.RespectGitignore != nil, g.Sync.RespectGitignore != nil),
-        "sync.exclude":           {"default"}, "outputs": source(false, len(f.Outputs.Paths) > 0, false),
-        "pull.base_dir": source(false, f.Pull.BaseDir != "", g.Pull.BaseDir != ""),
-        "pull.checksum": source(false, f.Pull.Checksum != nil, g.Pull.Checksum != nil),
-        "setup":         source(false, f.Run.Setup != "", false), "environment_keys": source(len(in.Env) > 0, len(f.Run.Env) > 0, false),
-        "remote_directory": source(false, f.RemoteDir != "", false),
-    }
-    if len(in.Env) > 0 && len(f.Run.Env) > 0 {
-        provenance["environment_keys"] = []string{"project", "flag"}
-    }
-    if len(p.execution.SharedDirs) > 0 {
-        provenance["shared_dirs"] = []string{"project"}
-    }
-    if len(g.Sync.Exclude) > 0 {
-        provenance["sync.exclude"] = append(provenance["sync.exclude"], "user")
-    }
-    if len(f.Sync.Exclude) > 0 {
-        provenance["sync.exclude"] = append(provenance["sync.exclude"], "project")
-    }
-    if p.metadata.Name != "" {
-        provenance["name"] = []string{"flag"}
-    }
-    if len(p.metadata.Tags) > 0 {
-        provenance["tags"] = []string{"flag"}
-    }
-    if in.JobKey != nil && *in.JobKey != "" {
-        provenance["job_key"] = []string{"flag"}
-    }
-    if in.AutoStop {
-        provenance["auto_stop"] = []string{"flag"}
-    }
-    if in.MaxRuntime != nil || f.Run.MaxRuntime != "" || g.Run.MaxRuntime != "" {
-        provenance["max_runtime"] = source(in.MaxRuntime != nil, f.Run.MaxRuntime != "", g.Run.MaxRuntime != "")
-    }
-    if p.webhook.URL != "" {
-        provenance["webhook"] = source(in.Webhook != nil, f.Notify.Webhook != "", g.Notify.Webhook != "")
-    }
-    if in.Shutdown != nil {
-        provenance["shutdown"] = []string{"flag"}
-    }
     return execution.RunPreview{
         Shutdown:          in.Shutdown,
         DryRun:            true,
@@ -521,6 +432,5 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         JobKey:            value(in.JobKey),
         AutoStop:          in.AutoStop,
         Webhook:           p.webhook.URL,
-        Provenance:        provenance,
     }
 }

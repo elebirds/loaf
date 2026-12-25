@@ -370,7 +370,6 @@ func (p *presenter) finish(data any, err error) int {
 
 type checkResult struct {
     Target        string                `json:"target"`
-    ProjectID     string                `json:"project_id"`
     Report        ssh.Report            `json:"report"`
     Runner        *execution.RunnerInfo `json:"runner,omitempty"`
     Steps         map[string]string     `json:"steps,omitempty"`
@@ -425,7 +424,7 @@ func (p *presenter) stops(r client.StopBatch) stopBatch {
 }
 
 func (p *presenter) check(r client.CheckResult) checkResult {
-    return checkResult{r.Target, r.ProjectID, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
+    return checkResult{r.Target, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
 }
 
 func (p *presenter) checks(r client.CheckBatch) checkBatch {

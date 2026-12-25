@@ -230,11 +230,8 @@ other = "Job key {{.Value}} is bound to {{.ID}}. Use a new key for a new attempt
 [run_next_cancel_preparation]
 other = "To abandon this queue preparation, run {{.Value}} in the original project."
 
-[sync_remove_remote_dir]
-other = "Remove remote_dir from this project’s loaf.toml to use its own directory, then try again. Leave the existing remote directory intact."
-
 [sync_new_directory]
-other = "Set remote_dir in this project’s loaf.toml to a separate empty directory, then try again. Leave the existing remote directory intact."
+other = "Use machine add --remote-dir to choose another storage root. Keep the existing remote directory intact."
 
 [queue_submission_unknown]
 other = "Cannot confirm the queue request ({{.Code}}). The original run ID is saved."
@@ -1403,9 +1400,6 @@ other = "Read recovery"
 [log_consumer_failed]
 other = "The log consumer failed. Observation stopped without acknowledging this chunk; the remote task continues."
 
-[wait_args]
-other = "<run-id>..."
-
 [wait_short]
 other = "Wait for one or more runs by ID."
 
@@ -1500,7 +1494,7 @@ other = "Preview the local submission plan."
 other = "Local submission preview"
 
 [run_preview_target]
-other = "Target: {{.Target}} ({{.Value}})"
+other = "Target: {{.Target}}"
 
 [run_preview_command]
 other = "Literal entry point: {{.Value}}"
@@ -1517,20 +1511,11 @@ other = "This is a local selection, not a source snapshot or transfer estimate; 
 [flag_check_targets]
 other = "Check 1–32 distinct aliases, comma-separated; cannot combine with --target."
 
-[flag_check_report]
-other = "Write a private, shareable allowlisted diagnostic report with ordinal target IDs."
-
 [check_batch_flags]
-other = "Use a positive timeout and 1–32 distinct --targets, without --target; report paths must be nonempty."
+other = "Use a positive timeout and 1–32 distinct --targets without --target."
 
 [check_batch_partial]
 other = "Some target checks failed or were not examined; successful observations are retained."
-
-[diagnostic_report_invalid]
-other = "Report path must be absent or an existing regular Loaf diagnostic report of a known format."
-
-[diagnostic_report_failed]
-other = "Could not write the diagnostic report; check the destination permissions."
 
 [operation_stage_inventory]
 other = "output inventory"
@@ -1624,21 +1609,6 @@ other = "directory"
 
 [output_type_symlink]
 other = "symlink"
-
-[preview_source_flag]
-other = "explicit flag"
-
-[preview_source_project]
-other = "project config"
-
-[preview_source_user]
-other = "user config"
-
-[preview_source_default]
-other = "built-in default"
-
-[preview_source_local_selection]
-other = "local selection"
 
 [pull_not_examined]
 other = "Download was not attempted before cancellation; no completed transfer is claimed."
@@ -1779,10 +1749,7 @@ other = "Outputs: {{.Paths}}"
 other = "Observation budget: {{.Value}} (not a runtime limit)."
 
 [preview_max_runtime]
-other = "Remote runtime limit: {{.Value}} ({{.Source}}; 0s means unlimited)."
-
-[preview_provenance]
-other = "Setting sources:"
+other = "Remote runtime limit: {{.Value}}"
 
 [preview_new_location]
 other = "assigned at submission, without allocating an ID in this preview"

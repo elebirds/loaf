@@ -3,8 +3,6 @@ package cli
 import (
     "context"
     "encoding/json"
-    "os"
-    "path/filepath"
     "strings"
     "testing"
 
@@ -61,7 +59,7 @@ func TestCheckRendersSSHResourcesBilingualAndJSON(t *testing.T) {
     }
 }
 
-func TestMultiTargetCheckExportsAllowlistAndKeepsPartialResults(t *testing.T) {
+func TestMultiTargetCheckKeepsPartialResults(t *testing.T) {
     o := fixture(t)
     o.Checker = checkStub(func(_ context.Context, target config.Target, _ string, _ bool) (ssh.Report, error) {
         if target.Destination == "secret-host" {
@@ -79,39 +77,13 @@ func TestMultiTargetCheckExportsAllowlistAndKeepsPartialResults(t *testing.T) {
             t.Fatal(out, stderr)
         }
     }
-    report := filepath.Join(t.TempDir(), "diagnostic.json")
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "check", "--targets", "ok,bad", "--trace", "--report", report, "--lang", lang, "--json")
+        code, out, stderr := run(t, o, "check", "--targets", "ok,bad", "--trace", "--lang", lang, "--json")
         if code != 1 || stderr != "" || strings.Contains(out, `"message":""`) || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"failure_kind":"name_resolution"`) {
             t.Fatal(code, out, stderr)
         }
-        data, err := os.ReadFile(report)
-        if err != nil || !json.Valid(data) {
-            t.Fatal(string(data), err)
-        }
-        for _, secret := range []string{"secret", "path-secret", "remote_dir", "destination", "local_tools", "bad", "good"} {
-            if strings.Contains(string(data), secret) {
-                t.Fatal("diagnostic leaked", secret, string(data))
-            }
-        }
         code, out, stderr = run(t, o, "check", "--targets", "ok,bad", "--lang", lang)
         if code != 1 || stderr == "" || out == "" {
-            t.Fatal(code, out, stderr)
-        }
-    }
-    unknown := []byte(`{"format_version":99}`)
-    _ = os.WriteFile(report, unknown, 0600)
-    code, out, stderr := run(t, o, "check", "--targets", "ok", "--report", report, "--json")
-    if code != 2 || stderr != "" {
-        t.Fatal(code, out, stderr)
-    }
-    data, _ := os.ReadFile(report)
-    if string(data) != string(unknown) {
-        t.Fatal("unknown format overwritten")
-    }
-    for _, args := range [][]string{{"check", "--targets", "ok,ok"}, {"check", "--targets", "ok", "--target", "bad"}, {"check", "--targets="}} {
-        code, out, stderr = run(t, o, append(args, "--json")...)
-        if code != 2 || stderr != "" {
             t.Fatal(code, out, stderr)
         }
     }

@@ -66,7 +66,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 }
             }
             project := t.TempDir()
-            sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[outputs]\npaths = ['outputs']\n")
+            sourceFile(t, project, "loaf.toml", "[run]\n[outputs]\npaths = ['outputs']\n")
             sourceFile(t, project, "experiment.sh", "set -eu\ntest -z \"${LOAF_FIXTURE_TOKEN-}\"\ntest ! -d config/loaf\ntest ! -d state/loaf\nmkdir outputs\nprintf collected > outputs/result.txt\necho experiment-done\nexit 7\n")
             created, cloned, powerOff, restarted := 0, 0, 0, 0
             var deadline *time.Time
@@ -323,7 +323,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             // Flags must precede --; the experiment argv must be preserved literally.
             var out, diagnostic bytes.Buffer
             o.Out, o.Err = &out, &diagnostic
-            runArgs := []string{"run", "--json"}
+            runArgs := []string{"run", "--wait", "5s", "--json"}
             if scenario.name == "standard-main" {
                 runArgs = append(runArgs, "--shutdown-after", "2h")
             }

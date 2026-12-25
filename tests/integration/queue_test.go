@@ -85,7 +85,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         return reply.Data
     }
     a, b := t.TempDir(), t.TempDir()
-    sourceFile(t, b, "loaf.toml", "[run]\nwait = '30s'\n")
+    sourceFile(t, b, "loaf.toml", "[run]\n")
     first := submit(a, "first")
     waitRunFile(t, f, first, "work/ready")
     second := submit(b, "second")

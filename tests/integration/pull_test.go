@@ -148,12 +148,12 @@ func TestPublicPullWorkflow(t *testing.T) {
     }
     sourceFile(t, project, "loaf.toml", "remote_dir='/home/researcher/not-this-run'\n[outputs]\npaths=['not-this-output']\n[pull]\nbase_dir='retrieved'\nchecksum=true\n")
     moved := pullCLI(t, project, 0, started.ID, "--checksum=false", "--json")
-    if moved.RunID != started.ID || moved.Target != "lab" || !reflect.DeepEqual(moved.Paths, []string{"outputs", "checkpoints"}) || moved.Policy.Checksum || filepath.Base(filepath.Dir(moved.Destination)) != "retrieved" {
+    if moved.RunID != started.ID || moved.Target != "lab" || !reflect.DeepEqual(moved.Paths, []string{"outputs", "checkpoints"}) || moved.Policy.Checksum || filepath.Base(filepath.Dir(moved.Destination)) != "loaf-results" {
         t.Fatal(moved)
     }
     for _, language := range []string{"en", "zh-Hans"} {
         parent := filepath.Join(project, "export "+language)
-        result := pullCLI(t, project, 0, started.ID, "--lang", language, "--path", "checkpoints/model.bin", "--into", parent, "--json")
+        result := pullCLI(t, project, 0, started.ID, "--checksum", "--lang", language, "--path", "checkpoints/model.bin", "--into", parent, "--json")
         destination := filepath.Join(parent, started.ID)
         canonical, _ := filepath.EvalSymlinks(destination)
         if result.Destination != canonical || !result.Policy.Checksum || !reflect.DeepEqual(result.Paths, []string{"checkpoints/model.bin"}) {
@@ -172,7 +172,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     }
     f.shell(`cp -p "$1/runs/$2/work/checkpoints/model.bin" "$1/timestamp"; printf updated >"$1/runs/$2/work/checkpoints/model.bin"; touch -r "$1/timestamp" "$1/runs/$2/work/checkpoints/model.bin"`, started.RemoteDir, started.ID)
     quick := pullCLI(t, project, 0, started.ID, "--checksum=false", "--json")
-    strict := pullCLI(t, project, 0, started.ID, "--json")
+    strict := pullCLI(t, project, 0, started.ID, "--checksum", "--json")
     if quick.ChangedFiles == nil || *quick.ChangedFiles != 0 || strict.ChangedFiles == nil || *strict.ChangedFiles != 1 {
         t.Fatal(quick, strict)
     }
@@ -379,9 +379,9 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs']\n[pull]\nchecksum=true\n")
+    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs']\n")
     first := runCLI(t, project, "run", "--tag", "comparison", "--job-key", "comparison/first", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
-    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n[pull]\nchecksum=true\n")
+    sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n")
     second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
 
     code, out := cli(t, project, "wait", first.ID, second.ID, "--timeout", "10s", "--json")

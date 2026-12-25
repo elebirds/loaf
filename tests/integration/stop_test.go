@@ -134,14 +134,6 @@ func TestPublicStopWorkflow(t *testing.T) {
     sourceFile(t, project, "loaf.toml", "[stop]\ngrace = '1s'\n")
     started := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `trap 'sleep .4; echo cleaned; exit 23' TERM; echo ready >ready; while :; do sleep .02; done`)
     waitRunFile(t, f, started, "work/ready")
-    cfg := filepath.Join(project, "config", "loaf", "config.toml")
-    data, err := os.ReadFile(cfg)
-    if err != nil {
-        t.Fatal(err)
-    }
-    if err := os.WriteFile(cfg, append(data, []byte("\n[stop]\ngrace = '0s'\n")...), 0600); err != nil {
-        t.Fatal(err)
-    }
     // A different default connection and directory must not redirect stop.
     for _, args := range [][]string{{"machine", "add", "other", "--ssh", "ssh -p 9 nobody@127.0.0.1", "--json"}, {"machine", "use", "other", "--json"}} {
         if code, out := cli(t, project, args...); code != 0 {
@@ -149,7 +141,7 @@ func TestPublicStopWorkflow(t *testing.T) {
         }
     }
     sourceFile(t, project, "loaf.toml", "remote_dir = '/home/researcher/not-this-task'\n[stop]\ngrace = '1s'\n")
-    stopped := runCLI(t, project, "stop", started.ID, "--json")
+    stopped := runCLI(t, project, "stop", started.ID, "--grace", "1s", "--json")
     if stopped.ID != started.ID || stopped.Target != "lab" || stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 23 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 1000 {
         t.Fatalf("public stop: %+v", stopped)
     }

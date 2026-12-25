@@ -94,26 +94,6 @@ func (q *Queues) services() error {
     return nil
 }
 
-func (q *Queues) target(ctx context.Context, override *string) (string, config.Target, string, config.ProjectFile, error) {
-    root, file, err := config.Discover(ctx, q.Projects.CWD)
-    if err != nil {
-        return "", config.Target{}, "", file, err
-    }
-    project, err := q.Projects.State.Existing(root)
-    if err != nil {
-        return "", config.Target{}, "", file, err
-    }
-    name, machine, err := config.Resolve(value(override), project, file, q.Projects.Settings)
-    if err != nil {
-        return "", machine, "", file, err
-    }
-    directory := file.RemoteDir
-    if directory == "" {
-        directory = machine.RemoteBase
-    }
-    return name, machine, directory, file, nil
-}
-
 func (q *Queues) prepareConnection(ctx context.Context, machine config.Target, directory string, batch bool) (ssh.Report, string, error) {
     return q.Projects.Runs.Preflight(ctx, machine, directory, batch)
 }
@@ -232,7 +212,7 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableRe
     if err := q.services(); err != nil {
         return QueueEnableResult{}, err
     }
-    name, machine, directory, file, err := q.target(ctx, in.Target)
+    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
     if err != nil {
         return QueueEnableResult{}, err
     }
@@ -245,7 +225,7 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableRe
     if in.Webhook != nil && strings.TrimSpace(*in.Webhook) == "" {
         cmd.ClearWebhook = true
     } else {
-        webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, file.Notify, in.Webhook, q.Projects.LookupEnv)
+        webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, in.Webhook, q.Projects.LookupEnv)
         if err != nil {
             return QueueEnableResult{}, err
         }
@@ -257,7 +237,7 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (QueueEnableRe
         ms := in.IdleShutdown.Milliseconds()
         cmd.IdleShutdownMillis = &ms
     }
-    report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
+    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
     if err != nil {
         return QueueEnableResult{}, err
     }
@@ -498,11 +478,11 @@ func (q *Queues) List(ctx context.Context, in QueueListInput) (queue.Result, err
     if err := q.services(); err != nil {
         return queue.Result{}, err
     }
-    name, machine, directory, _, err := q.target(ctx, in.Target)
+    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
     if err != nil {
         return queue.Result{}, err
     }
-    report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
+    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
     if err != nil {
         return queue.Result{}, err
     }
@@ -513,11 +493,11 @@ func (q *Queues) SetPaused(ctx context.Context, in QueuePauseInput) (queue.Resul
     if err := q.services(); err != nil {
         return queue.Result{}, err
     }
-    name, machine, directory, _, err := q.target(ctx, in.Target)
+    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
     if err != nil {
         return queue.Result{}, err
     }
-    report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
+    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
     if err != nil {
         return queue.Result{}, err
     }
@@ -528,11 +508,11 @@ func (q *Queues) Reset(ctx context.Context, in QueueResetInput) (queue.Result, e
     if err := q.services(); err != nil {
         return queue.Result{}, err
     }
-    name, machine, directory, _, err := q.target(ctx, in.Target)
+    name, machine, err := machine(ctx, value(in.Target), q.Projects.CWD, q.Projects.State, q.Projects.Settings)
     if err != nil {
         return queue.Result{}, err
     }
-    report, runner, err := q.prepareConnection(ctx, machine, directory, in.Policy.Batch)
+    report, runner, err := q.prepareConnection(ctx, machine, machine.RemoteBase, in.Policy.Batch)
     if err != nil {
         return queue.Result{}, err
     }

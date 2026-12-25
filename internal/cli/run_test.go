@@ -143,8 +143,7 @@ func TestRunEnvironmentsReachLaunchWithoutAppearingInResults(t *testing.T) {
     var preview struct{ Data execution.RunPreview }
     keys := []string{"BASE", "EMPTY", "OVERRIDE", "TOKEN"}
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &preview) != nil ||
-        !slices.Equal(preview.Data.EnvironmentKeys, keys) || !slices.Equal(preview.Data.Args, workload) ||
-        !slices.Equal(preview.Data.Provenance["environment_keys"], []string{"project", "flag"}) {
+        !slices.Equal(preview.Data.EnvironmentKeys, keys) || !slices.Equal(preview.Data.Args, workload) || strings.Contains(out, `"provenance"`) {
         t.Fatal(code, out, stderr)
     }
     checkPrivate(out, stderr)
@@ -392,8 +391,7 @@ func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
     if code != 0 || strings.Count(out, "中文 log") != 1 || !strings.Contains(out, "失败") || !strings.Contains(stderr, "正在同步") || !strings.Contains(stderr, "远端已接管") {
         t.Fatal(code, out, stderr)
     }
-    // Project wait preferences are honored, explicit 0s overrides them.
-    os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\nwait = '1s'\ncommand = 'python train.py'\n"), 0600)
+    os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand = 'python train.py'\n"), 0600)
     code, out, stderr = run(t, o, "run", "--wait", "0s", "--json")
     if code != 0 || stderr != "" || strings.Contains(out, `"log"`) {
         t.Fatal(code, out, stderr)
@@ -426,19 +424,18 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
         t.Fatal(out, stderr)
     }
     global, _ := os.ReadFile(o.Config.ConfigFile)
-    _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nwait='30s'\nmax_runtime='3h'\n[sync]\nmode='update'\nrespect_gitignore=false\n[pull]\nchecksum=true\n")...), 0600)
-    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'\n[run]\ncommand='printf done'\nsetup='true'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n[pull]\nchecksum=false\n"), 0600)
+    _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nmax_runtime='3h'\n")...), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand='printf done'\nsetup='true'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, "actual.py"), []byte("print('x')"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, ".env"), []byte("credential-secret"), 0600)
     o.Runs = nil
     o.Checker = nil
-    code, out, stderr = run(t, o, "run", "--dry-run", "--wait", "0s", "--max-runtime", "0s", "--json")
+    code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--wait", "0s", "--max-runtime", "0s", "--json")
     var r struct {
         Data execution.RunPreview `json:"data"`
     }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.WaitMillis != 0 ||
-        r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Join(r.Data.Provenance["max_runtime"], "") != "flag" ||
-        r.Data.Pull.Checksum || r.Data.Provenance["wait"][0] != "flag" || r.Data.Provenance["sync.mode"][0] != "user" || r.Data.Provenance["pull.checksum"][0] != "project" || r.Data.Source.Bytes <= 0 {
+        r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Contains(out, `"provenance"`) || r.Data.Source.Bytes <= 0 {
         t.Fatal(code, out, stderr)
     }
     for _, secret := range []string{"must-not-print-value", "credential-secret", "host-secret", "credential_ref", "run_id"} {
@@ -450,13 +447,13 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
         t.Fatal("preview created state", err)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr = run(t, o, "run", "--dry-run", "--lang", lang, "--", "echo", "literal")
+        code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--lang", lang, "--", "echo", "literal")
         if code != 0 || stderr != "" || !strings.Contains(out, "literal") || !strings.Contains(out, "1h0m0s") {
             t.Fatal(code, out, stderr)
         }
     }
     _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("target='lab'"), 0600)
-    code, out, stderr = run(t, o, "run", "--dry-run", "--json")
+    code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--json")
     if code != 2 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
@@ -485,11 +482,6 @@ func TestRunSyncFailureExplainsOriginalAttempt(t *testing.T) {
     for _, lang := range []string{"en", "zh-Hans"} {
         for _, fixed := range []bool{true, false} {
             o, remote := runFixture(t)
-            if fixed {
-                if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("remote_dir='/remote/project'\n"), 0600); err != nil {
-                    t.Fatal(err)
-                }
-            }
             failure := fault.New("PROJECT_MISMATCH", "sync_mismatch", map[string]any{"Detail": "diagnostic"})
             failure.Hint = "sync_directory_hint"
             o.Runs.Send = runSender{err: fault.At(failure, "sync")}
@@ -509,13 +501,13 @@ func TestRunSyncFailureExplainsOriginalAttempt(t *testing.T) {
                 len(reply.Actions) != 0 || strings.Contains(out, "private-argument") || strings.Contains(out, "SSH") {
                 t.Fatal(lang, code, out, stderr)
             }
-            noLaunch, remove, useNewKey := "No launch request", "Remove remote_dir", "new key"
+            noLaunch, useNewKey := "No launch request", "new key"
             if lang == "zh-Hans" {
-                noLaunch, remove, useNewKey = "未发送启动请求", "移除", "新键"
+                noLaunch, useNewKey = "未发送启动请求", "新键"
             }
             hint := reply.Error.Hint
-            if !strings.Contains(reply.Error.Message, noLaunch) || !strings.Contains(hint, "remote_dir") ||
-                strings.Contains(hint, remove) != fixed || strings.Contains(hint, useNewKey) != fixed ||
+            if !strings.Contains(reply.Error.Message, noLaunch) || !strings.Contains(hint, "--remote-dir") ||
+                strings.Contains(hint, useNewKey) != fixed ||
                 fixed && (!strings.Contains(hint, "pilot") || !strings.Contains(hint, reply.Data.ID)) {
                 t.Fatal(out)
             }

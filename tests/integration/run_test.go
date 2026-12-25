@@ -34,31 +34,45 @@ func runCLI(t *testing.T, project string, args ...string) execution.View {
     return response.Data
 }
 
+func fixtureProjectDir(t *testing.T, project string) string {
+    t.Helper()
+    code, out := cli(t, project, "machine", "use", "lab", "--json")
+    var reply struct {
+        Data struct {
+            ID string `json:"project_id"`
+        }
+    }
+    if code != 0 || json.Unmarshal(out, &reply) != nil || reply.Data.ID == "" {
+        t.Fatal(string(out))
+    }
+    return "/home/researcher/.local/share/loaf/projects/" + reply.Data.ID
+}
+
 func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
     f := newFixture(t)
     project := t.TempDir()
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[logs]\ntail = 100\n")
+    sourceFile(t, project, "loaf.toml", "[run]\n")
     sourceFile(t, project, "source.txt", "original")
     for _, args := range [][]string{{"machine", "add", "lab", "--ssh", "ssh -F " + ssh.Quote(f.config) + " fixture", "--json"}, {"machine", "use", "lab", "--json"}} {
         if code, out := cli(t, project, args...); code != 0 {
             t.Fatal(code, string(out))
         }
     }
-    short := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "printf '中文 ready\\n'; exit 7")
+    short := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "printf '中文 ready\\n'; exit 7")
     if short.Status != "failed" || short.ExitCode == nil || *short.ExitCode != 7 || short.Log == nil || short.Log.Text != "中文 ready\n" {
         t.Fatalf("short task: %+v", short)
     }
     literal := "space 中文 ; $(touch injected) 'quoted'"
-    argv := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `printf '%s' "$1"`, "--", literal)
+    argv := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", `printf '%s' "$1"`, "--", literal)
     if argv.Status != "succeeded" || argv.Log == nil || argv.Log.Text != literal {
         t.Fatalf("argv: %+v", argv)
     }
     f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
-    configured := runCLI(t, project, "run", "--json")
+    sourceFile(t, project, "loaf.toml", "[run]\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
+    configured := runCLI(t, project, "run", "--wait", "5s", "--json")
     if configured.Status != "succeeded" || configured.Log == nil || !strings.Contains(configured.Log.Text, "baseline|kept|subdir") {
         t.Fatalf("setup: %+v", configured)
     }
@@ -66,13 +80,13 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     if bytes.Contains(out, []byte("not-in-observations")) || bytes.Contains(out, []byte("PRIVATE_VALUE")) {
         t.Fatalf("environment leaked: %s", out)
     }
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\nsetup = 'echo setup-failed; exit 9'\n")
-    failed := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "touch trained")
+    sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo setup-failed; exit 9'\n")
+    failed := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "touch trained")
     if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
         t.Fatalf("setup failure: %+v", failed)
     }
     f.shell(`test ! -e "$1/runs/$2/work/trained"`, failed.RemoteDir, failed.ID)
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '0s'\n")
+    sourceFile(t, project, "loaf.toml", "[run]\n")
     sourceFile(t, project, "long.sh", "echo once >> launch-count\necho ready\nwhile [ ! -f release ]; do sleep .05; done\necho final\nexit 7\n")
     long := runCLI(t, project, "run", "--wait", "200ms", "--json", "--", "/bin/sh", "long.sh")
     if long.Status != "running" || long.Log == nil || !strings.Contains(long.Log.Text, "ready") {
@@ -84,15 +98,14 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     }
     f.shell(`grep -q 'echo final' "$1/runs/$2/work/long.sh"; grep -q changed "$1/cache/long.sh"; test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, long.RemoteDir, long.ID)
 
-    // The default machine and TOML directory can change without redirecting logs.
-    if code, out := cli(t, project, "machine", "add", "other", "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
+    foreign := strings.Replace(fixtureProjectDir(t, project), "/.local/share/loaf/projects/", "/foreign/", 1)
+    if code, out := cli(t, project, "machine", "add", "other", "--remote-dir", "/home/researcher/foreign", "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
         t.Fatal(string(out))
     }
     if code, out := cli(t, project, "machine", "use", "other", "--json"); code != 0 {
         t.Fatal(string(out))
     }
-    sourceFile(t, project, "loaf.toml", "remote_dir = '/home/researcher/foreign'\n")
-    f.shell(`mkdir -p /home/researcher/foreign; echo keep >/home/researcher/foreign/data`)
+    f.shell(`mkdir -p "$1"; echo keep >"$1/data"`, foreign)
     code, failedOutput := cli(t, project, "run", "--json", "--", "/bin/true")
     var preparation struct {
         Data execution.View `json:"data"`
@@ -281,7 +294,7 @@ func TestPackagedCPUExamples(t *testing.T) {
                 t.Fatal(code, string(out))
             }
         }
-        ran := runCLI(t, project, "run", "--json")
+        ran := runCLI(t, project, "run", "--wait", "5s", "--json")
         if ran.Status != "succeeded" || ran.ExitCode == nil || *ran.ExitCode != 0 {
             t.Fatalf("example %s: %+v", example, ran)
         }
@@ -343,23 +356,24 @@ func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
 
 }
 
-// Two distinct projects share a machine and accidentally point at one remote
-// directory. Only the owner may update it, even during queue preparation.
+// Simulate a restored remote directory owned by another project.
 func TestProjectMismatchRecovery(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
     f := newFixture(t)
     owner, other := stopProject(t, f), stopProject(t, f)
-    const config = "remote_dir = '/home/researcher/owned'\n"
-    sourceFile(t, owner, "loaf.toml", config)
+    owned, conflict := fixtureProjectDir(t, owner), fixtureProjectDir(t, other)
+    if owned == conflict {
+        t.Fatal("two local roots shared storage")
+    }
     sourceFile(t, owner, "owner.txt", "keep")
-    sourceFile(t, other, "loaf.toml", config)
     if code, out := cli(t, owner, "sync", "--json"); code != 0 {
         t.Fatal(string(out))
     }
+    f.shell(`cp -a "$1" "$2"`, owned, conflict)
     if code, out := cli(t, other, "sync", "--json"); code != 1 || !bytes.Contains(out, []byte(`"code":"PROJECT_MISMATCH"`)) ||
-        !bytes.Contains(out, []byte("Remove remote_dir")) || bytes.Contains(out, []byte("launch request")) {
+        !bytes.Contains(out, []byte("--remote-dir")) || bytes.Contains(out, []byte("launch request")) {
         t.Fatalf("standalone sync: exit=%d %s", code, out)
     }
     queueCLI(t, other, "enable", "--slots", "1")
@@ -375,7 +389,7 @@ func TestProjectMismatchRecovery(t *testing.T) {
         }
         if code != 1 || json.Unmarshal(out, &reply) != nil || reply.Error.Code != "PROJECT_MISMATCH" || reply.Error.Stage != "sync" ||
             reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "preparing" ||
-            !strings.Contains(reply.Error.Hint, "Remove remote_dir") || !strings.Contains(reply.Error.Hint, reply.Data.ID) ||
+            !strings.Contains(reply.Error.Hint, "--remote-dir") || !strings.Contains(reply.Error.Hint, reply.Data.ID) ||
             !bytes.Contains(out, []byte(`"failure_kind":"configuration"`)) ||
             strings.Contains(string(out), "should-not-start") {
             t.Fatalf("%s: exit=%d %s", mode, code, out)
@@ -409,10 +423,9 @@ func TestProjectMismatchRecovery(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
-    f.shell(`test "$(cat /home/researcher/owned/cache/owner.txt)" = keep && test ! -e /home/researcher/should-not-start`)
-    sourceFile(t, other, "loaf.toml", "")
+    f.shell(`test "$(cat "$1/cache/owner.txt")" = keep && test ! -e /home/researcher/should-not-start && mv "$1" "$1.preserved"`, conflict)
     recovered := runCLI(t, other, "run", "--job-key", "new-attempt", "--wait", "5s", "--json", "--", "/bin/true")
-    if recovered.Status != "succeeded" || recovered.RemoteDir == "/home/researcher/owned" {
+    if recovered.Status != "succeeded" || recovered.RemoteDir != conflict {
         t.Fatalf("expected an independent project directory: %+v", recovered)
     }
 }

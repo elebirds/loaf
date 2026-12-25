@@ -9,7 +9,6 @@ import (
 
 // RunPreferences contains personal execution limits, not executable commands.
 type RunPreferences struct {
-    Wait       string `toml:"wait,omitempty"`
     MaxRuntime string `toml:"max_runtime,omitempty"`
 }
 
@@ -18,39 +17,22 @@ type RunSettings struct {
     Command    string            `toml:"command,omitempty"`
     Setup      string            `toml:"setup,omitempty"`
     Env        map[string]string `toml:"env,omitempty"`
-    Wait       string            `toml:"wait,omitempty"`
     MaxRuntime string            `toml:"max_runtime,omitempty"`
 }
 
-// LogSettings controls bounded initial log reads. Zero means no initial lines.
-type LogSettings struct {
-    Tail *int `toml:"tail,omitempty"`
-}
-
-// StopSettings controls the TERM-to-KILL grace, independently of observation.
-type StopSettings struct {
-    Grace string `toml:"grace,omitempty"`
-}
-
-// ResolveStopGrace retains absence so the runner uses wire.DefaultStopGrace.
-// An explicit zero is a request to escalate without a grace interval.
-func ResolveStopGrace(layers ...StopSettings) (*time.Duration, error) {
-    var result *time.Duration
-    for _, layer := range layers {
-        if layer.Grace == "" {
-            continue
-        }
-        duration, err := time.ParseDuration(layer.Grace)
-        if err != nil || duration < 0 || duration > wire.MaxStopGrace {
-            reason := "out_of_range"
-            if err != nil {
-                reason = "invalid_type"
-            }
-            return nil, fault.Invalid("--grace", reason, "invalid_stop_grace")
-        }
-        result = &duration
+// ResolveStopGrace preserves an explicit zero and delegates the default to the runner.
+func ResolveStopGrace(grace *string) (*time.Duration, error) {
+    if grace == nil {
+        return nil, nil
     }
-    return result, nil
+    d, err := time.ParseDuration(*grace)
+    if err != nil {
+        return nil, fault.Invalid("--grace", "invalid_type", "invalid_stop_grace")
+    }
+    if d < 0 || d > wire.MaxStopGrace {
+        return nil, fault.Invalid("--grace", "out_of_range", "invalid_stop_grace")
+    }
+    return &d, nil
 }
 
 // ResolveWait applies individual overrides; waiting never limits remote runtime.
@@ -89,21 +71,6 @@ func ResolveMaxRuntime(layers ...string) (time.Duration, error) {
             return 0, fault.Invalid("--max-runtime", "out_of_range", "invalid_max_runtime")
         }
         result = duration
-    }
-    return result, nil
-}
-
-// ResolveTail applies scalar precedence with a default of 100 lines.
-func ResolveTail(layers ...LogSettings) (int, error) {
-    result := 100
-    for _, layer := range layers {
-        if layer.Tail == nil {
-            continue
-        }
-        if *layer.Tail < 0 || *layer.Tail > 10000 {
-            return 0, fault.Invalid("--tail", "out_of_range", "invalid_tail")
-        }
-        result = *layer.Tail
     }
     return result, nil
 }

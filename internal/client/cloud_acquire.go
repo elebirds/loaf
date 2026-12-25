@@ -356,7 +356,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
         result.Preview = &preview
         return result, err
     }
-    notify, err := resolveWebhook(c.Settings.Notify, config.ProjectNotifySettings{}, in.Webhook, nil)
+    notify, err := resolveWebhook(c.Settings.Notify, in.Webhook, nil)
     if err != nil {
         return result, err
     }

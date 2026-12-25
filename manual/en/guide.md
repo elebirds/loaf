@@ -61,7 +61,7 @@ native clients.
 ```bash
 loaf check --json
 loaf check --runner
-loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagnostic.json --json
+loaf check --targets lab-a,lab-b --timeout 20s --trace --json
 ```
 
 - `loaf check` uses one SSH probe per target to check the platform and tools
@@ -71,8 +71,6 @@ loaf check --targets lab-a,lab-b --timeout 20s --trace --report /tmp/loaf-diagno
 - `--runner` verifies the bundled Linux helper and deploys it if needed.
   Plain `check` never installs it.
 - `--targets` checks 1–32 aliases concurrently (up to 4 at once in batch mode).
-- `--report` atomically writes a redacted `0600` allowlisted diagnostic file
-  omitting aliases, endpoints, paths, commands, and credentials.
 
 Need an AutoDL GPU instead of a static SSH machine? See
 [Use AutoDL resources explicitly](cloud.md).
@@ -118,8 +116,7 @@ Key flags on `loaf run`:
   [shutdown rules](async.md).
 - `--webhook <url>`: override `[notify] webhook` for a stateless terminal JSON
   notification.
-- `--dry-run`: preview the resolved plan, files, environment variable **names**,
-  and per-field provenance completely offline.
+- `--dry-run`: preview the resolved plan, files, environment variable **names** offline.
 
 ### Recover from a failed submission
 
@@ -128,11 +125,9 @@ invocation sent no launch or enqueue request. Correct the problem before
 starting a new run. A claimed `--job-key` stays with its original ID.
 Use a fresh key for an intentional new attempt.
 
-For `PROJECT_MISMATCH`, preserve the other project's directory. Remove the
-top-level `remote_dir` from your project's `loaf.toml` for automatic isolation.
-If it was already unset, choose a separate empty directory explicitly.
-If you used the queue, abandon the prepared request with `loaf stop ID`
-in the original project when authorized.
+For `PROJECT_MISMATCH`, preserve the other project's directory. Select a
+different storage root with `machine add --remote-dir`. If authorized,
+abandon an unstarted queue preparation with `loaf stop ID`.
 
 For `submission: "uncertain"`, check `loaf status ID --json` and keep the
 same ID. A timeout, a failed query or a saved `preparing` record alone
@@ -148,7 +143,6 @@ shared_dirs = [".venv", "data"]
 [run]
 command = "python3 train.py"
 setup = "conda activate ml"
-wait = "30s"
 max_runtime = "2h"
 
 [run.env]

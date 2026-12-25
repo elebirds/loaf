@@ -4,7 +4,6 @@ import (
     "context"
     "io"
     "os"
-    "path"
     "path/filepath"
 
     "github.com/elebirds/loaf/internal/config"
@@ -37,35 +36,23 @@ func (c *Machines) Exec(ctx context.Context, in ExecInput, streams Streams) (Exe
     if len(in.Args) == 0 {
         return ExecResult{}, fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    name, target, project, file, err := c.machine(ctx, in.Target)
+    name, target, err := machine(ctx, in.Target, c.CWD, c.State, c.Settings)
     if err != nil {
         return ExecResult{}, err
     }
     if target.Cloud != nil && target.Cloud.Ref.Provider == "colab" {
         return ExecResult{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
     }
-    settings := []config.ExecSettings{c.Settings.Exec, file.Exec}
-    if in.CWD != nil {
-        settings = append(settings, config.ExecSettings{CWD: in.CWD})
-    }
-    cwd, err := config.ResolveExecCWD(settings...)
-    if err != nil {
-        return ExecResult{}, err
-    }
     if c.Operations == nil {
         return ExecResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    projectRoot := file.RemoteDir
-    if projectRoot == "" && project.ID != "" {
-        projectRoot = path.Join(target.RemoteBase, project.ID)
-    }
-    observed, err := c.Operations.Exec(ctx, target, ssh.ExecInput{Args: in.Args, CWD: cwd, ProjectRoot: projectRoot, Batch: in.Policy.Batch}, streams.In, streams.Out, streams.Err)
+    observed, err := c.Operations.Exec(ctx, target, ssh.ExecInput{Args: in.Args, CWD: value(in.CWD), Batch: in.Policy.Batch}, streams.In, streams.Out, streams.Err)
     return ExecResult{Target: name, ExecResult: observed}, err
 }
 
 // SSH yields native terminal ownership to OpenSSH.
 func (c *Machines) SSH(ctx context.Context, target string, streams Streams) error {
-    _, machine, _, _, err := c.machine(ctx, target)
+    _, machine, err := machine(ctx, target, c.CWD, c.State, c.Settings)
     if err != nil {
         return err
     }
@@ -87,7 +74,7 @@ func (c *Machines) Forward(ctx context.Context, target string, remote int, local
     if remote < 1 || remote > 65535 || port < 1 || port > 65535 {
         return fault.Invalid("port/--local-port", "out_of_range", "forward_port")
     }
-    name, machine, _, _, err := c.machine(ctx, target)
+    name, machine, err := machine(ctx, target, c.CWD, c.State, c.Settings)
     if err != nil {
         return err
     }

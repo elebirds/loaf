@@ -16,13 +16,6 @@ type NotifySettings struct {
     AllowInsecureHTTP bool   `toml:"allow_insecure_http,omitempty"`
 }
 
-// ProjectNotifySettings configures an optional project-level webhook endpoint.
-// BearerEnv is intentionally excluded so shared repositories cannot read local env vars.
-type ProjectNotifySettings struct {
-    Webhook           string `toml:"webhook,omitempty"`
-    AllowInsecureHTTP bool   `toml:"allow_insecure_http,omitempty"`
-}
-
 // ValidateNotify validates optional webhook settings without reading secret env values.
 func ValidateNotify(n NotifySettings) error {
     if n.BearerEnv != "" && !envVarName.MatchString(n.BearerEnv) {

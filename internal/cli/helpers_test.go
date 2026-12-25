@@ -110,7 +110,6 @@ func fixture(t *testing.T) testOptions {
 func execute(ctx context.Context, args []string, o testOptions) int {
     settings, err := o.Config.Load()
     o.Options.Language, o.InitError = settings.Language, err
-    o.Dependencies.Trace = o.Options.Trace
     o.App = client.New(o.Dependencies, settings)
     return Execute(ctx, args, o.Options)
 }

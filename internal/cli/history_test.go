@@ -4,8 +4,6 @@ import (
     "context"
     "encoding/json"
     "fmt"
-    "os"
-    "path/filepath"
     "strings"
     "sync"
     "testing"
@@ -113,20 +111,7 @@ func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
 
 func TestPSPreferencesAndInvalidCombinations(t *testing.T) {
     o, _, refs := psFixture(t)
-    data, err := os.ReadFile(o.Config.ConfigFile)
-    if err != nil {
-        t.Fatal(err)
-    }
-    if err := os.WriteFile(o.Config.ConfigFile, append(data, []byte("\n[status]\nlimit = 3\n")...), 0600); err != nil {
-        t.Fatal(err)
-    }
-    if code, list := psResult(t, o, "status"); code != 0 || list.Examined != 3 || list.Limit != 3 {
-        t.Fatal(code, list)
-    }
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[status]\nlimit = 1\n"), 0600); err != nil {
-        t.Fatal(err)
-    }
-    if code, list := psResult(t, o, "status"); code != 0 || list.Examined != 1 || list.Limit != 1 {
+    if code, list := psResult(t, o, "status"); code != 0 || list.Limit != 20 {
         t.Fatal(code, list)
     }
     if code, list := psResult(t, o, "status", "--limit", "2"); code != 0 || list.Examined != 2 || list.Limit != 2 {

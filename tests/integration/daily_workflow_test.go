@@ -21,15 +21,15 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n")
+    sourceFile(t, project, "loaf.toml", "[run]\n")
     foreground := exec.Command(os.Getenv("LOAF_BIN"), "exec", "--", "printf", "%s", "machine-ready")
     foreground.Dir = project
     foreground.Env = append(os.Environ(), "XDG_CONFIG_HOME="+filepath.Join(project, "config"), "XDG_STATE_HOME="+filepath.Join(project, "state"), "LOAF_LANG=en")
     if out, err := foreground.CombinedOutput(); err != nil || string(out) != "machine-ready" {
         t.Fatal("foreground command", string(out), err)
     }
-    older := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
-    latest := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
+    older := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
+    latest := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
     if older.Status != "failed" || latest.Status != "succeeded" {
         t.Fatal(older, latest)
     }

@@ -254,8 +254,7 @@ Loaf supports an optional, stateless JSON webhook—no local bridge daemon or
 delivery database is required.
 
 Configure `[notify]` defaults for `run` and `queue enable` in
-`~/.config/loaf/config.toml`, or set `webhook` and `allow_insecure_http` in
-project `loaf.toml`. Use `--webhook` for a one-off URL:
+`~/.config/loaf/config.toml`. Use `--webhook` for a one-off URL:
 
 ```toml
 # ~/.config/loaf/config.toml

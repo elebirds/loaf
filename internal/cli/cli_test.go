@@ -39,7 +39,7 @@ func TestConnectionWorkflowJSON(t *testing.T) {
             t.Fatalf("%s %v", out, err)
         }
     }
-    if target.Destination != "root@example.com" || !batch || !strings.Contains(directory, "p_") {
+    if target.Destination != "root@example.com" || !batch || directory != target.RemoteBase {
         t.Fatalf("check used target=%+v directory=%q batch=%t", target, directory, batch)
     }
     if _, err := os.Stat(filepath.Join(o.CWD, "loaf.toml")); !os.IsNotExist(err) {

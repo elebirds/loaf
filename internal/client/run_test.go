@@ -28,29 +28,16 @@ import (
 // This calls the application API without a parser, renderer, terminal or transport.
 func TestRunPreviewResolvesAbsentAndZeroWithoutWritingState(t *testing.T) {
     root := t.TempDir()
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("target='project'\n[run]\ncommand='printf done'\nwait='3s'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\ncommand='printf done'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     store := config.New(t.TempDir(), "", "")
     state := local.New(store.StateDir)
-    settings := config.Global{Targets: map[string]config.Target{"project": {Destination: "machine", RemoteBase: "~/projects"}, "flag": {Destination: "other", RemoteBase: "~/projects"}}, Run: config.RunPreferences{Wait: "9s"}}
+    settings := config.Global{Targets: map[string]config.Target{"project": {Destination: "machine", RemoteBase: "~/projects"}, "flag": {Destination: "other", RemoteBase: "~/projects"}}}
     app := New(Dependencies{Config: store, State: state, CWD: root}, settings)
-    for _, test := range []struct {
-        name             string
-        wait             *string
-        target           *string
-        millis           int64
-        selected, source string
-    }{{name: "absent uses project", millis: 3000, selected: "project", source: "project"}, {name: "explicit zero wins", wait: new("0s"), target: new("flag"), millis: 0, selected: "flag", source: "flag"}} {
-        t.Run(test.name, func(t *testing.T) {
-            result, err := app.Projects.Run(context.Background(), RunInput{Wait: test.wait, Target: test.target, DryRun: true}, RunFeedback{})
-            if err != nil {
-                t.Fatal(err)
-            }
-            if result.Preview == nil || result.Run != nil || result.Preview.WaitMillis != test.millis || result.Preview.Target != test.selected || result.Preview.Provenance["wait"][0] != test.source {
-                t.Fatalf("%+v", result.Preview)
-            }
-        })
+    result, err := app.Projects.Run(t.Context(), RunInput{Target: new("flag"), DryRun: true}, RunFeedback{})
+    if err != nil || result.Preview == nil || result.Run != nil || result.Preview.WaitMillis != 0 || result.Preview.Target != "flag" {
+        t.Fatal(result, err)
     }
     if _, err := os.Stat(state.Path); !errors.Is(err, os.ErrNotExist) {
         t.Fatalf("preview created local state: %v", err)
@@ -95,7 +82,7 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
     remote := &privateExecutionRemote{remoteStub: testRunRemote("succeeded", "")}
     provider := &cloudProviderFixture{}
     c, _ := cloudRunFixture(t, provider, remote)
-    cfg := "target='gpu'\n[run]\ncommand='true'\n[run.env]\nTOKEN='project-private-token'\nKEEP='project-only-value'\n"
+    cfg := "[run]\ncommand='true'\n[run.env]\nTOKEN='project-private-token'\nKEEP='project-only-value'\n"
     if err := os.WriteFile(filepath.Join(c.CWD, "loaf.toml"), []byte(cfg), 0600); err != nil {
         t.Fatal(err)
     }
@@ -106,10 +93,9 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
     }
     progressEvents := []Progress{}
     feedback := RunFeedback{Progress: func(p Progress) { progressEvents = append(progressEvents, p) }}
-    in := RunInput{DryRun: true, Env: []string{"TOKEN=old-flag", "TOKEN=private=final", "EMPTY="}}
+    in := RunInput{Target: new("gpu"), DryRun: true, Env: []string{"TOKEN=old-flag", "TOKEN=private=final", "EMPTY="}}
     preview, err := c.Run(t.Context(), in, feedback)
-    if err != nil || preview.Preview == nil || !slices.Equal(preview.Preview.EnvironmentKeys, []string{"EMPTY", "KEEP", "TOKEN"}) ||
-        !slices.Equal(preview.Preview.Provenance["environment_keys"], []string{"project", "flag"}) {
+    if err != nil || preview.Preview == nil || !slices.Equal(preview.Preview.EnvironmentKeys, []string{"EMPTY", "KEEP", "TOKEN"}) || preview.Preview.Target != "gpu" {
         t.Fatalf("environment preview: %+v %v", preview, err)
     }
     in.DryRun = false
@@ -131,7 +117,7 @@ func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
         }
     }
 
-    keyed, err := c.Run(t.Context(), RunInput{Env: in.Env, JobKey: new("test/key")}, RunFeedback{})
+    keyed, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Env: in.Env, JobKey: new("test/key")}, RunFeedback{})
     if err != nil || keyed.Run == nil {
         t.Fatal(keyed, err)
     }
@@ -173,39 +159,39 @@ func TestResolveWebhookBlocksCrossEndpointBearerLeakAndMissingEnv(t *testing.T) 
     global := config.NotifySettings{Webhook: "https://hooks.trusted.example/a", BearerEnv: "MY_SECRET"}
 
     // 1. Same global URL retains bearer token.
-    cfg, err := resolveWebhook(global, config.ProjectNotifySettings{}, nil, lookup)
+    cfg, err := resolveWebhook(global, nil, lookup)
     if err != nil || cfg.BearerToken != "top-secret" || cfg.URL != global.Webhook {
         t.Fatalf("expected global bearer retained: %+v %v", cfg, err)
     }
 
     // 2. Project overriding webhook URL clears inherited global bearer_env.
-    cfg, err = resolveWebhook(global, config.ProjectNotifySettings{Webhook: "https://hooks.other.example/b"}, nil, lookup)
+    cfg, err = resolveWebhook(global, new("https://hooks.other.example/b"), lookup)
     if err != nil || cfg.BearerToken != "" || cfg.URL != "https://hooks.other.example/b" {
         t.Fatalf("project override leaked global bearer token: %+v %v", cfg, err)
     }
 
     // 3. CLI --webhook overriding URL clears inherited global bearer_env.
     other := "https://hooks.cli.example/c"
-    cfg, err = resolveWebhook(global, config.ProjectNotifySettings{}, &other, lookup)
+    cfg, err = resolveWebhook(global, &other, lookup)
     if err != nil || cfg.BearerToken != "" || cfg.URL != other {
         t.Fatalf("flag override leaked global bearer token: %+v %v", cfg, err)
     }
 
     // 4. Configured bearer_env missing or empty fails loudly instead of sending unauthenticated.
     missing := config.NotifySettings{Webhook: "https://hooks.trusted.example/a", BearerEnv: "UNSET_TOKEN"}
-    if _, err := resolveWebhook(missing, config.ProjectNotifySettings{}, nil, lookup); err == nil {
+    if _, err := resolveWebhook(missing, nil, lookup); err == nil {
         t.Fatal("expected error when bearer_env is unset")
     }
     env["EMPTY_TOKEN"] = "   "
     empty := config.NotifySettings{Webhook: "https://hooks.trusted.example/a", BearerEnv: "EMPTY_TOKEN"}
-    if _, err := resolveWebhook(empty, config.ProjectNotifySettings{}, nil, lookup); err == nil {
+    if _, err := resolveWebhook(empty, nil, lookup); err == nil {
         t.Fatal("expected error when bearer_env is blank")
     }
 }
 
-func TestAllowLargeFalseOverridesTOML(t *testing.T) {
+func TestAllowLargeRequiresExplicitFlag(t *testing.T) {
     root := t.TempDir()
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("target='project'\n[run]\ncommand='true'\n[sync]\nallow_large = true\nmax_file_size = '10B'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\ncommand='true'\n[sync]\nmax_file_size = '10B'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte("0123456789abcdef"), 0600); err != nil {
@@ -217,17 +203,15 @@ func TestAllowLargeFalseOverridesTOML(t *testing.T) {
     settings := config.Global{Targets: map[string]config.Target{"project": {Destination: "machine", RemoteBase: "~/projects"}}}
     app := New(Dependencies{Config: store, State: state, CWD: root}, settings)
 
-    // Without explicit flag, TOML allow_large=true allows big.txt.
-    if _, err := app.Projects.Run(context.Background(), RunInput{DryRun: true}, RunFeedback{}); err != nil {
-        t.Fatalf("expected TOML allow_large=true to pass: %v", err)
+    if _, err := app.Projects.Run(t.Context(), RunInput{Target: new("project"), DryRun: true, AllowLarge: new(true)}, RunFeedback{}); err != nil {
+        t.Fatal(err)
     }
-    // Explicit AllowLarge=false overrides TOML and rejects big.txt.
     no := false
-    if _, err := app.Projects.Run(context.Background(), RunInput{DryRun: true, AllowLarge: &no}, RunFeedback{}); err == nil {
-        t.Fatal("expected AllowLarge=false to override TOML allow_large=true")
+    if _, err := app.Projects.Run(context.Background(), RunInput{Target: new("project"), DryRun: true, AllowLarge: &no}, RunFeedback{}); err == nil {
+        t.Fatal("expected AllowLarge=false to reject oversized files")
     }
     if _, err := app.Projects.Sync(context.Background(), SyncInput{DryRun: true, AllowLarge: &no}, nil); err == nil {
-        t.Fatal("expected Sync AllowLarge=false to override TOML allow_large=true")
+        t.Fatal("expected Sync AllowLarge=false to reject oversized files")
     }
 }
 

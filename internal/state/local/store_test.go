@@ -46,7 +46,7 @@ func TestProjectIdentityChoiceAndRemovedAlias(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, _, err := config.Resolve("", kept, config.ProjectFile{Target: "new"}, cfg); err == nil {
+    if _, _, err := config.Resolve("", kept, cfg); err == nil {
         t.Fatal("removed alias silently changed project choice")
     }
 }

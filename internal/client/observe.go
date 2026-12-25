@@ -54,13 +54,12 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         return PSResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     var project config.Project
-    var file config.ProjectFile
     var ref task.RunRef
     var err error
     if in.ID != "" {
         ref, project.Root, err = c.State.LookupRun(in.ID)
     } else {
-        project, file, err = c.boundProject(ctx)
+        project, err = c.boundProject(ctx)
         if err == nil && in.JobKey != nil {
             ref, err = c.State.FindJob(ctx, project.ID, *in.JobKey)
             if err == nil && ref.ID == "" {
@@ -91,13 +90,12 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         }
         return result, err
     }
-    layers := []config.StatusSettings{c.Settings.Status, file.Status}
+    limit := 20
     if in.Limit != nil {
-        layers = append(layers, config.StatusSettings{Limit: in.Limit})
+        limit = *in.Limit
     }
-    limit, err := config.ResolveStatusLimit(layers...)
-    if err != nil {
-        return PSResult{}, err
+    if limit < 1 || limit > 1000 {
+        return PSResult{}, fault.Invalid("--limit", "out_of_range", "ps_invalid_limit")
     }
     filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Name: value(in.Name), Tags: in.Tags, Refresh: in.Refresh}
     for _, bound := range []struct {
@@ -238,9 +236,12 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
     if c.Runs == nil {
         return LogsResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    tail, err := config.ResolveTail(c.Settings.Logs, config.LogSettings{Tail: in.Tail})
-    if err != nil {
-        return LogsResult{}, err
+    tail := 100
+    if in.Tail != nil {
+        tail = *in.Tail
+    }
+    if tail < 0 || tail > 10000 {
+        return LogsResult{}, fault.Invalid("--tail", "out_of_range", "invalid_tail")
     }
     ref, _, err := c.State.LookupRun(in.ID)
     if err != nil {

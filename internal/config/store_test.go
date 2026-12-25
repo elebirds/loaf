@@ -26,14 +26,13 @@ func TestSelectionsAndPrecedence(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    for _, tc := range []struct{ explicit, personal, file, want string }{{"c", "a", "b", "c"}, {"", "a", "b", "a"}, {"", "", "b", "b"}} {
-        file := ProjectFile{Target: tc.file}
-        name, _, err := Resolve(tc.explicit, Project{Target: tc.personal}, file, cfg)
+    for _, tc := range []struct{ explicit, personal, want string }{{"c", "a", "c"}, {"", "a", "a"}} {
+        name, _, err := Resolve(tc.explicit, Project{Target: tc.personal}, cfg)
         if err != nil || name != tc.want {
             t.Fatalf("%+v: %q %v", tc, name, err)
         }
     }
-    if _, _, err := Resolve("", Project{}, ProjectFile{}, cfg); err == nil {
+    if _, _, err := Resolve("", Project{}, cfg); err == nil {
         t.Fatal("inherited a different project's target")
     }
     if err := s.Add(ctx, "a", Target{Destination: "new", RemoteBase: "~/new"}, false); err == nil {
@@ -60,12 +59,12 @@ func TestDiscovery(t *testing.T) {
         t.Fatalf("git root %q %v", got, err)
     }
     configRoot := filepath.Dir(child)
-    if err := os.WriteFile(filepath.Join(configRoot, "loaf.toml"), []byte("target = 'demo'\n[run]\ncommand='python train.py'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(configRoot, "loaf.toml"), []byte("[run]\ncommand='python train.py'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     got, c, err := Discover(context.Background(), child)
     realRoot, _ = filepath.EvalSymlinks(configRoot)
-    if err != nil || got != realRoot || c.Target != "demo" {
+    if err != nil || got != realRoot || c.Run.Command != "python train.py" {
         t.Fatalf("toml root %q %+v %v", got, c, err)
     }
 }
@@ -151,5 +150,17 @@ func TestStoreAddPreservesRunModeForSameCloudInstanceOnly(t *testing.T) {
     cfg, err = s.Load()
     if err != nil || cfg.RunMode("gpu") != RunDirect {
         t.Fatalf("different-instance replace kept old run_mode: %+v %v", cfg.RunModes, err)
+    }
+}
+
+func TestRejectRetiredProjectOptions(t *testing.T) {
+    root := t.TempDir()
+    for _, text := range []string{"target='lab'", "remote_dir='/tmp/x'", "[logs]\ntail=3", "[run]\nwait='3s'", "[sync]\nallow_large=true", "[sync]\nchecksum=true", "[pull]\nchecksum=true", "[notify]\nwebhook='https://example.org'"} {
+        if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte(text), 0600); err != nil {
+            t.Fatal(err)
+        }
+        if _, _, err := Discover(t.Context(), root); err == nil {
+            t.Fatal("accepted retired option", text)
+        }
     }
 }

@@ -28,7 +28,7 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
     }
     for _, cwd := range []string{"", "~", directory, "~/work 中文 ' quote", "work 中文 ' quote"} {
         args := []string{"/bin/sh", "-c", `printf '%s\000' "$PWD" "$@"`, "argument-zero", "a b", "quote'and\"double", "$(touch no);echo no", "--json", "", "line\nnext", "中文"}
-        command, err := execCommand(args, cwd, "")
+        command, err := execCommand(args, cwd)
         if err != nil {
             t.Fatal(err)
         }
@@ -59,11 +59,10 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
         }
     }
     for _, tc := range []struct {
-        args    []string
-        cwd     string
-        project string
-    }{{nil, "", ""}, {[]string{""}, "", ""}, {[]string{"printf", "a\x00b"}, "", ""}, {[]string{"pwd"}, "a\x00b", ""}, {[]string{"pwd"}, "", "a\x00b"}} {
-        if _, err := execCommand(tc.args, tc.cwd, tc.project); err == nil {
+        args []string
+        cwd  string
+    }{{nil, ""}, {[]string{""}, ""}, {[]string{"printf", "a\x00b"}, ""}, {[]string{"pwd"}, "a\x00b"}} {
+        if _, err := execCommand(tc.args, tc.cwd); err == nil {
             t.Fatal("invalid command accepted", tc)
         }
     }
@@ -86,7 +85,7 @@ func TestExecCommandEnhancesPathWithoutClobberingUserEnv(t *testing.T) {
     // Pre-include condaBin in PATH to verify deduplication without reordering user PATH.
     basePath := existingCustom + ":" + condaBin + ":/usr/bin:/bin"
     args := []string{"/bin/sh", "-c", `printf '%s|%s|%s|%s' "$PATH" "$directory" "${_loaf_dir-unset}" "${_loaf_proj-unset}"`}
-    command, err := execCommand(args, "~", "~/proj '1'")
+    command, err := execCommand(args, "~")
     if err != nil {
         t.Fatal(err)
     }
@@ -109,7 +108,7 @@ func TestExecCommandEnhancesPathWithoutClobberingUserEnv(t *testing.T) {
     idxLocal := indexOf(entries, localBin)
     idxCustom := indexOf(entries, existingCustom)
     idxConda := indexOf(entries, condaBin)
-    if idxVenv != 0 || idxLocal != 1 || idxCustom < 0 || idxConda < 0 || !(idxVenv < idxLocal && idxLocal < idxCustom && idxCustom < idxConda) {
+    if idxVenv != -1 || idxLocal != 0 || idxCustom < 0 || idxConda < 0 || !(idxVenv < idxLocal && idxLocal < idxCustom && idxCustom < idxConda) {
         t.Fatalf("unexpected PATH ordering: %v", entries)
     }
     if countOf(entries, condaBin) != 1 {

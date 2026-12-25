@@ -15,7 +15,7 @@ type grammar struct {
     JSON        bool           `help:"flag_json"`
     Interactive bool           `short:"i" help:"flag_interactive" conflicts-with:"--json"`
     Trace       bool           `help:"flag_trace" ux-group:"advanced"`
-    Target      *string        `help:"flag_target" config:"target"`
+    Target      *string        `help:"flag_target"`
     HelpFlag    bool           `name:"help" short:"h" help:"flag_help"`
     VersionFlag bool           `name:"version" help:"flag_version"`
     Machine     machineCommand `cmd:"" group:"machines" help:"machine_short" example:"loaf machine"`
@@ -81,7 +81,6 @@ type checkCommand struct {
     Runner  bool          `help:"flag_runner" ux-group:"advanced"`
     Timeout time.Duration `default:"20s" help:"flag_timeout" value-type:"duration" ux-group:"advanced"`
     Targets csvList       `help:"flag_check_targets" value-type:"csv"`
-    Report  *string       `help:"flag_check_report" value-type:"path" ux-group:"advanced"`
 }
 
 type syncCommand struct {
@@ -89,15 +88,15 @@ type syncCommand struct {
     Mode             *string  `help:"flag_sync_mode" builtin-default:"mirror" config:"sync.mode"`
     RespectGitignore *bool    `help:"flag_respect_gitignore" builtin-default:"true" config:"sync.respect_gitignore" ux-group:"conditions"`
     Exclude          []string `sep:"none" help:"flag_sync_exclude" config:"sync.exclude" ux-group:"conditions"`
-    Checksum         *bool    `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
-    AllowLarge       *bool    `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
+    Checksum         *bool    `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
+    AllowLarge       *bool    `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
 }
 
 type uploadCommand struct {
     LocalPath  string `arg:"" help:"upload_local_path_arg" value-type:"path"`
     SharedDir  string `arg:"" help:"upload_shared_dir_arg" value-type:"path"`
     DryRun     bool   `help:"flag_upload_dry_run"`
-    Checksum   *bool  `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
+    Checksum   *bool  `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
     AllowLarge bool   `help:"flag_upload_allow_large" ux-group:"advanced"`
 }
 
@@ -111,12 +110,12 @@ type runCommand struct {
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
     Queue         *bool          `help:"flag_run_queue" conflicts-with:"--direct --auto-stop" ux-group:"common"`
     Direct        *bool          `help:"flag_run_direct" conflicts-with:"--queue" ux-group:"common"`
-    Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
+    Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull          bool           `help:"flag_run_pull" ux-group:"common"`
     Into          *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
-    Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
-    AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
+    Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
+    AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
     AutoStop      bool           `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
     Webhook       *string        `help:"flag_webhook" config:"notify.webhook" ux-group:"advanced"`
     Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`
@@ -125,7 +124,7 @@ type runCommand struct {
 type psCommand struct {
     ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
     JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --name --tag --since --until"`
-    Limit   *int     `help:"flag_limit" builtin-default:"20" config:"status.limit"`
+    Limit   *int     `help:"flag_limit" builtin-default:"20"`
     Status  []string `sep:"none" help:"ps_flag_status" ux-group:"conditions"`
     Local   bool     `help:"flag_ps_local"`
     Refresh bool     `help:"flag_ps_refresh" ux-group:"advanced"`
@@ -137,13 +136,13 @@ type psCommand struct {
 
 type logsCommand struct {
     ID     string `arg:"" help:"run_id_arg" value-type:"run-id"`
-    Tail   *int   `short:"n" help:"flag_tail" builtin-default:"100" config:"logs.tail"`
+    Tail   *int   `short:"n" help:"flag_tail" builtin-default:"100"`
     Follow bool   `short:"f" help:"flag_follow"`
 }
 
 type stopCommand struct {
     IDs   []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" config:"stop.grace" ux-group:"advanced"`
+    Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" ux-group:"advanced"`
 }
 
 type outputsCommand struct {
@@ -165,12 +164,12 @@ type waitCommand struct {
 type pullCommand struct {
     IDs      []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Path     []string `sep:"none" help:"flag_pull_path" value-type:"path"`
-    Checksum *bool    `help:"flag_pull_checksum" builtin-default:"false" config:"pull.checksum" ux-group:"advanced"`
+    Checksum *bool    `help:"flag_pull_checksum" builtin-default:"false" ux-group:"advanced"`
     Into     *string  `help:"flag_pull_into" value-type:"path"`
 }
 
 type execCommand struct {
-    CWD  *string  `name:"cwd" help:"exec_flag_cwd" builtin-default:"" value-type:"path" config:"exec.cwd"`
+    CWD  *string  `name:"cwd" help:"exec_flag_cwd" builtin-default:"" value-type:"path"`
     Argv []string `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
 

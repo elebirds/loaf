@@ -17,7 +17,7 @@ func (c *Projects) PowerForRun(ctx context.Context, resources *Resources, in Clo
     if in.ID != "" || in.RunID == "" || in.Select != (CloudSelect{}) {
         return PowerResult{}, fault.Invalid("--run", "conflicting_arguments", "cloud_run_selection")
     }
-    project, _, err := c.boundProject(ctx)
+    project, err := c.boundProject(ctx)
     if err != nil {
         return PowerResult{}, err
     }
@@ -153,7 +153,7 @@ func (c *Resources) power(ctx context.Context, in CloudPowerInput, b cloud.Bindi
     }
     var notify webhook.Config
     if in.Start && (waiting || in.Webhook != nil) {
-        notify, err = resolveWebhook(c.Settings.Notify, config.ProjectNotifySettings{}, in.Webhook, nil)
+        notify, err = resolveWebhook(c.Settings.Notify, in.Webhook, nil)
         if err != nil {
             return result, err
         }

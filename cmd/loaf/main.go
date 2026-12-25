@@ -116,7 +116,7 @@ func run() int {
     ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
     defer cancel()
     app := application.New(application.Dependencies{
-        Config: store, State: state, Trace: trace, Cloud: cloudService, Auth: authentication,
+        Config: store, State: state, Cloud: cloudService, Auth: authentication,
         Runs: runs, Checker: checker, Runner: runner, Syncer: syncer, Outputs: browser,
         Puller: puller, Cleaner: cleaner, Operations: operations, LookupEnv: os.LookupEnv, CWD: cwd,
     }, settings)

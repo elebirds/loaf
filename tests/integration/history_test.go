@@ -22,7 +22,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     }
     f := newFixture(t)
     project := t.TempDir()
-    sourceFile(t, project, "loaf.toml", "[run]\nwait = '5s'\n[status]\nlimit = 2\n")
+    sourceFile(t, project, "loaf.toml", "[run]\n")
     for _, name := range []string{"lab", "other"} {
         if code, out := cli(t, project, "machine", "add", name, "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
             t.Fatal(code, string(out))
@@ -31,9 +31,9 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if code, out := cli(t, project, "machine", "use", "lab", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    success := runCLI(t, project, "run", "--json", "--", "/bin/true")
-    failed := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "echo saved-log; exit 7")
-    other := runCLI(t, project, "run", "--target", "other", "--json", "--", "/bin/true")
+    success := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/true")
+    failed := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "echo saved-log; exit 7")
+    other := runCLI(t, project, "run", "--wait", "5s", "--target", "other", "--json", "--", "/bin/true")
     if success.Status != "succeeded" || failed.Status != "failed" || other.Status != "succeeded" {
         t.Fatal(success, failed, other)
     }

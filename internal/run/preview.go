@@ -32,5 +32,4 @@ type RunPreview struct {
     JobKey            string              `json:"job_key,omitempty"`
     AutoStop          bool                `json:"auto_stop,omitempty"`
     Webhook           string              `json:"webhook,omitempty"`
-    Provenance        map[string][]string `json:"provenance"`
 }

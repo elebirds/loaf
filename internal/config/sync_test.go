@@ -47,7 +47,7 @@ func TestSyncSettingsRoundTripWithMachineUpdates(t *testing.T) {
     if err := os.MkdirAll(filepath.Dir(store.ConfigFile), 0700); err != nil {
         t.Fatal(err)
     }
-    text := "format_version = 1\nlanguage = 'zh-Hans'\n[sync]\nmode = 'update'\nrespect_gitignore = false\nexclude = ['scratch/']\n"
+    text := "format_version = 1\nlanguage = 'zh-Hans'\n[sync]\nexclude = ['scratch/']\n"
     if err := os.WriteFile(store.ConfigFile, []byte(text), 0600); err != nil {
         t.Fatal(err)
     }
@@ -55,7 +55,7 @@ func TestSyncSettingsRoundTripWithMachineUpdates(t *testing.T) {
         t.Fatal(err)
     }
     cfg, err := store.Load()
-    if err != nil || cfg.Sync.Mode != "update" || cfg.Sync.RespectGitignore == nil || *cfg.Sync.RespectGitignore || !reflect.DeepEqual(cfg.Sync.Exclude, []string{"scratch/"}) {
+    if err != nil || !reflect.DeepEqual(cfg.Sync.Exclude, []string{"scratch/"}) {
         t.Fatal(cfg, err)
     }
     root := t.TempDir()

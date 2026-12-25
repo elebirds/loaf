@@ -88,7 +88,7 @@ loaf cloud acquire gpu --profile train --dry-run --json
 
 # Get a bounded, read-only stock and price snapshot first.
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
-loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --show-rejected --json
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --watch 10m --json
 
 # Multi-tier priority pool sniping (prefers RTX 4090 <= 2.6, else RTX 4090D <= 2.2):
 loaf cloud acquire gpu \
@@ -102,7 +102,13 @@ loaf cloud acquire gpu --offer OFFER_ID \
   --image IMAGE_UUID --max-compute-hourly-price 2.50 -y --json
 ```
 
-`cloud search --json` returns counts by rejection reason in
+`cloud search` reads once, even when a profile specifies a purchase wait.
+Only `--watch DURATION` starts monitoring (positive, up to 24h). It keeps
+watching through matches and never places an order. Use `--poll-interval`
+with `--watch` to set the polling interval. With `--json`, a single query
+returns one object and a watch streams [NDJSON](json.md#consume-ndjson-streams-one-line-at-a-time).
+
+Both forms report counts by rejection reason in
 `rejected_summary`. Add `--show-rejected` to include reasons by offer ID in
 `rejected`; the counts remain available and empty maps are omitted.
 
@@ -110,7 +116,7 @@ How acquisition works:
 - **Priority pool matching:** Tiers in `--pool` are evaluated in order; within
   the highest-priority tier that has stock, offers are ranked by hourly compute
   price ascending. `--pool` cannot combine with `--gpu-model` in the same layer.
-- **Bounded concurrent quotes (Standard):** `cloud search` quotes up to 25
+- **Bounded concurrent quotes (Standard):** A single `cloud search` quotes up to 25
   shortlisted candidates, with at most 5 live quotes in flight. An above-cap
   list price can still make the shortlist if a potential 15% member or
   student discount would put it within budget. The live quote, not the list
@@ -242,7 +248,7 @@ image = "your-image-uuid"
 
 Precedence is **CLI flags → project profile → user profile → defaults**,
 independently per field. List fields (`--gpu-model`, `--pool`, `--region`)
-replace lower-priority lists completely. Budgets use exact decimal CNY for the
+replace lower-priority lists completely. Resource profiles omit `currency`. Budgets use exact decimal CNY for the
 **whole instance's hourly compute fee**; paid disk expansion uses a separate
 `--max-storage-daily-price`.
 
@@ -422,11 +428,11 @@ loaf cloud release gpu -y                      # Permanently destroy instance
 | Operation | Behavior |
 | --- | --- |
 | `cloud search` | Bounded read-only inventory and price snapshot. |
-| `cloud watch` | Foreground read-only monitoring (`--wait` required); never rents. |
+| `cloud search --watch 10m` | Read-only monitoring for ten minutes. |
 | `cloud acquire <alias>` | Explicitly authorized allocation for at most one instance. |
 
-Session-backed Pro supports `search`, `watch`, and `acquire` across data
-centers (`westDC3`, `beijingDC2`) with `--gpu-spec-id` and `--cuda-from`.
+Session-backed Pro supports `search` and `acquire` across data centers
+(`westDC3`, `beijingDC2`) with `--gpu-spec-id`. Supply `--cuda-from` for acquisition.
 Developer-token Pro supports `list`, `info`, `credentials`, `start`, `stop`,
 `release`, and `acquire --gpu-spec <uuid> --allow-unquoted` (never bypassing an
 effective price ceiling).
@@ -510,5 +516,5 @@ Key Colab safety rules:
   `CLOUD_PRECONDITION_FAILED`, and `CLOUD_QUOTA_PROJECT_DENIED` stop immediately
   without retrying.
 - **No SSH in Phase 1:** Colab targets bind via HTTPS Runtime Proxy readiness and
-  are excluded from `loaf machine ssh-config`. `cloud search`, `watch`, `start`,
+  are excluded from `loaf machine ssh-config`. `cloud search`, `start`,
   `stop`, `restart`, `resize`, and `--clone-from` return `UNSUPPORTED_CAPABILITY`.

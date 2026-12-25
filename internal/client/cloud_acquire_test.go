@@ -188,7 +188,7 @@ func TestCloudSearchQuoteBudgetAndImageCompatibility(t *testing.T) {
     r, _, _ := cloudResourcesFixture(t, p, &cloudBindOps{})
     plan := CloudPlanInput{Explicit: cloud.Profile{AutoDL: cloud.AutoDLProfile{Image: new("base-cuda128")}}}
     for _, tc := range []struct{ scan, quotes int }{{20, 20}, {100, 25}} {
-        out, err := r.CloudSearch(t.Context(), CloudSearchInput{Plan: plan, Limit: tc.scan})
+        out, err := r.CloudSearch(t.Context(), CloudSearchInput{Plan: plan, Limit: tc.scan}, nil)
         compat := p.searchPlan.AutoDL.Compatibility
         if err != nil || compat == nil || compat.CUDA != "12.8" || compat.Architecture != "x86" || p.searchPlan.QuoteLimit != tc.quotes {
             t.Fatalf("CloudSearch scan limit %d: compatibility=%+v quotes=%d err=%v", tc.scan, compat, p.searchPlan.QuoteLimit, err)
@@ -223,12 +223,9 @@ func TestCloudSearchQuoteBudgetAndImageCompatibility(t *testing.T) {
     }
 
     r.Cloud.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-    wait := "1m"
     p.searchPlan = cloud.Plan{}
-    if _, err := r.CloudWatch(t.Context(), CloudSearchInput{
-        Limit: 100, Plan: CloudPlanInput{Explicit: cloud.Profile{WaitTimeout: &wait}},
-    }, nil); err != nil || p.searchPlan.QuoteLimit != 0 {
-        t.Fatalf("CloudWatch quote limit = %d, err = %v", p.searchPlan.QuoteLimit, err)
+    if _, err := r.CloudSearch(t.Context(), CloudSearchInput{Limit: 100, Watch: time.Minute}, nil); err != nil || p.searchPlan.QuoteLimit != 0 {
+        t.Fatalf("watch quote limit = %d, err = %v", p.searchPlan.QuoteLimit, err)
     }
 }
 
@@ -240,7 +237,7 @@ func TestCloudSearchOnlyIncludesRejectedOffersOnRequest(t *testing.T) {
     }}
     r, _, _ := cloudResourcesFixture(t, p, nil)
     for _, show := range []bool{false, true} {
-        got, err := r.CloudSearch(t.Context(), CloudSearchInput{Limit: 10, ShowRejected: show})
+        got, err := r.CloudSearch(t.Context(), CloudSearchInput{Limit: 10, ShowRejected: show}, nil)
         if err != nil || got.Examined != 2 || len(got.RejectedSummary) != 2 || got.RejectedSummary["no_stock"] != 2 || got.RejectedSummary["gpu_count"] != 1 {
             t.Fatal(got, err)
         }

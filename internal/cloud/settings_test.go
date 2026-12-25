@@ -20,10 +20,13 @@ func TestResolveResourceLayersAndSafety(t *testing.T) {
     if err != nil || cleared.Requirements.MaxComputeHourlyPrice == nil || cleared.Requirements.MaxComputeHourlyPrice.Amount != "0" {
         t.Fatal(cleared, err)
     }
-    for _, profile := range []Profile{{GPUCount: ptr(0)}, {MinMemoryGiB: ptr(-1)}, {PollInterval: ptr("500ms")}, {WaitTimeout: ptr("25h")}, {Currency: ptr("USD")}, {MaxComputeHourlyPrice: ptr("NaN")}, {GPUModels: []string{""}}} {
+    for _, profile := range []Profile{{GPUCount: ptr(0)}, {MinMemoryGiB: ptr(-1)}, {PollInterval: ptr("500ms")}, {WaitTimeout: ptr("25h")}, {MaxComputeHourlyPrice: ptr("NaN")}, {GPUModels: []string{""}}} {
         if _, err := Resolve(Ceiling{}, profile); err == nil {
             t.Fatal("accepted invalid profile", profile)
         }
+    }
+    if _, err := Resolve(Ceiling{MaxComputeHourlyPrice: "3", Currency: "USD"}); err == nil {
+        t.Fatal("accepted a non-CNY safety ceiling")
     }
     fast, err := Resolve(Ceiling{}, Profile{PollInterval: ptr("1s")})
     if err != nil || fast.PollInterval != "1s" {

@@ -71,9 +71,9 @@ type CloudReleaseInput struct {
     Yes    bool
 }
 
-// CloudSearchInput freezes resource/profile selection for search or watch.
+// CloudSearchInput reads one inventory window unless Watch explicitly sets a duration.
 type CloudSearchInput struct {
-    Offset       int
+    Watch        time.Duration
     Select       CloudSelect
     Plan         CloudPlanInput
     Limit        int

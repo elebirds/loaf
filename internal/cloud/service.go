@@ -63,18 +63,30 @@ func emitEvent(emit func(Event) error, e Event) error {
     return emit(e)
 }
 
-// Watch is read-only, foreground and deadline bounded. Unchanged inventories
-// produce at most a minute heartbeat, not a stream of full duplicate catalogs.
-func (s *Service) Watch(ctx context.Context, p Provider, plan Plan, limit int, emit func(Event) error) (SearchResult, error) {
-    wait, _ := time.ParseDuration(plan.WaitTimeout)
-    if wait <= 0 {
+// Search reads once by default. A bounded watch emits changes and at most
+// one heartbeat per minute when inventory is unchanged.
+func (s *Service) Search(ctx context.Context, p Provider, plan Plan, limit int, showRejected bool, emit func(Event) error) (SearchResult, error) {
+    wait, err := time.ParseDuration(plan.WaitTimeout)
+    if err != nil || wait < 0 || wait > 24*time.Hour {
         return SearchResult{}, invalid()
     }
     inventory, ok := p.(Inventory)
     if !ok {
-        return SearchResult{}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
+        return SearchResult{Plan: plan}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
     }
     scan := inventoryScan{provider: inventory}
+    observe := func(page InventoryPage) SearchResult {
+        result := Select(page, plan)
+        if !showRejected {
+            result.Rejected = nil
+        }
+        return result
+    }
+    if wait == 0 {
+        plan.QuoteLimit = min(limit, 25)
+        page, err := scan.read(ctx, plan, limit)
+        return observe(page), err
+    }
     watch, cancel := context.WithTimeout(ctx, wait)
     defer cancel()
     interval, _ := time.ParseDuration(plan.PollInterval)
@@ -91,11 +103,11 @@ func (s *Service) Watch(ctx context.Context, p Provider, plan Plan, limit int, e
             return last, nil
         }
         page, err := scan.read(watch, plan, limit)
-        observed := Select(page, plan)
         delay := backoff(interval, 0, nil)
         if err == nil {
             scan.advance(page)
             succeeded = true
+            observed := observe(page)
             last = observed
             failures = 0
             key := observationKey(observed)

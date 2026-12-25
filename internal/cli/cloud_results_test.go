@@ -7,8 +7,10 @@ import (
     "os"
     "path/filepath"
     "slices"
+    "strconv"
     "strings"
     "testing"
+    "time"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/i18n"
@@ -126,8 +128,23 @@ func TestCloudSearchReportsSummaryByDefaultAndDetailsOnRequest(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
     }
-    if code, out, stderr := run(t, o, "cloud", "watch", "--help"); code != 0 || stderr != "" || strings.Contains(out, "--show-rejected") {
-        t.Fatal(code, out, stderr)
+    o.Cloud.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+    for _, show := range []bool{false, true} {
+        code, out, stderr := run(t, o, append(args, "--watch=1m", "--poll-interval=3s", "--show-rejected="+strconv.FormatBool(show), "--json")...)
+        rows := strings.Split(strings.TrimSpace(out), "\n")
+        if code != 0 || stderr != "" || len(rows) != 2 {
+            t.Fatal(code, out, stderr)
+        }
+        for i, kind := range []string{"change", "end"} {
+            var res struct{ Data cloud.Event }
+            if err := json.Unmarshal([]byte(rows[i]), &res); err != nil || res.Data.Type != kind {
+                t.Fatal(rows[i], err)
+            }
+            got := res.Data.Observation
+            if got == nil || got.Plan.PollInterval != "3s" || !maps.Equal(got.RejectedSummary, want) || (got.Rejected != nil) != show {
+                t.Fatal(rows[i])
+            }
+        }
     }
 }
 

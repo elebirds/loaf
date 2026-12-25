@@ -80,7 +80,6 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     }
     add("--max-compute-hourly-price", price, "", explicit("max_compute_hourly_price", e.MaxComputeHourlyPrice != nil))
     add("--max-storage-daily-price", storage, "", explicit("max_storage_daily_price", e.MaxStorageDailyPrice != nil))
-    add("--currency", "CNY", "CNY", explicit("currency", e.Currency != nil))
     pollBuiltin := "2s"
     if cloud.ProviderForProduct(plan.Product) == "colab" {
         pollBuiltin = "60s"

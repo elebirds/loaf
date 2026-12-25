@@ -148,7 +148,7 @@ loaf help run --json
 | --- | --- |
 | `logs ID -f --json` | `type: "chunk"`／`"end"`／`"error"`，任务 `View` 在 `run`，有界日志块在 `run.log`（`text`、`offset`、`truncated`） |
 | `exec --json -- PROGRAM` | 分块含 `type`、`stream`（`stdout`／`stderr`）、`offset`、`encoding`（`utf-8`／`base64`）、`data`；终结 `end`／`error` 含 `target` 与退出结果（执行前报错仅返回 `type: "error"`） |
-| `cloud watch --wait 10m --json` | 变化／心跳观察以及最终 `end` 或 `error` |
+| `cloud search --watch 10m --json` | `change` 携带 `observation`，无变化时输出 `heartbeat`，最后以含末次观察的 `end` 或 `error` 结束 |
 
 每一行使用相同的带版本封包。早期错误可能成为唯一输出行；未收到 `end` 即 EOF 不能证明任务结束，请调用 `loaf status ID` 核实。`ssh` 与 `forward` 拒绝 `--json`。
 

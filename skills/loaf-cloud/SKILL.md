@@ -9,6 +9,7 @@ description: Discover AutoDL GPU offers or Google Colab runtimes, manage explici
 
 - Use `loaf cloud list --json` or `loaf cloud info INSTANCE --json` for GPU model/count, hourly instance price, billing mode and `no_gpu` when reported.
 - Use `loaf cloud catalog gpu|region|image --json` to find canonical IDs. `cloud search --json` shows matching offers and `rejected_summary` by reason; add `--show-rejected` for details per offer.
+- `cloud search` reads once. Use `loaf cloud search --watch 10m --json` to monitor stock without ordering. Read NDJSON through `end` or `error`. A match does not stop monitoring or authorize acquisition.
 
 ```bash
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json

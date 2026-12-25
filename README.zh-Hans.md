@@ -61,6 +61,8 @@ loaf run --wait 10s --pull
 
 ```bash
 loaf cloud login --prompt main --default
+# 只查一次库存。加 --watch 10m 可持续看库存，不会下单。
+loaf cloud search --gpu-model 'RTX 4090'
 # 极简行内交互流程：
 loaf cloud acquire -i
 # 或直接按优先级池抢卡（可用 `loaf cloud catalog region` 查询区域 ID）：

@@ -172,7 +172,11 @@ image = 'fixture-image'
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
         return &cloudStock{p}, nil
     }
-    code, out, diagnostic := run(t, o, "cloud", "search", "--account", "ordinary", "--profile", "train", "--gpu-count", "1", "--gpu-model", "other", "--min-memory", "0GiB", "--wait", "0s", "--json")
+    o.Cloud.Wait = func(context.Context, time.Duration) error {
+        t.Fatal("search inherited a purchase wait")
+        return nil
+    }
+    code, out, diagnostic := run(t, o, "cloud", "search", "--account", "ordinary", "--profile", "train", "--gpu-count", "1", "--gpu-model", "other", "--min-memory", "0GiB", "--json")
     if code != 0 || diagnostic != "" {
         t.Fatal(code, out, diagnostic)
     }
@@ -189,13 +193,13 @@ image = 'fixture-image'
     }
 }
 
-func TestCloudWatchJSONHasChangeAndEndWithoutMutation(t *testing.T) {
+func TestCloudSearchWatchJSONHasChangeAndEndWithoutMutation(t *testing.T) {
     o, p := cloudFixture(t)
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
         return &cloudStock{p}, nil
     }
     o.Cloud.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-    code, out, diagnostic := run(t, o, "cloud", "watch", "--wait", "1m", "--json")
+    code, out, diagnostic := run(t, o, "cloud", "search", "--watch", "1m", "--json")
     if code != 0 || diagnostic != "" || p.creates != 0 {
         t.Fatal(code, out, diagnostic)
     }
@@ -211,9 +215,33 @@ func TestCloudWatchJSONHasChangeAndEndWithoutMutation(t *testing.T) {
     }
 }
 
+func TestCloudSearchRequiresExplicitReadOnlyWatch(t *testing.T) {
+    o, _ := uxFixture(t)
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
+        t.Fatal("invalid options opened a provider")
+        return nil, nil
+    }
+    for _, args := range [][]string{
+        {"watch", "--wait=1m"}, {"search", "--wait=1m"}, {"search", "--watch=0s"},
+        {"search", "--watch=25h"}, {"search", "--poll-interval=2s"}, {"search", "--watch=1m", "-y"},
+        {"search", "--colab-high-mem"}, {"search", "--min-ccu-balance=1"}, {"search", "--colab-variant=gpu"},
+        {"search", "--cuda-from=120"}, {"search", "--gpu-spec=spec"}, {"search", "--currency=CNY"},
+        {"acquire", "gpu", "--image=example", "--currency=CNY", "--dry-run"},
+    } {
+        code, out, stderr := run(t, o, append([]string{"--json", "cloud"}, args...)...)
+        if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    code, out, stderr := run(t, o, "cloud", "search", "--account=missing", "--watch=10m", "--json")
+    if code != 2 || stderr != "" || !json.Valid([]byte(out)) || !strings.Contains(out, `"type":"error"`) {
+        t.Fatal(code, out, stderr)
+    }
+}
+
 func TestCloudHelpBothLanguagesAndFlagErrors(t *testing.T) {
     for _, lang := range []string{"en", "zh-Hans"} {
-        for _, args := range [][]string{{"cloud", "--help"}, {"cloud", "acquire", "--help"}, {"help", "cloud", "account", "add"}, {"cloud", "account", "add", "--help"}, {"cloud", "watch", "--help"}, {"cloud", "bind", "--help"}} {
+        for _, args := range [][]string{{"cloud", "--help"}, {"cloud", "acquire", "--help"}, {"help", "cloud", "account", "add"}, {"cloud", "account", "add", "--help"}, {"cloud", "search", "--help"}, {"cloud", "bind", "--help"}} {
             o, _ := cloudFixture(t)
             code, out, err := run(t, o, append([]string{"--lang", lang}, args...)...)
             if code != 0 || out == "" || err != "" {
@@ -221,7 +249,7 @@ func TestCloudHelpBothLanguagesAndFlagErrors(t *testing.T) {
             }
         }
         o, p := cloudFixture(t)
-        for _, args := range [][]string{{"cloud", "acquire", "gpu", "--gpu-count", "0", "--yes"}, {"cloud", "search", "--min-gpu-memory", "24GB"}, {"cloud", "search", "--poll-interval", "500ms"}, {"cloud", "list", "--target", "demo"}} {
+        for _, args := range [][]string{{"cloud", "acquire", "gpu", "--gpu-count", "0", "--yes"}, {"cloud", "search", "--min-gpu-memory", "24GB"}, {"cloud", "search", "--watch", "1m", "--poll-interval", "500ms"}, {"cloud", "list", "--target", "demo"}} {
             code, out, _ := run(t, o, append([]string{"--lang", lang, "--json"}, args...)...)
             if code != 2 || p.creates != 0 {
                 t.Fatal(code, out, args)

@@ -84,6 +84,8 @@ when stock changes. Use source release and auto-shutdown only when intended:
 
 ```bash
 loaf cloud login --prompt main --default
+# Read stock once. Add --watch 10m to monitor without renting.
+loaf cloud search --gpu-model 'RTX 4090'
 # Interactive inline flow:
 loaf cloud acquire -i
 # Or direct multi-tier snipe (inspect region IDs via `loaf cloud catalog region`):

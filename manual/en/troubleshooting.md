@@ -53,7 +53,7 @@ caches remote runner verification per target within a CLI invocation; details
 stop at 512 events with `truncated: true` while counters stay complete.
 `check --trace` stays read-only remotely unless `--runner` is explicit. Trace is
 not supported on following streams (`logs -f`), foreground `exec`, `ssh`,
-`forward`, or `cloud watch`.
+`forward`, or `cloud search --watch`.
 
 ### Native Windows and WSL
 

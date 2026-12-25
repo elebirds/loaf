@@ -28,7 +28,7 @@ func TestTraceIsOptInFiniteAndLocalized(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
     }
-    for _, args := range [][]string{{"logs", "-f", "--trace"}, {"exec", "--trace", "--", "true"}, {"ssh", "--trace"}, {"forward", "6006", "--trace"}, {"cloud", "watch", "--trace"}} {
+    for _, args := range [][]string{{"logs", "-f", "--trace"}, {"exec", "--trace", "--", "true"}, {"ssh", "--trace"}, {"forward", "6006", "--trace"}, {"cloud", "search", "--watch", "1m", "--trace"}} {
         if code, out, stderr := run(t, o, append([]string{"--json"}, args...)...); code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
         }

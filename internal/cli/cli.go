@@ -142,8 +142,9 @@ func Execute(ctx context.Context, args []string, o Options) int {
     if model.Target != nil && targetForbidden(parsed.path) {
         return p.finish(nil, inputFailure("conflicting_arguments", "--target", "input_target_forbidden", nil, parsed.node))
     }
+    stream := parsed.path == "exec" || parsed.path == "logs" && model.Logs.Follow || parsed.path == "cloud search" && model.Cloud.Search.Watch != nil
     if model.Trace {
-        if model.Logs.Follow || parsed.path == "exec" || parsed.path == "ssh" || parsed.path == "forward" || parsed.path == "cloud watch" {
+        if stream || parsed.path == "ssh" || parsed.path == "forward" {
             return p.finish(nil, fault.New("BAD_CONFIG", "trace_finite_only", nil))
         }
         o.Trace.Enable()
@@ -158,7 +159,7 @@ func Execute(ctx context.Context, args []string, o Options) int {
     call := invocation{ui: ui, app: o.App, options: o, grammar: model, output: p, input: input, policy: client.CallPolicy{Batch: p.json || !o.Interactive}}
     var result any
     result, err = call.dispatch(ctx, parsed.path)
-    if p.json && (parsed.path == "exec" || parsed.path == "cloud watch" || parsed.path == "logs" && model.Logs.Follow) {
+    if p.json && stream {
         return p.finishStream(result, err)
     }
     return p.finish(result, err)

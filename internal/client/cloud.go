@@ -206,27 +206,15 @@ func (c *Resources) CloudRelease(ctx context.Context, in CloudReleaseInput, appr
     return result, err
 }
 
-// CloudSearch computes eligible offers from a frozen requirement plan.
-func (c *Resources) CloudSearch(ctx context.Context, in CloudSearchInput) (cloud.SearchResult, error) {
+// CloudSearch observes inventory without inheriting authorization to wait for a purchase.
+func (c *Resources) CloudSearch(ctx context.Context, in CloudSearchInput, emit func(cloud.Event) error) (cloud.SearchResult, error) {
+    in.Plan.Explicit.WaitTimeout = new(in.Watch.String())
+    in.Plan.Explicit.Continuous = new(false)
     p, plan, err := c.searchProvider(ctx, in)
     if err != nil {
         return cloud.SearchResult{}, err
     }
-    plan.QuoteLimit = min(in.Limit, 25)
-    result, err := c.Cloud.SearchWindow(ctx, p, plan, in.Limit, in.Offset)
-    if !in.ShowRejected {
-        result.Rejected = nil
-    }
-    return result, cloud.Failure(err)
-}
-
-// CloudWatch observes resource changes in the foreground, without allocation.
-func (c *Resources) CloudWatch(ctx context.Context, in CloudSearchInput, emit func(cloud.Event) error) (cloud.SearchResult, error) {
-    p, plan, err := c.searchProvider(ctx, in)
-    if err != nil {
-        return cloud.SearchResult{}, err
-    }
-    result, err := c.Cloud.Watch(ctx, p, plan, in.Limit, emit)
+    result, err := c.Cloud.Search(ctx, p, plan, in.Limit, in.ShowRejected, emit)
     return result, cloud.Failure(err)
 }
 

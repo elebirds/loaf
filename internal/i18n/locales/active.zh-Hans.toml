@@ -81,7 +81,7 @@ other = "显示帮助。"
 [flag_lang]
 other = "界面语言：auto、en 或 zh-Hans。"
 [flag_json]
-other = "输出 JSON；exec、logs -f 和 cloud watch 使用 NDJSON。"
+other = "输出 JSON；exec、logs -f 和 cloud search --watch 使用 NDJSON。"
 
 [flag_interactive]
 other = "允许按需补齐当前命令的输入和确认；提示需要终端，不可与 --json 合用。"
@@ -796,7 +796,7 @@ other = "按别名、实例 ID 或原任务开机，可等待原机 GPU"
 other = "立即关机、管理定时关机，或按已结束任务核验原实例后关机"
 
 [cloud_search_short]
-other = "只读查询一次库存并筛选排序"
+other = "只读查库存和报价，加 --watch 持续监测，绝不下单"
 
 [cloud_flag_show_rejected]
 other = "在 JSON 的原因计数之外，列出每个未匹配报价的具体原因。"
@@ -816,8 +816,8 @@ other = "无卡模式"
 [cloud_ssh_key_authorized]
 other = "已授权本机默认的 SSH 公钥。"
 
-[cloud_watch_short]
-other = "前台只读监测库存，不租用实例"
+[cloud_flag_watch]
+other = "指定前台监测时长，如 10m，最长 24h。加 --json 输出 NDJSON。"
 
 [cloud_acquire_short]
 other = "租用最多一台实例并接入 SSH 机器"
@@ -934,13 +934,16 @@ other = "最小分配磁盘容量，必须带 GiB 单位"
 other = "允许的地区 ID，CSV 或重复选项；整体替换配置列表"
 
 [cloud_flag_max_compute_hourly_price]
-other = "整实例每小时计算费用上限，十进制小数（存储另计）"
+other = "整机每小时计算费用上限，单位为人民币元，存储费另计"
 
-[cloud_flag_currency]
-other = "价格币种（CNY）"
+[cloud_watch_duration]
+other = "--watch 需要大于零且不超过 24h 的时长，例如 10m。"
+
+[cloud_poll_requires_watch]
+other = "请将 --poll-interval 与 --watch 一起使用。只查一次库存时请省略轮询间隔。"
 
 [cloud_flag_wait]
-other = "授权的前台监测或分配等待范围（0s–24h）"
+other = "租用时等卡的时长（0s–24h，0s 只尝试一次）"
 
 [cloud_flag_poll_interval]
 other = "最小查询间隔（1s–10m），退避可能增大间隔"
@@ -1153,7 +1156,7 @@ other = "登录期间账号配置发生变化，未保存新的引用，请重�
 other = "凭据存储：keyring（默认）或 file（未加密的私有文件）"
 
 [cloud_flag_gpu_spec_id]
-other = "Pro 网页规格的数字 ID（可选，不同于开发者 API 的 --gpu-spec）"
+other = "Pro 网页会话使用的 GPU 规格数字 ID"
 
 [cloud_storage_daily]
 other = "存储：{{.Price}} {{.Currency}}/天"

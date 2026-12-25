@@ -142,7 +142,7 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
                 // History filters never inherit the project's selected target.
                 v.Configurable, v.ConfigKey = false, ""
             }
-            if flag.Name == "product" && node.Path() != "cloud search" && node.Path() != "cloud watch" && node.Path() != "cloud acquire" {
+            if flag.Name == "product" && node.Path() != "cloud search" && node.Path() != "cloud acquire" {
                 v.ConfigKey = ""
                 v.Configurable = false
             }

@@ -9,7 +9,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | Option | Type | Purpose |
 | --- | --- | --- |
 | `--lang` | `string` | Interface language: auto, en, or zh-Hans. |
-| `--json` | `bool` | Print JSON; exec, logs -f, and cloud watch stream NDJSON. |
+| `--json` | `bool` | Print JSON; exec, logs -f, and cloud search --watch stream NDJSON. |
 | `--interactive` | `bool` | Allow command-local input and confirmation when needed; prompts require a terminal. Cannot combine with --json. |
 | `--trace` | `bool` | Report safe SSH-stage timings and connection/retry counts for a finite command. |
 | `--target` | `string` | Override the project's target alias. |
@@ -72,7 +72,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | Quote or expand a Standard instance's data disk to a total capacity |
 | `loaf cloud release` | `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
 | `loaf cloud keepalive` | `loaf cloud keepalive gpu --for 30m` | Run an explicit, time-bounded foreground keep-alive loop for a Colab runtime |
-| `loaf cloud search` | `loaf cloud search` | Read inventory once and filter/rank matching offers |
+| `loaf cloud search` | `loaf cloud search` | Check GPU offers once or monitor them with --watch, without renting |
 | `loaf cloud acquire` | `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |
 | `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and verify SSH authentication |
 
@@ -91,7 +91,6 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf cloud profile remove` | `loaf cloud profile remove train --yes` | Remove a personal resource profile |
 | `loaf cloud logout` | `loaf cloud logout main` | Clear the selected saved session and login digest |
 | `loaf cloud credentials` | `loaf cloud credentials instance-id` | Fetch current SSH connection details; redact passwords by default |
-| `loaf cloud watch` | `loaf cloud watch --wait 10m` | Monitor inventory in the foreground without renting |
 | `loaf cloud requests` | `loaf cloud requests` | Inspect local allocation and power-operation receipts |
 | `loaf cloud reconcile` | `loaf cloud reconcile request-id --instance instance-id` | Resolve an uncertain request without replaying its mutation |
 | `loaf cloud account` | `loaf cloud account` | Manage user-owned account credential references |

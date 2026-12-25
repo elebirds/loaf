@@ -9,7 +9,7 @@
 | 选项 | 类型 | 用途 |
 | --- | --- | --- |
 | `--lang` | `string` | 界面语言：auto、en 或 zh-Hans。 |
-| `--json` | `bool` | 输出 JSON；exec、logs -f 和 cloud watch 使用 NDJSON。 |
+| `--json` | `bool` | 输出 JSON；exec、logs -f 和 cloud search --watch 使用 NDJSON。 |
 | `--interactive` | `bool` | 允许按需补齐当前命令的输入和确认；提示需要终端，不可与 --json 合用。 |
 | `--trace` | `bool` | 为有限命令报告脱敏 SSH 阶段耗时及连接／重试计数。 |
 | `--target` | `string` | 覆盖当前项目的目标别名。 |
@@ -72,7 +72,7 @@
 | `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | 查询普通实例数据盘报价或扩至指定总容量 |
 | `loaf cloud release` | `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
 | `loaf cloud keepalive` | `loaf cloud keepalive gpu --for 30m` | 为 Colab 运行时执行显式限时的前台保活循环 |
-| `loaf cloud search` | `loaf cloud search` | 只读查询一次库存并筛选排序 |
+| `loaf cloud search` | `loaf cloud search` | 只读查库存和报价，加 --watch 持续监测，绝不下单 |
 | `loaf cloud acquire` | `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |
 | `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | 绑定已有实例并验证 SSH 身份认证 |
 
@@ -91,7 +91,6 @@
 | `loaf cloud profile remove` | `loaf cloud profile remove train --yes` | 删除个人资源模板 |
 | `loaf cloud logout` | `loaf cloud logout main` | 清除所选账号保存的会话和登录摘要 |
 | `loaf cloud credentials` | `loaf cloud credentials instance-id` | 获取当前 SSH 连接信息，默认隐藏密码 |
-| `loaf cloud watch` | `loaf cloud watch --wait 10m` | 前台只读监测库存，不租用实例 |
 | `loaf cloud requests` | `loaf cloud requests` | 查看本地租用及开关机操作凭据 |
 | `loaf cloud reconcile` | `loaf cloud reconcile request-id --instance instance-id` | 核对未确认请求，不重放创建或开关机操作 |
 | `loaf cloud account` | `loaf cloud account` | 管理用户私有的云账号凭据引用 |

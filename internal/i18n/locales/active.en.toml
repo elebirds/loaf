@@ -81,7 +81,7 @@ other = "Show help."
 [flag_lang]
 other = "Interface language: auto, en, or zh-Hans."
 [flag_json]
-other = "Print JSON; exec, logs -f, and cloud watch stream NDJSON."
+other = "Print JSON; exec, logs -f, and cloud search --watch stream NDJSON."
 
 [flag_interactive]
 other = "Allow command-local input and confirmation when needed; prompts require a terminal. Cannot combine with --json."
@@ -796,7 +796,7 @@ other = "Start an instance by alias, ID or original run, optionally waiting for 
 other = "Stop now, edit a shutdown schedule, or stop a finished run's original instance"
 
 [cloud_search_short]
-other = "Read inventory once and filter/rank matching offers"
+other = "Check GPU offers once or monitor them with --watch, without renting"
 
 [cloud_flag_show_rejected]
 other = "Include per-offer rejection reasons in JSON, in addition to reason counts."
@@ -816,8 +816,8 @@ other = "No-GPU mode"
 [cloud_ssh_key_authorized]
 other = "Authorized your default local SSH public key."
 
-[cloud_watch_short]
-other = "Monitor inventory in the foreground without renting"
+[cloud_flag_watch]
+other = "Monitor inventory for a duration up to 24h (e.g. 10m). Use --json for NDJSON."
 
 [cloud_acquire_short]
 other = "Acquire at most one instance and bind its SSH target"
@@ -934,13 +934,16 @@ other = "Minimum allocated disk capacity with GiB suffix"
 other = "Allowed region IDs; replaces the configured region list"
 
 [cloud_flag_max_compute_hourly_price]
-other = "Whole-instance compute hourly cap, exact decimal (storage extra)"
+other = "Whole-instance compute cap in CNY per hour, excluding storage"
 
-[cloud_flag_currency]
-other = "Price currency (CNY)"
+[cloud_watch_duration]
+other = "Set --watch to a positive duration up to 24h, e.g. 10m."
+
+[cloud_poll_requires_watch]
+other = "Use --poll-interval with --watch, or omit it to read inventory once."
 
 [cloud_flag_wait]
-other = "Authorized foreground monitoring/allocation window (0s–24h)"
+other = "Wait for stock before ordering (0s–24h, 0s tries once)"
 
 [cloud_flag_poll_interval]
 other = "Minimum query interval (1s–10m); backoff may increase it"
@@ -1153,7 +1156,7 @@ other = "The account changed while login was in progress. The new reference was 
 other = "Credential storage: keyring (default) or file (unencrypted private files)"
 
 [cloud_flag_gpu_spec_id]
-other = "Numeric Pro web spec ID (optional; distinct from developer --gpu-spec)"
+other = "Numeric GPU specification ID for Pro web sessions"
 
 [cloud_storage_daily]
 other = "Storage: {{.Price}} {{.Currency}}/day"

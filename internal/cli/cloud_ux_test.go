@@ -82,7 +82,7 @@ func TestCloudHelpUsesSameGroupedTextInJSON(t *testing.T) {
             want    []string
         }{
             {commonHeading, []string{"login", "list", "info", "start", "restart", "stop", "resize", "release", "keepalive", "search", "acquire", "bind"}},
-            {advancedHeading, []string{"catalog", "profile", "logout", "credentials", "watch", "requests", "reconcile", "account"}},
+            {advancedHeading, []string{"catalog", "profile", "logout", "credentials", "requests", "reconcile", "account"}},
         } {
             _, afterHeading, _ := strings.Cut(out, "\n"+group.heading+"\n")
             rows, _, _ := strings.Cut(afterHeading, "\n\n")
@@ -106,7 +106,7 @@ func TestCloudHelpUsesSameGroupedTextInJSON(t *testing.T) {
             names = append(names, child.Name)
         }
         if !slices.Equal(names, []string{"catalog", "profile", "login", "logout", "list", "info", "credentials", "start", "restart", "stop", "resize", "release",
-            "keepalive", "search", "watch", "acquire", "bind", "requests", "reconcile", "account"}) {
+            "keepalive", "search", "acquire", "bind", "requests", "reconcile", "account"}) {
             t.Fatal("JSON command order changed", names)
         }
     }

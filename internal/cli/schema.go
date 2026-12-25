@@ -226,7 +226,6 @@ type cloudCommand struct {
     Release         cloudReleaseCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
     KeepAlive       cloudKeepAliveCommand `cmd:"" name:"keepalive" group:"cloud_lifecycle" help:"cloud_keepalive_short" example:"loaf cloud keepalive gpu --for 30m"`
     Search          searchCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
-    Watch           searchOptions         `cmd:"" group:"cloud_advanced" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
     Acquire         acquireCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire"`
     Bind            bindCommand           `cmd:"" group:"cloud_lifecycle" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
     Requests        optionalID            `cmd:"" group:"cloud_advanced" help:"cloud_requests_short" example:"loaf cloud requests"`
@@ -307,42 +306,43 @@ type cloudKeepAliveCommand struct {
     Progress      string        `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress"`
 }
 
-type ResourceFlags struct {
-    MaxStorageDailyPrice  *string  `help:"cloud_flag_storage_cap" config:"resources.max_storage_daily_price" value-type:"decimal" ux-group:"conditions"`
-    Profile               string   `help:"cloud_flag_profile" ux-group:"common"`
-    GPUVendor             *string  `name:"gpu-vendor" help:"cloud_flag_gpu_vendor" config:"resources.gpu_vendor" ux-group:"conditions"`
-    GPUModel              csvList  `name:"gpu-model" help:"cloud_flag_gpu_model" config:"resources.gpu_models" value-type:"csv" ux-group:"common"`
-    Pool                  csvList  `help:"cloud_flag_pool" config:"resources.pool" value-type:"csv" ux-group:"common"`
-    GPUCount              *int     `name:"gpu-count" help:"cloud_flag_gpu_count" builtin-default:"1" config:"resources.gpu_count" ux-group:"common"`
-    MinGPUMemory          *string  `name:"min-gpu-memory" help:"cloud_flag_min_gpu_memory" config:"resources.min_gpu_memory_gib" value-type:"gib" ux-group:"conditions"`
-    MinCPUs               *int     `name:"min-cpus" help:"cloud_flag_min_cpus" config:"resources.min_cpus" ux-group:"conditions"`
-    MinMemory             *string  `help:"cloud_flag_min_memory" config:"resources.min_memory_gib" value-type:"gib" ux-group:"conditions"`
-    MinDisk               *string  `help:"cloud_flag_min_disk" config:"resources.min_disk_gib" value-type:"gib" ux-group:"conditions"`
-    Region                csvList  `help:"cloud_flag_region" config:"resources.regions" value-type:"csv" ux-group:"common"`
-    MaxComputeHourlyPrice *string  `help:"cloud_flag_max_compute_hourly_price" config:"resources.max_compute_hourly_price" value-type:"decimal" ux-group:"common"`
-    Currency              *string  `help:"cloud_flag_currency" builtin-default:"CNY" config:"resources.currency" ux-group:"advanced"`
-    Wait                  *string  `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration" ux-group:"advanced"`
-    PollInterval          *string  `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" ux-group:"advanced"`
-    Image                 *string  `help:"cloud_flag_image" config:"resources.autodl.image" exactly-one-of:"--image --private-image" applicable-when:"operation:acquire clone:false" ux-group:"environment"`
-    PrivateImage          *string  `help:"cloud_flag_private_image" config:"resources.autodl.private_image_uuid" conflicts-with:"--image" applicable-when:"auth:session clone:false" ux-group:"environment"`
-    GPUSpec               *string  `name:"gpu-spec" help:"cloud_flag_gpu_spec" config:"resources.autodl.gpu_spec_uuid" ux-group:"advanced"`
-    GPUSpecID             *int     `name:"gpu-spec-id" help:"cloud_flag_gpu_spec_id" config:"resources.autodl.gpu_spec_id" ux-group:"advanced"`
-    CUDAFrom              *int     `name:"cuda-from" help:"cloud_flag_cuda_from" config:"resources.autodl.cuda_from" ux-group:"advanced"`
-    ExpandSystemDisk      *int     `help:"cloud_flag_expand_system_disk" config:"resources.autodl.expand_system_disk_gb" ux-group:"environment"`
-    ExpandDataDisk        *int     `help:"cloud_flag_expand_data_disk" config:"resources.autodl.expand_data_disk_gb" ux-group:"environment"`
-    ColabVariant          *string  `name:"colab-variant" help:"cloud_flag_colab_variant" config:"resources.colab.variant" ux-group:"conditions"`
-    ColabHighMem          *bool    `name:"colab-high-mem" help:"cloud_flag_colab_high_mem" config:"resources.colab.high_mem" ux-group:"conditions"`
-    MinCCUBalance         *float64 `name:"min-ccu-balance" help:"cloud_flag_min_ccu_balance" config:"resources.colab.min_ccu_balance" ux-group:"common"`
-}
-
-type searchOptions struct {
-    ResourceFlags `embed:""`
-    Limit         int `default:"100" help:"cloud_flag_limit" ux-group:"advanced"`
+type inventoryFlags struct {
+    MaxStorageDailyPrice  *string `help:"cloud_flag_storage_cap" config:"resources.max_storage_daily_price" value-type:"decimal" ux-group:"conditions"`
+    Profile               string  `help:"cloud_flag_profile" ux-group:"common"`
+    GPUVendor             *string `name:"gpu-vendor" help:"cloud_flag_gpu_vendor" config:"resources.gpu_vendor" ux-group:"conditions"`
+    GPUModel              csvList `name:"gpu-model" help:"cloud_flag_gpu_model" config:"resources.gpu_models" value-type:"csv" ux-group:"common"`
+    Pool                  csvList `help:"cloud_flag_pool" config:"resources.pool" value-type:"csv" ux-group:"common"`
+    GPUCount              *int    `name:"gpu-count" help:"cloud_flag_gpu_count" builtin-default:"1" config:"resources.gpu_count" ux-group:"common"`
+    MinGPUMemory          *string `name:"min-gpu-memory" help:"cloud_flag_min_gpu_memory" config:"resources.min_gpu_memory_gib" value-type:"gib" ux-group:"conditions"`
+    MinCPUs               *int    `name:"min-cpus" help:"cloud_flag_min_cpus" config:"resources.min_cpus" ux-group:"conditions"`
+    MinMemory             *string `help:"cloud_flag_min_memory" config:"resources.min_memory_gib" value-type:"gib" ux-group:"conditions"`
+    MinDisk               *string `help:"cloud_flag_min_disk" config:"resources.min_disk_gib" value-type:"gib" ux-group:"conditions"`
+    Region                csvList `help:"cloud_flag_region" config:"resources.regions" value-type:"csv" ux-group:"common"`
+    MaxComputeHourlyPrice *string `help:"cloud_flag_max_compute_hourly_price" config:"resources.max_compute_hourly_price" value-type:"decimal" ux-group:"common"`
+    Image                 *string `help:"cloud_flag_image" config:"resources.autodl.image" exactly-one-of:"--image --private-image" applicable-when:"operation:acquire clone:false" ux-group:"environment"`
+    PrivateImage          *string `help:"cloud_flag_private_image" config:"resources.autodl.private_image_uuid" conflicts-with:"--image" applicable-when:"auth:session clone:false" ux-group:"environment"`
+    GPUSpecID             *int    `name:"gpu-spec-id" help:"cloud_flag_gpu_spec_id" config:"resources.autodl.gpu_spec_id" ux-group:"advanced"`
+    ExpandSystemDisk      *int    `help:"cloud_flag_expand_system_disk" config:"resources.autodl.expand_system_disk_gb" ux-group:"environment"`
+    ExpandDataDisk        *int    `help:"cloud_flag_expand_data_disk" config:"resources.autodl.expand_data_disk_gb" ux-group:"environment"`
 }
 
 type searchCommand struct {
-    searchOptions `embed:""`
-    ShowRejected  bool `help:"cloud_flag_show_rejected" ux-group:"advanced"`
+    inventoryFlags `embed:""`
+    Watch          *time.Duration `help:"cloud_flag_watch" value-type:"duration" ux-group:"common"`
+    PollInterval   *string        `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" requires:"--watch" ux-group:"advanced"`
+    Limit          int            `default:"100" help:"cloud_flag_limit" ux-group:"advanced"`
+    ShowRejected   bool           `help:"cloud_flag_show_rejected" ux-group:"advanced"`
+}
+
+type ResourceFlags struct {
+    inventoryFlags `embed:""`
+    Wait           *string  `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration" ux-group:"advanced"`
+    PollInterval   *string  `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" ux-group:"advanced"`
+    GPUSpec        *string  `name:"gpu-spec" help:"cloud_flag_gpu_spec" config:"resources.autodl.gpu_spec_uuid" ux-group:"advanced"`
+    CUDAFrom       *int     `name:"cuda-from" help:"cloud_flag_cuda_from" config:"resources.autodl.cuda_from" ux-group:"advanced"`
+    ColabVariant   *string  `name:"colab-variant" help:"cloud_flag_colab_variant" config:"resources.colab.variant" ux-group:"conditions"`
+    ColabHighMem   *bool    `name:"colab-high-mem" help:"cloud_flag_colab_high_mem" config:"resources.colab.high_mem" ux-group:"conditions"`
+    MinCCUBalance  *float64 `name:"min-ccu-balance" help:"cloud_flag_min_ccu_balance" config:"resources.colab.min_ccu_balance" ux-group:"common"`
 }
 
 type acquireCommand struct {

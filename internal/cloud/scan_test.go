@@ -69,7 +69,7 @@ func TestPagedWatchWrapsWithoutClaimingSnapshot(t *testing.T) {
         }
         return ctx.Err()
     }
-    _, _ = s.Watch(ctx, p, in.Plan, 100, nil)
+    _, _ = s.Search(ctx, p, in.Plan, 100, false, nil)
     if !reflect.DeepEqual(p.offsets, []int{0, 100, 0}) {
         t.Fatal(p.offsets)
     }

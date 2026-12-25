@@ -297,7 +297,7 @@ func TestWatchIsReadOnlyQuietAndCancellable(t *testing.T) {
         }
         return nil
     }
-    _, err := s.Watch(ctx, p, in.Plan, 100, func(e Event) error {
+    _, err := s.Search(ctx, p, in.Plan, 100, false, func(e Event) error {
         events++
         if e.Type != "change" {
             t.Fatal(e)
@@ -515,7 +515,7 @@ func TestWatchWithoutSuccessfulObservationFails(t *testing.T) {
     s, in := serviceFixture(t, p)
     in.Plan.WaitTimeout = "1m"
     s.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-    if _, err := s.Watch(context.Background(), p, in.Plan, 100, nil); err == nil {
+    if _, err := s.Search(context.Background(), p, in.Plan, 100, false, nil); err == nil {
         t.Fatal("reported an empty successful watch without evidence")
     }
 }

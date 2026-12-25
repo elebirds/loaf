@@ -20,17 +20,3 @@ func (s *inventoryScan) advance(page InventoryPage) {
         s.offset = 0
     }
 }
-
-// SearchWindow executes one bounded inventory read at offset without mutating state.
-func (s *Service) SearchWindow(ctx context.Context, p Provider, plan Plan, limit, offset int) (SearchResult, error) {
-    inventory, ok := p.(Inventory)
-    if !ok {
-        return SearchResult{Plan: plan}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
-    }
-    if offset < 0 {
-        return SearchResult{Plan: plan}, invalid()
-    }
-    scan := inventoryScan{provider: inventory, offset: offset}
-    page, err := scan.read(ctx, plan, limit)
-    return Select(page, plan), err
-}

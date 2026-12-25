@@ -58,7 +58,7 @@ loaf cloud acquire gpu --profile train --dry-run --json
 
 # 下单前只读查询库存和报价
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
-loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --show-rejected --json
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --watch 10m --json
 
 # 多级优先级池抢卡（优先 RTX 4090 <= 2.6，其次 RTX 4090D <= 2.2）：
 loaf cloud acquire gpu \
@@ -72,11 +72,13 @@ loaf cloud acquire gpu --offer OFFER_ID \
   --image IMAGE_UUID --max-compute-hourly-price 2.50 -y --json
 ```
 
-`cloud search --json` 默认在 `rejected_summary` 中按未入选原因计数。加 `--show-rejected` 后还能在 `rejected` 按报价 ID 查看具体原因；计数仍保留，空映射会省略。
+`cloud search` 默认只查一次，即使模板设置了租卡等待时间。只有显式指定 `--watch 时长`（大于零，最长 24h）才会持续监测。有卡后也会继续监测，绝不下单。用 `--poll-interval` 调节监测间隔时必须指定 `--watch`。加 `--json` 后，单次查询返回一个对象，监测逐行输出 NDJSON。
+
+两种查询都默认在 `rejected_summary` 中按未入选原因计数。加 `--show-rejected` 后还能在 `rejected` 按报价 ID 查看具体原因；计数仍保留，空映射会省略。
 
 抢卡流程：
 - **优先级池匹配：** 按 `--pool` 声明顺序优先匹配高优先级卡型，同级内按每小时算力价格升序排列。同一配置层内 `--pool` 与 `--gpu-model` 不可混用。
-- **有界并发核价（标准实例）：** `cloud search` 最多为 25 个候选核价，并发上限为 5。列表价略超预算的卡型，如果按最高 15% 会员／学生折扣估算能进入预算，仍可入围；最终以实时核价为准，不放宽实际预算上限。
+- **有界并发核价（标准实例）：** 单次 `cloud search` 最多为 25 个候选核价，并发上限为 5。列表价略超预算的卡型，如果按最高 15% 会员／学生折扣估算能进入预算，仍可入围；最终以实时核价为准，不放宽实际预算上限。
 - **扫到即下单：** 写入本地写前 `intent` 收据并对胜出候选执行一次精准下单前核价后立即下单，省去冗余的整页二次重扫。
 - **不同别名并发查库存：** 分别获授权的租用命令即使使用同一账号，也可以同时轮询。每个别名同一时间只能有一个租用流程；同账号的下单尝试串行，竞争时可能返回 `CLOUD_BUSY`。每条命令最多租一台实例。
 - **高频抖动轮询：** `poll_interval` 默认 **`2s`**（支持最低 `1s`、最高 `10m`），带随机抖动并在 429/5xx 时指数退避。`--continuous` 持续等待至成功或取消，`--wait` 最长 24h，`--wait 0s` 仅尝试一次。
@@ -155,7 +157,7 @@ poll_interval = "2s"
 image = "your-image-uuid"
 ```
 
-优先级为 **命令行参数 → 项目模板 → 用户模板 → 默认值**，逐字段独立继承；列表项（`--gpu-model`、`--pool`、`--region`）整体替换低优先级列表。预算使用人民币十进制字符串表示**整机每小时算力价**，扩容存储单独使用 `--max-storage-daily-price`。
+优先级为 **命令行参数 → 项目模板 → 用户模板 → 默认值**，逐字段独立继承；列表项（`--gpu-model`、`--pool`、`--region`）整体替换低优先级列表。资源模板不设置 `currency`。预算使用人民币十进制字符串表示**整机每小时算力价**，扩容存储单独使用 `--max-storage-daily-price`。
 
 在 `~/.config/loaf/config.toml` 中可设置个人安全上限，项目配置与命令行均无法突破：
 
@@ -268,10 +270,10 @@ loaf cloud release gpu -y                      # 永久释放（销毁）实例
 | 操作 | 行为 |
 | --- | --- |
 | `cloud search` | 有界的只读库存与报价查询。 |
-| `cloud watch` | 前台只读监测（需指定 `--wait`），绝不下单。 |
+| `cloud search --watch 10m` | 前台只读监测十分钟。 |
 | `cloud acquire <alias>` | 显式授权最多租用一台实例。 |
 
-会话模式 Pro 支持 `westDC3`／`beijingDC2` 数据中心的 `search`、`watch` 与 `acquire`（配合 `--gpu-spec-id` 和 `--cuda-from`）。开发者令牌 Pro 支持 `list`、`info`、`credentials`、`start`、`stop`、`release` 及 `acquire --gpu-spec <uuid> --allow-unquoted`（不突破生效预算上限）。
+会话模式 Pro 支持 `westDC3`／`beijingDC2` 数据中心的 `search` 与 `acquire`，可以用 `--gpu-spec-id` 选择规格。租用时还需指定 `--cuda-from`。开发者令牌 Pro 支持 `list`、`info`、`credentials`、`start`、`stop`、`release` 及 `acquire --gpu-spec <uuid> --allow-unquoted`（不突破生效预算上限）。
 
 ```bash
 loaf cloud requests --json
@@ -331,4 +333,4 @@ loaf cloud release colab-gpu -y
 
 Colab 关键安全规则：
 - **防封控与熔断**：Colab 强制最小轮询间隔 `30s`（默认 `60s`，指数退避上限 `10m`，连续快速 `503` 触发 `5m` 冷却）。遇到 `CLOUD_ACCOUNT_RESTRICTED`（`outcome=5`）、`CLOUD_QUOTA_EXCEEDED`、`CLOUD_TOO_MANY_INSTANCES`（`HTTP 412`）、`CLOUD_PRECONDITION_FAILED` 或 `CLOUD_QUOTA_PROJECT_DENIED` 会立即熔断退出，绝不继续重试。
-- **第一阶段不含 SSH**：Colab 实例通过 HTTPS Runtime Proxy 就绪绑定，不导出到 `loaf machine ssh-config`；`search`/`watch`/`start`/`stop`/`restart`/`resize`/`--clone-from` 统一返回 `UNSUPPORTED_CAPABILITY`。
+- **第一阶段不含 SSH**：Colab 实例通过 HTTPS Runtime Proxy 就绪绑定，不导出到 `loaf machine ssh-config`；`search`/`start`/`stop`/`restart`/`resize`/`--clone-from` 统一返回 `UNSUPPORTED_CAPABILITY`。

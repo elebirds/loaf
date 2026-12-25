@@ -35,7 +35,7 @@ loaf pull <任务ID> --trace --json
 
 `--trace` 为有限 JSON 结果增加有界 `trace` 对象，提供阶段耗时、连接解析、私有 ControlMaster 建立数、重连和只读重试计数；普通模式下输出到 stderr。该收集需显式开启，不记录命令、端点、请求体、密码、Token 或环境变量值。
 
-耗时可能嵌套，不应直接相加。在 Unix、macOS 和 WSL2 上，Loaf 为**静态与云目标**均使用命令级私有 ControlMaster 复用连接，并在单次 CLI 进程内按目标缓存 Runner 校验结果；明细最多记录 512 条（超出标记 `truncated: true`，计数仍完整）。`check --trace` 保持远端只读，除非额外指定 `--runner`。持续流（`logs -f`）、前台 `exec`、`ssh`、`forward` 与 `cloud watch` 不支持 `--trace`。
+耗时可能嵌套，不应直接相加。在 Unix、macOS 和 WSL2 上，Loaf 为**静态与云目标**均使用命令级私有 ControlMaster 复用连接，并在单次 CLI 进程内按目标缓存 Runner 校验结果；明细最多记录 512 条（超出标记 `truncated: true`，计数仍完整）。`check --trace` 保持远端只读，除非额外指定 `--runner`。持续流（`logs -f`）、前台 `exec`、`ssh`、`forward` 与 `cloud search --watch` 不支持 `--trace`。
 
 ### 原生 Windows 与 WSL
 

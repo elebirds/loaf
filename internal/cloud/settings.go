@@ -46,7 +46,6 @@ type Profile struct {
     MinDiskGiB            *int          `toml:"min_disk_gib,omitempty"`
     Regions               []string      `toml:"regions,omitzero"`
     MaxComputeHourlyPrice *string       `toml:"max_compute_hourly_price,omitempty"`
-    Currency              *string       `toml:"currency,omitempty"`
     WaitTimeout           *string       `toml:"wait_timeout,omitempty"`
     PollInterval          *string       `toml:"poll_interval,omitempty"`
     AutoDL                AutoDLProfile `toml:"autodl,omitempty"`
@@ -341,7 +340,7 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     r := Requirements{GPUCount: 1}
     p := Plan{WaitTimeout: "0s", PollInterval: "2s"}
     pollExplicit := false
-    price, currency := "", "CNY"
+    price := ""
     var rawPool []string
     for _, v := range layers {
         if len(v.GPUModels) > 0 && len(v.Pool) > 0 {
@@ -403,9 +402,6 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         if v.MaxComputeHourlyPrice != nil {
             price = *v.MaxComputeHourlyPrice
         }
-        if v.Currency != nil {
-            currency = *v.Currency
-        }
         if v.WaitTimeout != nil {
             p.WaitTimeout = *v.WaitTimeout
         }
@@ -451,7 +447,7 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
             p.AutoDL.ExpandDataDiskGB = *v.AutoDL.ExpandDataDiskGB
         }
     }
-    if currency != "CNY" || r.GPUCount < 1 || r.GPUCount > 64 || r.MinGPUMemoryGiB < 0 || r.MinCPUs < 0 || r.MinMemoryGiB < 0 || r.MinDiskGiB < 0 {
+    if r.GPUCount < 1 || r.GPUCount > 64 || r.MinGPUMemoryGiB < 0 || r.MinCPUs < 0 || r.MinMemoryGiB < 0 || r.MinDiskGiB < 0 {
         return p, invalid()
     }
     if p.AutoDL.ExpandSystemDiskGB < 0 || p.AutoDL.ExpandSystemDiskGB > 500 || p.AutoDL.ExpandDataDiskGB < 0 || int64(p.AutoDL.ExpandDataDiskGB) > math.MaxInt64>>30 || p.AutoDL.CUDAFrom < 0 || p.AutoDL.GPUSpecID < 0 {
@@ -475,7 +471,7 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         r.Pool = tiers
     }
     if price != "" {
-        m, err := ParseMoney(price, currency)
+        m, err := ParseMoney(price, "CNY")
         if err != nil {
             return p, err
         }

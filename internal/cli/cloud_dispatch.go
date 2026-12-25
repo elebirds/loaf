@@ -283,31 +283,32 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
             Yes:           v.Yes,
             Progress:      feedback.emit,
         }, approval)
-    case "cloud search", "cloud watch":
-        v := g.Search.searchOptions
-        if path == "cloud watch" {
-            v = g.Watch
-        }
-        plan, err := v.ResourceFlags.plan(g.Product)
+    case "cloud search":
+        v := g.Search
+        plan, err := v.inventoryFlags.plan(g.Product)
         if err != nil {
             return nil, err
         }
-        input := client.CloudSearchInput{Select: selectInput, Plan: plan, Limit: v.Limit}
-        if path == "cloud search" {
-            input.ShowRejected = g.Search.ShowRejected
-            return r.CloudSearch(ctx, input)
+        if v.Watch != nil && (*v.Watch <= 0 || *v.Watch > 24*time.Hour) {
+            return nil, fault.Invalid("--watch", "invalid_value", "cloud_watch_duration")
         }
-        result, err := r.CloudWatch(ctx, input, c.cloudEvent)
-        if p.json {
-            if err != nil {
-                return nil, err
-            }
-            return struct {
-                Type        string             `json:"type"`
-                Observation cloud.SearchResult `json:"observation"`
-            }{Type: "end", Observation: result}, nil
+        if v.PollInterval != nil && v.Watch == nil {
+            return nil, fault.Invalid("--poll-interval", "conflicting_arguments", "cloud_poll_requires_watch")
         }
-        return result, err
+        plan.Explicit.PollInterval = v.PollInterval
+        result, err := r.CloudSearch(ctx, client.CloudSearchInput{
+            Select: selectInput, Plan: plan, Limit: v.Limit, ShowRejected: v.ShowRejected, Watch: deref(v.Watch),
+        }, c.cloudEvent)
+        if v.Watch == nil || !p.json {
+            return result, err
+        }
+        if err != nil {
+            return nil, err
+        }
+        return struct {
+            Type        string             `json:"type"`
+            Observation cloud.SearchResult `json:"observation"`
+        }{Type: "end", Observation: result}, nil
     case "cloud acquire":
         return c.acquireCloud(ctx)
     case "cloud bind":
@@ -496,28 +497,28 @@ func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (an
 }
 
 func (f ResourceFlags) plan(product *string) (client.CloudPlanInput, error) {
+    plan, err := f.inventoryFlags.plan(product)
+    plan.Explicit.WaitTimeout = f.Wait
+    plan.Explicit.PollInterval = f.PollInterval
+    plan.Explicit.AutoDL.GPUSpecUUID = f.GPUSpec
+    plan.Explicit.AutoDL.CUDAFrom = f.CUDAFrom
+    plan.Explicit.Colab = cloud.ColabProfile{Variant: f.ColabVariant, HighMem: f.ColabHighMem, MinCCUBalance: f.MinCCUBalance}
+    return plan, err
+}
+
+func (f inventoryFlags) plan(product *string) (client.CloudPlanInput, error) {
     profile := cloud.Profile{
         Product:               product,
         GPUVendor:             f.GPUVendor,
         GPUCount:              f.GPUCount,
         MinCPUs:               f.MinCPUs,
         MaxComputeHourlyPrice: f.MaxComputeHourlyPrice,
-        Currency:              f.Currency,
-        WaitTimeout:           f.Wait,
-        PollInterval:          f.PollInterval,
         AutoDL: cloud.AutoDLProfile{
             Image:              f.Image,
             PrivateImageUUID:   f.PrivateImage,
             GPUSpecID:          f.GPUSpecID,
-            GPUSpecUUID:        f.GPUSpec,
-            CUDAFrom:           f.CUDAFrom,
             ExpandSystemDiskGB: f.ExpandSystemDisk,
             ExpandDataDiskGB:   f.ExpandDataDisk,
-        },
-        Colab: cloud.ColabProfile{
-            Variant:       f.ColabVariant,
-            HighMem:       f.ColabHighMem,
-            MinCCUBalance: f.MinCCUBalance,
         },
     }
     profile.MaxStorageDailyPrice = f.MaxStorageDailyPrice

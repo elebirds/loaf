@@ -280,7 +280,7 @@ envelope for completion or error.
 | --- | --- |
 | `logs ID -f --json` | `type: "chunk"` / `"end"` / `"error"`, task `View` in `run`, bounded log chunk in `run.log` (`text`, `offset`, `truncated`) |
 | `exec --json -- PROGRAM` | Chunks carry `type`, `stream` (`stdout`/`stderr`), `offset`, `encoding` (`utf-8`/`base64`), `data`; final `end`/`error` carries `target` and exit result (or just `type: "error"` on pre-execution failure) |
-| `cloud watch --wait 10m --json` | Change/heartbeat observations and a final `end` or `error` |
+| `cloud search --watch 10m --json` | `change` with an `observation`, `heartbeat`, then `end` with the last observation or `error` |
 
 Each line uses the same versioned envelope. An early error can be the only line.
 EOF without a final `end` event does not prove completion—query `loaf status ID`

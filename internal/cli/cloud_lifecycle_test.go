@@ -324,7 +324,7 @@ func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
 
     // cloud start --no-gpu -y
     code, out, stderr := run(t, o, "cloud", "start", "gpu", "--no-gpu", "-y", "--json")
-    if code != 0 || stderr != "" || !provider.startNoGPU {
+    if code != 0 || stderr != "" || !provider.startNoGPU || !strings.Contains(out, `"observe_instance"`) {
         t.Fatal(code, out, stderr, provider.startNoGPU)
     }
 

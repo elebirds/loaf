@@ -51,7 +51,7 @@ func TestCloudListAndInfoRenderKnownInstanceDetails(t *testing.T) {
     } {
         for _, args := range [][]string{{"list"}, {"info", "training"}} {
             code, out, stderr := run(t, o, append([]string{"--lang", tc.lang, "cloud"}, args...)...)
-            if code != 0 || stderr != "" {
+            if code != 0 || stderr != "" || strings.Contains(out, "loaf cloud info") {
                 t.Fatal(code, out, stderr)
             }
             for _, want := range []string{"Training VM", "RTX 4090 × 1", "2.50 CNY/h", tc.payment, tc.noGPU} {
@@ -72,8 +72,13 @@ func TestCloudListAndInfoRenderKnownInstanceDetails(t *testing.T) {
         }
     }
     code, out, stderr := run(t, o, "cloud", "info", "training", "--json")
-    var decoded struct{ Data cloud.Instance }
+    var decoded struct {
+        Data        cloud.Instance
+        Context     cloudContext
+        NextActions []nextAction `json:"next_actions"`
+    }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &decoded) != nil ||
+        decoded.Context.InstanceID != full.Ref.ID || len(decoded.NextActions) != 0 ||
         decoded.Data.Name != full.Name || decoded.Data.GPUModel != full.GPUModel || decoded.Data.GPUCount != full.GPUCount ||
         deref(decoded.Data.HourlyPrice) != *full.HourlyPrice || decoded.Data.PayMode != full.PayMode || !decoded.Data.NoGPU {
         t.Fatal(code, out, stderr)

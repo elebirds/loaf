@@ -188,7 +188,7 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         } else {
             action("inspect_request", false, "cloud", "requests", context.RequestID)
         }
-    } else if context.InstanceID != "" && context.Stage != "released" && (f == nil || f.Code != "INSTANCE_RELEASED" && f.Code != "INSTANCE_NOT_FOUND") {
+    } else if path != "cloud info" && context.InstanceID != "" && context.Stage != "released" && (f == nil || f.Code != "INSTANCE_RELEASED" && f.Code != "INSTANCE_NOT_FOUND") {
         args := []string{"cloud", "info", context.InstanceID, "--account", context.Account, "--product", context.Product}
         action("observe_instance", false, args...)
     }

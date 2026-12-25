@@ -99,7 +99,10 @@ func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
         t.Fatal(err)
     }
     for _, args := range [][]string{
-        {"--pull", "--wait=0s", "--", "true"},
+        {"--pull", "--", "true"},
+        {"--timeout", "1s", "--", "true"},
+        {"--wait", "--timeout", "0s", "--", "true"},
+        {"--wait", "--timeout=-1s", "--", "true"},
         {"--into", "results", "--", "true"},
         {"--pull", "--into=", "--", "true"},
     } {
@@ -117,7 +120,7 @@ func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
             t.Fatal(flags, code, out, stderr)
         }
     }
-    if code, out, stderr := run(t, o, "run", "--dry-run", "--wait", "1m", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"wait_millis":60000`) || remote.req.Action != "" {
+    if code, out, stderr := run(t, o, "run", "--dry-run", "--wait", "--timeout", "1m", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"timeout_millis":60000`) || !strings.Contains(out, `"base_dir":"results"`) || remote.req.Action != "" {
         t.Fatal(code, out, stderr)
     }
 }

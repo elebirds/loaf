@@ -52,7 +52,7 @@ func TestWSLMountedProjectWithLinuxPrivateState(t *testing.T) {
     invoke("check")
     invoke("sync")
     // --json precedes -- so it cannot become part of the user's remote argv.
-    cmd := exec.Command(os.Getenv("LOAF_BIN"), "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", `mkdir outputs; cat '源文件 space.txt' >'outputs/结果 space.txt'; echo wsl-mounted`)
+    cmd := exec.Command(os.Getenv("LOAF_BIN"), "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `mkdir outputs; cat '源文件 space.txt' >'outputs/结果 space.txt'; echo wsl-mounted`)
     cmd.Dir = project
     cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+filepath.Join(state, "config"), "XDG_STATE_HOME="+filepath.Join(state, "state"), "LOAF_LANG=en")
     out, err := cmd.CombinedOutput()

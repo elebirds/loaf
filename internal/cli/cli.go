@@ -170,7 +170,6 @@ type presenter struct {
     cloudDeclined  bool
     cloudContext   *cloudContext
     nextActions    []nextAction
-    waited         bool
     outsideProject bool
     command        string
     json           bool
@@ -292,6 +291,9 @@ func (p *presenter) finishStream(data any, err error) int {
 func (p *presenter) finish(data any, err error) int {
     view := p.error(err)
     run, isRun := data.(execution.View)
+    if waited, ok := data.(waitedRun); ok {
+        run, isRun = waited.View, true
+    }
     var actionErr error
     if view != nil && view.ExistingRunID != "" {
         action, err := newNextAction("status", []string{"loaf", "status", view.ExistingRunID}, false)
@@ -300,8 +302,12 @@ func (p *presenter) finish(data any, err error) int {
         }
     } else if isRun && p.command == "run" && view != nil && run.Reason == "NOT_SUBMITTED" {
         p.nextActions, actionErr = p.runSyncFailure(run, view)
-    } else if isRun && (p.command == "run" || p.command == "status") {
-        p.nextActions, actionErr = runNextActions(run, p.outsideProject)
+    } else if isRun && view != nil && view.Code == "WAIT_TIMEOUT" {
+        var next nextAction
+        next, actionErr = newNextAction("wait_run", []string{"loaf", "wait", run.ID}, false)
+        p.nextActions = []nextAction{next}
+    } else if isRun && (p.command == "run" || p.command == "status" || p.command == "wait") {
+        p.nextActions, actionErr = runNextActions(run, p.outsideProject || p.command == "wait")
     }
     if err == nil && actionErr != nil {
         err, view = actionErr, p.error(actionErr)
@@ -325,13 +331,10 @@ func (p *presenter) finish(data any, err error) int {
         return exitCode(view)
     }
     if data != nil {
-        if isRun && (p.command == "status" || p.command == "run" && p.waited) {
+        if isRun && p.command == "status" {
             printRunDetail(p.out, run, p.locale, true)
         } else if renderErr := printResult(p.out, data, p.locale, view == nil); renderErr != nil && view == nil {
             view = p.error(renderErr)
-        }
-        if p.command == "run" && p.waited && err == nil && len(p.nextActions) > 0 && p.nextActions[0].Kind == "status" {
-            fmt.Fprintln(p.out, p.locale.Text("run_wait_finished"))
         }
     }
     if renderErr := p.printNextActions(); renderErr != nil {

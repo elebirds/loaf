@@ -19,6 +19,7 @@ func (c *invocation) runInput() (client.RunInput, error) {
         Shutdown:   shutdown,
         Target:     c.grammar.Target,
         Wait:       v.Wait,
+        Timeout:    v.Timeout,
         MaxRuntime: v.MaxRuntime,
         Args:       args,
         Env:        v.Env,
@@ -55,12 +56,14 @@ func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, er
         return *result.Preview, err
     }
     if result.Run != nil {
-        c.output.waited = result.Observed
         view := *result.Run
         if feedback.Log != nil {
             // The human stream has already shown these lines. Keep the
             // persisted tail for later status queries.
             view.LogTail = ""
+        }
+        if result.Observed {
+            return waitedRun{View: view, TimedOut: result.TimedOut, Examined: true}, err
         }
         return view, err
     }

@@ -159,12 +159,12 @@ func (p *presenter) runSyncFailure(v execution.View, failure *errorView) ([]next
 // runNextActions gives humans and Agents the same explicit-ID continuation.
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
-func runNextActions(v execution.View, outsideProject bool) ([]nextAction, error) {
+func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) {
     if v.ID == "" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
         return nil, nil
     }
     var shutdown []nextAction
-    if !outsideProject && v.Submission != "uncertain" && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
+    if !omitCloudStop && v.Submission != "uncertain" && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
         next, err := newNextAction("stop_instance", []string{"loaf", "cloud", "stop", "--run", v.ID}, true)
         if err != nil {
             return nil, err
@@ -187,9 +187,6 @@ func runNextActions(v execution.View, outsideProject bool) ([]nextAction, error)
             return shutdown, nil
         }
         kind, argv = "pull", []string{"loaf", "pull", v.ID}
-        if outsideProject {
-            argv = append(argv, "--into", "./loaf-results")
-        }
     } else if v.Status == "failed" || v.Status == "stopped" || v.Status == "lost" {
         kind, argv = "logs", []string{"loaf", "logs", v.ID}
     }

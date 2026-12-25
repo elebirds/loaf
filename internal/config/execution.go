@@ -35,26 +35,6 @@ func ResolveStopGrace(grace *string) (*time.Duration, error) {
     return &d, nil
 }
 
-// ResolveWait applies individual overrides; waiting never limits remote runtime.
-func ResolveWait(layers ...string) (time.Duration, error) {
-    var result time.Duration
-    for _, value := range layers {
-        if value == "" {
-            continue
-        }
-        duration, err := time.ParseDuration(value)
-        if err != nil || duration < 0 || duration > 24*time.Hour {
-            reason := "out_of_range"
-            if err != nil {
-                reason = "invalid_type"
-            }
-            return 0, fault.Invalid("--wait", reason, "invalid_wait")
-        }
-        result = duration
-    }
-    return result, nil
-}
-
 // ResolveMaxRuntime applies execution-limit overrides. An absent limit or
 // explicit 0s allows the remote command to run without a time limit.
 func ResolveMaxRuntime(layers ...string) (time.Duration, error) {

@@ -171,18 +171,6 @@ func (v *View) markObserved(at time.Time) {
     v.updateDuration()
 }
 
-// CapFailureLog bounds the finite run outcome without changing the explicit
-// log field or the cursor used by callers of logs.
-func (v *View) CapFailureLog() {
-    if v.Log != nil && (v.Status == "failed" || v.Status == "lost") {
-        chunk := *v.Log
-        if text := appendFailureTail("", chunk.Text); text != chunk.Text {
-            chunk.Text, chunk.Truncated = text, true
-        }
-        v.Log, v.LogTail = &chunk, ""
-    }
-}
-
 // SavedView reports the saved locator without inferring a live state.
 func SavedView(ref task.RunRef) View { return view(ref, nil) }
 
@@ -729,7 +717,6 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
             remainingWait = max(0, time.Until(deadline))
         }
     }
-    const maxObserveSlice = 5 * time.Minute
     observeDeadline := time.Time{}
     if remainingWait > maxObserveSlice {
         observeDeadline = time.Now().Add(remainingWait)
@@ -822,7 +809,7 @@ func appendFailureTail(tail, text string) string {
 
 // Follow streams logs for one saved Run after any queue dispatch.
 // Canceling or rejecting a chunk only closes the observation.
-func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool, emit func(View, string) error) (last View, resultErr error) {
+func (s Service) Follow(ctx context.Context, ref task.RunRef, tail int, batch bool, emit func(View, string) error) (last View, resultErr error) {
     var queryErr error
     var streamedTail string
     defer func() {
@@ -865,11 +852,7 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration
     }
     var admission *queue.Request
     if s.Queue != nil && ref.QueueRequestID != "" && ref.Submission != "submitted" {
-        deadline := time.Time{}
-        if wait > 0 {
-            deadline = time.Now().Add(wait)
-        }
-        last, err = s.awaitDispatch(ctx, ref, deadline, true, batch)
+        last, err = s.awaitDispatch(ctx, ref, time.Time{}, true, batch)
         last.Ref = bound
         if last.QueryError != "" {
             queryErr = err
@@ -884,12 +867,8 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, wait time.Duration
         if !dispatchReady(admission) {
             return last, nil
         }
-        if !deadline.IsZero() {
-            // A zero-ms Follow means unbounded, not a final snapshot.
-            wait = max(time.Millisecond, time.Until(deadline))
-        }
     }
-    req := request(ref, wait, tail)
+    req := request(ref, 0, tail)
     var localErr error
     err = s.Remote.Follow(ctx, ref.Connection, ref.Runner, req, batch, func(event wire.LogEvent) error {
         if event.Record != nil && !wire.CompatibleVersion(wire.Version, event.Record.Request.Version) {

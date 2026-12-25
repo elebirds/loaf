@@ -84,7 +84,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         observed, err := service.ObserveCached(ctx, ref, 0, 0, in.Policy.Batch, in.Refresh)
         observed.Log = nil
         result := PSResult{View: &observed}
-        if in.ID != "" {
+        if in.ID != "" && ref.Connection.Cloud != nil {
             cwd, pathErr := localpath.Canonical(c.CWD)
             result.OutsideProject = pathErr != nil || !localpath.Contains(project.Root, cwd)
         }
@@ -124,11 +124,10 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     return PSResult{History: &history}, err
 }
 
-// WaitInput configures bounded waiting with optional download and cloud shutdown.
+// WaitInput configures waiting with optional download and cloud shutdown.
 type WaitInput struct {
     IDs      []string
-    Timeout  time.Duration
-    FailFast bool
+    Timeout  *time.Duration
     Pull     bool
     Into     *string
     AutoStop bool
@@ -140,7 +139,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
         return execution.WaitResult{}, err
     }
-    if in.Timeout <= 0 || in.Timeout > 24*time.Hour {
+    if in.Timeout != nil && *in.Timeout <= 0 {
         return execution.WaitResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
     }
     if c.Runs == nil {
@@ -165,52 +164,32 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
         }
     }
     result, waitErr := c.Runs.Wait(ctx, refs, execution.WaitOptions{
-        Timeout: in.Timeout, Batch: in.Policy.Batch, FailFast: in.FailFast,
+        Timeout: value(in.Timeout), Batch: in.Policy.Batch,
     }, changed)
     var pullErr error
     if in.Pull {
-        pullErr = c.pullWaitOutputs(ctx, in, result.Runs)
-    }
-    var stopErr error
-    if in.AutoStop && !result.FailedFast && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
-        eligible := true
-        for _, v := range result.Runs {
-            if !wire.AutoStopEligible(v.Status, v.Reason) {
-                eligible = false
-                break
-            }
-        }
-        if eligible {
-            for _, ref := range cloudTargets {
-                res, err := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
-                result.AutoStops = append(result.AutoStops, res)
-                if err != nil && stopErr == nil {
-                    stopErr = err
-                }
-            }
-        }
+        pullErr = c.pullWaitOutputs(ctx, PullInput{Into: in.Into, Policy: in.Policy}, nil, result.Runs)
     }
     if waitErr != nil {
         return result, waitErr
     }
-    if pullErr != nil {
+    if pullErr != nil || !in.AutoStop {
         return result, pullErr
     }
-    return result, stopErr
-}
-
-func (c *Projects) pullWaitOutputs(ctx context.Context, in WaitInput, runs []execution.View) error {
-    var completed []*execution.View
-    for i := range runs {
-        if runs[i].Status == "succeeded" && runs[i].QueryError == "" {
-            completed = append(completed, &runs[i])
+    for _, v := range result.Runs {
+        if !wire.AutoStopEligible(v.Status, v.Reason) {
+            return result, nil
         }
     }
-    if len(completed) == 0 {
-        return nil
+    var stopErr error
+    for _, ref := range cloudTargets {
+        res, err := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
+        result.AutoStops = append(result.AutoStops, res)
+        if err != nil && stopErr == nil {
+            stopErr = err
+        }
     }
-    input := PullInput{Into: in.Into, Policy: in.Policy}
-    return c.pullCompleted(ctx, input, nil, completed...)
+    return result, stopErr
 }
 
 // LogsInput describes bounded log reading or streaming follow.
@@ -254,6 +233,6 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
         observed, err := c.Runs.ObserveLifecycle(ctx, ref, 0, tail, in.Policy.Batch)
         return LogsResult{View: observed}, err
     }
-    observed, err := c.Runs.Follow(ctx, ref, 0, tail, in.Policy.Batch, feedback.Emit)
+    observed, err := c.Runs.Follow(ctx, ref, tail, in.Policy.Batch, feedback.Emit)
     return LogsResult{View: observed}, err
 }

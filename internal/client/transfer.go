@@ -242,10 +242,7 @@ func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (P
     if err != nil {
         return PullResult{}, err
     }
-    return c.executePull(ctx, plan, in.Policy.Batch, emit)
-}
-
-func (c *Projects) executePull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) (PullResult, error) {
+    batch := in.Policy.Batch
     if len(plan.selections) > 1 {
         result, err := c.batchPull(ctx, plan, batch, emit)
         return PullResult{Batch: result}, err

@@ -46,17 +46,22 @@ func (c *Projects) savedAttempts(ids []string) ([]task.RunRef, error) {
 }
 
 // Resolve the IDs again at download time so cleanup during a wait is respected.
-func (c *Projects) pullCompleted(ctx context.Context, in PullInput, emit ProgressFunc, runs ...*execution.View) error {
-    for _, run := range runs {
-        in.IDs = append(in.IDs, run.ID)
+func (c *Projects) pullWaitOutputs(ctx context.Context, in PullInput, emit ProgressFunc, runs []execution.View) error {
+    var completed []*execution.View
+    for i := range runs {
+        if runs[i].Status == "succeeded" && runs[i].QueryError == "" {
+            in.IDs = append(in.IDs, runs[i].ID)
+            completed = append(completed, &runs[i])
+        }
     }
-    plan, err := c.planPull(in)
-    if err != nil {
-        return err
+    if len(completed) == 0 {
+        return nil
     }
-    result, err := c.executePull(ctx, plan, in.Policy.Batch, emit)
+    result, err := c.Pull(ctx, in, emit)
     if result.Single != nil {
-        runs[0].Pull = result.Single
+        completed[0].Pull = result.Single
+    }
+    if result.Batch == nil {
         return err
     }
     // Batch rows retain selection order even when transfers finish out of order.
@@ -65,7 +70,7 @@ func (c *Projects) pullCompleted(ctx context.Context, in PullInput, emit Progres
         if f, ok := row.Error.(*fault.Error); ok && f.Code == "NOT_EXAMINED" {
             continue
         }
-        runs[i].Pull = &row.Result
+        completed[i].Pull = &row.Result
     }
     return err
 }

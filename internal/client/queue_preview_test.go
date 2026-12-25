@@ -30,7 +30,7 @@ func TestUXHQueueStaticAliasesShareOneLedger(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
     ctx := context.Background()
     q.Projects.Settings.Targets["same-machine"] = q.Projects.Settings.Targets["lab"]
-    submitted, err := submitQueuedForTest(ctx, q, RunInput{})
+    submitted, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
     if err != nil {
         t.Fatal(err)
     }

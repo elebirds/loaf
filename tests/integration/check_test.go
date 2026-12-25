@@ -75,7 +75,7 @@ chmod 755 /usr/bin/nvidia-smi "$gzip"`)
         t.Fatalf("duplicate resource observations:\n%s", summary)
     }
 
-    code, out = cli(t, project, "run", "--wait", "0s", "--trace", "--json", "--", "/bin/sh", "-c", "printf warm >ready")
+    code, out = cli(t, project, "run", "--trace", "--json", "--", "/bin/sh", "-c", "printf warm >ready")
     var warm struct {
         Data  execution.View   `json:"data"`
         Trace *ssh.TraceReport `json:"trace"`

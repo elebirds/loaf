@@ -50,7 +50,7 @@ irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 cd examples/cpu
 loaf machine add lab --ssh lab-gpu
 loaf machine use lab
-loaf run --wait 10s --pull
+loaf run --wait --pull
 ```
 
 任务以 `succeeded` 结束，并自动下载 `loaf-results/<run-id>/outputs/result.txt`（内容为 `result=42`）。
@@ -84,7 +84,7 @@ loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # 独占实例。前台拉回产物，确认 Loaf 空闲后再请求关机。
-loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
 
 # 同一远端用户启用一次，所有项目自动排队。单次直跑加 --direct。
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
@@ -109,10 +109,10 @@ loaf cloud stop gpu --extend 1h -i
 机器就绪后，一条命令即可提交、等待并下载成功产物。
 
 ```bash
-loaf run --target gpu --wait 30m --pull --json -- python3 train.py
+loaf run --target gpu --wait --pull --json -- python3 train.py
 ```
 
-等待到期后，在原项目用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`。单个或多个任务都可加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
+默认等到任务结束。加 `--timeout 30m` 可限制本地等待时间。超时后，共用同一本地状态库的任意目录都可用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`。单个或多个任务都可加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
 若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 若同步失败且 `data.reason` 为 `NOT_SUBMITTED`，先解决提示的问题，再提交新任务。提交结果未确认时，用 `loaf status ID --json` 查询原 ID。详见[提交失败后的处理](manual/zh-Hans/guide.md#提交失败后的处理)。
 

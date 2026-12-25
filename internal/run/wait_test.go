@@ -15,53 +15,38 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestWaitFailFastCancelsOnlyObservationOnFailedOrLost(t *testing.T) {
-    for _, status := range []string{"failed", "lost"} {
-        t.Run(status, func(t *testing.T) {
-            refs := historyRefs()[:2]
-            slow := make(chan struct{})
-            canceled := make(chan struct{})
-            s := Service{Remote: remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
-                if req.RunID == refs[1].ID {
-                    close(slow)
-                    <-ctx.Done()
-                    close(canceled)
-                    return wire.Observation{}, ctx.Err()
-                }
-                select {
-                case <-slow:
-                case <-ctx.Done():
-                    return wire.Observation{}, ctx.Err()
-                }
-                return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status}}, nil
-            }}}
-            var changes []View
-            got, err := s.Wait(t.Context(), refs, WaitOptions{FailFast: true, Timeout: 3 * time.Second, Batch: true}, func(v View) {
-                changes = append(changes, v)
-            })
-            if err != nil || !got.FailedFast || got.TimedOut || got.Completed != 1 || got.Pending != 1 || got.Unexamined != 1 ||
-                got.QueryErrors != 0 || got.Runs[0].Status != status || got.Runs[1].Status != "unknown" ||
-                len(changes) != 1 || changes[0].ID != refs[0].ID {
-                t.Fatalf("fail-fast: %+v changes=%+v err=%v", got, changes, err)
+func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+        start := time.Now()
+        calls := 0
+        s := Service{Remote: remoteStub{observe: func(ctx context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
+            calls++
+            if req.WaitMillis != (5 * time.Minute).Milliseconds() {
+                t.Fatal("unexpected status request duration", req.WaitMillis)
             }
-            select {
-            case <-canceled:
-            default:
-                t.Fatal("did not cancel unrelated in-flight read")
+            time.Sleep(5 * time.Minute)
+            status := "running"
+            if time.Since(start) > 30*time.Minute {
+                status = "succeeded"
             }
-        })
-    }
+            return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status, SupervisorPID: 123}}, ctx.Err()
+        }}}
+        result, err := s.Wait(t.Context(), historyRefs()[:1], WaitOptions{}, nil)
+        if err != nil || result.TimedOut || result.Completed != 1 || calls != 7 {
+            t.Fatal(result, err, calls)
+        }
+    })
 }
 
-func TestWaitFailFastDoesNotTrustAQueryFailure(t *testing.T) {
+func TestWaitReturnsQueryFailureWithoutWaitingForTimeout(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
         refs := historyRefs()[:1]
         s := Service{Remote: remoteStub{observe: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "failed"}},
                 &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
         }}}
-        got, err := s.Wait(t.Context(), refs, WaitOptions{FailFast: true, Timeout: 100 * time.Millisecond}, nil)
-        if got.FailedFast || !got.TimedOut || got.Pending != 1 || got.QueryErrors != 1 || errorCode(err) != "WAIT_TIMEOUT" {
+        got, err := s.Wait(t.Context(), refs, WaitOptions{}, nil)
+        if got.TimedOut || got.Pending != 1 || got.QueryErrors != 1 || err == nil {
             t.Fatalf("query failure was treated as a confirmed failure: %+v %v", got, err)
         }
     })
@@ -79,7 +64,7 @@ func TestWaitFrozenSelectionPartialCoverageAndCancellation(t *testing.T) {
         }
         result, err := s.Wait(t.Context(), frozen, WaitOptions{Timeout: 25 * time.Millisecond, Batch: true}, nil)
         var f *fault.Error
-        if !errors.As(err, &f) || f.Code != "WAIT_TIMEOUT" || result.Completed != 2 || result.Pending != 1 || result.Examined != 3 || result.QueryErrors != 1 || !result.TimedOut {
+        if !errors.As(err, &f) || f.Code != "QUERY_PARTIAL" || result.Completed != 2 || result.Pending != 1 || result.Examined != 3 || result.QueryErrors != 1 || result.TimedOut {
             t.Fatal(result, err)
         }
         ctx, cancel := context.WithCancel(t.Context())
@@ -113,13 +98,10 @@ func TestWaitBudgetInterruptionPreservesCompletedObservations(t *testing.T) {
                 <-ctx.Done()
                 return wire.Observation{}, ctx.Err()
             }
-            if req.RunID == refs[1].ID {
-                return wire.Observation{}, fault.New("SSH_FAILED", "ssh_failed", nil)
-            }
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", SupervisorPID: 123}}, nil
         }}}
         result, err := service.Wait(t.Context(), refs, WaitOptions{Timeout: 2100 * time.Millisecond, Batch: true}, nil)
-        if errorCode(err) != "WAIT_TIMEOUT" || !result.TimedOut || result.Examined != 2 || result.Interrupted != 2 || result.QueryErrors != 1 || result.Runs[0].Status != "running" || result.Runs[0].QueryError != "" || result.Runs[0].ObservedAt.IsZero() || !result.Runs[0].QueryInterrupted || result.Runs[1].QueryError != "SSH_FAILED" {
+        if errorCode(err) != "WAIT_TIMEOUT" || !result.TimedOut || result.Examined != 2 || result.Interrupted != 2 || result.QueryErrors != 0 || result.Runs[0].Status != "running" || result.Runs[0].QueryError != "" || result.Runs[0].ObservedAt.IsZero() || !result.Runs[0].QueryInterrupted || result.Runs[1].QueryError != "" {
             t.Fatal(result, err)
         }
     })

@@ -26,7 +26,6 @@ exclude = ["scratch/", "!weights/small.pt"]
 
 [outputs]
 paths = ["outputs", "checkpoints"]
-
 ```
 
 ### 目标选择与远端目录
@@ -52,31 +51,6 @@ exclude = ["scratch/"]
 
 [run]
 max_runtime = "12h"
-
-[notify]`）以及云资源配置（`[cloud]`、`[resources.<profile>]`）。
-
-```toml
-format_version = 1
-language = "zh-Hans"
-
-[sync]
-mode = "mirror"
-respect_gitignore = true
-exclude = ["scratch/"]
-
-[run]
-
-[logs]
-tail = 100
-
-[stop]
-grace = "10s"
-
-[status]
-limit = 20
-
-[exec]
-cwd = ""
 
 [notify]
 webhook = "https://hooks.example/loaf"

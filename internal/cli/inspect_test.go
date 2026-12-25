@@ -206,7 +206,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
         Actions []nextAction `json:"next_actions"`
     }
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &status) != nil || status.Data.ID != id ||
-        len(status.Actions) != 1 || strings.Join(status.Actions[0].Command, " ") != "loaf pull "+id+" --into ./loaf-results" {
+        len(status.Actions) != 1 || strings.Join(status.Actions[0].Command, " ") != "loaf pull "+id {
         t.Fatal(code, out, stderr)
     }
     for _, args := range [][]string{

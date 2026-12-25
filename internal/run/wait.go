@@ -2,7 +2,6 @@ package run
 
 import (
     "context"
-    "slices"
     "time"
 
     "github.com/elebirds/loaf/internal/fault"
@@ -22,7 +21,6 @@ type WaitResult struct {
     QueryErrors int              `json:"query_errors"`
     StateErrors int              `json:"state_errors"`
     TimedOut    bool             `json:"timed_out"`
-    FailedFast  bool             `json:"failed_fast,omitempty"`
     AutoStops   []AutoStopResult `json:"auto_stops,omitempty"`
 }
 
@@ -54,87 +52,106 @@ func waitComplete(v View) bool {
     return v.QueryError == "" && (wire.Terminal(v.Status) || v.QueueCanceled())
 }
 
+const (
+    waitLogLines    = 100
+    maxObserveSlice = 5 * time.Minute
+)
+
 type WaitOptions struct {
-    Timeout  time.Duration
-    Batch    bool
-    FailFast bool
+    Timeout time.Duration
+    Batch   bool
+    Log     func(View, string) error
 }
 
-func observedFailure(item historyObservation) bool {
-    return item.examined && !item.interrupted && item.view.QueryError == "" &&
-        (item.err == nil || item.view.StateError != "") && (item.view.Status == "failed" || item.view.Status == "lost")
+// A single wait can block remotely. Keep each status RPC bounded even when
+// the caller has not set a deadline. Follow streams until the context ends.
+func (s Service) waitOne(ctx context.Context, ref task.RunRef, opts WaitOptions) (View, error) {
+    if opts.Log != nil {
+        v, err := s.Follow(ctx, ref, waitLogLines, opts.Batch, opts.Log)
+        v.Log = nil
+        return v, err
+    }
+    for {
+        wait := opts.Timeout
+        if wait == 0 {
+            wait = maxObserveSlice
+        }
+        v, err := s.ObserveLifecycle(ctx, ref, wait, waitLogLines, opts.Batch)
+        if v.Log != nil && (v.Status == "failed" || v.Status == "lost") {
+            v.LogTail = appendFailureTail("", v.Log.Text)
+            v.Log = nil
+        }
+        if err != nil || waitComplete(v) || ctx.Err() != nil || opts.Timeout > 0 || v.Status == "unknown" {
+            return v, err
+        }
+        ref = v.Ref
+    }
 }
 
-// Wait may end observation at the first confirmed failure or loss.
-// It only cancels in-flight reads, leaving every accepted run alone.
+// Wait only owns observation. Leaving it never stops or resubmits a run.
 func (s Service) Wait(ctx context.Context, refs []task.RunRef, opts WaitOptions, changed func(View)) (WaitResult, error) {
-    result := WaitResult{Runs: []View{}, Selected: len(refs)}
-    if len(refs) == 0 || len(refs) > 1000 || opts.Timeout <= 0 || opts.Timeout > 24*time.Hour {
-        return result, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
+    result := WaitResult{Selected: len(refs)}
+    if len(refs) == 0 || len(refs) > 1000 {
+        return result, fault.Invalid("run-id", "invalid_value", "wait_selection")
+    }
+    waiting := ctx
+    if opts.Timeout > 0 {
+        var cancel context.CancelFunc
+        waiting, cancel = context.WithTimeout(ctx, opts.Timeout)
+        defer cancel()
     }
     for _, ref := range refs {
         result.Runs = append(result.Runs, view(ref, nil))
     }
-    seen := make([]bool, len(refs))
-    refs = slices.Clone(refs)
-    waiting, cancel := context.WithTimeout(ctx, opts.Timeout)
-    defer cancel()
-    var stopWhen func(historyObservation) bool
-    if opts.FailFast {
-        stopWhen = observedFailure
-    }
-    rotation := 0
     for {
-        pending, indices := []task.RunRef{}, []int{}
+        var pending []task.RunRef
+        var indices []int
         for i, v := range result.Runs {
             if !waitComplete(v) {
-                pending = append(pending, refs[i])
+                pending = append(pending, v.Ref)
                 indices = append(indices, i)
             }
         }
-        if len(pending) > 0 {
-            n := rotation % len(pending)
-            pending = append(pending[n:], pending[:n]...)
-            indices = append(indices[n:], indices[:n]...)
+        var observations []historyObservation
+        var singleErr error
+        if len(refs) == 1 && len(pending) > 0 {
+            v, err := s.waitOne(waiting, refs[0], opts)
+            singleErr = err
+            observations = []historyObservation{{view: v, err: err, examined: true, interrupted: err != nil && waiting.Err() != nil}}
+        } else {
+            round, stop := context.WithTimeout(waiting, 20*time.Second)
+            observations = s.observeHistory(round, pending, opts.Batch, true)
+            stop()
         }
-        round, stop := context.WithTimeout(waiting, 20*time.Second)
-        observations := s.observeBounded(round, pending, opts.Batch, true, 20*time.Second, stopWhen, s.ObserveLifecycle)
-        stop()
-        rotation++
-        result.FailedFast = opts.FailFast && slices.ContainsFunc(observations, observedFailure)
         for j, item := range observations {
-            if !item.examined {
-                continue
-            }
             i := indices[j]
-            if item.interrupted && (seen[i] || result.FailedFast) {
-                if seen[i] {
+            old := result.Runs[i]
+            if !item.examined {
+                if old.ObservedAt.IsZero() {
+                    result.Unexamined++
+                } else {
                     result.Runs[i].QueryInterrupted = true
                 }
                 continue
             }
-            seen[i] = true
+            if item.interrupted && !old.ObservedAt.IsZero() {
+                result.Runs[i].QueryInterrupted = true
+                continue
+            }
             next := item.view
             next.QueryInterrupted = item.interrupted
-            if item.err != nil && next.QueryError == "" && next.StateError == "" {
+            if item.err != nil && !item.interrupted && next.QueryError == "" && next.StateError == "" {
                 next.QueryError = errorCode(item.err)
-            }
-            old := result.Runs[i]
-            if next.Ref.Submission == "submitted" && next.StateError == "" {
-                refs[i] = next.Ref
             }
             if changed != nil && (old.Status != next.Status || old.Phase != next.Phase || old.QueueState() != next.QueueState() || old.QueryError != next.QueryError || old.StateError != next.StateError) {
                 changed(next)
             }
             result.Runs[i] = next
         }
-        result.Completed, result.Examined, result.QueryErrors, result.StateErrors, result.Interrupted = 0, 0, 0, 0, 0
-        for i, v := range result.Runs {
+        result.Completed = 0
+        for _, v := range result.Runs {
             if v.QueryInterrupted {
                 result.Interrupted++
-            }
-            if seen[i] {
-                result.Examined++
             }
             if waitComplete(v) {
                 result.Completed++
@@ -147,25 +164,38 @@ func (s Service) Wait(ctx context.Context, refs []task.RunRef, opts WaitOptions,
             }
         }
         result.Pending = result.Selected - result.Completed
-        result.Unexamined = result.Selected - result.Examined
-        if result.FailedFast || result.Pending == 0 {
-            if result.StateErrors > 0 {
-                return result, fault.New("STATE_PARTIAL", "run_state_partial", nil)
-            }
+        result.Examined = result.Selected - result.Unexamined
+        if result.Pending > 0 && waiting.Err() != nil {
+            break
+        }
+        if singleErr != nil {
+            return result, singleErr
+        }
+        if result.QueryErrors+result.Unexamined+result.Interrupted > 0 {
+            return result, fault.New("QUERY_PARTIAL", "run_query_partial", nil)
+        }
+        if result.StateErrors > 0 {
+            return result, fault.New("STATE_PARTIAL", "run_state_partial", nil)
+        }
+        if result.Pending == 0 {
             return result, nil
         }
-        if waiting.Err() != nil {
-            if ctx.Err() != nil {
-                return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
+        if len(refs) == 1 {
+            if opts.Timeout == 0 || result.Runs[0].Status == "unknown" {
+                return result, fault.New("QUERY_PARTIAL", "run_query_partial", nil)
             }
-            result.TimedOut = true
-            return result, fault.New("WAIT_TIMEOUT", "wait_timed_out", nil)
+            break
         }
-        timer := time.NewTimer(2 * time.Second)
         select {
         case <-waiting.Done():
-            timer.Stop()
-        case <-timer.C:
+        case <-time.After(2 * time.Second):
+            continue
         }
+        break
     }
+    if ctx.Err() != nil {
+        return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
+    }
+    result.TimedOut = true
+    return result, fault.New("WAIT_TIMEOUT", "wait_timed_out", nil)
 }

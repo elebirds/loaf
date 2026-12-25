@@ -28,9 +28,15 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
         remote = l.Text("preview_new_location")
     }
     fmt.Fprintln(out, l.Text("run_preview_location", map[string]any{"Root": r.RemoteBase, "Remote": remote}))
-    fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": r.Pull.BaseDir, "Value": booleanText(r.Pull.Checksum, l)}))
+    if r.Pull != nil {
+        fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": r.Pull.BaseDir}))
+    }
     fmt.Fprintln(out, l.Text("run_preview_environment", map[string]any{"Value": r.EnvironmentKeys}))
-    fmt.Fprintln(out, l.Text("preview_wait", map[string]any{"Value": (time.Duration(r.WaitMillis) * time.Millisecond).String()}))
+    wait := booleanText(r.Wait, l)
+    if r.TimeoutMillis > 0 {
+        wait = (time.Duration(r.TimeoutMillis) * time.Millisecond).String()
+    }
+    fmt.Fprintln(out, l.Text("preview_wait", map[string]any{"Value": wait}))
     if r.Shutdown != nil {
         fmt.Fprintln(out, timerPlan(l, r.Shutdown))
     }
@@ -38,7 +44,7 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
         limit := (time.Duration(r.MaxRuntimeMillis) * time.Millisecond).String()
         fmt.Fprintln(out, l.Text("preview_max_runtime", map[string]any{"Value": limit}))
     }
-    fmt.Fprintln(out, l.Text("preview_policies", map[string]any{"Count": r.Tail, "Mode": l.Text("sync_mode_" + r.Source.Policy.Mode)}))
+    fmt.Fprintln(out, l.Text("preview_policies", map[string]any{"Mode": l.Text("sync_mode_" + r.Source.Policy.Mode)}))
     if r.Source.Policy.Mode == "update" {
         fmt.Fprintln(out, l.Text("sync_update_warning"))
     }

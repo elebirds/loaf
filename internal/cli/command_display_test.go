@@ -76,8 +76,8 @@ func TestCommandDisplayRoundTrips(t *testing.T) {
             t.Fatalf("argv changed: %q -> %q -> %q (%v)", argv, text, read, err)
         }
     }
-    text, err := commandDisplay([]string{"loaf", "run", "--wait=0s", "--", "printf", "%s", "can't", ""})
-    if err != nil || text != "loaf run --wait=0s -- printf %s 'can'\\''t' ''" {
+    text, err := commandDisplay([]string{"loaf", "run", "--wait", "--", "printf", "%s", "can't", ""})
+    if err != nil || text != "loaf run --wait -- printf %s 'can'\\''t' ''" {
         t.Fatal("unexpected shell spelling", text, err)
     }
     for _, value := range []string{"private\x00value", "private\nvalue", "private\x1b[31m", "private\rvalue", "private\tvalue", "private\u202evalue", string([]byte{0xff})} {
@@ -152,10 +152,10 @@ func TestCanonicalArgvPreservesLiteralAndExplicitValues(t *testing.T) {
     if !p.Region.Present || p.Region.Values == nil || len(p.Region.Values) != 0 || !p.GPUModel.Present || p.MinCPUs == nil || *p.MinCPUs != 0 || p.Wait == nil || *p.Wait != "0s" {
         t.Fatal("empty/false/zero became omitted", p)
     }
-    run := roundTrip([]string{"loaf", "run", "--wait=0s", "--max-runtime=0s", "--checksum=false", "--", "python3", "a b.py", "", "--json", "--rate", "-1"}).Run
+    run := roundTrip([]string{"loaf", "run", "--wait", "--max-runtime=0s", "--checksum=false", "--", "python3", "a b.py", "", "--json", "--rate", "-1"}).Run
     args, err := commandArgs(run.Argv, false)
     if err != nil || !reflect.DeepEqual(args, []string{"python3", "a b.py", "", "--json", "--rate", "-1"}) ||
-        run.Wait == nil || *run.Wait != "0s" || run.MaxRuntime == nil || *run.MaxRuntime != "0s" || run.Checksum == nil || *run.Checksum {
+        !run.Wait || run.MaxRuntime == nil || *run.MaxRuntime != "0s" || run.Checksum == nil || *run.Checksum {
         t.Fatal(run, args, err)
     }
 }

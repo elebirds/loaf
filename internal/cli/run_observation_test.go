@@ -32,7 +32,7 @@ func TestObservedResultSeparatesLocalStateFailureInBothLanguages(t *testing.T) {
         for _, jsonMode := range []bool{true, false} {
             o, _ := runFixture(t)
             o.Runs.Observations = unavailableObservationState{}
-            args := []string{"--lang", lang, "run", "--wait", "1s"}
+            args := []string{"--lang", lang, "run", "--wait", "--timeout", "1s"}
             if jsonMode {
                 args = append(args, "--json")
             }
@@ -85,7 +85,7 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
             o, _ := runFixture(t)
             remote := &acceptedObservationFailure{}
             o.Runs.Remote = remote
-            args := []string{"--lang", lang, "run", "--wait", "1s"}
+            args := []string{"--lang", lang, "run", "--wait", "--timeout", "1s"}
             if jsonMode {
                 args = append(args, "--json")
             }
@@ -132,7 +132,7 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
     }
 }
 
-func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
+func TestWaitTimeoutKeepsPendingRunsAndShowsDuration(t *testing.T) {
     o, _, refs := psFixture(t)
     failed, pending := refs[0].ID, refs[1].ID
     completedAt := refs[0].CreatedAt.Add(65 * time.Second)
@@ -145,29 +145,29 @@ func TestWaitFailFastKeepsPendingRunsAndShowsDuration(t *testing.T) {
             FormatVersion: wire.FormatVersion, Request: req, Status: "failed", CompletedAt: &completedAt, ExitCode: new(7),
         }}, nil
     }}
-    args := []string{"wait", failed, pending, "--fail-fast", "--timeout=2s"}
+    args := []string{"wait", failed, pending, "--timeout=100ms"}
     code, out, stderr := run(t, o, append(args, "--json")...)
     var response struct {
         OK   bool
         Data execution.WaitResult
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || !response.OK ||
-        !response.Data.FailedFast || response.Data.TimedOut || response.Data.Completed != 1 || response.Data.Pending != 1 ||
+    if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || response.OK ||
+        !response.Data.TimedOut || response.Data.Completed != 1 || response.Data.Pending != 1 ||
         len(response.Data.Runs) != 2 || response.Data.Runs[0].ID != failed ||
         deref(response.Data.Runs[0].DurationMillis) != 65000 || response.Data.Runs[1].ID != pending ||
         response.Data.Runs[1].Status != "unknown" {
         t.Fatal(code, out, stderr)
     }
-    for _, tc := range []struct{ lang, note, duration string }{
-        {"en", "Stopped waiting after a run failed or was lost.", "duration: 1m05s"},
-        {"zh-Hans", "已因任务失败或丢失提前结束等待", "耗时：1m05s"},
+    for _, tc := range []struct{ lang, duration string }{
+        {"en", "duration: 1m05s"},
+        {"zh-Hans", "耗时：1m05s"},
     } {
         code, out, stderr = run(t, o, append([]string{"--lang", tc.lang}, args...)...)
-        if code != 0 || !strings.Contains(out, tc.note) || !strings.Contains(out, tc.duration) || !strings.Contains(out, pending) {
+        if code != 1 || !strings.Contains(out, tc.duration) || !strings.Contains(out, pending) {
             t.Fatal(code, out, stderr)
         }
         code, out, stderr = run(t, o, "--lang", tc.lang, "status", failed)
-        if code != 0 || stderr != "" || !strings.Contains(out, tc.duration) || strings.Contains(out, tc.note) {
+        if code != 0 || stderr != "" || !strings.Contains(out, tc.duration) {
             t.Fatal(code, out, stderr)
         }
     }
@@ -285,7 +285,7 @@ func TestWaitRemovedFlags(t *testing.T) {
     if err := o.State.SaveRunMetadata(t.Context(), ref.ProjectID, ref.ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
         t.Fatal(err)
     }
-    for _, args := range [][]string{{"wait", "--tag", "sweep"}, {"status", ref.ID, "--wait", "1s"}, {"wait", ref.ID, "--webhook", "https://example.invalid/hook"}} {
+    for _, args := range [][]string{{"wait", "--tag", "sweep"}, {"wait", ref.ID, "--fail-fast"}, {"wait", ref.ID, "--timeout=0s"}, {"status", ref.ID, "--wait", "1s"}, {"wait", ref.ID, "--webhook", "https://example.invalid/hook"}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || remote.calls != 0 || !strings.Contains(out, `"code":"BAD_CONFIG"`) {
             t.Fatal(args, code, out, stderr)

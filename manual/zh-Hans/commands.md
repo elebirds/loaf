@@ -32,7 +32,7 @@
 | `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
 | `loaf queue` | `loaf queue` | 将任务加入可选的单机 FIFO 队列。 |
 | `loaf queue list` | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
-| `loaf queue enable` | `loaf queue enable --slots 1` | 为这台机器的当前 SSH 用户启用自动排队。 |
+| `loaf queue enable` | `loaf queue enable --target gpu` | 为这台机器的当前 SSH 用户启用自动排队。 |
 | `loaf queue disable` | `loaf queue disable --target gpu` | 仅在机器空闲时关闭排队及队列空闲关机。 |
 | `loaf queue pause` | `loaf queue pause` | 暂停新派发，运行中任务继续。 |
 | `loaf queue resume` | `loaf queue resume` | 从持久队列恢复派发。 |
@@ -113,15 +113,15 @@
 
 命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。
 
-`logs`、`outputs`、`pull` 不带 ID 时选择最近已提交或未确认的任务。`stop` 不指定 ID 或标签时也使用此默认选择。`wait` 必须明确 ID 或标签，`clean` 必须明确 ID。其他常用调用：
+`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean` 需要明确的任务 ID。共享同一本地状态库时可从任意目录调用。不带 ID 的 `status` 列出当前项目的任务。
 
 ```bash
 loaf run
-loaf run -e MODE=pilot -- python3 train.py
+loaf run --wait --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
 loaf stop ID1 ID2
-loaf wait ID1 ID2 --fail-fast
+loaf wait ID1 ID2 --pull
 loaf pull ID1 ID2
 loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b

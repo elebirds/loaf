@@ -103,9 +103,10 @@ type runCommand struct {
     JobKey        *string        `help:"flag_job_key"`
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
     Direct        bool           `help:"flag_run_direct" ux-group:"common"`
-    Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" ux-group:"advanced"`
+    Wait          bool           `help:"flag_wait" ux-group:"common"`
+    Timeout       *time.Duration `help:"flag_wait_timeout" value-type:"duration" requires:"--wait" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
-    Pull          bool           `help:"flag_run_pull" ux-group:"common"`
+    Pull          bool           `help:"flag_run_pull" requires:"--wait" ux-group:"common"`
     Into          *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
@@ -146,12 +147,11 @@ type outputsCommand struct {
 }
 
 type waitCommand struct {
-    IDs      []string      `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
-    Timeout  time.Duration `default:"30m" help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
-    FailFast bool          `name:"fail-fast" help:"flag_wait_fail_fast" ux-group:"common"`
-    Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
-    Into     *string       `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
-    AutoStop bool          `help:"flag_wait_auto_stop" ux-group:"advanced"`
+    IDs      []string       `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
+    Timeout  *time.Duration `help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
+    Pull     bool           `help:"flag_wait_pull" ux-group:"common"`
+    Into     *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
+    AutoStop bool           `help:"flag_wait_auto_stop" ux-group:"advanced"`
 }
 
 type pullCommand struct {
@@ -180,7 +180,7 @@ type cleanCommand struct {
 
 type queueCommand struct {
     List    queueListCommand   `cmd:"" default:"1" help:"queue_list_short" example:"loaf queue list"`
-    Enable  queueEnableCommand `cmd:"" help:"queue_enable_short" example:"loaf queue enable --slots 1"`
+    Enable  queueEnableCommand `cmd:"" help:"queue_enable_short" example:"loaf queue enable --target gpu"`
     Disable struct{}           `cmd:"" help:"queue_disable_short" example:"loaf queue disable --target gpu"`
     Pause   struct{}           `cmd:"" help:"queue_pause_short" example:"loaf queue pause"`
     Resume  struct{}           `cmd:"" help:"queue_resume_short" example:"loaf queue resume"`

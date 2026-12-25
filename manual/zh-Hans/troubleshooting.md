@@ -11,7 +11,7 @@ loaf help run --json
 
 通过 `error.argument` 与 `error.reason` 定位输入问题；存在 `error.issues` 时可一次修正全部列出的本地缺漏。`error.help_command` 是对应帮助页的 argv 数组，不会重放失败的变更操作。无关配置错误不影响 `help`／`version`，查看语法无需登录、读取凭据或联网。
 
-不加 `-i` 时即使在 PTY 中也不会弹出交互提示；请在命令行或配置中补齐参数，或显式加 `-i`。有效空值、零和 `false` 不同于省略：`--wait 0s` 表示不等待，而 `status --limit 0` 属于越界错误。输入错误不包含参数值或配置片段。
+不加 `-i` 时即使在 PTY 中也不会弹出交互提示；请在命令行或配置中补齐参数，或显式加 `-i`。有效空值、零和 `false` 不同于省略：`--max-runtime 0s` 取消远端运行时限，而 `status --limit 0` 属于越界错误。输入错误不包含参数值或配置片段。
 
 ## 常见 v1.0 错误与恢复路径
 
@@ -52,7 +52,7 @@ loaf pull <任务ID> --trace --json
 - **认证或配置问题：** 用 `loaf machine show lab` 核对目标，检查 SSH 用户、密钥／agent 或配置，切勿公开原始 SSH 诊断。
 - **超时或断线：** 可重新运行 `loaf check` 收集新证据；若前台 `exec` 返回 `EXEC_UNCONFIRMED`（退出码 3），需先核实远端效果再决定是否重试。
 
-需要对外分享诊断信息时，导出白名单化的 `loaf check --report <path>` 文件；普通 `check --json` 包含工具路径与实时健康信息。
+分享 `loaf check --json` 结果前，先检查其中的工具路径和机器信息。
 
 有限只读探测、状态／日志查询、输出检查与下载在识别到临时传输故障后最多追加一次重试；认证、主机密钥、配置和路径错误不重试。实时 `logs -f` 在断线后不自动重启，请用 `loaf status <id>` 确认状态或用 `loaf logs <id>` 重新读取日志尾部。源码同步、Runner 上传、提交、停止、清理与前台命令绝不自动重放。
 

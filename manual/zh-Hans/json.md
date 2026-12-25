@@ -23,7 +23,7 @@
 
 ### 任务结果字段（`View`）
 
-共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs` 或 `wait`。`status ID --local` 返回原项目的 `data.project_root`。在原项目之外执行 `pull` 或 `wait --pull` 时需加 `--into DIR`。使用 `wait --auto-stop` 时须回到原项目。
+共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`outputs`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
 
 任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure`、`observed_at` 与 `query_interrupted`。
 
@@ -36,7 +36,7 @@
 - `run` 首次返回的 `error.stage = "sync"` 和 `data.reason = "NOT_SUBMITTED"` 表示本次未发送启动或入队请求。准备记录仍为 `data.submission = "preparing"`，未观察到远端执行状态，所以 `data.status` 仍为 `unknown`。按 `error.hint` 修正问题。此原因只出现在本次回执中，之后查到的 `PROJECT_MISMATCH` 或准备记录都不足以证明未启动。接收端返回 `PROJECT_MISMATCH` 时，即使 rsync 同时报管道中断，`error.failure_kind` 仍为 `configuration`。
 - `exit_code`：`null` 表示尚无确认退出码；`0` 表示真实的零退出码。
 - `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
-- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status` 与 `wait` 可在 `log_tail` 附带最多 60 行、32 KiB 的失败日志。有限的 `run --wait --json` 观察到 `failed` 或 `lost` 时，把可用的失败日志按相同上限保存在 `log.text`，不重复返回 `log_tail`。需要更多时调用 `logs`。
+- `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status`、`run --wait` 和 `wait` 在 `failed` 或 `lost` 时用 `log_tail` 返回可用的失败日志，最多 60 行、32 KiB。需要更多时调用 `logs ID`。
 - `pull`：`run --wait ... --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
 - `auto_stop`：`run --auto-stop` 或单任务 `wait --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
 - `queue`：队列任务的排队元数据（`request_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
@@ -46,30 +46,30 @@
 
 已保存任务的 `version` 保留来源软件版本。从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端兼容较早正式 `1.x` 格式，详见[升级说明](upgrading.md)。
 
-时间戳为带显式时区的 RFC3339。`wait_millis`、`max_runtime_millis`、`stop_grace_millis`、`idle_shutdown_millis`、`elapsed_millis` 单位为毫秒；日志偏移和文件大小为字节。资源价格为人民币十进制字符串（算力按整机／小时，扩容存储按天）；GPU 显存为单卡容量，命令行内存下限使用 GiB，平台扩容盘参数使用 GB。
+时间戳为带显式时区的 RFC3339。`timeout_millis`、`max_runtime_millis`、`stop_grace_millis`、`idle_shutdown_millis`、`elapsed_millis` 单位为毫秒；日志偏移和文件大小为字节。资源价格为人民币十进制字符串（算力按整机／小时，扩容存储按天）；GPU 显存为单卡容量，命令行内存下限使用 GiB，平台扩容盘参数使用 GB。
 
 ## 各命令的数据位置
 
 | 命令 | 有限响应 `data` 结构 |
 | --- | --- |
-| `run`、`status ID`、`status --job-key KEY`、`stop [ID]`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
+| `run`、`status ID`、`status --job-key KEY`、`stop ID`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
 | `stop ID1 ID2 …` | `runs[]` 各行含任务 `run`（`View`）、`outcome`（`stopped`、`already_terminal` 或 `failed`）和可选 `error`；计数为 `selected`、`stopped`、`already_terminal`、`failed` |
 | `status`、`status --local` | `runs`、`total`、`eligible`、`examined`、`matched`、`unresolved`、`state_errors`、`limit`、`truncated`、`filters`（已终态默认走本地缓存，加 `--refresh` 强制远端复查；`--local` 增加 `source: "local"`） |
 | `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
-| `run --dry-run` | `run_mode`（`auto` 或 `direct`）、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、`pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
+| `run --dry-run` | `run_mode`（`auto` 或 `direct`）、`wait`（布尔值）、可选 `timeout_millis`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、可选 `pull`、`job_key`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |
 | `machine add/use/remove` | 保存的别名、项目选择或删除结果 |
 | `machine ssh-config` | `content`、`written`、`targets`，可选 `path` 与 `include_added` |
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
 | `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
 | `outputs` | 冻结输出根、条目列表、缺失根与有界覆盖计数 |
-| `pull [ID] [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
+| `pull ID [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
 | `pull ID1 ID2 … [--into DIR]` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。多目标使用 `checks[]` 和计数。 |
-| `wait`（单任务，含标签只匹配一个任务） | 任务 `View` 加布尔值 `timed_out`、`examined`，可选 `failed_fast`、`pull` 和 `auto_stop` |
-| `wait`（多个任务） | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；因确认失败而提前返回时有 `failed_fast: true`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
+| `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`、`examined`，可选 `pull` 和 `auto_stop` |
+| `wait`（多个任务） | `runs[]`（可含失败日志 `log_tail` 或确认拉取的 `pull`）、`selected`／`examined`／`unexamined`／`completed`／`pending`／`interrupted`／`query_errors`／`state_errors`／`timed_out`；可选 `auto_stops[]`（字段同 `View.auto_stop`） |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
-| `queue list/enable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
+| `queue list/enable/disable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
 | `cloud search` | `plan`、`matches[]`、`offers: null`、`examined`、`complete`、`observed_at`，可选 `scan_offset`／`next_offset`／`has_more`、`rejected_summary`（原因 → 数量），加 `--show-rejected` 后另有 `rejected`（报价 ID → 原因数组） |
 | `cloud catalog gpu/region/image` | 账号／产品、规范 `items`、`examined`／`complete` 覆盖与 `observed_at` |
 | `cloud profile list/show/save/remove` | 模板列表／作用域及合并后的 `plan` 与字段来源 |
@@ -85,7 +85,7 @@
 | `cloud account/login/logout/credentials` | 账号／登录结果或连接信息（`credentials` 默认隐藏 SSH 密码或 Colab `proxy_token`，除非 `--show-password`／`--show-token`） |
 | `version`、`--version` | 构建、格式、平台、Go 版本、源码提交与可为空的 `modified` 状态 |
 
-列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`，上传预览省略所有传输字段。`wait --fail-fast` 保留完整选择集（含待定任务）；`failed_fast: true` 描述任务结果，命令本身可以退出 0。
+列表类命令保留部分成功结果。`status` 中的 `limit` 限制的是检查条目数，未解析行仍会保留；`OUTPUT_MISSING` 时请检查 `downloaded_paths` 与 `missing_paths`；传输未确认完成时省略 `changed_files`，上传预览省略所有传输字段。默认等待不限时。指定 `--timeout` 后若返回 `WAIT_TIMEOUT`，请读取 `data.timed_out` 并用原 ID 续等，无需重提。查询出错和任务失败分别报告。
 
 ### 云查询与绑定字段
 
@@ -129,7 +129,7 @@ loaf help run --json
 
 常见示例：
 - `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，直跑的准备记录建议 `status ID --local`（动作类型为 `status`）。任务键重复或提交结果未确认时建议查询原任务 `status ID`。已清理任务不建议数据操作。
-- 若本次返回 `NOT_SUBMITTED`，直跑不附加后续命令。队列模式提供 `cancel_preparation`（`loaf stop ID`，`requires_confirmation: true`），可在原项目放弃这条准备记录。
+- 若本次返回 `NOT_SUBMITTED`，直跑不附加后续命令。队列模式提供 `cancel_preparation`（`loaf stop ID`，`requires_confirmation: true`），可放弃这条准备记录。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
 - 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
 - `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。

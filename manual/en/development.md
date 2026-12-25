@@ -90,7 +90,7 @@ before sync; source sync populates `cache/` and creates an independent CoW work
 copy (`runs/<id>/work`) under the project lock (committing `sync_state` before
 `copyWork`). The client records `uncertain` before sending a launch or enqueue
 request, then records acceptance as `submitted` or `queued`, respectively.
-An unstarted preparation stays out of history and tag waits. If a response is
+An unstarted preparation stays out of history and waits. If a response is
 lost, observe the same ID rather than replaying the mutation.
 
 SQLite layouts in v1.0:
@@ -157,7 +157,7 @@ The integration fixture runs isolated Docker SSH containers with temporary keys
 and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup` argv
 isolation, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
 assignment, orphan stop and runtime limits, `boot_id` recovery, shared
-uploads with `run -e`, `wait --pull` and `--fail-fast`, `stop ID1 ID2`, native
+uploads with `run -e`, `wait --pull` and `--timeout`, `stop ID1 ID2`, native
 SSH config, health summaries, gzip deployment and warm runner reuse.
 AutoDL flows use simulated providers.
 

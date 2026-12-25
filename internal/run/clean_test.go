@@ -125,7 +125,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     }
     for _, operation := range []func() error{
         func() error { _, err := service.Runs.Stop(context.Background(), latest, nil, true); return err },
-        func() error { _, err := service.Runs.Follow(context.Background(), latest, 0, 0, true, nil); return err },
+        func() error { _, err := service.Runs.Follow(context.Background(), latest, 0, true, nil); return err },
     } {
         err := operation()
         if !errors.As(err, &f) || f.Code != "RUN_CLEANED" {

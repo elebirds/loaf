@@ -28,8 +28,8 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     if out, err := foreground.CombinedOutput(); err != nil || string(out) != "machine-ready" {
         t.Fatal("foreground command", string(out), err)
     }
-    older := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
-    latest := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
+    older := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "echo older; exit 7")
+    latest := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf collected >outputs/result.txt")
     if older.Status != "failed" || latest.Status != "succeeded" {
         t.Fatal(older, latest)
     }
@@ -81,8 +81,8 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
         t.Fatal("retained execution summary", observed)
     }
     for _, command := range []string{"logs", "pull"} {
-        if code, out := cli(t, project, command, "--json"); code != 1 || !strings.Contains(string(out), `"code":"RUN_CLEANED"`) {
-            t.Fatal("latest must not fall back", command, code, string(out))
+        if code, out := cli(t, project, command, latest.ID, "--json"); code != 1 || !strings.Contains(string(out), `"code":"RUN_CLEANED"`) {
+            t.Fatal("cleaned run must not fall back", command, code, string(out))
         }
     }
     preserved := runCLI(t, project, "status", older.ID, "--json")

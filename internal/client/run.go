@@ -1,6 +1,7 @@
 package client
 
 import (
+    "cmp"
     "context"
     "errors"
     "os"
@@ -22,7 +23,8 @@ import (
 type RunInput struct {
     Shutdown   *cloud.ShutdownPlan
     Target     *string
-    Wait       *string
+    Wait       bool
+    Timeout    *time.Duration
     MaxRuntime *string
     Args       []string
     Env        []string
@@ -48,8 +50,8 @@ type RunFeedback struct {
 
 // RunResult is either an offline preview or the saved submission/observation.
 type RunResult struct {
-    // Observed distinguishes a bounded observation from immediate acceptance.
     Observed bool
+    TimedOut bool
     Preview  *execution.RunPreview
     Run      *execution.View
 }
@@ -61,12 +63,9 @@ type runPlan struct {
     target           string
     machine          config.Target
     source           sources.Plan
-    pull             config.PullPolicy
     metadata         task.RunMetadata
     execution        execution.ExecutionSpec
-    wait             time.Duration
     maxRuntimeMillis int64
-    tail             int
     webhook          webhook.Config
     existing         task.RunRef
 }
@@ -139,9 +138,13 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err != nil {
         return p, err
     }
-    p.wait, err = config.ResolveWait(value(in.Wait))
-    if err != nil {
-        return p, err
+    if in.Timeout != nil {
+        if !in.Wait {
+            return p, fault.Invalid("--timeout", "conflicting_arguments", "run_timeout_requires_wait")
+        }
+        if *in.Timeout <= 0 {
+            return p, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
+        }
     }
     limits := []string{c.Settings.Run.MaxRuntime, p.file.Run.MaxRuntime}
     if in.MaxRuntime != nil {
@@ -160,16 +163,14 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
         return p, err
     }
-    if in.Pull && p.wait == 0 {
+    if in.Pull && !in.Wait {
         return p, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
     }
-    p.tail = 100
     syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
     policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, p.file.Sync, syncOverride)
     if err != nil {
         return p, err
     }
-    p.pull = config.PullPolicy{BaseDir: config.ResultsDir}
     p.target, p.machine, err = config.Resolve(value(in.Target), p.project, c.Settings)
     if err != nil {
         return p, err
@@ -215,10 +216,10 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
         }
         result.Run = &submitted
     }
-    if err != nil || p.wait == 0 {
+    if err != nil || !in.Wait {
         return result, err
     }
-    return c.observeSubmitted(ctx, result, p, in, feedback)
+    return c.observeSubmitted(ctx, result, in, feedback)
 }
 
 func (p runPlan) remoteDir() string {
@@ -251,7 +252,7 @@ func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit Prog
     if !in.Direct && c.queues != nil {
         submit.Admission = c.queues
     }
-    if in.AutoStop && p.wait > 0 && (in.Pull || p.machine.Cloud != nil && c.Cloud != nil) {
+    if in.AutoStop && in.Wait && (in.Pull || p.machine.Cloud != nil && c.Cloud != nil) {
         // Give foreground pull and cloud power-off priority. The Supervisor
         // still owns the fallback if the client times out or disconnects.
         submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
@@ -277,38 +278,27 @@ func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit Prog
     return submitted, err
 }
 
-func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, p runPlan, in RunInput, feedback RunFeedback) (RunResult, error) {
+func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, in RunInput, feedback RunFeedback) (RunResult, error) {
     // This invocation has already verified the exact runner in the new binding.
     service := *c.Runs
     service.Runner = nil
     result.Observed = true
     ref := result.Run.Ref
-    var observed execution.View
-    var err error
-    if feedback.Log == nil {
-        observed, err = service.ObserveLifecycle(ctx, ref, p.wait, p.tail, in.Policy.Batch)
-        observed.CapFailureLog()
-    } else {
+    if feedback.Log != nil {
         progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: ref.ID})
-        observed, err = service.Follow(ctx, ref, p.wait, p.tail, in.Policy.Batch, feedback.Log)
-        observed.Log = nil // The sink already consumed the log.
     }
-    observed.Shutdown = result.Run.Shutdown
-    result.Run = &observed
+    waited, err := service.Wait(ctx, []task.RunRef{ref}, execution.WaitOptions{
+        Timeout: value(in.Timeout), Batch: in.Policy.Batch, Log: feedback.Log,
+    }, nil)
+    run := &waited.Runs[0]
+    run.Shutdown = result.Run.Shutdown
+    result.Run, result.TimedOut = run, waited.TimedOut
     if err != nil {
         return result, err
     }
-    return c.finalizeRun(ctx, result, p, in, feedback.Progress)
-}
-
-func (c *Projects) finalizeRun(ctx context.Context, result RunResult, p runPlan, in RunInput, emit ProgressFunc) (RunResult, error) {
-    run := result.Run
-    if run == nil {
-        return result, nil
-    }
-    if in.Pull && run.Status == "succeeded" {
+    if in.Pull {
         input := PullInput{Into: in.Into, Policy: in.Policy}
-        if err := c.pullCompleted(ctx, input, emit, run); err != nil {
+        if err := c.pullWaitOutputs(ctx, input, feedback.Progress, waited.Runs); err != nil {
             if in.AutoStop {
                 _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
             }
@@ -386,7 +376,14 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     if in.Direct {
         mode = "direct"
     }
-    keys := p.execution.EnvironmentKeys()
+    var pull *config.PullPolicy
+    if in.Pull {
+        pull = &config.PullPolicy{BaseDir: cmp.Or(value(in.Into), config.ResultsDir)}
+    }
+    var timeoutMillis int64
+    if in.Timeout != nil {
+        timeoutMillis = max(1, in.Timeout.Milliseconds())
+    }
     return execution.RunPreview{
         Shutdown:          in.Shutdown,
         DryRun:            true,
@@ -395,16 +392,16 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         RunMode:           mode,
         Args:              p.execution.Args,
         SetupPresent:      p.execution.Setup != "",
-        EnvironmentKeys:   keys,
+        EnvironmentKeys:   p.execution.EnvironmentKeys(),
         SharedDirs:        p.execution.SharedDirs,
         RemoteBase:        p.machine.RemoteBase,
         RemoteDirectory:   p.remoteDir(),
         ExistingProjectID: p.project.ID,
-        WaitMillis:        p.wait.Milliseconds(),
+        Wait:              in.Wait,
+        TimeoutMillis:     timeoutMillis,
         MaxRuntimeMillis:  p.maxRuntimeMillis,
-        Tail:              p.tail,
         Outputs:           p.execution.Outputs,
-        Pull:              p.pull,
+        Pull:              pull,
         Source:            p.source,
         Metadata:          p.metadata,
         JobKey:            value(in.JobKey),

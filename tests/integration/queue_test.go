@@ -68,7 +68,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     done := make(chan completion, 3)
     observe := func(session, id string) {
         t.Helper()
-        cmd := commandFor(host, "wait", id, "--pull", "--into", "results", "--timeout", "30s", "--json")
+        cmd := commandFor(host, "wait", id, "--pull", "--into", "results", "--json")
         var out bytes.Buffer
         cmd.Stdout = &out
         if err := cmd.Start(); err != nil {
@@ -95,7 +95,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     waitRunFile(t, f, first, "work/ready")
     queueCLI(t, home, "pause")
     second := submit(b, "second")
-    direct := runCLI(t, home, "run", "--direct", "--wait", "10s", "--json", "--", "/bin/true")
+    direct := runCLI(t, home, "run", "--direct", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
     if direct.QueueRequestID != "" || direct.Status != "succeeded" {
         t.Fatal(direct)
     }
@@ -109,7 +109,13 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     if s := queueCLI(t, home, "list").Status; s.Reserved != 1 || s.Queued != 1 || first.RemoteDir == second.RemoteDir {
         t.Fatalf("expected one shared slot and isolated roots: %+v", s)
     }
-    // A bounded wait can expire while B is queued. Reattach to that same ID.
+    // Interrupt one observer while another reaches its deadline. Neither owns B.
+    observer := commandFor(host, "wait", second.ID, "--json")
+    var canceled bytes.Buffer
+    observer.Stdout = &canceled
+    if err := observer.Start(); err != nil {
+        t.Fatal(err)
+    }
     out, err := commandFor(host, "wait", second.ID, "--pull", "--into", "results", "--timeout", "1s", "--json").Output()
     var pending struct {
         Data struct {
@@ -119,6 +125,12 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     }
     if err == nil || json.Unmarshal(out, &pending) != nil || !pending.Data.TimedOut || pending.Data.ID != second.ID || pending.Data.Pull != nil {
         t.Fatalf("expected B to remain pending: %v %s", err, out)
+    }
+    if err := interruptCommand(t, observer); err != nil {
+        t.Fatal(err)
+    }
+    if err := observer.Wait(); err == nil || !bytes.Contains(canceled.Bytes(), []byte("OBSERVATION_CANCELED")) || !bytes.Contains(canceled.Bytes(), []byte(second.ID)) {
+        t.Fatalf("interrupted wait lost B: %v %s", err, canceled.String())
     }
     observe("A", first.ID)
     observe("B", second.ID)
@@ -143,14 +155,14 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
         "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
     third, fourth := submit(t.TempDir(), "third"), submit(t.TempDir(), "fourth")
+    observe("C", third.ID)
+    observe("D", fourth.ID)
     finish("B", "second", second.ID)
-    observe("A", failed.ID)
-    if v := receive("A", failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
+    observe("E", failed.ID)
+    if v := receive("E", failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
         t.Fatalf("did not receive the pre-launch failure: %+v", v)
     }
     waitRunFile(t, f, third, "work/ready")
-    observe("C", third.ID)
-    observe("D", fourth.ID)
     finish("C", "third", third.ID)
     waitRunFile(t, f, fourth, "work/ready")
     finish("D", "fourth", fourth.ID)
@@ -158,7 +170,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     if s := queueCLI(t, home, "disable").Status; s.Slots != 0 {
         t.Fatal(s)
     }
-    after := runCLI(t, home, "run", "--wait", "10s", "--json", "--", "/bin/true")
+    after := runCLI(t, home, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
     if after.QueueRequestID != "" || after.Status != "succeeded" {
         t.Fatal(after)
     }
@@ -362,7 +374,7 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
 
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "run", "--wait", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
+    cmd := stopCLICommand(ctx, project, "run", "--wait", "--timeout", "20s", "--", "/bin/sh", "-c", "printf 'queued-follow-ok\\n'")
     out, err := cmd.Output() // Human-mode streaming must write the workload log to stdout.
     if err != nil || !strings.Contains("\n"+string(out), "\nqueued-follow-ok\n") {
         t.Fatalf("queued follow did not reach workload stdout: %v\n%s", err, out)

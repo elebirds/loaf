@@ -74,7 +74,7 @@ func ValidRun(ref RunRef) bool {
         validSubmission
 }
 
-// Visible reports whether a run should appear in history, tag wait, and latest selection.
+// Visible reports whether a run should appear in history and explicit wait or pull selections.
 func (ref RunRef) Visible() bool {
     return ref.Submission != "preparing"
 }

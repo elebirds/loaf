@@ -131,7 +131,6 @@ func TestPublicStopWorkflow(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    sourceFile(t, project, "loaf.toml", "[stop]\ngrace = '1s'\n")
     started := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `trap 'sleep .4; echo cleaned; exit 23' TERM; echo ready >ready; while :; do sleep .02; done`)
     waitRunFile(t, f, started, "work/ready")
     // A different default connection and directory must not redirect stop.
@@ -140,7 +139,7 @@ func TestPublicStopWorkflow(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
-    sourceFile(t, project, "loaf.toml", "remote_dir = '/home/researcher/not-this-task'\n[stop]\ngrace = '1s'\n")
+    sourceFile(t, project, "loaf.toml", "remote_dir = '/home/researcher/not-this-task'\n")
     stopped := runCLI(t, project, "stop", started.ID, "--grace", "1s", "--json")
     if stopped.ID != started.ID || stopped.Target != "lab" || stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 23 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 1000 {
         t.Fatalf("public stop: %+v", stopped)
@@ -157,7 +156,7 @@ func TestPublicStopWorkflow(t *testing.T) {
     if code, out := cli(t, project, "machine", "use", "lab", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo ready >ready; while :; do sleep .02; done'\n[stop]\ngrace = '1s'\n")
+    sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo ready >ready; while :; do sleep .02; done'\n")
     setup := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "touch trained")
     waitRunFile(t, f, setup, "work/ready")
     stopped = runCLI(t, project, "stop", setup.ID, "--grace", "0s", "--json")
@@ -341,7 +340,7 @@ func TestLostStopConfirmationQueriesWithoutReplaying(t *testing.T) {
     }
 }
 
-func TestStopTagAfterWaitFailFast(t *testing.T) {
+func TestStopSelectedIDsAfterWaitTimeout(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -354,21 +353,19 @@ func TestStopTagAfterWaitFailFast(t *testing.T) {
     failing := runCLI(t, project, "run", "--tag", tag, "--json", "--", "/bin/sh", "-c",
         `while [ ! -f fail ]; do sleep .05; done; printf 'batch failure\n'; exit 7`)
 
-    // Set a tighter process deadline than Loaf's watch timeout. The sibling
-    // cannot finish on its own within either budget.
     ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
     defer cancel()
-    cmd := stopCLICommand(ctx, project, "wait", sibling.ID, failing.ID, "--fail-fast", "--timeout", "30s", "--json")
+    cmd := stopCLICommand(ctx, project, "wait", sibling.ID, failing.ID, "--timeout", "3s", "--json")
     f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
     out, err := cmd.Output()
     var waited struct {
         OK   bool                 `json:"ok"`
         Data execution.WaitResult `json:"data"`
     }
-    if err != nil || json.Unmarshal(out, &waited) != nil || !waited.OK ||
-        !waited.Data.FailedFast || waited.Data.TimedOut || waited.Data.Selected != 2 ||
+    if err == nil || json.Unmarshal(out, &waited) != nil || waited.OK ||
+        !waited.Data.TimedOut || waited.Data.Selected != 2 ||
         waited.Data.Completed != 1 || waited.Data.Pending != 1 || len(waited.Data.Runs) != 2 {
-        t.Fatalf("wait did not return promptly on the first failure: %v %s", err, out)
+        t.Fatalf("wait did not preserve both runs on timeout: %v %s", err, out)
     }
     if !slices.ContainsFunc(waited.Data.Runs, func(row execution.View) bool {
         return row.ID == failing.ID && row.Status == "failed" && row.ExitCode != nil && *row.ExitCode == 7
@@ -376,7 +373,7 @@ func TestStopTagAfterWaitFailFast(t *testing.T) {
         t.Fatalf("wait lost the triggering failure: %s", out)
     }
     if live := runCLI(t, project, "status", sibling.ID, "--json"); live.Status != "running" {
-        t.Fatalf("fail-fast changed the sibling run: %+v", live)
+        t.Fatalf("wait timeout changed the sibling run: %+v", live)
     }
 
     code, out := cli(t, project, "stop", sibling.ID, failing.ID, "--grace", "100ms", "--json")
@@ -386,7 +383,7 @@ func TestStopTagAfterWaitFailFast(t *testing.T) {
     }
     if code != 0 || json.Unmarshal(out, &stopped) != nil || !stopped.OK || stopped.Data.Selected != 2 ||
         stopped.Data.Stopped != 1 || stopped.Data.AlreadyTerminal != 1 || stopped.Data.Failed != 0 || len(stopped.Data.Runs) != 2 {
-        t.Fatalf("stop tag batch counts: exit=%d %s", code, out)
+        t.Fatalf("stop batch counts: exit=%d %s", code, out)
     }
     rows := make(map[string]client.StopRow)
     for _, row := range stopped.Data.Runs {

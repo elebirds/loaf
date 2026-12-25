@@ -42,8 +42,6 @@ other = "端口转发不支持 --json；请保持前台运行，使用 Ctrl-C �
 other = "正在为 {{.Target}} 建立 SSH 转发：{{.Value}}。请保持本进程运行；Ctrl-C 只关闭本隧道。远端应用需要提前启动。"
 [forward_failed]
 other = "SSH 转发连接失败，请检查认证、本地端口和服务器转发策略。"
-[invalid_wait]
-other = "等待时长必须在 0s 到 24h 之间；等待到期不会停止远端任务。"
 [invalid_max_runtime]
 other = "运行时限必须在 0s 到 168h 之间；0s 表示不限时。"
 [invalid_tail]
@@ -228,7 +226,7 @@ other = "已登记队列准备记录，本次未发送入队请求。{{.Value}}"
 other = "任务键 {{.Value}} 已绑定 {{.ID}}。如要重新提交，请使用新键。"
 
 [run_next_cancel_preparation]
-other = "如要放弃这条队列准备记录，请在原项目执行 {{.Value}}。"
+other = "如要放弃这条队列准备记录，请执行 {{.Value}}。"
 
 [sync_new_directory]
 other = "请用 machine add --remote-dir 选择其他存储根目录，保留原远端目录。"
@@ -240,7 +238,7 @@ other = "队列请求结果未确认（{{.Code}}）。已保存原任务 ID。"
 other = "用 loaf status ID --local 核对原任务绑定，保留远端目录。仅凭此错误无法判断任务是否启动。"
 
 [sync_directory_hint]
-other = "请设置独立的空 remote_dir，或使用已属于当前项目的目录；Loaf 不会接管已有文件。"
+other = "使用 machine add --remote-dir 选择独立的存储根目录，并保留原有文件。"
 [sync_short]
 other = "将当前工作源码同步到受管远端缓存。"
 [upload_short]
@@ -322,7 +320,7 @@ other = "Git 忽略规则：已关闭，Loaf 排除规则仍生效"
 other = "[-- <命令> [参数...]]"
 
 [run_id_arg]
-other = "[任务 ID]"
+other = "完整任务 ID"
 
 [run_short]
 other = "同步项目并启动可找回的后台任务。"
@@ -334,7 +332,7 @@ other = "在任意目录按完整 ID 查询任务。任务键和任务列表限�
 other = "按完整任务 ID 查看或跟踪日志。"
 
 [flag_wait]
-other = "远端接管后最多等待此时长；到期不停止任务。"
+other = "等待本次任务结束。省略时确认提交后返回。"
 
 [flag_max_runtime]
 other = "远端命令运行达到此时限后停止（0s 表示不限时，最长 168h）。"
@@ -1404,13 +1402,7 @@ other = "日志接收端处理失败，已停止观察且未确认当前块；�
 other = "按 ID 等待一个或多个任务。"
 
 [flag_wait_timeout]
-other = "前台观察预算，大于 0s 且不超过 24h；不会停止任务。"
-
-[flag_wait_fail_fast]
-other = "首次确认有任务失败或丢失时结束观察；其他任务继续运行。"
-
-[wait_failed_fast]
-other = "已因任务失败或丢失提前结束等待，未停止任何任务。"
+other = "限制本地等待时间，须为正数。省略时不限时，超时不会停止远端任务。"
 
 [run_duration]
 other = "耗时：{{.Value}}"
@@ -1419,10 +1411,10 @@ other = "耗时：{{.Value}}"
 other = "请指定 1 至 1000 个不同的任务 ID。"
 
 [wait_timeout]
-other = "等待超时必须大于 0s 且不超过 24h。"
+other = "--timeout 必须大于 0s。省略此参数可一直等待。"
 
 [wait_timed_out]
-other = "观察预算结束，仍有未完成或不可达的任务；未停止任何任务。"
+other = "本地等待超时，未停止远端任务。使用相同的任务 ID 执行 loaf wait 可继续等待。"
 
 [wait_summary]
 other = "已完成 {{.Count}}/{{.Total}}；已观察 {{.Matched}}，查询错误 {{.Value}}，末轮中断 {{.Bytes}}。"
@@ -1593,7 +1585,7 @@ other = "已配置 setup：{{.Value}}"
 other = "远端基础目录：{{.Root}}；已解析项目位置：{{.Remote}}"
 
 [run_preview_pull]
-other = "下载基础目录：{{.Root}}；校验和：{{.Value}}"
+other = "下载父目录：{{.Root}}"
 
 [wait_interrupted_row]
 other = "末轮查询中断；保留带时间的上次观察"
@@ -1736,9 +1728,6 @@ other = "查看状态：{{.Value}}"
 [run_next_follow]
 other = "持续日志：{{.Value}}"
 
-[run_wait_finished]
-other = "本次等待已结束，远端任务仍独立继续运行。"
-
 [batch_state_errors]
 other = "本地保存失败：{{.Count}}；未检查：{{.Total}}。"
 
@@ -1746,7 +1735,7 @@ other = "本地保存失败：{{.Count}}；未检查：{{.Total}}。"
 other = "输出：{{.Paths}}"
 
 [preview_wait]
-other = "观察预算：{{.Value}}（不是运行时限）。"
+other = "提交后等待：{{.Value}}"
 
 [preview_max_runtime]
 other = "远端运行时限：{{.Value}}"
@@ -1755,7 +1744,7 @@ other = "远端运行时限：{{.Value}}"
 other = "提交时分配；预览不创建 ID"
 
 [preview_policies]
-other = "日志尾部：{{.Count}} 行；同步：{{.Mode}}。"
+other = "同步：{{.Mode}}"
 
 [input_out_of_range]
 other = "{{.Argument}} 超出支持的数值范围。"
@@ -2486,7 +2475,7 @@ other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
 other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
 [flag_wait_auto_stop]
-other = "仅限原项目。等待任务和下载完成，确认 Loaf 在原云实例上空闲后再请求关机。"
+other = "等待和下载完成后，仅关闭已确认空闲的原云实例。"
 [wait_auto_stop_cloud_only]
 other = "wait --auto-stop 需要至少一个云托管目标。"
 [wait_auto_stop_queue_busy]
@@ -2516,13 +2505,13 @@ other = "最多列出的队列请求数。"
 [flag_run_direct]
 other = "仅本次绕过队列直跑，可能与其他任务同时执行。"
 [flag_run_pull]
-other = "任务成功后自动下载输出，等待时长须大于 0s。"
+other = "任务成功后自动下载输出。须同时指定 --wait。"
 [flag_ssh_config_write]
 other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引入。"
 [flag_sync_checksum]
 other = "按校验和而非大小和修改时间比对文件。"
 [flag_wait_pull]
-other = "下载成功任务的产物。在原项目之外需要指定 --into DIR。"
+other = "将成功任务的产物下载到各自的原项目，或用 --into DIR 指定目录。"
 [flag_webhook]
 other = "远端任务结束时发送通知的 Webhook 地址。"
 [health_autodl_tmp]
@@ -2553,8 +2542,10 @@ other = "队列 {{.Target}}（{{.State}}）：{{.Count}}/{{.Total}} 运行中，
 other = "最后日志片段："
 [run_queue_auto_stop_conflict]
 other = "排队任务不能关闭共享机器。请改用 queue enable --idle-shutdown。"
+[run_timeout_requires_wait]
+other = "run 使用 --timeout 时须指定 --wait。"
 [run_pull_requires_wait]
-other = "--pull 需要等待任务完成（请设置 --wait 大于 0s）。"
+other = "使用 --pull 时须指定 --wait。"
 [run_reason_CANCELED_BEFORE_START]
 other = "启动前已取消"
 [run_reason_HOST_REBOOTED]

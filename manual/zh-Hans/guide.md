@@ -7,7 +7,7 @@
 直接运行实验，人与 Coding Agent 共用同一套命令：
 
 ```bash
-loaf run --wait 30m --pull -- python3 train.py
+loaf run --wait --pull -- python3 train.py
 loaf status
 loaf logs -f
 loaf pull
@@ -59,7 +59,7 @@ loaf check --targets lab-a,lab-b --timeout 20s --trace --json
 ## 运行实验
 
 ```bash
-loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait --pull --json -- python3 train.py --lr 1e-4
 ```
 
 `loaf run` 自动完成前置检查、校验缓存的 Linux helper、按护栏同步工作代码、在项目锁下使用 CoW（`FICLONE`）创建独立工作副本、挂载 `shared_dirs`，并启动事件驱动的后台 Supervisor，无需事先 `init`、`check` 或 `sync`。
@@ -69,8 +69,9 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 - `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。用 `loaf status --job-key KEY --json` 直接查询原任务。
 - `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
 - `--direct` 仅本次绕过自动排队。
-- `run --pull` 在任务成功后自动下载产物并返回 `data.pull`。通过 `--wait` 或 `[run] wait` 设置大于 0s、最多 24h 的等待时长，`--dry-run` 也会检查这一条件。在 `run` 和 `wait` 中使用 `--into DIR` 时须同时指定 `--pull`。
-- `--max-runtime <时长>`：限制直连或排队任务的远端执行时长（默认 `0s`，不限；上限 `168h`）。与 `--wait` 不同，运行超限时 Supervisor 会停止任务，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。可用 `[run] max_runtime` 设置默认值。
+- `run` 确认提交后返回。加 `--wait` 可等到本次任务结束，包含排队时间。`run --wait` 和 `wait ID` 默认不限时，可用 `--timeout 30m` 限制本地等待时间，时长必须为正数。
+- `run --wait --pull` 和 `wait ID --pull` 在任务成功后下载产物并返回 `data.pull`。加 `--into DIR` 可指定下载父目录。
+- `--max-runtime <时长>`：限制直连或排队任务的远端执行时长（默认 `0s`，不限；上限 `168h`）。运行超限时 Supervisor 会停止任务，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。可用 `[run] max_runtime` 设置默认值。
 - `--allow-large`：本次放行默认 50 MiB／单文件与 200 MiB 总量同步护栏。
 - `--shutdown-after 6h` 或 `--shutdown-at 2030-01-02T23:00:00+08:00` 在直连任务启动前设置 AutoDL 普通按量实例的整机关机时间。到点即关机，可能中断任务与下载。详见[关机方式](async.md)。
 - `--auto-stop`：授权在直连任务成功、失败或达到 `--max-runtime` 后停机。队列任务拒绝此参数，请改用 `queue enable --idle-shutdown` 或 `wait --auto-stop`，详见[关机规则](async.md)。
@@ -81,7 +82,7 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 
 保留任务 ID。若 `loaf run` 在同步阶段返回 `NOT_SUBMITTED`，本次没有发送启动或入队请求。修正问题后可以提交新任务。已占用的 `--job-key` 仍绑定原 ID，重新提交时请使用新键。
 
-遇到 `PROJECT_MISMATCH` 时，保留原目录，用 `machine add --remote-dir` 指定其他存储根目录。队列模式下，如需放弃已登记的准备记录，获得授权后在原项目执行 `loaf stop ID`。
+遇到 `PROJECT_MISMATCH` 时，保留原目录，用 `machine add --remote-dir` 指定其他存储根目录。队列模式下，如需放弃已登记的准备记录，获得授权后执行 `loaf stop ID`。
 
 若 `submission` 为 `uncertain`，用 `loaf status ID --json` 查询原任务，不要重提。仅凭超时、查询失败或本地的 `preparing` 记录，无法判断任务是否启动。
 
@@ -132,17 +133,16 @@ loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）
 loaf logs <run-id> -f                       # 实时追踪日志（--json 输出 NDJSON）
 loaf wait r_A r_B --pull --json         # 等待选定任务并自动拉回产物
-loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
 使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
 
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
-- **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
+- **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。读取 `log_tail`，更多日志用 `loaf logs ID`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
 - **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
-- **批量 `wait`：** 冻结显式 ID 或标签匹配集（1–1000 条），贯穿排队与执行等待至 `--timeout`（默认 `30m`，上限 `24h`）。`--fail-fast` 在首次确认 `failed` 或 `lost` 时返回当前批次（`data.failed_fast`），其他任务继续运行。可用 `--pull [--into dir]` 拉回成功产物。单任务直接读 `data.status` 和 `data.timed_out`，多个任务读 `data.runs[]`。取消 `wait` 或 `logs -f` 不会停止远端任务。
+- **等待任务。** 传入 1–1000 个不同的 ID。某个任务失败时会继续等其他任务。单任务直接读 `data.status` 和 `data.timed_out`，多个任务读 `data.runs[]`。超时返回 `WAIT_TIMEOUT`。超时、中断或断线后用 `loaf wait ID` 续等。取消等待或日志跟踪不会停止远端执行。下载失败时只需重试 `loaf pull ID`。
 
 ## 前台机器操作、交互 SSH 与端口转发
 
@@ -224,7 +224,7 @@ loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
 loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
 loaf status --tag ablation --tag seed1
 loaf sync --dry-run --respect-gitignore=false
-loaf run --wait 0s -- python3 train.py
+loaf run -- python3 train.py
 ```
 
 `run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path`、`--tag`、`--status`、`--exclude` 接收字面值并可重复传入（`--path` 不做通配符展开）。`check --targets`、`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。

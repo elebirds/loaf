@@ -19,7 +19,7 @@ func TestMismatchedLocatorNeverDeploysOrExecutes(t *testing.T) {
     }
     for _, operation := range []func() error{
         func() error { _, err := service.Runs.Observe(context.Background(), ref, 0, 0, true); return err },
-        func() error { _, err := service.Runs.Follow(context.Background(), ref, 0, 0, true, nil); return err },
+        func() error { _, err := service.Runs.Follow(context.Background(), ref, 0, true, nil); return err },
         func() error { _, err := service.Runs.Stop(context.Background(), ref, nil, true); return err },
         func() error { _, err := service.Preview(context.Background(), ref, true, false, false); return err },
         func() error { _, err := service.Clean(context.Background(), cleanResult(ref), true); return err },

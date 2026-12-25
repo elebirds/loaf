@@ -28,7 +28,6 @@ exclude = ["scratch/", "!weights/small.pt"]
 
 [outputs]
 paths = ["outputs", "checkpoints"]
-
 ```
 
 ### Target and remote directory
@@ -67,32 +66,6 @@ exclude = ["scratch/"]
 
 [run]
 max_runtime = "12h"
-
-[notify]`),
-and cloud settings (`[cloud]`, `[resources.<profile>]`).
-
-```toml
-format_version = 1
-language = "en"
-
-[sync]
-mode = "mirror"
-respect_gitignore = true
-exclude = ["scratch/"]
-
-[run]
-
-[logs]
-tail = 100
-
-[stop]
-grace = "10s"
-
-[status]
-limit = 20
-
-[exec]
-cwd = ""
 
 [notify]
 webhook = "https://hooks.example/loaf"

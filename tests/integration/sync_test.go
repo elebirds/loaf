@@ -459,7 +459,7 @@ printf 'read uploaded input and retained sibling\n'`
         !slices.Equal(preview.Data.EnvironmentKeys, []string{"INPUT_FILE"}) || strings.Contains(string(out), file) {
         t.Fatalf("environment preview: exit=%d %s", code, out)
     }
-    code, out = cli(t, project, append([]string{"run", "--wait", "10s", "--json"}, args...)...)
+    code, out = cli(t, project, append([]string{"run", "--wait", "--timeout", "10s", "--json"}, args...)...)
     var run struct {
         Data execution.View `json:"data"`
     }

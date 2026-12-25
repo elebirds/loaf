@@ -38,7 +38,7 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 
 ### 提交、状态 Schema 与清理
 
-客户端在同步前先以 `preparing` 保存 Run ID 与冻结绑定；源码写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。发出启动或入队请求前保存 `uncertain`，确认后分别记为 `submitted` 或 `queued`。未启动的准备记录不进入历史和标签等待；丢失响应时查询原 ID，不重放请求。
+客户端在同步前先以 `preparing` 保存 Run ID 与冻结绑定；源码写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。发出启动或入队请求前保存 `uncertain`，确认后分别记为 `submitted` 或 `queued`。未启动的准备记录不进入历史和等待列表；丢失响应时查询原 ID，不重放请求。
 
 v1.0 SQLite 布局：
 - **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 6**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），单次 CLI 生命周期复用连接池。
@@ -76,6 +76,6 @@ LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
 go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
 ```
 
-集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--fail-fast`、`stop ID1 ID2`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
+集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--timeout`、`stop ID1 ID2`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
 
 维护者通过显式推送 `vX.Y.Z` 或预发布标签触发发布流程：CI 运行全部检查与 SSH 集成测试、执行 `scripts/build.sh`、签署来源证明并创建 GitHub Release。

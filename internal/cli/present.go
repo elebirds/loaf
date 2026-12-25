@@ -12,9 +12,8 @@ import (
 
 type waitedRun struct {
     execution.View
-    TimedOut   bool `json:"timed_out"`
-    FailedFast bool `json:"failed_fast,omitempty"`
-    Examined   bool `json:"examined"`
+    TimedOut bool `json:"timed_out"`
+    Examined bool `json:"examined"`
 }
 
 func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
@@ -83,18 +82,9 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printRun(out, r, l)
     case waitedRun:
         printRunDetail(out, r.View, l, true)
-        if r.FailedFast {
-            fmt.Fprintln(out, l.Text("wait_failed_fast"))
-        }
     case execution.WaitResult:
         for _, v := range r.Runs {
             printRunDetail(out, v, l, true)
-        }
-        if r.TimedOut {
-            fmt.Fprintln(out, l.Text("wait_timed_out"))
-        }
-        if r.FailedFast {
-            fmt.Fprintln(out, l.Text("wait_failed_fast"))
         }
         if r.StateErrors > 0 || r.Unexamined > 0 {
             fmt.Fprintln(out, l.Text("batch_state_errors", map[string]any{"Count": r.StateErrors, "Total": r.Unexamined}))

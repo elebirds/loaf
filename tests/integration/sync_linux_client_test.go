@@ -29,8 +29,8 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     command(t, "docker", "cp", config, f.id+":/tmp/linux-client/config")
     command(t, "docker", "exec", f.id, "chown", "-R", "researcher:researcher", "/tmp/linux-client")
     command(t, "docker", "exec", f.id, "chmod", "0600", "/tmp/linux-client/identity")
-    root := "/home/researcher/linux 'quoted' mirror space"
-    f.shell(`set -eu; tar -xzf /tmp/linux-client/package.tar.gz -C /tmp/linux-client; cd /tmp/linux-project; printf code >'中文 space.py'; printf literal >'back\slash[1]*?.py'; printf secret >.env; ln -s '中文 space.py' linked.py; printf 'remote_dir = "%s"\n' "$1" >loaf.toml`, root)
+    base := "/home/researcher/linux 'quoted' mirror space"
+    f.shell(`set -eu; tar -xzf /tmp/linux-client/package.tar.gz -C /tmp/linux-client; cd /tmp/linux-project; printf code >'中文 space.py'; printf literal >'back\slash[1]*?.py'; printf secret >.env; ln -s '中文 space.py' linked.py`)
     invokeRaw := func(args ...string) []byte {
         t.Helper()
         // All client configuration, credentials, and project data are fixture-owned.
@@ -45,7 +45,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
         }
         return out
     }
-    invoke("machine", "add", "self", "--ssh", "ssh -F /tmp/linux-client/config self", "--json")
+    invoke("machine", "add", "self", "--remote-dir", base, "--ssh", "ssh -F /tmp/linux-client/config self", "--json")
     invoke("machine", "use", "self", "--json")
     if out := invokeRaw("exec", "--", "printf", "%s", "linux 前台"); string(out) != "linux 前台" {
         t.Fatal(string(out))
@@ -68,23 +68,24 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     }
     // GNU rsync must not inject -l after SSH's -- when an endpoint includes a
     // user. Exercise both upload and download with this connection form.
-    invoke("machine", "add", "self", "--ssh", "ssh -F /tmp/linux-client/config researcher@self", "--replace", "--json")
+    invoke("machine", "add", "self", "--remote-dir", base, "--ssh", "ssh -F /tmp/linux-client/config researcher@self", "--replace", "--json")
     out := invoke("sync", "--json")
     var result struct {
         Data struct {
-            ChangedFiles int `json:"changed_files"`
+            RemoteDir    string `json:"remote_dir"`
+            ChangedFiles int    `json:"changed_files"`
             Policy       struct{ Mode string }
         }
     }
-    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || result.Data.Policy.Mode != "mirror" {
+    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || result.Data.Policy.Mode != "mirror" || !strings.HasPrefix(result.Data.RemoteDir, base+"/p_") {
         t.Fatal(string(out))
     }
-    f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, root)
-    out = invoke("run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf result >outputs/result.txt; printf 'linux 中文\\n'; exit 7")
+    f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, result.Data.RemoteDir)
+    out = invoke("run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf result >outputs/result.txt; printf 'linux 中文\\n'; exit 7")
     var ran struct {
         Data execution.View `json:"data"`
     }
-    if json.Unmarshal(out, &ran) != nil || ran.Data.Status != "failed" || ran.Data.ExitCode == nil || *ran.Data.ExitCode != 7 || ran.Data.Log == nil || !strings.Contains(ran.Data.Log.Text, "linux 中文") {
+    if json.Unmarshal(out, &ran) != nil || ran.Data.Status != "failed" || ran.Data.ExitCode == nil || *ran.Data.ExitCode != 7 || ran.Data.Log != nil || !strings.Contains(ran.Data.LogTail, "linux 中文") {
         t.Fatal(string(out))
     }
     failed := ran.Data

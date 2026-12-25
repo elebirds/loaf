@@ -8,7 +8,7 @@ or owning state. Command details live in the public guide and nearby tests.
 - Save the Run ID and frozen location as `preparing` before sync; save
   `uncertain` before sending launch or enqueue. Record `submitted` after launch
   acceptance, or `queued` after enqueue acceptance. Preparation failures keep
-  their identity but stay out of history and tag wait. Per-Run observations
+  their identity but stay out of history and wait. Per-Run observations
   never start or wake work.
 - Receive holds the project lock through source syncing into `cache/` and CoW
   (`FICLONE` with `copy_file_range` fallback) copying into an independent run work

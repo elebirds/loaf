@@ -118,7 +118,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     if runtime.GOOS == "windows" {
         literalName = "outputs/literal[1]"
     }
-    started := runCLI(t, project, "run", "--wait", "5s", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf literal >`+ssh.Quote(literalName)+`; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; exit 7`)
+    started := runCLI(t, project, "run", "--wait", "--timeout", "5s", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs checkpoints; printf metrics >'outputs/中文 space.json'; printf literal >`+ssh.Quote(literalName)+`; printf weights >checkpoints/model.bin; ln -s '中文 space.json' outputs/latest; exit 7`)
     if started.Status != "failed" {
         t.Fatal(started)
     }
@@ -341,7 +341,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     project := stopProject(t, f)
     sourceFile(t, project, "loaf.toml", "shared_dirs = [\"data\", \".venv\"]\n[run]\nsetup = \"export FOO=bar\"\n[outputs]\npaths = [\"outputs\"]\n")
 
-    first := runCLI(t, project, "run", "--wait", "10s", "--json", "--", "/bin/sh", "-c",
+    first := runCLI(t, project, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/sh", "-c",
         `set -eu; printf 'FOO=%s|PY=%s\n' "$FOO" "$PYTHONUNBUFFERED"; printf 'persisted-across-runs' > data/cache.txt; printf 'venv-ok' > .venv/marker`)
     if first.Status != "succeeded" || first.Log == nil || !strings.Contains(first.Log.Text, "FOO=bar|PY=1") {
         t.Fatalf("first run failed setup/env/shared_dirs: %+v", first)

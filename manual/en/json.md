@@ -28,10 +28,10 @@ explicit queries such as `loaf machine list --json`, `loaf status --json`, and
 
 ### Task result fields (`View`)
 
-Within the same local state, pass the full `data.run_id` to `status`, `logs`
-or `wait` from any directory. `status ID --local` returns the original
-`data.project_root`. Outside the submitting project, specify `--into DIR`
-for `pull` and `wait --pull`. Run `wait --auto-stop` in the original project.
+With the same local state, use full IDs from any directory for `status`, `logs`,
+`wait`, `outputs`, `pull`, `stop` and `clean`. `status ID --local` returns
+`data.project_root`. Downloads go to the original project's `loaf-results/ID`.
+Use `--into DIR` to redirect them or if that project has moved.
 
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
@@ -68,10 +68,8 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   timestamp is unknown and clamped to zero if clocks disagree. It is not
   the workload's `--max-runtime` counter.
 - `log` and `log_tail`: `log` has `text`, `offset` (bytes), and `truncated`.
-  Status and wait can attach a failure excerpt as `log_tail` (last 60 lines,
-  at most 32 KiB). Finite `run --wait --json` puts an available `failed` or
-  `lost` excerpt in `log.text` with the same cap and omits a duplicate
-  `log_tail`. Use `logs` to request more.
+  `status`, `run --wait` and `wait` put available failure output in `log_tail`
+  for `failed` and `lost` runs (last 60 lines, at most 32 KiB). Use `logs ID` for more.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
 - `auto_stop` reports shutdown for `run --auto-stop` or single-run `wait --auto-stop`
@@ -93,7 +91,7 @@ For saved work, `version` retains its origin software identity. From formal
 `v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see
 [upgrading](upgrading.md).
 
-Timestamps are RFC3339 with an explicit timezone. `wait_millis`, `max_runtime_millis`,
+Timestamps are RFC3339 with an explicit timezone. `timeout_millis`, `max_runtime_millis`,
 `stop_grace_millis`, `idle_shutdown_millis`, and `elapsed_millis` are
 milliseconds; log offsets and file sizes are bytes. Resource prices are decimal
 CNY strings (compute per whole instance/hour; storage per day). GPU memory is
@@ -103,24 +101,24 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 
 | Command | Finite `data` shape |
 | --- | --- |
-| `run`, `status ID`, `status --job-key KEY`, `stop [ID]`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
+| `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
 | `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
-| `run --dry-run` | `run_mode` (`auto` or `direct`), normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
+| `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
 | `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
 | `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
 | `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
-| `pull [ID] [--into DIR]` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
-| `pull ID1 ID2 … [--into DIR]` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the configured parent or `--into DIR` |
+| `pull ID [--into DIR]` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
+| `pull ID1 ID2 … [--into DIR]` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the original project’s `loaf-results` or `--into DIR` |
 | `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. Batch uses `checks[]` and counts. |
-| `wait` (one selected run, including a single tag match) | Task `View` with `timed_out`, `examined` (booleans), optional `failed_fast`, `pull` and `auto_stop` |
-| `wait` (multiple runs) | `runs[]` (each with available failure `log_tail` or a confirmed `pull`), `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out`, `failed_fast: true` if a confirmed failure ended the wait, and optional `auto_stops[]` (same fields as `View.auto_stop`) |
+| `run --wait`, `wait ID` | Task `View` with `timed_out`, `examined` (booleans), optional `pull` and `auto_stop` |
+| `wait` (multiple runs) | `runs[]` (each with available failure `log_tail` or a confirmed `pull`), `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out`, and optional `auto_stops[]` (same fields as `View.auto_stop`) |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
-| `queue list/enable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
+| `queue list/enable/disable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
 | `cloud search` | `plan`, `matches[]`, `offers: null`, `examined`, `complete`, `observed_at`, optional `scan_offset`/`next_offset`/`has_more`; optional `rejected_summary` (reason → count) and, with `--show-rejected`, `rejected` (offer ID → reason array) |
 | `cloud catalog gpu/region/image` | Account/product, canonical `items`, `examined`/`complete` coverage, and `observed_at` |
 | `cloud profile list/show/save/remove` | Profile names/scopes and merged `plan` with field sources |
@@ -140,8 +138,9 @@ Lists preserve partial success. In `status`, `limit` bounds eligible entries
 examined, not matches; unresolved rows stay visible. For `OUTPUT_MISSING`,
 inspect `downloaded_paths` and `missing_paths`. `changed_files` is omitted when
 transfer completion is unverified. An upload preview omits all transfer fields.
-`wait --fail-fast` retains the full selection, including pending rows. It
-reports a workload outcome; exit 0 with `failed_fast: true` is valid.
+A wait has no deadline unless you set `--timeout`. On `WAIT_TIMEOUT`, read
+`data.timed_out` and the original IDs. Wait again without resubmitting.
+Query failures return an error separately from workload outcomes.
 
 ### Cloud query and binding fields
 
@@ -248,7 +247,7 @@ Examples:
   Reclaimed runs omit data actions.
 - With `NOT_SUBMITTED`, direct runs omit follow-up commands. Queued runs
   offer `cancel_preparation` (`loaf stop ID`, `requires_confirmation: true`)
-  to abandon the preparation in its original project.
+  to abandon the preparation.
 - Eligible finished cloud runs may suggest `stop_instance` with explicit confirmation.
 - Standard `cloud start` returning `NO_STOCK` suggests `wait_gpu` first.
   Alias-based recovery also offers `start_no_gpu`

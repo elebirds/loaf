@@ -296,7 +296,7 @@ func runFixture(t *testing.T) (testOptions, *runRemote) {
 func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
     o, remote := runFixture(t)
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "--lang", lang, "run", "--wait", "1s", "--json", "--", "python", "a b.py", "--lang", "not-a-cli-flag")
+        code, out, stderr := run(t, o, "--lang", lang, "run", "--wait", "--timeout", "1s", "--json", "--", "python", "a b.py", "--lang", "not-a-cli-flag")
         if code != 0 || stderr != "" {
             t.Fatal(code, out, stderr)
         }
@@ -310,6 +310,13 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
         if len(remote.req.Args) != 4 || remote.req.Args[1] != "a b.py" || remote.req.Args[3] != "not-a-cli-flag" {
             t.Fatal(remote.req)
         }
+        var waited struct{ Data waitedRun }
+        code, resumed, stderr := run(t, o, "wait", response.Data.ID, "--json")
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(resumed), &waited) != nil || waited.Data.ID != response.Data.ID ||
+            !waited.Data.Examined || waited.Data.TimedOut || waited.Data.Log != nil || response.Data.Log != nil ||
+            waited.Data.LogTail != "中文 log\n" || waited.Data.LogTail != response.Data.LogTail || !strings.Contains(out, `"timed_out":false`) {
+            t.Fatal(out, resumed, stderr)
+        }
         code, out, stderr = run(t, o, "--lang", lang, "logs", remote.req.RunID, "-f", "--json")
         if code != 0 || stderr != "" || len(strings.Split(strings.TrimSpace(out), "\n")) != 2 || !strings.Contains(out, `"type":"end"`) {
             t.Fatal(code, out, stderr)
@@ -322,7 +329,7 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
             }
         }
     }
-    for _, args := range [][]string{{"run", "--json", "python"}, {"run", "--wait", "-1s", "--json"}, {"run", "--queue", "--direct", "--json", "--", "true"}, {"status", "--wait", "1s", "--json"}, {"status", "--limit", "0", "--json"}, {"logs", "--tail", "-1", "--json"}, {"logs", "--target", "lab", "--json"}} {
+    for _, args := range [][]string{{"run", "--json", "python"}, {"run", "--wait", "-1s", "--json"}, {"run", "--wait=0s", "--json"}, {"run", "--queue", "--direct", "--json", "--", "true"}, {"status", "--wait", "1s", "--json"}, {"status", "--limit", "0", "--json"}, {"logs", "--tail", "-1", "--json"}, {"logs", "--target", "lab", "--json"}} {
         code, out, stderr := run(t, o, args...)
         if code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
@@ -333,7 +340,7 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
 func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     o, remote := runFixture(t)
     o.Runs.Metadata = o.State
-    code, out, stderr := run(t, o, "run", "--wait", "0s", "--max-runtime", "1ns", "--name", "Pilot 1",
+    code, out, stderr := run(t, o, "run", "--max-runtime", "1ns", "--name", "Pilot 1",
         "--job-key", "train/pilot-1", "--webhook", "https://example.invalid/terminal", "--json", "--", "true")
     if code != 0 || stderr != "" || remote.req.MaxRuntimeMillis != 1 || remote.req.JobKey != "train/pilot-1" ||
         remote.req.Name != "Pilot 1" || remote.req.Target != "lab" || remote.req.WebhookURL != "https://example.invalid/terminal" {
@@ -386,12 +393,12 @@ func TestPartialStatusKeepsSuccessfulRows(t *testing.T) {
 
 func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
     o, remote := runFixture(t)
-    code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "1s", "--", "python", "train.py")
+    code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "--timeout", "1s", "--", "python", "train.py")
     if code != 0 || strings.Count(out, "中文 log") != 1 || !strings.Contains(out, "失败") || !strings.Contains(stderr, "正在同步") || !strings.Contains(stderr, "远端已接管") {
         t.Fatal(code, out, stderr)
     }
     os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand = 'python train.py'\n"), 0600)
-    code, out, stderr = run(t, o, "run", "--wait", "0s", "--json")
+    code, out, stderr = run(t, o, "run", "--json")
     if code != 0 || stderr != "" || strings.Contains(out, `"log"`) {
         t.Fatal(code, out, stderr)
     }
@@ -429,11 +436,11 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
     _ = os.WriteFile(filepath.Join(o.CWD, ".env"), []byte("credential-secret"), 0600)
     o.Runs = nil
     o.Checker = nil
-    code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--wait", "0s", "--max-runtime", "0s", "--json")
+    code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--max-runtime", "0s", "--json")
     var r struct {
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.WaitMillis != 0 ||
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.ExistingProjectID != "" || r.Data.Wait ||
         r.Data.MaxRuntimeMillis != 0 || !strings.Contains(out, `"max_runtime_millis":0`) || strings.Contains(out, `"provenance"`) || r.Data.Source.Bytes <= 0 {
         t.Fatal(code, out, stderr)
     }
@@ -471,7 +478,7 @@ func TestTerminalRunKeepsProgramFlagsAndAllowsSSHInput(t *testing.T) {
         return readySSHReport(ctx, target, dir, batch)
     })
     o.Interactive, o.In = true, noInput{t}
-    code, out, stderr := run(t, o, "run", "--wait", "0s", "--", "echo", "-i", "--interactive", "--json")
+    code, out, stderr := run(t, o, "run", "--", "echo", "-i", "--interactive", "--json")
     if code != 0 || out == "" || !checked || remote.launches != 1 || len(remote.req.Args) != 4 || strings.Join(remote.req.Args, "|") != "echo|-i|--interactive|--json" {
         t.Fatal(code, out, stderr, remote.req.Args, remote.launches)
     }

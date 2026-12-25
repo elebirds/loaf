@@ -22,11 +22,11 @@ type RunPreview struct {
     RemoteBase        string              `json:"remote_base"`
     RemoteDirectory   string              `json:"remote_directory,omitempty"`
     ExistingProjectID string              `json:"existing_project_id,omitempty"`
-    WaitMillis        int64               `json:"wait_millis"`
+    Wait              bool                `json:"wait"`
+    TimeoutMillis     int64               `json:"timeout_millis,omitempty"`
     MaxRuntimeMillis  int64               `json:"max_runtime_millis"`
-    Tail              int                 `json:"tail"`
     Outputs           []string            `json:"outputs"`
-    Pull              config.PullPolicy   `json:"pull"`
+    Pull              *config.PullPolicy  `json:"pull,omitempty"`
     Source            sources.Plan        `json:"source"`
     Metadata          task.RunMetadata    `json:"metadata"`
     JobKey            string              `json:"job_key,omitempty"`

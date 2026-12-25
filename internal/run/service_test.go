@@ -302,7 +302,7 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
         Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 456},
         Log:    wire.LogChunk{Text: "started\n"},
     }})}
-    got, err := service.Follow(context.Background(), ref, 0, 100, true, nil)
+    got, err := service.Follow(context.Background(), ref, 100, true, nil)
     if err != nil || got.Submission != "submitted" {
         t.Fatalf("Follow did not promote queued run: got=%+v err=%v", got, err)
     }
@@ -338,7 +338,7 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
                 {Type: "chunk", Record: &ended, Log: wire.LogChunk{Text: tc.after}},
                 {Type: "end", Record: &ended},
             })}
-            got, err := service.Follow(t.Context(), submitted.Ref, time.Second, 100, true, nil)
+            got, err := service.Follow(t.Context(), submitted.Ref, 100, true, nil)
             if err != nil || got.Status != tc.status || got.Log != nil || got.LogTail != tc.want || !utf8.ValidString(got.LogTail) {
                 t.Fatalf("follow %s: tail=%d bytes (want %d) err=%v", got.Status, len(got.LogTail), len(tc.want), err)
             }
@@ -374,14 +374,8 @@ func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
     if err != nil || v.DurationMillis == nil || *v.DurationMillis != 20 || v.Log == nil || v.LogTail != "" {
         t.Fatalf("explicit logs repeated failure tail or changed duration: %+v %v", v, err)
     }
-    v.CapFailureLog()
-    b, err := json.Marshal(v)
-    if err != nil || strings.Contains(string(b), `"log_tail":`) || !strings.Contains(string(b), `"duration_millis":20`) ||
-        v.Log == nil || v.Log.Text != strings.Repeat("new\n", 60) || !v.Log.Truncated {
-        t.Fatal("incorrect failure summary", err)
-    }
     cached, err := s.ObserveCached(t.Context(), started.Ref, 0, 0, true, false)
-    if err != nil || cached.LogTail != v.Log.Text || cached.Log != nil || cached.DurationMillis == nil || *cached.DurationMillis != 20 {
+    if err != nil || cached.LogTail != strings.Repeat("new\n", 60) || cached.Log != nil || cached.DurationMillis == nil || *cached.DurationMillis != 20 {
         t.Fatalf("cached projection: duration=%v log bytes=%d err=%v", cached.DurationMillis, len(cached.LogTail), err)
     }
     log = strings.Repeat("界", 12000)

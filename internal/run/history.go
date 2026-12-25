@@ -190,28 +190,10 @@ type historyObservation struct {
 }
 
 func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, refresh bool) []historyObservation {
-    return s.observeBounded(ctx, refs, batch, refresh, 0, nil, func(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
-        return s.ObserveCached(ctx, ref, wait, tail, batch, refresh)
-    })
-}
-
-func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, refresh bool, perRun time.Duration, stopWhen func(historyObservation) bool, observe func(context.Context, task.RunRef, time.Duration, int, bool) (View, error)) []historyObservation {
     observations := make([]historyObservation, len(refs))
     if len(refs) == 0 {
         return observations
     }
-    var halt context.CancelFunc
-    if stopWhen != nil {
-        ctx, halt = context.WithCancel(ctx)
-        defer halt()
-    }
-    record := func(idx int, item historyObservation) {
-        observations[idx] = item
-        if halt != nil && stopWhen(item) {
-            halt()
-        }
-    }
-
     // Batch by frozen binding. Queued runs with no accepted remote record
     // also get one read of their outstanding admission facts.
     var remainingIdx []int
@@ -221,9 +203,9 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
     groups := map[batchKey][]int{}
     var groupOrder []batchKey
     for i, ref := range refs {
-        if !refresh && perRun == 0 && currentVersion(ref) == nil {
+        if !refresh && currentVersion(ref) == nil {
             if cached, ok := s.CachedTerminalView(ref); ok {
-                record(i, historyObservation{view: cached, examined: true})
+                observations[i] = historyObservation{view: cached, examined: true}
                 continue
             }
         }
@@ -256,7 +238,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
         if err != nil {
             for _, idx := range idxs {
                 ref := refs[idx]
-                record(idx, s.batchObservation(ctx, ref, view(ref, nil), err))
+                observations[idx] = s.batchObservation(ctx, ref, view(ref, nil), err)
             }
             continue
         }
@@ -281,7 +263,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             }
             for _, idx := range idxs {
                 ref := refs[idx]
-                record(idx, s.batchObservation(ctx, ref, view(ref, nil), queryErr))
+                observations[idx] = s.batchObservation(ctx, ref, view(ref, nil), queryErr)
             }
             continue
         }
@@ -297,12 +279,12 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             }
             if rec == nil {
                 qErr := fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-                record(idx, s.batchObservation(ctx, ref, view(ref, nil), qErr))
+                observations[idx] = s.batchObservation(ctx, ref, view(ref, nil), qErr)
                 continue
             }
             if !matching(ref, rec) {
                 qErr := fault.New("BAD_RESPONSE", "run_query", nil)
-                record(idx, s.batchObservation(ctx, ref, view(ref, nil), qErr))
+                observations[idx] = s.batchObservation(ctx, ref, view(ref, nil), qErr)
                 continue
             }
             v := view(ref, rec)
@@ -313,7 +295,7 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             saveErr := s.confirmObservation(ctx, &v, rec)
             item := s.batchObservation(ctx, ref, v, nil)
             item.err = errors.Join(saveErr, item.err)
-            record(idx, item)
+            observations[idx] = item
         }
         if len(queueIdx) == 0 || ctx.Err() != nil {
             continue
@@ -339,14 +321,14 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
             admission, ok := admissions[ref.ID]
             if ok && admission.RunID == ref.ID && admission.ID == ref.QueueRequestID && admission.ProjectID == ref.ProjectID {
                 if rejected, ok := queueRejection(ref, &admission, now); ok {
-                    record(idx, s.batchObservation(ctx, ref, rejected, nil))
+                    observations[idx] = s.batchObservation(ctx, ref, rejected, nil)
                     continue
                 }
                 switch admission.State {
                 case "preparing", "queued", "dispatching", "canceled":
                     if ref.Submission != "submitted" {
                         v := queueSnapshot(ref, &admission, now)
-                        record(idx, s.batchObservation(ctx, ref, v, nil))
+                        observations[idx] = s.batchObservation(ctx, ref, v, nil)
                         continue
                     }
                 }
@@ -373,15 +355,9 @@ func (s Service) observeBounded(ctx context.Context, refs []task.RunRef, batch, 
                 if ctx.Err() != nil {
                     return
                 }
-                query, cancel := context.WithCancel(ctx)
-                if perRun > 0 {
-                    cancel()
-                    query, cancel = context.WithTimeout(ctx, perRun)
-                }
-                observed, err := observe(query, refs[idx], 0, 0, batch)
-                cancel()
+                observed, err := s.ObserveCached(ctx, refs[idx], 0, 0, batch, refresh)
                 observed.Log = nil
-                record(idx, historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil && observed.ObservedAt.IsZero()})
+                observations[idx] = historyObservation{view: observed, err: err, examined: true, interrupted: err != nil && ctx.Err() != nil && observed.ObservedAt.IsZero()}
             }
         }()
     }

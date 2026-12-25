@@ -7,7 +7,7 @@
 Run experiments directly; the same commands serve people and coding agents:
 
 ```bash
-loaf run --wait 30m --pull -- python3 train.py
+loaf run --wait --pull -- python3 train.py
 loaf status
 loaf logs -f
 loaf pull
@@ -78,7 +78,7 @@ Need an AutoDL GPU instead of a static SSH machine? See
 ## Run an experiment
 
 ```bash
-loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json -- python3 train.py --lr 1e-4
+loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait --pull --json -- python3 train.py --lr 1e-4
 ```
 
 `loaf run` checks prerequisites, deploys/verifies the cached Linux helper,
@@ -99,12 +99,14 @@ Key flags on `loaf run`:
   echo the values into results or logs. Your workload can still print its own
   environment.
 - `--direct` bypasses automatic queuing for this submission only.
-- `run --pull` downloads outputs on success and returns `data.pull`. Set a
-  positive wait of up to 24 hours with `--wait` or `[run] wait`. The same
-  check applies to `--dry-run`. On `run` and `wait`, use `--into DIR` with `--pull`.
+- `run` returns after submission. Add `--wait` to follow that run through
+  queuing and execution. Both `run --wait` and `wait ID` wait without a deadline
+  unless you set a positive `--timeout`, for example `--timeout 30m`.
+- Use `run --wait --pull` or `wait ID --pull` to download successful outputs.
+  Read `data.pull` for the result. Add `--into DIR` to change the download parent.
 - `--max-runtime <duration>`: cap remote execution for a direct or queued run
-  (default `0s`, unlimited; maximum `168h`). Unlike `--wait`, this stops the
-  workload: the Supervisor reports `status: "stopped"` and
+  (default `0s`, unlimited; maximum `168h`). The Supervisor stops the
+  workload and reports `status: "stopped"` and
   `reason: "MAX_RUNTIME_EXCEEDED"` on expiry. Set a default in `[run] max_runtime`.
 - `--allow-large`: bypass the default 50 MiB/file and 200 MiB total sync
   guardrail for this invocation.
@@ -204,7 +206,6 @@ loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
 loaf logs <run-id> -f                       # Live follow (NDJSON with --json)
 loaf wait r_A r_B --pull --json         # Wait for the selected runs and pull outputs
-loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
 With the same local state, use full IDs from any directory for `status`,
@@ -219,8 +220,7 @@ Use `status ID --local` to find the submitting directory without SSH.
   same machine are queried together via a single `status-batch` RPC. Pass
   `--refresh` to re-query remote hosts for terminal runs.
 - **Failure context:** Loaf attaches up to 60 lines (32 KiB) for a
-  `failed` or `lost` run. Read `log.text` if present (such as finite
-  `run --wait --json`), otherwise `log_tail`. Use `loaf logs` for more.
+  `failed` or `lost` run in `log_tail`. Use `loaf logs ID` for more.
 - **Host reboot self-healing (`lost`):** If a remote host reboots (`boot_id`
   mismatch), Loaf automatically transitions active records to terminal
   `status: "lost"`, `reason: "HOST_REBOOTED"`, freeing any held queue slot.
@@ -230,14 +230,12 @@ Use `status ID --local` to find the submitting directory without SSH.
 - **Filtering history:** Filter `loaf status` with `--status`, `--name`,
   `--tag` (repeatable, AND-matched), `--target`, `--since`, `--until`
   (RFC3339), and `--limit` (default 20, range 1–1000).
-- **Batch `wait`:** Freezes explicit run IDs or tag-matched runs (1–1000),
-  waits through queuing and execution up to `--timeout` (default `30m`, max
-  `24h`), and optionally auto-pulls succeeded runs (`--pull [--into dir]`).
-  `--fail-fast` returns the batch on the first confirmed `failed` or `lost`
-  run, marks `data.failed_fast`, and leaves the other runs alone.
-  For one selected task, read `data.status` and `data.timed_out` directly.
-  For multiple tasks, read `data.runs[]`.
-  Canceling `wait` or `logs -f` never stops remote execution.
+- **Waiting.** Pass 1–1000 distinct IDs. Loaf waits for all selected runs,
+  including when one fails. For one run, read `data.status` and `data.timed_out`.
+  For several runs, read `data.runs[]`. A timeout returns `WAIT_TIMEOUT`.
+  Resume with `loaf wait ID` after a timeout, interruption or connection failure.
+  Canceling a wait or log stream leaves the runs alone. After a download
+  failure, retry only `loaf pull ID`.
 
 ## Foreground machine commands, SSH, and port forwarding
 
@@ -369,7 +367,7 @@ loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
 loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
 loaf status --tag ablation --tag seed1
 loaf sync --dry-run --respect-gitignore=false
-loaf run --wait 0s -- python3 train.py
+loaf run -- python3 train.py
 ```
 
 `--json` after the `run --` or `exec --` separator belongs to the remote

@@ -32,7 +32,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |
 | `loaf queue` | `loaf queue` | Queue work on one machine with optional FIFO dispatch. |
 | `loaf queue list` | `loaf queue list` | List the selected machine’s queue and shared capacity. |
-| `loaf queue enable` | `loaf queue enable --slots 1` | Enable automatic FIFO for this machine and SSH user. |
+| `loaf queue enable` | `loaf queue enable --target gpu` | Enable automatic FIFO for this machine and SSH user. |
 | `loaf queue disable` | `loaf queue disable --target gpu` | Disable FIFO and idle shutdown when the machine is idle. |
 | `loaf queue pause` | `loaf queue pause` | Pause new dispatch; running tasks continue. |
 | `loaf queue resume` | `loaf queue resume` | Resume dispatch from the saved queue. |
@@ -113,15 +113,15 @@ Use `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges an
 
 Commands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.
 
-`logs`, `outputs` and `pull` select the latest submitted or uncertain task when its ID is omitted. `stop` defaults to the same selection unless given run IDs or tags. `wait` needs explicit IDs or tags; `clean` always needs explicit IDs. Additional common calls:
+Use explicit run IDs for `logs`, `outputs`, `wait`, `pull`, `stop` and `clean`. With the same local state, they work from any directory. Bare `status` lists the current project.
 
 ```bash
 loaf run
-loaf run -e MODE=pilot -- python3 train.py
+loaf run --wait --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
 loaf stop ID1 ID2
-loaf wait ID1 ID2 --fail-fast
+loaf wait ID1 ID2 --pull
 loaf pull ID1 ID2
 loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b

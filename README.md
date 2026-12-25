@@ -71,7 +71,7 @@ with your SSH Host alias and run:
 cd examples/cpu
 loaf machine add lab --ssh lab-gpu
 loaf machine use lab
-loaf run --wait 10s --pull
+loaf run --wait --pull
 ```
 
 The task finishes with `succeeded` and downloads
@@ -107,7 +107,7 @@ loaf cloud start gpu --no-gpu -y
 loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute-hourly-price 3.00 -y
 
 # Dedicated instance. Pull results, then request shutdown if Loaf is idle.
-loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
 
 # Enable FIFO once for the remote SSH user. Add --direct for a one-off bypass.
 loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
@@ -133,10 +133,11 @@ Give your coding agent [loaf](skills/loaf/SKILL.md) for execution and
 On a configured machine, submit, wait and download in one call.
 
 ```bash
-loaf run --target gpu --wait 30m --pull --json -- python3 train.py
+loaf run --target gpu --wait --pull --json -- python3 train.py
 ```
 
-If the wait expires, continue in the same project with `loaf wait RUN_ID --pull --json`.
+Waiting has no default deadline. Add `--timeout 30m` to limit local waiting.
+After a timeout, continue with `loaf wait RUN_ID --pull --json` from any directory using the same local state.
 Use `loaf pull ID1 ID2` to retrieve several runs later. Add `--into DIR` to download one or more runs to `DIR/<run-id>`.
 If you submitted with a job key and only have that key, use
 `loaf status --job-key KEY --json` to get the original ID and status together.

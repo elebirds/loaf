@@ -11,21 +11,21 @@ Direct `loaf run` needs neither a queue nor a webhook.
 
 ## Share one GPU across projects
 
-Use one local alias `gpu` and one remote SSH user. With approval and a budget,
+Here `gpu` names the shared machine. With approval and a budget,
 [wait for a GPU on the original AutoDL instance](cloud.md#wait-for-gpus-on-the-original-standard-host)
 with `cloud start` or rent a new instance with `cloud acquire`. Once connected,
-configure the queue and set the default for all local projects using `gpu`.
+enable one slot for all projects using the same remote SSH user.
 
 ```bash
-loaf queue enable --target gpu --slots 1
+loaf queue enable --target gpu
 ```
 
 For each project, run the following in its own directory. Keep the default
 separate remote roots. Write results under `outputs/` or configure
-`outputs.paths`. The explicit zero wait overrides any project wait preference.
+`outputs.paths`.
 
 ```bash
-loaf run --target gpu --wait 0s --json -- python3 train.py
+loaf run --target gpu --json -- python3 train.py
 ```
 
 For each accepted run the host saves the **session and `data.run_id`**.
@@ -37,7 +37,7 @@ Each agent can pause while the host waits. Results go to `./results/<run-id>`.
 loaf wait RUN_ID --pull --into ./results --json
 ```
 
-Each `wait` observes the run for up to 30 minutes by default. Read `data.run_id`
+The host can wait indefinitely or set a positive `--timeout`. Read `data.run_id`
 and `data.status` directly for one task, or `data.runs[]` for several. A successful wait can report a
 failed job. Read any returned data even on a nonzero exit.
 
@@ -117,7 +117,7 @@ group at the limit and reports `status: "stopped"` with
 
 The queue records a preparation before syncing files. If the original
 `run` response says `NOT_SUBMITTED`, the request never entered the FIFO.
-To abandon it, use `loaf stop ID` in the original project after authorization.
+To abandon it, use `loaf stop ID` after authorization.
 Canceling the preparation leaves the job key bound to its original ID.
 If admission is uncertain, query `loaf status ID --json` before taking action.
 
@@ -129,7 +129,7 @@ Queued tasks are first-class runs:
   If the queue records a definitive dispatch failure before a run record
   exists, `wait` reports `failed` with the queue reason (e.g. `START_FAILED`)
   and no exit code. A query failure or unconfirmed dispatch stays pending.
-- `loaf run --wait 30m --pull` works identically to direct `run --wait`.
+- `loaf run --wait --pull` works identically to direct `run --wait`.
 - `loaf logs`, `loaf pull`, `loaf stop`, and `loaf clean` accept the same run ID.
   Before dispatch, finite `logs --json` reports `status: "queued"` rather than
   an unconfirmed launch.
@@ -198,7 +198,7 @@ loaf clean <run-id> -y
 | Drain a queue | `queue enable --target gpu --slots 2 --idle-shutdown 15m` | Shut down after the queue and machine stay idle. |
 | Set a hard deadline | `run --direct --shutdown-after 6h` | AutoDL shuts down the whole instance even during work or transfers. |
 
-On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `--wait` only limits local observation.
+On a dedicated machine, leave about 15 minutes for cleanup. `--auto-stop` can shut down earlier if the run finishes. `--timeout` only limits local waiting.
 
 ```bash
 loaf run --target gpu --direct --max-runtime 5h45m --auto-stop --shutdown-after 6h -- python3 train.py
@@ -214,7 +214,7 @@ shutdown of an idle queue, or `wait --auto-stop` for a cloud batch.
 
 ```bash
 # Foreground: pulls outputs, then stops the instance via the cloud power-off API
-loaf run --target gpu --wait 2h --pull --auto-stop -- python3 train.py
+loaf run --target gpu --wait --timeout 2h --pull --auto-stop -- python3 train.py
 loaf wait r_A r_B --pull --auto-stop
 
 # Detached overnight: no local session required; remote Supervisor runs shutdown
@@ -238,9 +238,9 @@ loaf run --target gpu --auto-stop --webhook https://hooks.example/loaf -- python
   and checks machine activity. If a pull fails or Loaf skips the cloud
   request, the client tries to disarm the fallback. A disconnect can prevent
   confirmation of cancellation.
-- **Batch waits.** `wait` checks each original instance separately. Early
-  failure with `--fail-fast`, cancellation or timeout skips shutdown.
-- **Detached direct runs and idle queues:** A direct run without `--wait` uses
+- **Batch waits.** `wait` checks each original instance separately. A canceled,
+  timed-out or failed observation skips shutdown.
+- **Detached direct runs and idle queues:** A direct run with `--auto-stop` and no `--wait` uses
   remote `shutdown` after completion, any terminal webhook, and a short pull
   grace period. An idle queue uses the Coordinator's configured timer and
   queue webhook. Neither sends cloud credentials to the remote host.
@@ -263,7 +263,7 @@ bearer_env = "LOAF_HOOK_TOKEN"  # User config.toml only; rejected in loaf.toml
 
 ```bash
 export LOAF_HOOK_TOKEN="secret-token"
-loaf run --target gpu --wait 30m --webhook https://hooks.example/loaf -- python3 train.py
+loaf run --target gpu --wait --webhook https://hooks.example/loaf -- python3 train.py
 ```
 
 Security and delivery rules:

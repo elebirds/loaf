@@ -42,8 +42,6 @@ other = "Port forwarding does not support --json. Run it in the foreground and s
 other = "Opening SSH forwarding on {{.Target}}: {{.Value}}. Keep this process running; Ctrl-C closes this tunnel. The remote application must already be running."
 [forward_failed]
 other = "The SSH forwarding connection failed. Check authentication, the local port, and the server's forwarding policy."
-[invalid_wait]
-other = "Waiting must be a duration between 0s and 24h; it never stops the remote task."
 [invalid_max_runtime]
 other = "Maximum runtime must be a duration between 0s and 168h; use 0s for no limit."
 [invalid_tail]
@@ -228,7 +226,7 @@ other = "Queue preparation was recorded, but no enqueue request was sent. {{.Val
 other = "Job key {{.Value}} is bound to {{.ID}}. Use a new key for a new attempt."
 
 [run_next_cancel_preparation]
-other = "To abandon this queue preparation, run {{.Value}} in the original project."
+other = "To abandon this queue preparation, run {{.Value}}."
 
 [sync_new_directory]
 other = "Use machine add --remote-dir to choose another storage root. Keep the existing remote directory intact."
@@ -240,7 +238,7 @@ other = "Cannot confirm the queue request ({{.Code}}). The original run ID is sa
 other = "Check the saved binding with loaf status ID --local. Leave the remote directory intact. This error alone does not establish whether the run started."
 
 [sync_directory_hint]
-other = "Choose a separate empty remote_dir or the directory already owned by this project. Loaf will not take over existing files."
+other = "Choose a separate storage root with machine add --remote-dir. Keep the existing files intact."
 [sync_short]
 other = "Synchronize working sources to the managed remote cache."
 [upload_short]
@@ -322,7 +320,7 @@ other = "Git ignore rules: disabled; Loaf exclusions still apply"
 other = "[-- <command> [args...]]"
 
 [run_id_arg]
-other = "[run-id]"
+other = "Full run ID"
 
 [run_short]
 other = "Sync and start a durable background task."
@@ -334,7 +332,7 @@ other = "Check a full run ID from any directory. Job keys and lists use the curr
 other = "Read or follow logs by full run ID."
 
 [flag_wait]
-other = "Wait up to this duration after acceptance; never stop the task."
+other = "Wait for this run to finish. Omit to return after submission."
 
 [flag_max_runtime]
 other = "Stop the remote command if it runs longer than this duration (0s means unlimited; max 168h)."
@@ -1404,13 +1402,7 @@ other = "The log consumer failed. Observation stopped without acknowledging this
 other = "Wait for one or more runs by ID."
 
 [flag_wait_timeout]
-other = "Foreground observation budget, greater than 0s and at most 24h; never stops tasks."
-
-[flag_wait_fail_fast]
-other = "End observation when a run is first confirmed failed or lost. Other runs keep going."
-
-[wait_failed_fast]
-other = "Stopped waiting after a run failed or was lost. No runs were stopped."
+other = "Limit local waiting to a positive duration. Omit for no deadline. The remote run continues."
 
 [run_duration]
 other = "duration: {{.Value}}"
@@ -1419,10 +1411,10 @@ other = "duration: {{.Value}}"
 other = "Specify 1–1000 distinct run IDs."
 
 [wait_timeout]
-other = "Wait timeout must be greater than 0s and at most 24h."
+other = "Use a positive --timeout or omit it to wait without a deadline."
 
 [wait_timed_out]
-other = "Observation budget ended with pending or unreachable tasks; none were stopped."
+other = "Stopped waiting at the local deadline. Use loaf wait with the same run IDs to continue."
 
 [wait_summary]
 other = "Completed {{.Count}}/{{.Total}}; observed {{.Matched}}, query errors {{.Value}}, interrupted {{.Bytes}}."
@@ -1593,7 +1585,7 @@ other = "Setup configured: {{.Value}}"
 other = "Remote base: {{.Root}}; resolved project location: {{.Remote}}"
 
 [run_preview_pull]
-other = "Download base: {{.Root}}; checksum: {{.Value}}"
+other = "Download parent: {{.Root}}"
 
 [wait_interrupted_row]
 other = "latest query interrupted; retaining dated observation"
@@ -1736,9 +1728,6 @@ other = "Status: {{.Value}}"
 [run_next_follow]
 other = "Live log: {{.Value}}"
 
-[run_wait_finished]
-other = "The observation budget ended; the remote task continues independently."
-
 [batch_state_errors]
 other = "Local save failures: {{.Count}}; unexamined: {{.Total}}."
 
@@ -1746,7 +1735,7 @@ other = "Local save failures: {{.Count}}; unexamined: {{.Total}}."
 other = "Outputs: {{.Paths}}"
 
 [preview_wait]
-other = "Observation budget: {{.Value}} (not a runtime limit)."
+other = "Wait after submission: {{.Value}}"
 
 [preview_max_runtime]
 other = "Remote runtime limit: {{.Value}}"
@@ -1755,7 +1744,7 @@ other = "Remote runtime limit: {{.Value}}"
 other = "assigned at submission, without allocating an ID in this preview"
 
 [preview_policies]
-other = "Log tail: {{.Count}} lines; sync: {{.Mode}}."
+other = "Sync: {{.Mode}}"
 
 [input_out_of_range]
 other = "{{.Argument}} is outside the supported numeric range."
@@ -2486,7 +2475,7 @@ other = "Allow source transfers exceeding the default size guard."
 [flag_auto_stop]
 other = "Stop the machine after a direct run succeeds or fails. On cloud targets with --wait, try cloud power-off first, with remote shutdown as a fallback."
 [flag_wait_auto_stop]
-other = "From the submitting project, stop the original instance after waiting and downloading if Loaf verifies it is idle."
+other = "After waiting and downloading, stop each original cloud instance only if verified idle."
 [wait_auto_stop_cloud_only]
 other = "--auto-stop on wait requires at least one cloud-managed target."
 [wait_auto_stop_queue_busy]
@@ -2516,13 +2505,13 @@ other = "Maximum queue requests to list."
 [flag_run_direct]
 other = "Bypass the queue for this run only. It can overlap queued work."
 [flag_run_pull]
-other = "Download outputs on success. Requires a positive wait duration."
+other = "Download outputs on success. Requires --wait."
 [flag_ssh_config_write]
 other = "Write managed config to ~/.ssh/config.d/loaf and include it in ~/.ssh/config."
 [flag_sync_checksum]
 other = "Compare files by checksum instead of size and modification time."
 [flag_wait_pull]
-other = "Download outputs of successful runs. Use --into DIR outside the submitting project."
+other = "Download successful runs to their original projects or to --into DIR."
 [flag_webhook]
 other = "Webhook URL for the remote run's terminal notification."
 [health_autodl_tmp]
@@ -2553,8 +2542,10 @@ other = "Queue {{.Target}} ({{.State}}): {{.Count}}/{{.Total}} active, {{.Queued
 other = "Last log lines:"
 [run_queue_auto_stop_conflict]
 other = "A queued run cannot stop a shared machine. Use queue enable --idle-shutdown instead."
+[run_timeout_requires_wait]
+other = "run --timeout requires --wait."
 [run_pull_requires_wait]
-other = "--pull requires waiting for completion (set --wait > 0s)."
+other = "--pull requires --wait."
 [run_reason_CANCELED_BEFORE_START]
 other = "canceled before start"
 [run_reason_HOST_REBOOTED]

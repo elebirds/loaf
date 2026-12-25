@@ -18,8 +18,8 @@ needed to inspect syntax.
 
 Without `-i`, commands never open prompts, even on a TTY. Supply missing values
 via flags or configuration, or pass `-i` for inline human prompts. Explicit
-`0s`, `0`, `false`, and allowed empty strings differ from omission: `--wait 0s`
-disables waiting, whereas `status --limit 0` is out of range. Input errors omit
+`0s`, `0`, `false`, and allowed empty strings differ from omission: `--max-runtime 0s`
+disables the remote runtime limit, whereas `status --limit 0` is out of range. Input errors omit
 argument values and config excerpts.
 
 ## Common v1.0 errors and recoveries
@@ -86,8 +86,7 @@ the error code and safe failure classification:
   `EXEC_UNCONFIRMED` (exit 3) result requires checking remote effects before
   repeating a foreground command.
 
-To share diagnostics safely, export the allowlisted `loaf check --report <path>`
-file; ordinary `check --json` includes tool paths and live health details.
+Review tool paths and machine information in `loaf check --json` before sharing it.
 
 Finite read-only probes, status/log queries, output checks, and downloads make
 at most one extra attempt after a recognized transient transport failure.

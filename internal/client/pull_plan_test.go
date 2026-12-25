@@ -141,7 +141,7 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
         setBase("second")
         return observe(ctx, target, runner, req, batch)
     }
-    result, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}, Wait: new("1m"), Pull: true}, RunFeedback{})
+    result, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}, Wait: true, Pull: true}, RunFeedback{})
     if err != nil || result.Run == nil || result.Run.Pull == nil {
         t.Fatal(result, err)
     }
@@ -149,7 +149,7 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
     if result.Run.Pull.Destination != filepath.Join(root, "loaf-results", id) {
         t.Errorf("run changed its download directory: %s", result.Run.Pull.Destination)
     }
-    waited, err := c.Wait(t.Context(), WaitInput{IDs: []string{id}, Timeout: time.Second, Pull: true}, func(execution.View) {
+    waited, err := c.Wait(t.Context(), WaitInput{IDs: []string{id}, Timeout: new(time.Second), Pull: true}, func(execution.View) {
         setBase("third")
     })
     if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil || waited.Runs[0].Pull.Destination != filepath.Join(root, "loaf-results", id) {
@@ -169,7 +169,7 @@ func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
         t.Fatal(err)
     }
     launched, err := c.Run(t.Context(), RunInput{
-        Target: new("gpu"), Wait: new("1m"), Pull: true, Into: new("run-downloads"), Args: []string{"true"},
+        Target: new("gpu"), Wait: true, Pull: true, Into: new("run-downloads"), Args: []string{"true"},
     }, RunFeedback{})
     if err != nil || launched.Run == nil || launched.Run.Pull == nil {
         t.Fatalf("run pull failed: %+v %v", launched.Run, err)
@@ -179,7 +179,7 @@ func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
         t.Fatalf("run --into: got %q, want %q", got, want)
     }
     waited, err := c.Wait(t.Context(), WaitInput{
-        IDs: []string{id}, Timeout: time.Second, Pull: true, Into: new("wait-downloads"),
+        IDs: []string{id}, Timeout: new(time.Second), Pull: true, Into: new("wait-downloads"),
     }, nil)
     if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil {
         t.Fatalf("wait pull failed: %+v %v", waited, err)
@@ -209,7 +209,7 @@ func TestWaitPullBatchesSuccessfulRunsAndMapsRows(t *testing.T) {
         })
         ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
         waited, err := c.Wait(ctx, WaitInput{
-            IDs: []string{refs[0].ID, refs[1].ID}, Timeout: time.Second, Pull: true, Into: into, Policy: CallPolicy{Batch: true},
+            IDs: []string{refs[0].ID, refs[1].ID}, Timeout: new(time.Second), Pull: true, Into: into, Policy: CallPolicy{Batch: true},
         }, nil)
         cancel()
         if err != nil || waited.Completed != 2 {
@@ -344,7 +344,7 @@ func TestMixedProjectsKeepBindingsAndIgnoreProjectPreferences(t *testing.T) {
             t.Fatal("unsafe batch", into, err, puller.refs)
         }
     }
-    in := WaitInput{IDs: ids, Timeout: time.Second, Pull: true, Into: new("results")}
+    in := WaitInput{IDs: ids, Timeout: new(time.Second), Pull: true, Into: new("results")}
     waited, err := c.Wait(t.Context(), in, func(execution.View) {
         if err := os.WriteFile(filepath.Join(firstRoot, "loaf.toml"), []byte("[pull]\nchecksum=true\n"), 0600); err != nil {
             t.Fatal(err)

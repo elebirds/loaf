@@ -104,7 +104,7 @@ func TestFollowSeparatesExecutionFactsFromConsumedLogCursor(t *testing.T) {
     service.Remote = remote
     sinkError := errors.New("consumer could not commit the second chunk")
     consumed := 0
-    observed, err := service.Follow(context.Background(), submitted.Ref, 0, 100, true, func(v View, kind string) error {
+    observed, err := service.Follow(context.Background(), submitted.Ref, 100, true, func(v View, kind string) error {
         consumed++
         if consumed == 2 {
             return sinkError
@@ -133,7 +133,7 @@ func TestFollowConfirmationSaveFailureDoesNotConsumeOrReconnect(t *testing.T) {
     stream := &factStreamRemote{}
     service.Remote = stream
     consumed := 0
-    observed, err := service.Follow(context.Background(), submitted.Ref, 0, 100, true, func(View, string) error {
+    observed, err := service.Follow(context.Background(), submitted.Ref, 100, true, func(View, string) error {
         consumed++
         return nil
     })
@@ -182,7 +182,7 @@ func TestFollowPreparationFailureKeepsQueryErrorWhenRememberAlsoFails(t *testing
         }
         stream := &factStreamRemote{}
         service.Remote = stream
-        observed, err := service.Follow(context.Background(), submitted.Ref, 0, 100, true, nil)
+        observed, err := service.Follow(context.Background(), submitted.Ref, 100, true, nil)
         if errorCode(err) != "SSH_FAILED" || observed.ID != submitted.ID || observed.QueryError != "SSH_FAILED" || (observed.StateError == "BAD_CONFIG") != failSave || stream.calls != 0 {
             t.Fatal(observed, err, stream.calls)
         }
@@ -213,7 +213,7 @@ func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
     s.Remote = remoteStub{follow: func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
         return fault.New("SSH_FAILED", "ssh_failed", map[string]any{"Detail": "Connection reset by peer"})
     }}
-    _, _ = s.Follow(context.Background(), v.Ref, 0, 0, true, nil)
+    _, _ = s.Follow(context.Background(), v.Ref, 0, true, nil)
     local, err = s.Inspect(in.Project.Root, v.Ref)
     if err != nil || local.LastObservation.Status != live.Status || local.LastQueryFailure == nil || local.LastQueryFailure.Code != "SSH_FAILED" {
         t.Fatal(local, err)
@@ -221,7 +221,7 @@ func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
     failureTime := local.LastQueryFailure.ObservedAt
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
-    _, _ = s.Follow(ctx, v.Ref, 0, 0, true, nil)
+    _, _ = s.Follow(ctx, v.Ref, 0, true, nil)
     local, err = s.Inspect(in.Project.Root, v.Ref)
     if err != nil || local.LastQueryFailure == nil || !local.LastQueryFailure.ObservedAt.Equal(failureTime) {
         t.Fatal("cancellation replaced the real connection failure", local, err)

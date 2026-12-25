@@ -305,16 +305,18 @@ func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
     wait(t, 10*time.Second, func() bool {
         return exec.Command("docker", "exec", f.id, "pgrep", "-u", "researcher", "-x", "rsync").Run() == nil
     })
-    _, err = (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, input, true)
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "PROJECT_BUSY" {
-        t.Fatal("concurrent sync entered", err)
-    }
     blockedInput := input
     blockedInput.RunID = "blocked"
-    _, err = (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, blockedInput, true)
-    if !errors.As(err, &failure) || failure.Code != "PROJECT_BUSY" {
-        t.Fatal("run preparation entered during sync", err)
+    waiting := make(chan error, 1)
+    go func() {
+        _, err := regular.Sync(ctx, f.target, runner.Path, project, blockedInput, true)
+        waiting <- err
+    }()
+    select {
+    case err := <-waiting:
+        t.Fatal("second preparation did not wait for the first", err)
+    case <-time.After(500 * time.Millisecond):
     }
     abort()
     select {
@@ -329,7 +331,10 @@ func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
     if _, err := f.client.Control(ctx, f.target, runner.Path, request, true); err == nil || err.Error() != "RUN_NOT_FOUND" {
         t.Fatal("unprepared run launched after aborted sync", err)
     }
-    f.shell(`test ! -e "$1/runs/blocked" && test ! -e "$1/runs/interrupted-copy"`, root)
+    if err := <-waiting; err != nil {
+        t.Fatal("waiting preparation failed", err)
+    }
+    f.shell(`test -s "$1/runs/blocked/work/large.bin" && test ! -e "$1/runs/interrupted-copy"`, root)
     wait(t, 5*time.Second, func() bool {
         return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", "! pgrep -u researcher -x rsync").Run() == nil
     })

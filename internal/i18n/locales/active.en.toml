@@ -224,8 +224,8 @@ other = "No launch request was sent. {{.Value}}"
 [run_sync_not_enqueued]
 other = "No enqueue request was sent. {{.Value}}"
 
-[run_sync_key_claimed]
-other = "Job key {{.Value}} is bound to {{.ID}}. Use a new key for a new attempt."
+[run_sync_key_released]
+other = "You can reuse job key {{.Value}} after fixing the sync error."
 
 [sync_new_directory]
 other = "Use machine add --remote-dir to choose another storage root. Keep the existing remote directory intact."

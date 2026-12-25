@@ -35,7 +35,7 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
     t.Setenv("LOAF_TEST_UPLOAD_RECEIVER", "1")
     t.Setenv("HOME", t.TempDir())
     root, outside, src := managedRoot(t), t.TempDir(), t.TempDir()
-    if err := updateCache(root, "project", func(cache string, _ *activityLock) error {
+    if err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "input", "cached")
         return nil
     }, nil); err != nil {
@@ -215,7 +215,7 @@ func TestInitializeOnlyOwnedOrEmptyDirectories(t *testing.T) {
 
 func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(root, "project", func(cache string, _ *activityLock) error {
+    err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "half written")
         return errors.New("TRANSFER_FAILED")
     }, func(string) error {
@@ -223,7 +223,7 @@ func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
         return nil
     })
     expectCode(t, err, "TRANSFER_FAILED")
-    err = updateCache(root, "project", func(cache string, _ *activityLock) error {
+    err = updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "complete")
         return nil
     }, func(string) error {
@@ -237,8 +237,7 @@ func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
 
 func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(root, "project", func(cache string, _ *activityLock) error {
-        expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("concurrent receiver entered"); return nil }, nil), "PROJECT_BUSY")
+    err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         _, err := lockProject(root)
         expectCode(t, err, "PROJECT_BUSY")
         writeSource(t, cache, "train.py", "complete")
@@ -261,7 +260,7 @@ func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
 func TestUnrecognizedCacheFormatIsPreserved(t *testing.T) {
     root := managedRoot(t)
     testSQL(t, root, "PRAGMA user_version=99")
-    expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
+    expectCode(t, updateCache(t.Context(), root, "project", func(string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
 }
 
 func TestReceiverChecksContextAndDestinationWithoutReadingTheStream(t *testing.T) {
@@ -287,7 +286,7 @@ func TestCacheDirectoryCannotBeASymlink(t *testing.T) {
     if err := os.Symlink(outside, filepath.Join(root, "cache")); err != nil {
         t.Fatal(err)
     }
-    expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
+    expectCode(t, updateCache(t.Context(), root, "project", func(string, *activityLock) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
 }
 
 func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T) {

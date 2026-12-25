@@ -68,7 +68,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         return result, cleanupFault("CLEAN_NOT_CONFIRMED", nil)
     }
     // Unsubmitted preparations and canceled queue runs are eligible via remote no-start fence.
-    if ref.Submission == "preparing" {
+    if !ref.Visible() {
         result.Eligible = true
         return result, nil
     }

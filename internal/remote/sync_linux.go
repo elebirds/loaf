@@ -13,7 +13,9 @@ import (
     "slices"
     "strings"
     "syscall"
+    "time"
 
+    "github.com/elebirds/loaf/internal/filelock"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
@@ -65,7 +67,7 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     }
     ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
     defer cancel()
-    return updateCache(args[1], args[2], func(cache string, lock *activityLock) error {
+    return updateCache(ctx, args[1], args[2], func(cache string, lock *activityLock) error {
         argv[len(argv)-1] = cache + "/"
         return receiveRsync(ctx, in, out, diagnostic, "", argv, lock)
     }, func(root string) error {
@@ -214,12 +216,12 @@ func validUploadOption(option string) bool {
     return flags != "" || hasCapabilities
 }
 
-func updateCache(root, project string, receive func(string, *activityLock) error, afterSync func(string) error, guards ...func(string) error) error {
+func updateCache(ctx context.Context, root, project string, receive func(string, *activityLock) error, afterSync func(string) error, guards ...func(string) error) error {
     root, err := initProject(root, project)
     if err != nil {
         return err
     }
-    lock, err := lockProject(root)
+    lock, err := acquireProject(ctx, root, 2*time.Minute)
     if err != nil {
         return err
     }
@@ -441,18 +443,13 @@ func initProject(root, project string) (string, error) {
 }
 
 func lockProject(root string) (*activityLock, error) {
-    f, err := os.OpenFile(filepath.Join(root, ".loaf-project.lock"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+    return acquireProject(context.Background(), root, 0)
+}
+
+func acquireProject(ctx context.Context, root string, wait time.Duration) (*activityLock, error) {
+    f, err := filelock.Acquire(ctx, filepath.Join(root, ".loaf-project.lock"), wait)
     if err != nil {
-        return nil, errors.New("WRITE_FAILED")
-    }
-    info, err := f.Stat()
-    if err != nil || !info.Mode().IsRegular() {
-        f.Close()
-        return nil, errors.New("UNSAFE_PATH")
-    }
-    if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-        f.Close()
-        if errors.Is(err, unix.EWOULDBLOCK) {
+        if errors.Is(err, filelock.ErrBusy) {
             return nil, errors.New("PROJECT_BUSY")
         }
         return nil, errors.New("WRITE_FAILED")

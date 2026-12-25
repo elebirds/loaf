@@ -211,7 +211,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if pathErr != nil {
             return result, pathErr
         }
-        lock, lockErr := lockProject(req.Root)
+        lock, lockErr := acquireProject(ctx, req.Root, 15*time.Second)
         if lockErr != nil {
             return result, lockErr
         }

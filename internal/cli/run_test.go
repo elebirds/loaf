@@ -457,19 +457,19 @@ func TestRunSyncFailureExplainsOriginalAttempt(t *testing.T) {
                 Actions []nextAction `json:"next_actions"`
             }
             if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil || remote.req.Action != "" ||
-                reply.Error.FailureKind != "configuration" || reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "preparing" ||
+                reply.Error.FailureKind != "configuration" || reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "not_submitted" ||
                 reply.Error.Code != "PROJECT_MISMATCH" || reply.Error.Stage != "sync" || reply.Error.Detail != "diagnostic" ||
                 len(reply.Actions) != 0 || strings.Contains(out, "private-argument") || strings.Contains(out, "SSH") {
                 t.Fatal(lang, code, out, stderr)
             }
-            noLaunch, useNewKey := "No launch request", "new key"
+            noLaunch, reuseKey := "No launch request", "reuse job key"
             if lang == "zh-Hans" {
-                noLaunch, useNewKey = "未发送启动请求", "新键"
+                noLaunch, reuseKey = "未发送启动请求", "复用任务键"
             }
             hint := reply.Error.Hint
             if !strings.Contains(reply.Error.Message, noLaunch) || !strings.Contains(hint, "--remote-dir") ||
-                strings.Contains(hint, useNewKey) != fixed ||
-                fixed && (!strings.Contains(hint, "pilot") || !strings.Contains(hint, reply.Data.ID)) {
+                strings.Contains(hint, reuseKey) != fixed ||
+                fixed && !strings.Contains(hint, "pilot") {
                 t.Fatal(out)
             }
             code, out, stderr = run(t, o, "--lang", lang, "run", "--", "private-argument")
@@ -477,7 +477,7 @@ func TestRunSyncFailureExplainsOriginalAttempt(t *testing.T) {
                 t.Fatal(lang, code, out, stderr)
             }
             code, out, stderr = run(t, o, "status", reply.Data.ID, "--local", "--json")
-            if code != 0 || stderr != "" || strings.Contains(out, "NOT_SUBMITTED") || !strings.Contains(out, reply.Data.ID) {
+            if code != 0 || stderr != "" || !strings.Contains(out, "NOT_SUBMITTED") || !strings.Contains(out, reply.Data.ID) {
                 t.Fatal(code, out, stderr)
             }
         }

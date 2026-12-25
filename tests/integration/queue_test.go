@@ -20,6 +20,39 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
+func TestConcurrentSubmissionsShareProject(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    home, project := stopProject(t, f), t.TempDir()
+    queueCLI(t, home, "enable", "--gpus", "0")
+    queueCLI(t, home, "pause")
+    for n := range 300 {
+        sourceFile(t, project, "source-"+strconv.Itoa(n), "same tree")
+    }
+    ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+    defer cancel()
+    var out [3]bytes.Buffer
+    var commands []*exec.Cmd
+    for i := range out {
+        cmd := stopCLICommand(ctx, home, "run", "--target", "lab", "--job-key", "job-"+strconv.Itoa(i), "--json", "--", "true")
+        cmd.Dir, cmd.Stdout = project, &out[i]
+        if err := cmd.Start(); err != nil {
+            t.Fatal(err)
+        }
+        commands = append(commands, cmd)
+    }
+    for i, cmd := range commands {
+        if err := cmd.Wait(); err != nil {
+            t.Errorf("submission %d: %v %s", i, err, out[i].String())
+        }
+    }
+    if r := queueCLI(t, home, "list"); len(r.Requests) != len(commands) {
+        t.Fatal(r.Requests)
+    }
+}
+
 // Each project has a separate working directory but shares the host's machine
 // settings and run index. A waiting process stands in for each paused session.
 func TestSingleSlotProjectHandoff(t *testing.T) {

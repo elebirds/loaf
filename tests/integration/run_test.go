@@ -403,8 +403,8 @@ func TestProjectMismatchRecovery(t *testing.T) {
             }   `json:"next_actions"`
         }
         if code != 1 || json.Unmarshal(out, &reply) != nil || reply.Error.Code != "PROJECT_MISMATCH" || reply.Error.Stage != "sync" ||
-            reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "preparing" ||
-            !strings.Contains(reply.Error.Hint, "--remote-dir") || !strings.Contains(reply.Error.Hint, reply.Data.ID) ||
+            reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "not_submitted" ||
+            !strings.Contains(reply.Error.Hint, "--remote-dir") || !strings.Contains(reply.Error.Hint, "reuse job key") ||
             !bytes.Contains(out, []byte(`"failure_kind":"configuration"`)) ||
             strings.Contains(string(out), "should-not-start") {
             t.Fatalf("%s: exit=%d %s", mode, code, out)
@@ -414,26 +414,19 @@ func TestProjectMismatchRecovery(t *testing.T) {
             if len(reply.Actions) != 0 || !strings.Contains(reply.Error.Message, "No launch request") {
                 t.Fatal(string(out))
             }
-            code, observed := cli(t, other, "status", id, "--json")
-            if code != 1 || !bytes.Contains(observed, []byte(`"query_error":"PROJECT_MISMATCH"`)) ||
-                bytes.Contains(observed, []byte("SSH")) || bytes.Contains(observed, []byte("NOT_SUBMITTED")) {
-                t.Fatalf("a new query cannot attest to an earlier launch: %d %s", code, observed)
-            }
         } else if len(reply.Actions) != 0 || !strings.Contains(reply.Error.Message, "No enqueue request") ||
             len(queueCLI(t, other, "list").Requests) != 0 {
             t.Fatalf("failed sync left queue work or requested cancellation: %s", out)
         }
-        saved := runCLI(t, other, "status", id, "--local", "--json")
-        if saved.ID != id || saved.Reason == "NOT_SUBMITTED" || saved.JobKey != mode {
-            t.Fatal(saved)
-        }
-        if code, out := cli(t, other, "run", "--job-key", mode, "--json", "--", "true"); code != 1 ||
-            !bytes.Contains(out, []byte(`"code":"JOB_KEY_EXISTS"`)) || !bytes.Contains(out, []byte(id)) {
-            t.Fatal(code, string(out))
+        for _, flags := range [][]string{{}, {"--local"}} {
+            saved := runCLI(t, other, append([]string{"status", id, "--json"}, flags...)...)
+            if saved.ID != id || saved.Reason != "NOT_SUBMITTED" || saved.QueryError != "" {
+                t.Fatal(saved)
+            }
         }
     }
     f.shell(`test "$(cat "$1/cache/owner.txt")" = keep && test ! -e /home/researcher/should-not-start && mv "$1" "$1.preserved"`, conflict)
-    recovered := runCLI(t, other, "run", "--job-key", "new-attempt", "--wait", "--json", "--", "/bin/true")
+    recovered := runCLI(t, other, "run", "--job-key", "queue", "--wait", "--json", "--", "/bin/true")
     if recovered.Status != "succeeded" || recovered.RemoteDir != conflict {
         t.Fatalf("expected an independent project directory: %+v", recovered)
     }

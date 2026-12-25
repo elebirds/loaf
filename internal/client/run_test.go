@@ -447,7 +447,7 @@ func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
             transfer.onSync = checkStop
             transfer.err = errors.New("sync interrupted")
             result, err := b.Projects.Run(ctx, RunInput{}, nil)
-            if !errors.Is(err, transfer.err) || result.Run == nil || result.Run.Submission != "preparing" {
+            if !errors.Is(err, transfer.err) || result.Run == nil || result.Run.Submission != "not_submitted" {
                 t.Fatal(result, err)
             }
             if busy, err := ledger.store.HasUnfinished(ctx); err != nil || busy {

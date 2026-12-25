@@ -130,8 +130,8 @@ func (p *presenter) runSyncFailure(v execution.View, failure *errorView) {
         message = "run_sync_not_enqueued"
     }
     failure.Message = p.locale.Text(message, map[string]any{"Value": failure.Message})
-    if v.JobKey != "" {
-        note := p.locale.Text("run_sync_key_claimed", map[string]any{"Value": v.JobKey, "ID": v.ID})
+    if v.JobKey != "" && v.StateError == "" {
+        note := p.locale.Text("run_sync_key_released", map[string]any{"Value": v.JobKey})
         failure.Hint = strings.TrimSpace(failure.Hint + " " + note)
     }
 }
@@ -140,7 +140,7 @@ func (p *presenter) runSyncFailure(v execution.View, failure *errorView) {
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
 func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) {
-    if v.ID == "" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
+    if v.ID == "" || v.Reason == "NOT_SUBMITTED" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
         return nil, nil
     }
     var shutdown []nextAction

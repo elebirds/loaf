@@ -224,8 +224,8 @@ other = "本次未发送启动请求。{{.Value}}"
 [run_sync_not_enqueued]
 other = "未发送入队请求。{{.Value}}"
 
-[run_sync_key_claimed]
-other = "任务键 {{.Value}} 已绑定 {{.ID}}。如要重新提交，请使用新键。"
+[run_sync_key_released]
+other = "修复同步问题后可复用任务键 {{.Value}}。"
 
 [sync_new_directory]
 other = "请用 machine add --remote-dir 选择其他存储根目录，保留原远端目录。"

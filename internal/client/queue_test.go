@@ -345,7 +345,7 @@ func TestQueueInterruptedSyncLeavesNoRemoteWork(t *testing.T) {
     transfer.err = context.Canceled
     transfer.onSync = cancel
     result, err := q.Projects.Run(ctx, RunInput{}, nil)
-    if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
+    if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "not_submitted" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
     if busy, err := remote.store.HasUnfinished(t.Context()); err != nil || busy || slices.Contains(*remote.order, "enqueue") {

@@ -119,7 +119,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     ctx := context.Background()
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
-    if err := updateCache(root, "project", func(cache string, _ *activityLock) error {
+    if err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("frozen"), 0600)
     }, nil); err != nil {
         t.Fatal(err)
@@ -155,7 +155,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if _, err = call(queue.Command{Action: "enqueue", CreatedAt: now}); err != nil {
         t.Fatal(err)
     }
-    if err = updateCache(root, "project", func(cache string, _ *activityLock) error {
+    if err = updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("newer"), 0600)
     }, nil); err != nil {
         t.Fatal(err)

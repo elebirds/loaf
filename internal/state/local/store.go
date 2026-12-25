@@ -145,7 +145,7 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
     defer tx.Rollback()
     old, err := loadRun(ctx, tx, ref.ID)
     if err == nil {
-        if !sameBinding(old, ref) {
+        if !sameBinding(old, ref) || (ref.Submission == "not_submitted" && old.Submission != "preparing") || old.Submission == "not_submitted" {
             return stateError(errors.New("RUN_REFERENCE_CONFLICT"))
         }
         if old.Cleanup != nil || old.Submission == "submitted" && ref.Submission != "submitted" {
@@ -155,6 +155,10 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
         }
     } else if !errors.Is(err, sql.ErrNoRows) {
         return stateError(err)
+    }
+    // End a failed sync and release its claim in the same transaction.
+    if ref.Submission == "not_submitted" {
+        ref.JobKey = ""
     }
     data, err := json.Marshal(ref)
     if err != nil {
@@ -166,7 +170,7 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
     }
     created := ref.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
     _, err = tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,created_at,attempted_at,submission,data,job_key) VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,submission=excluded.submission,data=excluded.data`,
+        ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,submission=excluded.submission,data=excluded.data,job_key=excluded.job_key`,
         ref.ID, ref.ProjectID, created, attempted, ref.Submission, data, ref.JobKey)
     if err != nil && ref.JobKey != "" {
         var owner string
@@ -234,7 +238,7 @@ func (s *Store) Runs(projectID string) ([]task.RunRef, error) {
         return nil, stateError(err)
     }
     defer release()
-    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,job_key FROM runs WHERE project_id=? AND submission!='preparing' ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
+    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,job_key FROM runs WHERE project_id=? AND submission NOT IN ('preparing','not_submitted') ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
     if err != nil {
         return nil, stateError(err)
     }

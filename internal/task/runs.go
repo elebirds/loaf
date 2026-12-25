@@ -58,6 +58,7 @@ var runIDPattern = regexp.MustCompile(`^r_[0-9a-f]{24}$`)
 // ValidRun checks a durable locator before it enters the state store.
 func ValidRun(ref RunRef) bool {
     validSubmission := ref.Submission == "preparing" ||
+        (ref.Submission == "not_submitted" && ref.AttemptedAt == nil) ||
         (ref.Submission == "queued" && ref.QueueTargetID != "") ||
         (ref.Submission == "submitted" && ref.AttemptedAt != nil) ||
         (ref.Submission == "uncertain" && (ref.AttemptedAt != nil || ref.QueueTargetID != ""))
@@ -70,5 +71,5 @@ func ValidRun(ref RunRef) bool {
 
 // Visible reports whether a run should appear in history and explicit wait or pull selections.
 func (ref RunRef) Visible() bool {
-    return ref.Submission != "preparing"
+    return ref.Submission != "preparing" && ref.Submission != "not_submitted"
 }

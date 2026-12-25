@@ -67,6 +67,12 @@ PRAGMA user_version=6;`
 // Initialize claims an empty project directory. Existing projects are verified,
 // never imported or converted from another format.
 func Initialize(root, project string) error {
+    const initDirName = Namespace + ".init"
+    const initLockName = ".loaf-init.lock"
+    entries, err := os.ReadDir(root)
+    if err != nil {
+        return errors.New("WRITE_FAILED")
+    }
     if _, err := os.Lstat(Path(root)); err == nil {
         s, err := Open(root, false)
         if err != nil {
@@ -77,29 +83,20 @@ func Initialize(root, project string) error {
     } else if !errors.Is(err, os.ErrNotExist) {
         return errors.New("WRITE_FAILED")
     }
-    const initDirName = Namespace + ".init"
-    const initLockName = ".loaf-init.lock"
-    entries, err := os.ReadDir(root)
-    if err != nil {
-        return errors.New("WRITE_FAILED")
-    }
     for _, entry := range entries {
         if entry.Name() != initDirName && entry.Name() != initLockName {
             return errors.New("PROJECT_UNOWNED")
         }
     }
     lockPath := filepath.Join(root, initLockName)
-    lock, err := filelock.Acquire(context.Background(), lockPath, 0)
+    lock, err := filelock.Acquire(context.Background(), lockPath, 15*time.Second)
     if err != nil {
         if errors.Is(err, filelock.ErrBusy) {
             return errors.New("PROJECT_BUSY")
         }
         return errors.New("WRITE_FAILED")
     }
-    defer func() {
-        _ = os.Remove(lockPath)
-        lock.Close()
-    }()
+    defer lock.Close()
     if _, err := os.Lstat(Path(root)); err == nil {
         s, err := Open(root, false)
         if err != nil {

@@ -125,8 +125,32 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
         t.Fatal(err)
     }
     saved, err := service.Inspect(input.Project.Root, ref)
-    if err != nil || preparation.ID == "" || saved.ID != preparation.ID || saved.Submission != "preparing" || saved.Status != "unknown" {
+    if err != nil || preparation.ID == "" || saved.ID != preparation.ID || saved.Reason != "NOT_SUBMITTED" || saved.Submission != "not_submitted" || saved.Status != "unknown" {
         t.Fatal("lost preparation identity", preparation, saved, err)
+    }
+}
+
+func TestSyncFailureOnlyReleasesKeyAfterCommit(t *testing.T) {
+    for _, failSave := range []bool{true, false} {
+        s, in, sender, remote := executionFixture(t)
+        in.JobKey = "same"
+        sender.err = errors.New("sync failed")
+        if failSave {
+            s.Index = failRunSave(s.Index, 2)
+        }
+        v, err := s.Submit(t.Context(), in, nil)
+        if err == nil || v.Reason != "NOT_SUBMITTED" || (v.StateError != "") != failSave {
+            t.Fatal(v, err)
+        }
+        sender.err = nil
+        second, err := s.Submit(t.Context(), in, nil)
+        if failSave {
+            if errorCode(err) != "JOB_KEY_EXISTS" || second.ID != v.ID || remote.launches != 0 {
+                t.Fatal(second, err)
+            }
+        } else if err != nil || second.ID == v.ID || remote.launches != 1 {
+            t.Fatal(second, err)
+        }
     }
 }
 

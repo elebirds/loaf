@@ -173,6 +173,8 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
     }
     if ref.Submission == "queued" {
         v.Status = "queued"
+    } else if ref.Submission == "not_submitted" && ref.Cleanup == nil {
+        v.Reason = "NOT_SUBMITTED"
     }
     if ref.Cleanup != nil {
         summary := ref.Cleanup.Summary
@@ -217,20 +219,21 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
     return v
 }
 
-// SyncRun prepares the source before launch or enqueue. Only the invocation
-// that saw this failure can report NOT_SUBMITTED. Never infer it from a saved
-// preparation or from a later error with the same code.
+// Only the sender that failed before launch or enqueue can retire the claim.
 func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan, batch bool) (View, error) {
     input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Checksum: plan.Policy.Checksum}
     for _, file := range plan.Files {
         input.Paths = append(input.Paths, file.Path)
     }
-    prepared := view(ref, nil)
     _, err := s.Send.Sync(ctx, ref.Connection, ref.Runner, plan.Root, input, batch)
     if err == nil {
-        return prepared, nil
+        return view(ref, nil), nil
     }
-    prepared.Reason = "NOT_SUBMITTED"
+    ref.Submission = "not_submitted"
+    prepared := view(ref, nil)
+    save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+    defer cancel()
+    saveErr := recordStateError(&prepared, s.Index.SaveRun(save, ref))
     var failure *fault.Error
     if errors.As(err, &failure) && failure.Hint == "sync_retry" {
         copy := *failure
@@ -238,7 +241,7 @@ func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan
         copy.Cause = err
         err = &copy
     }
-    return prepared, fault.At(err, "sync")
+    return prepared, errors.Join(fault.At(err, "sync"), saveErr)
 }
 
 // Submit never retries execution. Lost confirmation is resolved against the
@@ -568,7 +571,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     if err := currentVersion(ref); err != nil {
         return view(ref, nil), err
     }
-    if ref.Cleanup != nil {
+    if ref.Cleanup != nil || ref.Submission == "not_submitted" {
         return view(ref, nil), nil
     }
     if !refresh && wait == 0 && tail == 0 {

@@ -130,7 +130,7 @@ func TestCommandScopedCloudConnections(t *testing.T) {
                 t.Fatal(err)
             }
             service := execution.Service{Index: store, Check: integrationPreflight{client}, Runner: prepare, Send: sender, Remote: client}
-            submitted, err := service.Submit(ctx, execution.SubmitInput{Project: project, Execution: spec, Target: "cloud", Connection: target, RemoteDir: "~/projects/" + project.ID, Plan: plan, Batch: true}, nil)
+            submitted, err := service.Submit(ctx, execution.SubmitInput{Project: project, Execution: spec, Target: "cloud", Connection: target, Plan: plan, Batch: true}, nil)
             if err != nil || submitted.Submission != "submitted" {
                 t.Fatal(submitted, err)
             }

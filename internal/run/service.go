@@ -5,6 +5,7 @@ import (
     "crypto/rand"
     "encoding/hex"
     "errors"
+    "path"
     "strings"
     "time"
     "unicode/utf8"
@@ -16,6 +17,7 @@ import (
     "github.com/elebirds/loaf/internal/ssh"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
+    "github.com/elebirds/loaf/internal/webhook"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -63,23 +65,20 @@ type Admission interface {
 
 // SubmitInput carries the execution and metadata resolved during local planning.
 type SubmitInput struct {
-    Admission                Admission
-    BeforeLaunch             func(context.Context, task.RunRef) error
-    Project                  config.Project
-    Execution                ExecutionSpec
-    Target                   string
-    Connection               config.Target
-    RemoteDir                string
-    Plan                     sources.Plan
-    Batch                    bool
-    Tags                     []string
-    JobKey                   string
-    MaxRuntimeMillis         int64
-    AutoStop                 bool
-    AutoStopDelayMillis      int64
-    WebhookURL               string
-    WebhookBearer            string
-    WebhookAllowInsecureHTTP bool
+    Admission           Admission
+    BeforeLaunch        func(context.Context, task.RunRef) error
+    Project             config.Project
+    Execution           ExecutionSpec
+    Target              string
+    Connection          config.Target
+    Plan                sources.Plan
+    Batch               bool
+    Tags                []string
+    JobKey              string
+    MaxRuntimeMillis    int64
+    AutoStop            bool
+    AutoStopDelayMillis int64
+    Webhook             webhook.Config
 }
 
 // AutoStopResult records the outcome of an authorized post-run machine stop.
@@ -262,9 +261,9 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         MaxRuntimeMillis:         in.MaxRuntimeMillis,
         AutoStop:                 in.AutoStop,
         AutoStopDelayMillis:      in.AutoStopDelayMillis,
-        WebhookURL:               in.WebhookURL,
-        WebhookBearer:            in.WebhookBearer,
-        WebhookAllowInsecureHTTP: in.WebhookAllowInsecureHTTP,
+        WebhookURL:               in.Webhook.URL,
+        WebhookBearer:            in.Webhook.BearerToken,
+        WebhookAllowInsecureHTTP: in.Webhook.AllowInsecureHTTP,
     }
     notify := func(stage string) {
         if progress != nil {
@@ -272,7 +271,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         }
     }
     notify("checking")
-    report, runner, err := s.Preflight(ctx, in.Connection, in.RemoteDir, in.Batch)
+    report, runner, err := s.Preflight(ctx, in.Connection, path.Join(in.Connection.RemoteBase, in.Project.ID), in.Batch)
     if err != nil {
         return View{}, err
     }

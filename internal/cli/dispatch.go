@@ -161,14 +161,6 @@ func (c *invocation) progress(event client.Progress) {
     fmt.Fprintln(p.err, p.locale.TextOrFallback(key, event.Stage, map[string]any{"Target": event.Target, "Count": event.Count, "ID": event.RunID}))
 }
 
-func (c *invocation) run(ctx context.Context) (any, error) {
-    in, err := c.runInput()
-    if err != nil {
-        return nil, err
-    }
-    return c.submitRun(ctx, in)
-}
-
 func (c *invocation) exec(ctx context.Context) (any, error) {
     args, err := commandArgs(c.grammar.Exec.Argv, true)
     if err != nil {

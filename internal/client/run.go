@@ -13,7 +13,6 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
-    sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/webhook"
 )
@@ -44,20 +43,6 @@ type RunInput struct {
 type RunResult struct {
     Preview *execution.RunPreview
     Run     *execution.View
-}
-
-type runPlan struct {
-    root             string
-    file             config.ProjectFile
-    project          config.Project
-    target           string
-    machine          config.Target
-    source           sources.Plan
-    tags             []string
-    execution        execution.ExecutionSpec
-    maxRuntimeMillis int64
-    webhook          webhook.Config
-    existing         task.RunRef
 }
 
 func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(string) (string, bool)) (webhook.Config, error) {
@@ -94,49 +79,54 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
     return cfg, nil
 }
 
-func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
-    var p runPlan
+// Run plans locally, submits once, then optionally observes and pulls that same binding.
+func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
+    submit := execution.SubmitInput{Batch: in.Policy.Batch, JobKey: value(in.JobKey), AutoStop: in.AutoStop}
     var err error
-    p.tags, err = task.NormalizeTags(in.Tags)
+    submit.Tags, err = task.NormalizeTags(in.Tags)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
-    p.root, p.file, err = config.Discover(ctx, c.CWD)
+    root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
-    p.webhook, err = resolveWebhook(c.Settings.Notify, in.Webhook, c.LookupEnv)
+    submit.Webhook, err = resolveWebhook(c.Settings.Notify, in.Webhook, c.LookupEnv)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
     if in.JobKey != nil {
         if err := task.ValidateJobKey(*in.JobKey); err != nil {
-            return p, err
+            return RunResult{}, err
         }
     }
-    p.project, err = c.State.Existing(p.root)
+    submit.Project, err = c.State.Existing(root)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
     if in.JobKey != nil && !in.DryRun {
-        p.existing, err = c.State.FindJob(ctx, p.project.ID, *in.JobKey)
-        if err != nil || p.existing.ID != "" {
-            return p, err
+        ref, err := c.State.FindJob(ctx, submit.Project.ID, submit.JobKey)
+        if err != nil {
+            return RunResult{}, err
+        }
+        if ref.ID != "" {
+            existing := execution.SavedView(ref)
+            return RunResult{Run: &existing}, task.JobKeyExists(ref.ID)
         }
     }
-    p.execution, err = execution.ResolveExecution(p.file, in.Args, in.Env...)
+    submit.Execution, err = execution.ResolveExecution(file, in.Args, in.Env...)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
     if in.Timeout != nil {
         if !in.Wait {
-            return p, fault.Invalid("--timeout", "conflicting_arguments", "run_timeout_requires_wait")
+            return RunResult{}, fault.Invalid("--timeout", "conflicting_arguments", "run_timeout_requires_wait")
         }
         if *in.Timeout <= 0 {
-            return p, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
+            return RunResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
         }
     }
-    limits := []string{c.Settings.Run.MaxRuntime, p.file.Run.MaxRuntime}
+    limits := []string{c.Settings.Run.MaxRuntime, file.Run.MaxRuntime}
     if in.MaxRuntime != nil {
         limit := *in.MaxRuntime
         if limit == "" {
@@ -146,59 +136,49 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     }
     maxRuntime, err := config.ResolveMaxRuntime(limits...)
     if err != nil {
-        return p, err
+        return RunResult{}, err
     }
     // Rounding a positive submillisecond duration down would disable the limit.
-    p.maxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
+    submit.MaxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
-        return p, err
+        return RunResult{}, err
     }
     if in.Pull && !in.Wait {
-        return p, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
+        return RunResult{}, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
     }
     syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
-    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, p.file.Sync, syncOverride)
-    if err != nil {
-        return p, err
-    }
-    p.target, p.machine, err = config.Resolve(value(in.Target), p.project, c.Settings)
-    if err != nil {
-        return p, err
-    }
-    if in.Shutdown != nil {
-        if p.machine.Cloud == nil {
-            return p, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
-        }
-        if err := in.Shutdown.Validate(p.machine.Cloud.Ref.Product, false); err != nil {
-            return p, err
-        }
-    }
-    p.source, err = c.sourcePlan(ctx, p.root, p.file, policy)
-    return p, err
-}
-
-// Run plans locally, submits once, then optionally observes and pulls that same binding.
-func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
-    p, err := c.planRun(ctx, in)
+    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
     if err != nil {
         return RunResult{}, err
     }
-    if p.existing.ID != "" {
-        existing := execution.SavedView(p.existing)
-        return RunResult{Run: &existing}, task.JobKeyExists(p.existing.ID)
+    submit.Target, submit.Connection, err = config.Resolve(value(in.Target), submit.Project, c.Settings)
+    if err != nil {
+        return RunResult{}, err
+    }
+    if in.Shutdown != nil {
+        if submit.Connection.Cloud == nil {
+            return RunResult{}, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
+        }
+        if err := in.Shutdown.Validate(submit.Connection.Cloud.Ref.Product, false); err != nil {
+            return RunResult{}, err
+        }
+    }
+    submit.Plan, err = c.sourcePlan(ctx, root, file, policy)
+    if err != nil {
+        return RunResult{}, err
     }
     if in.DryRun {
-        preview := c.previewRun(in, p)
+        preview := previewRun(in, submit)
         return RunResult{Preview: &preview}, nil
     }
     if c.Runs == nil || c.Runs.Send == nil || c.Runs.Check == nil || c.Runs.Runner == nil {
         return RunResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    p.project, err = c.State.Select(ctx, p.root, "")
+    submit.Project, err = c.State.Select(ctx, root, "")
     if err != nil {
         return RunResult{}, err
     }
-    submitted, err := c.submit(ctx, p, in, emit)
+    submitted, err := c.submit(ctx, submit, in, emit)
     result := RunResult{}
     if submitted.ID != "" {
         if submitted.Reason == "NOT_SUBMITTED" {
@@ -217,34 +197,11 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     return RunResult{Run: &waited}, err
 }
 
-func (p runPlan) remoteDir() string {
-    if p.project.ID == "" {
-        return ""
-    }
-    return path.Join(p.machine.RemoteBase, p.project.ID)
-}
-
-func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
-    submit := execution.SubmitInput{
-        Project:                  p.project,
-        Execution:                p.execution,
-        Target:                   p.target,
-        Connection:               p.machine,
-        RemoteDir:                p.remoteDir(),
-        Plan:                     p.source,
-        Tags:                     p.tags,
-        Batch:                    in.Policy.Batch,
-        JobKey:                   value(in.JobKey),
-        MaxRuntimeMillis:         p.maxRuntimeMillis,
-        AutoStop:                 in.AutoStop,
-        WebhookURL:               p.webhook.URL,
-        WebhookBearer:            p.webhook.BearerToken,
-        WebhookAllowInsecureHTTP: p.webhook.AllowInsecureHTTP,
-    }
+func (c *Projects) submit(ctx context.Context, submit execution.SubmitInput, in RunInput, emit ProgressFunc) (execution.View, error) {
     if !in.Direct && c.queues != nil {
         submit.Admission = c.queues
     }
-    if in.AutoStop && in.Wait && (in.Pull || p.machine.Cloud != nil && c.Cloud != nil) {
+    if in.AutoStop && in.Wait && (in.Pull || submit.Connection.Cloud != nil && c.Cloud != nil) {
         // Give foreground pull and cloud power-off priority. The Supervisor
         // still owns the fallback if the client times out or disconnects.
         submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
@@ -312,7 +269,7 @@ func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch b
     return res, nil
 }
 
-func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
+func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview {
     mode := "auto"
     if in.Direct {
         mode = "direct"
@@ -325,28 +282,32 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
     if in.Timeout != nil {
         timeoutMillis = max(1, in.Timeout.Milliseconds())
     }
+    var remote string
+    if submit.Project.ID != "" {
+        remote = path.Join(submit.Connection.RemoteBase, submit.Project.ID)
+    }
     return execution.RunPreview{
         Shutdown:          in.Shutdown,
         DryRun:            true,
-        Root:              p.root,
-        Target:            p.target,
+        Root:              submit.Plan.Root,
+        Target:            submit.Target,
         RunMode:           mode,
-        Args:              p.execution.Args,
-        SetupPresent:      p.execution.Setup != "",
-        EnvironmentKeys:   p.execution.EnvironmentKeys(),
-        SharedDirs:        p.execution.SharedDirs,
-        RemoteBase:        p.machine.RemoteBase,
-        RemoteDirectory:   p.remoteDir(),
-        ExistingProjectID: p.project.ID,
+        Args:              submit.Execution.Args,
+        SetupPresent:      submit.Execution.Setup != "",
+        EnvironmentKeys:   submit.Execution.EnvironmentKeys(),
+        SharedDirs:        submit.Execution.SharedDirs,
+        RemoteBase:        submit.Connection.RemoteBase,
+        RemoteDirectory:   remote,
+        ExistingProjectID: submit.Project.ID,
         Wait:              in.Wait,
         TimeoutMillis:     timeoutMillis,
-        MaxRuntimeMillis:  p.maxRuntimeMillis,
-        Outputs:           p.execution.Outputs,
+        MaxRuntimeMillis:  submit.MaxRuntimeMillis,
+        Outputs:           submit.Execution.Outputs,
         Pull:              pull,
-        Source:            p.source,
-        Tags:              p.tags,
-        JobKey:            value(in.JobKey),
-        AutoStop:          in.AutoStop,
-        Webhook:           p.webhook.URL,
+        Source:            submit.Plan,
+        Tags:              submit.Tags,
+        JobKey:            submit.JobKey,
+        AutoStop:          submit.AutoStop,
+        Webhook:           submit.Webhook.URL,
     }
 }

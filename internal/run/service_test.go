@@ -238,8 +238,8 @@ func TestBoundObservationWithIdenticalTimestamps(t *testing.T) {
 func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T) {
     service, input, _, remote := executionFixture(t)
     store := service.Index.(*local.Store)
-    input.WebhookURL = "http://10.0.0.5/hook"
-    input.WebhookAllowInsecureHTTP = true
+    input.Webhook.URL = "http://10.0.0.5/hook"
+    input.Webhook.AllowInsecureHTTP = true
     input.JobKey = "train-exp-42"
     input.Tags = []string{"seed1"}
     submitted, err := service.Submit(context.Background(), input, nil)

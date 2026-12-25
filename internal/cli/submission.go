@@ -6,14 +6,17 @@ import (
     "github.com/elebirds/loaf/internal/client"
 )
 
-func (c *invocation) runInput() (client.RunInput, error) {
+func (c *invocation) run(ctx context.Context) (any, error) {
     v := c.grammar.Run
     args, err := commandArgs(v.Argv, false)
-    shutdown, e := shutdownPlan(v.ShutdownAfter, v.ShutdownAt, nil, nil)
-    if e != nil {
-        return client.RunInput{}, e
+    if err != nil {
+        return nil, err
     }
-    return client.RunInput{
+    shutdown, err := shutdownPlan(v.ShutdownAfter, v.ShutdownAt, nil, nil)
+    if err != nil {
+        return nil, err
+    }
+    result, err := c.app.Projects.Run(ctx, client.RunInput{
         Shutdown:   shutdown,
         Target:     c.grammar.Target,
         Wait:       v.Wait,
@@ -32,12 +35,7 @@ func (c *invocation) runInput() (client.RunInput, error) {
         Webhook:    v.Webhook,
         DryRun:     v.DryRun,
         Policy:     c.policy,
-    }, err
-}
-
-// submitRun adapts the command directly to the shared project workflow.
-func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, error) {
-    result, err := c.app.Projects.Run(ctx, in, c.progress)
+    }, c.progress)
     if result.Preview != nil {
         return *result.Preview, err
     }

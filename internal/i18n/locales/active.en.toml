@@ -418,9 +418,6 @@ other = "source prepared"
 [run_phase_starting]
 other = "supervisor startup stage"
 
-[run_phase_setup]
-other = "setup stage"
-
 [run_phase_command]
 other = "command stage"
 
@@ -1441,9 +1438,6 @@ other = "operation failed; cause unclassified"
 
 [trace_reason_cloud_api]
 other = "cloud API failure"
-
-[run_preview_setup]
-other = "Setup configured: {{.Value}}"
 
 [run_preview_pull]
 other = "Download parent: {{.Root}}"

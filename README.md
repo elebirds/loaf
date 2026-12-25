@@ -19,8 +19,8 @@ return to the same task ID for status, logs, and outputs.
 
 ## Why Loaf
 
-- **Ready-to-use defaults, minimal setup.** Auto-discovers `.venv`/Conda/CUDA on
-  remote machines, caches Python/HF/Torch artifacts, and uses `/root/autodl-tmp`
+- **Ready-to-use defaults, minimal setup.** Reuses the shared project `.venv`
+  and Python/HF/Torch caches on remote machines, and uses `/root/autodl-tmp`
   automatically on AutoDL.
 - **Fast and safe sync.** Excludes secrets and `loaf.toml`, blocks accidental
   large uploads (50 MiB/file, 200 MiB total), creates CoW (`FICLONE`) per-run

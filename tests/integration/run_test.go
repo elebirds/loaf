@@ -48,7 +48,7 @@ func fixtureProjectDir(t *testing.T, project string) string {
     return "/home/researcher/.local/share/loaf/projects/" + reply.Data.ID
 }
 
-func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
+func TestProjectRunWaitAndRecovery(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -72,20 +72,26 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
         t.Fatalf("argv: %+v", argv)
     }
     f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = \"export SETUP_PERSIST=kept; mkdir -p subdir && cd subdir; printf 'setup\\\\n'\"\ncommand = \"printf '%s|%s|%s' \\\"$EXPERIMENT\\\" \\\"${SETUP_PERSIST-unset}\\\" \\\"$(basename \\\"$PWD\\\")\\\"\"\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
+    sourceFile(t, project, "loaf.toml", "[run]\ncommand = '/bin/sh train.sh'\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
+    sourceFile(t, project, "train.sh", `set -eu
+export PREPARED=kept
+mkdir -p subdir
+cd subdir
+printf '%s|%s|%s' "$EXPERIMENT" "$PREPARED" "$(basename "$PWD")"
+`)
     configured := runCLI(t, project, "run", "--wait", "--json")
     configuredLog := runCLI(t, project, "logs", configured.ID, "--json").Log
     if configured.Status != "succeeded" || configured.Log != nil || configuredLog == nil || !strings.Contains(configuredLog.Text, "baseline|kept|subdir") {
-        t.Fatalf("setup: %+v", configured)
+        t.Fatalf("project script: %+v", configured)
     }
     _, out := cli(t, project, "status", configured.ID, "--json")
     if bytes.Contains(out, []byte("not-in-observations")) || bytes.Contains(out, []byte("PRIVATE_VALUE")) {
         t.Fatalf("environment leaked: %s", out)
     }
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo setup-failed; exit 9'\n")
-    failed := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c", "touch trained")
+    sourceFile(t, project, "fail.sh", "set -e\nsh -c 'exit 9'\ntouch trained\n")
+    failed := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "fail.sh")
     if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
-        t.Fatalf("setup failure: %+v", failed)
+        t.Fatalf("script failure: %+v", failed)
     }
     f.shell(`test ! -e "$1/runs/$2/work/trained"`, failed.RemoteDir, failed.ID)
     sourceFile(t, project, "loaf.toml", "[run]\n")
@@ -179,7 +185,7 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     if code != 0 || !bytes.Contains(follow, []byte(`"type":"end"`)) || !bytes.Contains(follow, []byte("final")) {
         t.Fatal(code, string(follow))
     }
-    t.Log("public packaged CLI: bounded wait, argv, setup failure, source isolation, target binding, canceled follow, retained exit and final NDJSON passed")
+    t.Log("public packaged CLI: bounded wait, argv, script failure, source isolation, target binding, canceled follow, retained exit and final NDJSON passed")
 }
 
 func cliNDJSON(t *testing.T, project string, args ...string) (int, []byte) {
@@ -206,7 +212,7 @@ func cliNDJSON(t *testing.T, project string, args ...string) (int, []byte) {
     return code, out
 }
 
-func TestPreparedLaunchClaimsAndStopDuringSetup(t *testing.T) {
+func TestPreparedLaunchClaimsAndImmediateStop(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -260,13 +266,12 @@ func TestPreparedLaunchClaimsAndStopDuringSetup(t *testing.T) {
         }
     }
     f.shell(`test "$(cat "$1/runs/claim/work/source.txt")" = original; test "$(wc -l <"$1/runs/claim/work/count")" -eq 1; touch "$1/runs/claim/work/release"`, root)
-    input.RunID = "setup-stop"
+    input.RunID = "early-stop"
     if _, err := sender.Sync(ctx, f.target, info.Path, project, input, true); err != nil {
         t.Fatal(err)
     }
-    request.RunID = "setup-stop"
-    request.Setup = "echo setup-ready; while [ ! -f release-setup ]; do sleep .05; done"
-    request.Args = []string{"/bin/sh", "-c", "touch trained"}
+    request.RunID = "early-stop"
+    request.Args = []string{"/bin/sh", "-c", "while [ ! -f release ]; do sleep .05; done; touch trained"}
     r, err := f.client.Control(ctx, f.target, info.Path, request, true)
     if err != nil || r.Status != "running" {
         t.Fatal(r, err)
@@ -280,7 +285,7 @@ func TestPreparedLaunchClaimsAndStopDuringSetup(t *testing.T) {
         r, err = f.client.Control(ctx, f.target, info.Path, request, true)
         return err == nil && r.Status == "stopped"
     })
-    f.shell(`test ! -e "$1/runs/setup-stop/work/trained"`, root)
+    f.shell(`test ! -e "$1/runs/early-stop/work/trained"`, root)
 }
 
 func TestPackagedCPUExamples(t *testing.T) {
@@ -292,7 +297,7 @@ func TestPackagedCPUExamples(t *testing.T) {
     if _, err := os.Stat(filepath.Join(packageDir, "skills", "loaf", "SKILL.md")); err != nil {
         t.Fatal("packaged Skill missing", err)
     }
-    for _, example := range []string{"cpu", "setup"} {
+    for _, example := range []string{"cpu", "script"} {
         project := t.TempDir()
         if err := os.CopyFS(project, os.DirFS(filepath.Join(packageDir, "examples", example))); err != nil {
             t.Fatal(err)
@@ -302,8 +307,9 @@ func TestPackagedCPUExamples(t *testing.T) {
                 t.Fatal(code, string(out))
             }
         }
-        ran := runCLI(t, project, "run", "--wait", "--json")
-        if ran.Status != "succeeded" || ran.ExitCode == nil || *ran.ExitCode != 0 {
+        ran := runCLI(t, project, "run", "--pull", "--json")
+        if ran.Status != "succeeded" || ran.ExitCode == nil || *ran.ExitCode != 0 ||
+            ran.TimedOut == nil || *ran.TimedOut || ran.Pull == nil || ran.Pull.RunID != ran.ID {
             t.Fatalf("example %s: %+v", example, ran)
         }
         f.shell(`test -d "$1/runs/$2/work/outputs"`, ran.RemoteDir, ran.ID)
@@ -315,12 +321,11 @@ func TestPackagedCPUExamples(t *testing.T) {
         if logCode != 0 || !bytes.Contains(log, []byte(ran.ID)) {
             t.Fatal(logCode, string(log))
         }
-        pulled := pullCLI(t, project, 0, ran.ID, "--json")
         name, want := "result.txt", "result=42\n"
-        if example == "setup" {
+        if example == "script" {
             name, want = "experiment.txt", "baseline\n"
         }
-        if data, err := os.ReadFile(filepath.Join(pulled.Destination, "outputs", name)); err != nil || string(data) != want {
+        if data, err := os.ReadFile(filepath.Join(ran.Pull.Destination, "outputs", name)); err != nil || string(data) != want {
             t.Fatal("packaged example output unusable", string(data), err)
         }
         if example == "cpu" {
@@ -338,7 +343,7 @@ func TestPackagedCPUExamples(t *testing.T) {
     }
 }
 
-func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
+func TestRunMaxRuntimeAndLiteralArgv(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")
     }
@@ -354,15 +359,12 @@ func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
         t.Fatalf("Supervisor did not stop the workload at its runtime cap: %+v", limited)
     }
 
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = \". ./check_args.sh\"\n")
-    sourceFile(t, project, "check_args.sh", "if [ \"$#\" -ne 0 ]; then exit 23; fi\nprintf 'setup-zero-args\\n'\n")
-    setup := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c",
-        "printf \"ARGS=%s:%s\\n\" \"$1\" \"$2\"", "_", "foo", "bar")
-    setupLog := runCLI(t, project, "logs", setup.ID, "--json").Log
-    if setup.Status != "succeeded" || setup.Log != nil || setupLog == nil || setupLog.Text != "setup-zero-args\nARGS=foo:bar\n" {
-        t.Fatalf("setup ran with leaked argv, or workload argv changed: %+v", setup)
+    run := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c",
+        `printf 'ARGS=%s:%s:%s:%s' "$#" "$1" "$2" "$3"`, "_", "--timeout", "", "$HOME")
+    log := runCLI(t, project, "logs", run.ID, "--json").Log
+    if run.Status != "succeeded" || run.Log != nil || log == nil || log.Text != "ARGS=3:--timeout::$HOME" {
+        t.Fatalf("workload argv changed: %+v, log=%+v", run, log)
     }
-
 }
 
 // Simulate a restored remote directory owned by another project.

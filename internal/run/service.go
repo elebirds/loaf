@@ -251,7 +251,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         Action:                   "launch",
         ProjectID:                in.Project.ID,
         Args:                     spec.Args,
-        Setup:                    spec.Setup,
         Env:                      spec.Env,
         SharedDirs:               spec.SharedDirs,
         Outputs:                  spec.Outputs,

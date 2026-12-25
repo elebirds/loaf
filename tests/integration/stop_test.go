@@ -154,16 +154,16 @@ func TestPublicStopWorkflow(t *testing.T) {
     if code, out := cli(t, project, "machine", "use", "lab", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    sourceFile(t, project, "loaf.toml", "[run]\nsetup = 'echo ready >ready; while :; do sleep .02; done'\n")
-    setup := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "touch trained")
-    waitRunFile(t, f, setup, "work/ready")
-    stopped = runCLI(t, project, "stop", setup.ID, "--grace", "0s", "--json")
-    if stopped.Status != "stopped" || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
-        t.Fatal("setup stop failed", stopped)
-    }
-    f.shell(`test ! -e "$1/runs/$2/work/trained"`, setup.RemoteDir, setup.ID)
-
     sourceFile(t, project, "loaf.toml", "")
+    preparing := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",
+        "echo ready >ready; while [ ! -f release ]; do sleep .02; done; touch trained")
+    waitRunFile(t, f, preparing, "work/ready")
+    stopped = runCLI(t, project, "stop", preparing.ID, "--grace", "0s", "--json")
+    if stopped.Status != "stopped" || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
+        t.Fatal("stop failed", stopped)
+    }
+    f.shell(`test ! -e "$1/runs/$2/work/trained"`, preparing.RemoteDir, preparing.ID)
+
     orphaned := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `sh -c 'trap "" TERM; echo $$ >worker.pid; while :; do sleep .05; done' & while [ ! -s worker.pid ]; do sleep .02; done; exit 7`)
     waitRunFile(t, f, orphaned, "work/worker.pid")
     var record wire.RunRecord

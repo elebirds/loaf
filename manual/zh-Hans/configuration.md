@@ -11,7 +11,6 @@ shared_dirs = [".venv", "data"]
 
 [run]
 command = "python3 train.py"
-setup = "conda activate ml"
 max_runtime = "2h"
 
 [run.env]
@@ -34,8 +33,8 @@ paths = ["outputs", "checkpoints"]
 ### 持久 `shared_dirs` 与 `[run]`
 
 - 在 `loaf.toml` 顶层设置 `shared_dirs`，只填写顶层目录名称（如 `[".venv", "data"]`）。产物路径不能等于或位于共享目录内，默认的 `outputs` 也适用。每次任务的 `runs/<run-id>/work/<dir>` 都链接到同一个实时目录 `<project>/shared/<dir>`，它不属于工作快照。并发运行时应只读；源码上传默认排除这些目录。
-- 顶层 `shared_dirs` 与 `[run]` 下的 `command`、`setup`、`env` **仅属于项目配置**，不从用户全局配置继承。
-- `[run] setup` 在 `bash` 中运行（若存在 `conda.sh` 会自动加载）并通过 `exec "$@"` 衔接主命令，因此 `conda activate`、`export` 和 `cd` 均可延续生效。`setup` 及加载的脚本不接收任务的位置参数，`loaf run --` 后的字面参数只传给主命令。
+- 顶层 `shared_dirs` 与 `[run]` 下的 `command`、`env` **仅属于项目配置**，不从用户全局配置继承。
+- `[run] command` 由远端 `/bin/sh -c` 执行。可写成 `command = "bash train.sh"`，在脚本中准备环境。`loaf run -- CMD` 会直接执行指定的命令并保留字面参数。
 
 ## 用户配置（`config.toml`）与状态库
 

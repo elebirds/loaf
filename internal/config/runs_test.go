@@ -29,10 +29,16 @@ func TestExecutionPreferencesAndProjectOnlyCommands(t *testing.T) {
         t.Fatal("accepted global command")
     }
     root := t.TempDir()
-    os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\ncommand = 'python train.py'\nsetup = 'uv sync'\nmax_runtime = '2h'\n[run.env]\nEXPERIMENT = 'baseline'\n"), 0600)
+    os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\ncommand = 'python train.py'\nmax_runtime = '2h'\n[run.env]\nEXPERIMENT = 'baseline'\n"), 0600)
     _, project, err := Discover(context.Background(), root)
     if err != nil || project.Run.Env["EXPERIMENT"] != "baseline" || project.Run.MaxRuntime != "2h" {
         t.Fatal(project, err)
+    }
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[run]\nsetup = 'uv sync'\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    if _, _, err := Discover(t.Context(), root); err == nil {
+        t.Fatal("silently ignored a removed setup command")
     }
 }
 

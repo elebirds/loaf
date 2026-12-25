@@ -33,7 +33,6 @@ func stripPrivateRecord(record *wire.RunRecord) {
         return
     }
     record.Request.Args = nil
-    record.Request.Setup = ""
     record.Request.Env = nil
     record.Request.WebhookBearer = ""
 }

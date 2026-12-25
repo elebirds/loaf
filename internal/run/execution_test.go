@@ -16,7 +16,6 @@ func TestSubmitUsesResolvedExecution(t *testing.T) {
         service, in, _, remote := executionFixture(t)
         file := config.ProjectFile{Shared: []string{"data/", ".venv", "data"}}
         file.Run.Command = "printf configured"
-        file.Run.Setup = "printf setup"
         file.Run.Env = map[string]string{"Z_LAST": "private", "A_FIRST": "also-private"}
         file.Outputs.Paths = []string{"outputs/", "metrics", "outputs"}
         args := []string{"python", "a b.py"}
@@ -34,7 +33,7 @@ func TestSubmitUsesResolvedExecution(t *testing.T) {
             args[0] = "changed"
         }
         submitted, err := service.Submit(context.Background(), in, nil)
-        if err != nil || remote.request.Setup != spec.Setup || !maps.Equal(remote.request.Env, spec.Env) || remote.request.Env["Z_LAST"] != "private" ||
+        if err != nil || !maps.Equal(remote.request.Env, spec.Env) || remote.request.Env["Z_LAST"] != "private" ||
             !slices.Equal(submitted.Ref.Outputs, []string{"outputs", "metrics"}) || !slices.Equal(remote.request.SharedDirs, []string{"data", ".venv"}) {
             t.Fatal(spec, submitted, remote.request, err)
         }

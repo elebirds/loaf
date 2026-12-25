@@ -10,7 +10,6 @@ type RunPreview struct {
     Target           string              `json:"target"`
     Direct           bool                `json:"direct,omitempty"`
     Args             []string            `json:"args"`
-    SetupPresent     bool                `json:"setup_present,omitempty"`
     EnvironmentKeys  []string            `json:"environment_keys,omitempty"`
     SharedDirs       []string            `json:"shared_dirs,omitempty"`
     Wait             bool                `json:"wait"`

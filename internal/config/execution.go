@@ -15,7 +15,6 @@ type RunPreferences struct {
 // RunSettings describes explicit project execution and its time limits.
 type RunSettings struct {
     Command    string            `toml:"command,omitempty"`
-    Setup      string            `toml:"setup,omitempty"`
     Env        map[string]string `toml:"env,omitempty"`
     MaxRuntime string            `toml:"max_runtime,omitempty"`
 }

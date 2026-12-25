@@ -29,13 +29,12 @@ or owning state. Command details live in the public guide and nearby tests.
   `status="lost", reason="HOST_REBOOTED"`, unlocking queue slots and enabling clean.
   On the same boot, a live child group after Supervisor loss is
   `unknown / SUPERVISOR_LOST_CHILD_ALIVE`; keep its reservation until the group exits.
-- When `setup` is set, run in `bash` (falling back to `/bin/sh`), auto-source
-  `conda.sh` if present, evaluate `setup`, and chain into literal `req.Args` via
-  `exec "$@"` so activations/exports/cd persist without shell-interpolating argv.
-  Prepend existing `shared/.venv/bin`, `~/.local/bin`, Conda and CUDA dirs to
-  `PATH` (unless explicitly overridden), default `PYTHONUNBUFFERED=1`, and default
-  shared cache env vars (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME`)
-  under `<remote_base>/.cache/`.
+- Execute literal `req.Args` directly with the child’s environment. Only the
+  existing project `shared/.venv/bin` may be added to the inherited `PATH`.
+  Preserve explicit overrides, including empty values. Default
+  `PYTHONUNBUFFERED=1` and shared cache variables (`UV_CACHE_DIR`, `PIP_CACHE_DIR`,
+  `HF_HOME`, `TORCH_HOME`) under a trusted `<remote_base>/.cache/` or the project’s
+  `shared/.cache/`. Environment preparation belongs in the workload entry point.
 - Optional `--auto-stop` is eligible after `succeeded`, `failed`, or a stop for
   `MAX_RUNTIME_EXCEEDED` is persisted and the terminal webhook completes.
   Foreground pull failure can disarm the delayed remote fallback.

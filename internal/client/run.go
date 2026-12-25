@@ -253,7 +253,6 @@ func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview 
         Target:           submit.Target,
         Direct:           in.Direct,
         Args:             spec.Args,
-        SetupPresent:     spec.Setup != "",
         EnvironmentKeys:  spec.EnvironmentKeys(),
         SharedDirs:       spec.SharedDirs,
         Wait:             in.Wait,

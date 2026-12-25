@@ -222,8 +222,8 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
         }{
             {phase: "command", status: "succeeded", exit: 0},
             {phase: "command", status: "failed", exit: 7},
-            {phase: "setup", status: "failed", reason: "EXEC_FAILED", exit: 126},
-            {phase: "setup", status: "stopped", exit: 143},
+            {phase: "command", status: "failed", reason: "EXEC_FAILED", exit: 126},
+            {phase: "command", status: "stopped", exit: 143},
             {phase: "copying", status: "failed", reason: "COPY_FAILED", exit: 1},
             {phase: "starting", status: "failed", reason: "SUPERVISOR_START_FAILED", exit: 1},
             {phase: "command", status: "lost", reason: "HOST_REBOOTED"},
@@ -255,7 +255,7 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
             if !strings.Contains(out.String(), phase) || !strings.Contains(out.String(), stamp.Format(time.RFC3339)) {
                 t.Fatal(out)
             }
-            for _, active := range []string{"running command", "running setup", "copying source", "starting supervisor", "执行命令", "准备环境", "复制源码", "启动监督进程"} {
+            for _, active := range []string{"running command", "copying source", "starting supervisor", "执行命令", "复制源码", "启动监督进程"} {
                 if strings.Contains(phase, active) {
                     t.Fatal("terminal stage claims active execution", tc, phase)
                 }

@@ -64,7 +64,7 @@ loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
 
-入队时会冻结已同步的工作副本、命令、`setup`、环境变量、输出路径与共享目录名称。后续同步不改变任务副本，但每个 `shared_dirs` 挂载仍指向同一个实时目录 `<project>/shared/<dir>`，并发运行时应只读。共享项只能是顶层目录名，不能与 `outputs.paths` 重叠。
+入队时会冻结已同步的工作副本、命令、环境变量、输出路径与共享目录名称。后续同步不改变任务副本，但每个 `shared_dirs` 挂载仍指向同一个实时目录 `<project>/shared/<dir>`，并发运行时应只读。共享项只能是顶层目录名，不能与 `outputs.paths` 重叠。
 
 用 `--max-runtime`（或 `[run] max_runtime`）限制远端实际执行时长，默认 `0s` 表示不限制，上限 `168h`。排队与本地等待不计入执行时长。超限后由 Supervisor 停止进程组，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。
 

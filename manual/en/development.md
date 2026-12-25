@@ -43,7 +43,7 @@ own settings after an explicit save.
   foreground operations; **Queues** coordinates
   optional machine queues; **Resources** handles AutoDL discovery, acquisition,
   cloning, binding, power, release, and authentication.
-- `internal/run` owns execution semantics, `ResolveExecution` (command, `setup`,
+- `internal/run` owns execution semantics, `ResolveExecution` (command,
   `env`, `shared_dirs`, outputs), cached terminal history, and unified
   stop/clean. `internal/cloud` owns resource requirements, `--pool` priority
   tiers, lifecycle intents, and provider capabilities. `internal/queue` defines
@@ -141,7 +141,7 @@ go tool depguard ./...        # Package dependency boundaries (depguard.toml)
 bash scripts/check.sh         # Format, depguard, unit tests, vet, race, govulncheck, diff check
 bash scripts/build.sh         # Sole complete build (embeds gzipped Linux runners)
 bash scripts/integration.sh   # Isolated Docker SSH/Linux/credential integration suite
-bash scripts/integration.sh -run TestProjectRunWaitSetupAndRecovery
+bash scripts/integration.sh -run TestProjectRunWaitAndRecovery
 LOAF_V1_COMPAT=1 bash scripts/integration.sh  # Include formal v1 upgrade acceptance
 ```
 
@@ -154,8 +154,8 @@ go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumenta
 ```
 
 The integration fixture runs isolated Docker SSH containers with temporary keys
-and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, `setup` argv
-isolation, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
+and CPU scripts, exercising real OpenSSH, rsync, `shared_dirs`, literal argv
+handling, `FICLONE`, sync size guardrails, cross-project FIFO and GPU slot
 assignment, orphan stop and runtime limits, `boot_id` recovery, shared
 uploads with `run -e`, `wait --pull` and `--timeout`, `stop ID`, native
 SSH config, health summaries, gzip deployment and warm runner reuse.

@@ -1,5 +1,4 @@
 [run]
-setup = "mkdir -p scratch; printf ready >scratch/setup-ready"
 command = "/bin/sh train.sh"
 
 [run.env]

@@ -40,7 +40,6 @@ type Request struct {
     Target                   string            `json:"target,omitempty"`
     AttemptedAt              *time.Time        `json:"attempted_at,omitempty"`
     Args                     []string          `json:"args,omitempty"`
-    Setup                    string            `json:"setup,omitempty"`
     Env                      map[string]string `json:"env,omitempty"`
     SharedDirs               []string          `json:"shared_dirs,omitempty"`
     WaitMillis               int64             `json:"wait_millis,omitempty"`

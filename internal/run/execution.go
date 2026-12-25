@@ -16,7 +16,6 @@ import (
 // a submission identity. Environment values remain private to the launch request.
 type ExecutionSpec struct {
     Args       []string
-    Setup      string
     Env        map[string]string
     SharedDirs []string
     Outputs    []string
@@ -25,7 +24,7 @@ type ExecutionSpec struct {
 // ResolveExecution applies the command, shared_dirs, and output defaults shared by preview
 // and submission without allocating identities or performing side effects.
 func ResolveExecution(file config.ProjectFile, args []string, env ...string) (ExecutionSpec, error) {
-    spec := ExecutionSpec{Args: append([]string(nil), args...), Setup: file.Run.Setup, Env: maps.Clone(file.Run.Env)}
+    spec := ExecutionSpec{Args: slices.Clone(args), Env: maps.Clone(file.Run.Env)}
     if len(env) > 0 && spec.Env == nil {
         spec.Env = make(map[string]string, len(env))
     }
@@ -51,7 +50,7 @@ func ResolveExecution(file config.ProjectFile, args []string, env ...string) (Ex
             spec.SharedDirs = append(spec.SharedDirs, dir)
         }
     }
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Args: spec.Args, Setup: spec.Setup, Env: spec.Env, SharedDirs: spec.SharedDirs}
+    req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Args: spec.Args, Env: spec.Env, SharedDirs: spec.SharedDirs}
     if err := validateCommand(req); err != nil {
         return ExecutionSpec{}, err
     }
@@ -98,7 +97,7 @@ func validateCommand(req wire.Request) error {
     if len(req.Args) == 0 || req.Args[0] == "" {
         return fault.New("BAD_CONFIG", "run_command", nil)
     }
-    for _, arg := range append(append([]string(nil), req.Args...), req.Setup) {
+    for _, arg := range req.Args {
         if strings.ContainsRune(arg, 0) {
             return fault.New("BAD_CONFIG", "run_command", nil)
         }

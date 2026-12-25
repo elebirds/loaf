@@ -13,7 +13,6 @@ shared_dirs = [".venv", "data"]
 
 [run]
 command = "python3 train.py"
-setup = "conda activate ml"
 max_runtime = "2h"
 
 [run.env]
@@ -44,12 +43,11 @@ Machines and remote paths stay out of the shared project file.
   `runs/<run-id>/work/<dir>` links to the same live `<project>/shared/<dir>`,
   which is not part of the work snapshot. Treat shared directories as
   read-only during concurrent runs. They are excluded from uploads by default.
-- Top-level `shared_dirs` and `[run]` `command`, `setup`, and `env` are
+- Top-level `shared_dirs` and `[run]` `command` and `env` are
   **project-only**—they are never inherited from user configuration.
-- `[run] setup` runs in `bash` (auto-sourcing `conda.sh` if found) and chains
-  directly into the task via `exec "$@"`, so `conda activate`, `export`, and `cd`
-  persist. Setup and sourced scripts receive no workload positional arguments;
-  only the task receives literal argv after `loaf run --`.
+- The remote `/bin/sh -c` executes `[run] command`. Use `command = "bash train.sh"`
+  to prepare the environment in a script. An explicit `loaf run -- CMD` runs
+  the given command directly with literal arguments.
 
 ## User configuration (`config.toml`) and state databases
 

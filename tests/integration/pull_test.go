@@ -339,13 +339,13 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     }
     f := newFixture(t)
     project := stopProject(t, f)
-    sourceFile(t, project, "loaf.toml", "shared_dirs = [\"data\", \".venv\"]\n[run]\nsetup = \"export FOO=bar\"\n[outputs]\npaths = [\"outputs\"]\n")
+    sourceFile(t, project, "loaf.toml", "shared_dirs = [\"data\", \".venv\"]\n[run.env]\nFOO = \"bar\"\n[outputs]\npaths = [\"outputs\"]\n")
 
     first := runCLI(t, project, "run", "--wait", "--json", "--", "/bin/sh", "-c",
         `set -eu; printf 'FOO=%s|PY=%s\n' "$FOO" "$PYTHONUNBUFFERED"; printf 'persisted-across-runs' > data/cache.txt; printf 'venv-ok' > .venv/marker`)
     firstLog := runCLI(t, project, "logs", first.ID, "--json").Log
     if first.Status != "succeeded" || first.Log != nil || firstLog == nil || !strings.Contains(firstLog.Text, "FOO=bar|PY=1") {
-        t.Fatalf("first run failed setup/env/shared_dirs: %+v", first)
+        t.Fatalf("first run failed env/shared_dirs: %+v", first)
     }
 
     second := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c",

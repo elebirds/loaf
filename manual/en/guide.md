@@ -130,7 +130,7 @@ For `submission: "uncertain"`, check `loaf status ID --json` and keep the
 same ID. A timeout, a failed query or a saved `preparing` record alone
 cannot tell you whether a task started.
 
-### Persistent environments, `setup`, and auto-PATH
+### Shared directories and the run environment
 
 Configure optional project defaults in `loaf.toml`:
 
@@ -139,7 +139,6 @@ shared_dirs = [".venv", "data"]
 
 [run]
 command = "python3 train.py"
-setup = "conda activate ml"
 max_runtime = "2h"
 
 [run.env]
@@ -152,17 +151,14 @@ EXPERIMENT_NAME = "baseline"
   `runs/<run-id>/work/<dir>`. Dependencies in `.venv` and datasets in `data/`
   persist across runs without being re-uploaded or copied. Concurrent runs
   see the same live directories; treat them as read-only while jobs overlap.
-- **Unified `setup` chaining:** When `[run] setup` is set, Loaf executes in
-  `bash` (falling back to `/bin/sh`), auto-sources `conda.sh` if present, runs
-  `setup` with `set -e`, and chains into your command via `exec "$@"`.
-  `conda activate`, `export`, and `cd` persist into your training process.
-  `setup` and the scripts it sources receive no workload positional arguments;
-  the command receives literal argv after `loaf run --`.
-- **Default PATH and caches:** Unless overridden in `[run.env]` or with `-e`, Loaf
-  automatically prepends existing `<project>/shared/.venv/bin`,
-  `~/.local/bin`, Conda (`/root/miniconda3/bin`, `/opt/conda/bin`,
-  `~/miniconda3/bin`, `~/anaconda3/bin`), and `/usr/local/cuda/bin` to `PATH`;
-  sets `PYTHONUNBUFFERED=1`; and defaults `UV_CACHE_DIR`, `PIP_CACHE_DIR`,
+- **Entry point.** Put preparation in a project script and launch it with
+  `loaf run -- bash train.sh`. You can also use `loaf run -- uv run python train.py`
+  or `loaf run -- conda run -n ml python train.py`. Use absolute paths for tools
+  outside the remote workload’s `PATH`. Loaf passes arguments after `--` literally.
+- **PATH and caches.** Run inherits the remote environment and adds only the
+  existing `<project>/shared/.venv/bin`. An explicit `PATH` in `[run.env]` or
+  `-e` wins, even if empty. Loaf defaults `PYTHONUNBUFFERED=1` and places
+  the caches for `UV_CACHE_DIR`, `PIP_CACHE_DIR`,
   `HF_HOME`, and `TORCH_HOME` under the writable, user-owned project base's
   `.cache/` (or `<remote-project>/shared/.cache/` if the parent is unsuitable).
 
@@ -184,7 +180,7 @@ size limits (`--allow-large` overrides them) and supports `--checksum`.
 `--dry-run` validates the local selection without SSH or writes. Upload before
 starting runs that read the same shared files.
 
-Try the [CPU example](../../examples/cpu/), [setup example](../../examples/setup/),
+Try the [CPU example](../../examples/cpu/), [project script](../../examples/script/),
 or [PyTorch GPU example](../../examples/torch/). Give coding agents
 [loaf](../../skills/loaf/SKILL.md) to run and retrieve workloads, and
 [loaf-cloud](../../skills/loaf-cloud/SKILL.md) only when managing AutoDL.
@@ -240,8 +236,8 @@ loaf ssh
 loaf forward 6006 --local-port 16006
 ```
 
-- `loaf exec` runs a foreground command with the same enhanced `PATH` as `run`
-  (so `python`, `uv`, Conda, and `nvidia-smi` resolve cleanly). It does not
+- `loaf exec` runs a foreground command and also searches common user tool,
+  Conda and CUDA directories. It does not
   sync code or create a run ID. `exec --json` streams bounded 32 KiB NDJSON
   chunks; SSH 255 or cancellation returns `EXEC_UNCONFIRMED` (exit 3).
 - `loaf ssh` opens a native interactive shell. On AutoDL/cloud targets, it

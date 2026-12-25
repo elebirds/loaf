@@ -418,9 +418,6 @@ other = "源码已准备"
 [run_phase_starting]
 other = "监督进程启动阶段"
 
-[run_phase_setup]
-other = "环境准备阶段"
-
 [run_phase_command]
 other = "命令阶段"
 
@@ -1441,9 +1438,6 @@ other = "操作失败，原因未分类"
 
 [trace_reason_cloud_api]
 other = "云平台 API 失败"
-
-[run_preview_setup]
-other = "已配置 setup：{{.Value}}"
 
 [run_preview_pull]
 other = "下载父目录：{{.Root}}"

@@ -103,7 +103,7 @@ loaf run --target gpu --job-key lr-3e-4 -- python3 train.py --lr 3e-4
 loaf run --target gpu --direct -- python3 quick_probe.py
 ```
 
-Admission freezes the project's synced work copy, command, `setup`,
+Admission freezes the project's synced work copy, command,
 environment, output selection, and shared directory names at submission time.
 Later syncs do not change the work copy. Each `shared_dirs` mount still points
 to the same live `<project>/shared/<dir>`; treat it as read-only while jobs

@@ -25,7 +25,7 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 
 - `cmd/loaf` 装配具体依赖和进程取消（含 `machine ssh-config` 使用的隐藏 `__ssh-proxy` 入口）。`internal/cli` 将声明参数转为强类型请求，负责有限结果、NDJSON、stderr 进度和原生流；`internal/cli/prompt` 提供行内 `huh` 与纯文本输入，JSON 不交互。`command_display.go` 仅将可公开的 argv 按 POSIX Shell 规则引用以供展示，遇到控制字符则报错，不在运行时解析命令语法或展开 Shell 语法。程序应直接使用 JSON 中的 argv 数组。
 - `internal/client` 负责完整本地业务用例：**Projects** 负责任务规划、提交、观察、停止、拉取、清理及共享目录上传；**Machines** 管理别名、运行模式、`ssh-config`、健康检查与前台操作；**Queues** 协调可选单机队列；**Resources** 处理 AutoDL 目录查询、抢卡、克隆、绑定、电源、释放与认证。
-- `internal/run` 拥有执行语义、`ResolveExecution`（命令、`setup`、`env`、`shared_dirs`、输出）、本地终态缓存历史以及统一停止／清理。`internal/cloud` 拥有资源条件、`--pool` 优先级池、生命周期意图和 Provider 能力。`internal/queue` 定义准入和派发契约；`internal/webhook` 发送无状态终态 JSON HTTP POST；`internal/sync` 负责文件选择、`!pattern` 反选与大文件护栏（`SYNC_TOO_LARGE`）。通过消费方拥有的接口隔离真实副作用。
+- `internal/run` 拥有执行语义、`ResolveExecution`（命令、`env`、`shared_dirs`、输出）、本地终态缓存历史以及统一停止／清理。`internal/cloud` 拥有资源条件、`--pool` 优先级池、生命周期意图和 Provider 能力。`internal/queue` 定义准入和派发契约；`internal/webhook` 发送无状态终态 JSON HTTP POST；`internal/sync` 负责文件选择、`!pattern` 反选与大文件护栏（`SYNC_TOO_LARGE`）。通过消费方拥有的接口隔离真实副作用。
 - `internal/ssh`、`internal/autodl` 与 `internal/credentials` 实现外部边界。Unix／macOS／WSL2 为静态与云目标均启用命令级私有 OpenSSH ControlMaster、进程内 Runner 校验缓存，以及云目标 `loaf ssh` 内存 askpass。
 - `internal/task` 维护冻结任务定位与 `--job-key` 校验。`internal/config` 负责 TOML 读取、项目发现与偏好合并。`internal/state/db`、`internal/state/local`、`internal/state/remote` 和 `internal/state/queue` 直接使用 `database/sql` 与 `modernc.org/sqlite`，不引入 ORM。
 - `internal/remote` 管理 Linux 目录、`FICLONE` CoW 快照、`shared_dirs` 挂载、统一 `bash` + `exec "$@"` 执行、事件驱动 Supervisor、按需 GPU Coordinator、输出校验（含 `work` 内部绝对软链）以及统一停止／清理，不依赖 CLI、本地配置或云账号。`cmd/loaf-runner` 分发控制请求、Supervisor 和 Coordinator。
@@ -65,7 +65,7 @@ go tool depguard ./...        # 包依赖边界检查（depguard.toml）
 bash scripts/check.sh         # 格式、依赖、单测、vet、race、govulncheck 与 diff 检查
 bash scripts/build.sh         # 唯一完整构建入口（内嵌 gzip 压缩的 Linux Runner）
 bash scripts/integration.sh   # 隔离 Docker SSH / Linux / 凭据集成测试
-bash scripts/integration.sh -run TestProjectRunWaitSetupAndRecovery
+bash scripts/integration.sh -run TestProjectRunWaitAndRecovery
 LOAF_V1_COMPAT=1 bash scripts/integration.sh  # 包含正式 v1 升级兼容验收
 ```
 
@@ -76,6 +76,6 @@ LOAF_UPDATE_MANUAL=1 go test ./internal/cli -run TestCommandReferenceAndExamples
 go test ./internal/cli -run 'TestCommandReferenceAndExamples|TestPublicDocumentationLinks|TestPublicJSONContractExamples'
 ```
 
-集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、`setup` 参数隔离、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--timeout`、`stop ID`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
+集成测试在隔离 Docker SSH 容器中使用临时密钥与 CPU 脚本，覆盖真实 OpenSSH、rsync、`shared_dirs`、字面参数传递、`FICLONE`、大文件护栏、跨项目 FIFO 与 GPU 槽位分配、孤儿进程组停止、运行超限、`boot_id` 恢复、共享上传与 `run -e`、`wait --pull` 与 `--timeout`、`stop ID`、原生 SSH 配置、健康摘要，以及 gzip 部署和 Runner 复用。AutoDL 流程使用模拟 Provider。
 
 维护者通过显式推送 `vX.Y.Z` 或预发布标签触发发布流程：CI 运行全部检查与 SSH 集成测试、执行 `scripts/build.sh`、签署来源证明并创建 GitHub Release。

@@ -84,7 +84,7 @@ loaf run --job-key lr-1e-4 -e MODE=pilot --pull --json -- python3 train.py --lr 
 
 若 `submission` 为 `uncertain`，用 `loaf status ID --json` 查询原任务，不要重提。仅凭超时、查询失败或本地的 `preparing` 记录，无法判断任务是否启动。
 
-### 持久环境、`setup` 串联与自动 PATH
+### 共享目录与运行环境
 
 在项目 `loaf.toml` 中按需配置：
 
@@ -93,7 +93,6 @@ shared_dirs = [".venv", "data"]
 
 [run]
 command = "python3 train.py"
-setup = "conda activate ml"
 max_runtime = "2h"
 
 [run.env]
@@ -101,8 +100,8 @@ EXPERIMENT_NAME = "baseline"
 ```
 
 - **持久 `shared_dirs`：** 只填写顶层目录名，不得与 `outputs.paths` 重叠。每个共享目录在远端 `<remote-project>/shared/<dir>` 创建，并以相对软链挂载到任务的 `runs/<run-id>/work/<dir>`，让 `.venv`、`data/` 等不必重复上传或拷贝。并发任务访问的是同一个实时目录，运行期间应只读。
-- **统一 `setup` 串联：** 配置 `[run] setup` 时，Loaf 使用 `bash`（无则回退 `/bin/sh`）自动加载已存在的 `conda.sh`，以 `set -e` 执行 `setup`，再通过 `exec "$@"` 衔接主命令。`conda activate`、`export`、`cd` 延续到训练进程，但 `setup` 及其加载的脚本不会收到任务的位置参数；`loaf run --` 后的字面 argv 仅传给主命令。
-- **默认 PATH 与共享缓存：** 除非用 `[run.env]` 或 `-e` 显式覆盖，Loaf 自动将已存在的 `<project>/shared/.venv/bin`、`~/.local/bin`、Conda（`/root/miniconda3/bin`、`/opt/conda/bin`、`~/miniconda3/bin`、`~/anaconda3/bin`）与 `/usr/local/cuda/bin` 前置到 `PATH`，默认注入 `PYTHONUNBUFFERED=1`。`UV_CACHE_DIR`、`PIP_CACHE_DIR`、`HF_HOME`、`TORCH_HOME` 默认位于远端项目父目录的 `.cache/`（须由当前用户拥有且可写）；父目录不适合共享时改用 `<remote-project>/shared/.cache/`。
+- **命令入口。** 把准备步骤放进项目脚本，用 `loaf run -- bash train.sh` 启动。也可以直接用 `loaf run -- uv run python train.py` 或 `loaf run -- conda run -n ml python train.py`。若工具不在远端任务的 `PATH` 中，请使用绝对路径。Loaf 按原样传递 `--` 后的参数。
+- **PATH 与缓存。** Run 继承远端环境，默认只补充已有的 `<project>/shared/.venv/bin`。通过 `[run.env]` 或 `-e` 设置的 `PATH` 会原样生效，包括空值。默认设置 `PYTHONUNBUFFERED=1`。`UV_CACHE_DIR`、`PIP_CACHE_DIR`、`HF_HOME`、`TORCH_HOME` 默认位于远端项目父目录的 `.cache/`（须由当前用户拥有且可写）；父目录不适合共享时改用 `<remote-project>/shared/.cache/`。
 
 ### 上传一次，供多次运行使用
 
@@ -116,7 +115,7 @@ loaf run -- python3 train.py --input data/train.csv
 
 `upload <本地路径> <共享目录>` 按文件名复制单个文件，或将目录的**内容**合并到已声明的共享目录。匹配的文件按需更新，其他文件不会被删除。沿用同步大小限制（可用 `--allow-large` 放行），支持 `--checksum`；`--dry-run` 仅读取并校验本地选择，不连 SSH、不写入。请在读取这些共享文件的任务启动前完成上传。
 
-可试用 [CPU 示例](../../examples/cpu/)、[准备命令示例](../../examples/setup/) 或 [PyTorch GPU 示例](../../examples/torch/)。Coding Agent 用 [loaf](../../skills/loaf/SKILL.md) 提交和取回任务；需要管理 AutoDL 实例时再使用 [loaf-cloud](../../skills/loaf-cloud/SKILL.md)。
+可试用 [CPU 示例](../../examples/cpu/)、[项目脚本示例](../../examples/script/) 或 [PyTorch GPU 示例](../../examples/torch/)。Coding Agent 用 [loaf](../../skills/loaf/SKILL.md) 提交和取回任务；需要管理 AutoDL 实例时再使用 [loaf-cloud](../../skills/loaf-cloud/SKILL.md)。
 
 ## 观察状态、日志与单任务等待
 
@@ -151,7 +150,7 @@ loaf ssh
 loaf forward 6006 --local-port 16006
 ```
 
-- `loaf exec` 复用与 `run` 一致的增强 `PATH`（直接命中 `python`、`uv`、Conda 和 `nvidia-smi`），不同步代码也不创建任务 ID。`exec --json` 流式输出 32 KiB NDJSON 分块；SSH 255 或取消返回 `EXEC_UNCONFIRMED`（退出码 3）。
+- `loaf exec` 在前台运行命令，会额外查找常用的用户工具、Conda 和 CUDA 路径。它不同步代码也不创建任务 ID。`exec --json` 流式输出 32 KiB NDJSON 分块；SSH 255 或取消返回 `EXEC_UNCONFIRMED`（退出码 3）。
 - `loaf ssh` 打开原生交互终端；云目标自动通过内存 askpass 免密直连。
 - `loaf forward <远端端口> [--local-port <本地端口>]` 建立独立前台回环隧道，退出即关闭隧道且不影响后台任务。`ssh` 和 `forward` 拒绝 `--json`。
 

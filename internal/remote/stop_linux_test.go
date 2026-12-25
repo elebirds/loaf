@@ -268,7 +268,7 @@ func ownedRun(t *testing.T) (wire.Request, string) {
         t.Fatal(err)
     }
     req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "stop", Root: root, ProjectID: "project", RunID: "owned"}
-    r := &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", Phase: "setup", CreatedAt: time.Now(), SupervisorPID: os.Getpid(), SupervisorStart: identity.start, BootID: strings.TrimSpace(string(boot))}
+    r := &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", Phase: "command", CreatedAt: time.Now(), SupervisorPID: os.Getpid(), SupervisorStart: identity.start, BootID: strings.TrimSpace(string(boot))}
     if err := seedRecord(dir, r); err != nil {
         t.Fatal(err)
     }
@@ -309,43 +309,30 @@ func TestStopKeepsFirstGraceAndRunRecord(t *testing.T) {
     }
 }
 
-func TestAcceptedStopPreventsPhaseAdmission(t *testing.T) {
-    for _, tc := range []struct {
-        name  string
-        setup string
-    }{
-        {name: "direct"},
-        {name: "with_setup", setup: "touch admitted_setup"},
-    } {
-        t.Run(tc.name, func(t *testing.T) {
-            req, dir := ownedRun(t)
-            if _, err := Handle(req); err != nil {
-                t.Fatal(err)
-            }
-            r, err := read(dir)
-            if err != nil {
-                t.Fatal(err)
-            }
-            r.Request.Setup = tc.setup
-            r.Request.Args = []string{"/bin/sh", "-c", "touch admitted"}
-            logWriter, err := openCappedLog(filepath.Join(dir, "output.log"))
-            if err != nil {
-                t.Fatal(err)
-            }
-            defer logWriter.SyncAndClose()
-            sigCh := make(chan os.Signal, 1)
-            if err := executeRun(dir, r, logWriter, sigCh); err != nil {
-                t.Fatal(err)
-            }
-            if r.Status != "stopped" || r.Reason != "STOP_BEFORE_START" || r.ChildPID != 0 || r.ExitCode != nil {
-                t.Fatalf("admitted after stop: %+v", r)
-            }
-            for _, marker := range []string{"admitted", "admitted_setup"} {
-                if _, err := os.Stat(filepath.Join(dir, "work", marker)); !os.IsNotExist(err) {
-                    t.Fatalf("command executed marker %s", marker)
-                }
-            }
-        })
+func TestAcceptedStopPreventsCommandAdmission(t *testing.T) {
+    req, dir := ownedRun(t)
+    if _, err := Handle(req); err != nil {
+        t.Fatal(err)
+    }
+    r, err := read(dir)
+    if err != nil {
+        t.Fatal(err)
+    }
+    r.Request.Args = []string{"/bin/sh", "-c", "touch admitted"}
+    logWriter, err := openCappedLog(filepath.Join(dir, "output.log"))
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer logWriter.SyncAndClose()
+    sigCh := make(chan os.Signal, 1)
+    if err := executeRun(dir, r, logWriter, sigCh); err != nil {
+        t.Fatal(err)
+    }
+    if r.Status != "stopped" || r.Reason != "STOP_BEFORE_START" || r.ChildPID != 0 || r.ExitCode != nil {
+        t.Fatalf("admitted after stop: %+v", r)
+    }
+    if _, err := os.Stat(filepath.Join(dir, "work", "admitted")); !os.IsNotExist(err) {
+        t.Fatal("command executed after stop")
     }
 }
 

@@ -16,7 +16,7 @@ Loaf 将云 GPU 租用、SSH 接入、快速代码同步、持久环境、多卡
 
 ## 为什么是 Loaf
 
-- **开箱即用，低配置摩擦。** 远端自动识别 `.venv`／Conda／CUDA 路径并复用 Python/HF/Torch 缓存；AutoDL 实例自动探测 `/root/autodl-tmp`。
+- **开箱即用，低配置摩擦。** 任务复用项目共享的 `.venv` 和远端 Python/HF/Torch 缓存。AutoDL 实例自动探测 `/root/autodl-tmp`。
 - **快速且安全的同步。** 默认排除凭据文件与 `loaf.toml`，内置大文件护栏（单文件 50 MiB、总计 200 MiB），远端采用 CoW（`FICLONE`）独立快照，并通过 `shared_dirs` 共享 `.venv`／`data`。并发运行时应只读这些目录。
 - **Agent 单轮闭环。** 稳定的 `--json` 输出、单命令 `--pull`、失败自动内联 60 行 `log_tail`、幂等 `--job-key`，以及精简的[任务执行 Skill](skills/loaf/SKILL.md)。
 - **多卡 FIFO 队列与自动关机。** 按需启用单机队列，自动分配 `CUDA_VISIBLE_DEVICES`，并可查询任务排位。用 `--max-runtime` 限制运行时长，或用 `--idle-shutdown` 在队列空闲后关机。

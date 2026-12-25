@@ -185,7 +185,6 @@ func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *test
         ProjectID:     "project",
         RunID:         "r1",
         Args:          []string{"python", "secret_arg.py"},
-        Setup:         "export SECRET_SETUP=1",
         Env:           map[string]string{"API_KEY": "super-secret-env"},
         WebhookBearer: "super-secret-bearer",
     }
@@ -202,7 +201,7 @@ func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *test
             t.Fatalf("Serve %s failed: code=%d out=%s", action, code, out.String())
         }
         text := out.String()
-        for _, secret := range []string{"super-secret-env", "super-secret-bearer", "SECRET_SETUP", "secret_arg.py"} {
+        for _, secret := range []string{"super-secret-env", "super-secret-bearer", "secret_arg.py"} {
             if strings.Contains(text, secret) {
                 t.Fatalf("Serve %s leaked %q: %s", action, secret, text)
             }

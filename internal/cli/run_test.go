@@ -370,7 +370,7 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
     }
     global, _ := os.ReadFile(o.Config.ConfigFile)
     _ = os.WriteFile(o.Config.ConfigFile, append(global, []byte("\n[run]\nmax_runtime='3h'\n")...), 0600)
-    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand='printf done'\nsetup='true'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n"), 0600)
+    _ = os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand='printf done'\nmax_runtime='1h'\n[run.env]\nPRIVATE='must-not-print-value'\n[outputs]\npaths=['custom']\n"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, "actual.py"), []byte("print('x')"), 0600)
     _ = os.WriteFile(filepath.Join(o.CWD, ".env"), []byte("credential-secret"), 0600)
     o.Runs = nil

@@ -120,35 +120,33 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     }
     switch command.Action {
     case "enable":
-        slots := 1
+        current, err := store.Status(ctx)
+        if err != nil {
+            return result, err
+        }
+        var slots, gpusPerSlot int
         if command.Slots != nil {
             slots = *command.Slots
+            if slots < 1 {
+                return result, errors.New("QUEUE_INVALID_SLOTS")
+            }
         }
-        if slots < 1 || slots > 64 {
-            return result, errors.New("QUEUE_INVALID_SLOTS")
-        }
-        gpus := command.GPUs
-        if len(gpus) == 0 {
-            gpus = detectGPUIDs(ctx)
-        }
-        if gpus == nil {
-            gpus = []string{}
-        }
-        gpusPerSlot := 1
         if command.GPUsPerSlot != nil {
             gpusPerSlot = *command.GPUsPerSlot
             if gpusPerSlot < 1 {
                 return result, errors.New("QUEUE_INVALID_SLOTS")
             }
-        } else if len(gpus) > 0 {
-            gpusPerSlot = max(1, len(gpus)/slots)
+        }
+        gpus := command.GPUs
+        if current.Slots == 0 && gpus == nil {
+            gpus = append([]string{}, detectGPUIDs(ctx)...)
         }
         status, configureErr := store.ConfigureOptions(ctx, slots, gpus, gpusPerSlot, command.IdleShutdownMillis)
         result.Status = &status
         if configureErr != nil {
             return result, configureErr
         }
-        if command.WebhookURL != "" {
+        if current.Slots == 0 && command.WebhookURL != "" {
             allowInsecure := command.WebhookAllowInsecureHTTP || req.WebhookAllowInsecureHTTP
             if err = saveQueueWebhook(root, queueWebhookConfig{
                 URL:               command.WebhookURL,
@@ -157,7 +155,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             }); err != nil {
                 return result, err
             }
-        } else {
+        } else if current.Slots == 0 {
             if rmErr := os.Remove(filepath.Join(root, "webhook.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
                 return result, errors.New("QUEUE_WRITE_FAILED")
             }
@@ -200,7 +198,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             request(e)
             return result, cancelErr
         }
-        if req.AutoStop || req.AutoStopDelayMillis != 0 {
+        if _, explicit := req.Env["CUDA_VISIBLE_DEVICES"]; explicit || req.AutoStop || req.AutoStopDelayMillis != 0 {
             return result, errors.New("QUEUE_BAD_REQUEST")
         }
         req.Action, req.Queue = "launch", nil

@@ -1601,8 +1601,14 @@ other = "Pause new dispatch; running tasks continue."
 [queue_resume_short]
 other = "Resume dispatch from the saved queue."
 
+[queue_invalid_slots]
+other = "Use distinct GPU IDs and fit all slots in the pool. Check loaf queue and set --slots, --gpus and --gpus-per-slot together if needed."
+
+[queue_gpu_override]
+other = "Remove CUDA_VISIBLE_DEVICES from run.env or -e. The queue assigns devices. Use --direct only if you intend to bypass the queue."
+
 [flag_queue_slots]
-other = "Positive concurrent-task limit shared by this machine and remote user."
+other = "Concurrent tasks, 1–64. A new queue starts with one slot."
 
 [queue_state_queued]
 other = "queued"
@@ -2306,9 +2312,9 @@ other = "Skipped auto-stop for {{.Target}} ({{.Code}})."
 [flag_ps_refresh]
 other = "Query one run remotely even if its final state is cached."
 [flag_queue_gpus]
-other = "Comma-separated GPU IDs managed by the queue (auto-detected if omitted)."
+other = "Comma-separated GPU IDs. Detected on first enable, retained on updates."
 [flag_queue_gpus_per_slot]
-other = "GPUs per slot. By default, divide available GPUs by slots, rounding down to at least 1."
+other = "GPUs per slot. A new queue divides its pool evenly, rounding down."
 [flag_queue_idle_shutdown]
 other = "Shut down the machine after the queue stays idle for this duration (0s disables shutdown)."
 [flag_queue_limit]

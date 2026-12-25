@@ -283,6 +283,15 @@ func TestQueueFIFOAndLifecycle(t *testing.T) {
         t.Fatalf("wrong default GPU capacity: %+v", *enabled.Status)
     }
 
+    updated := queueCLI(t, projB, "enable", "--idle-shutdown", "0s")
+    if updated.Status.Slots != 2 || updated.Status.GPUsPerSlot != 1 || !slices.Equal(updated.Status.GPUs, enabled.Status.GPUs) {
+        t.Fatalf("timer edit changed another project's capacity: %+v", *updated.Status)
+    }
+    if code, out := cli(t, projA, "run", "-e", "CUDA_VISIBLE_DEVICES=0", "--json", "--", "true"); code != 2 ||
+        !bytes.Contains(out, []byte("CUDA_VISIBLE_DEVICES")) || bytes.Contains(out, []byte("run_id")) {
+        t.Fatal(code, string(out))
+    }
+
     // Interleave project admissions. The first two runs hold both slots until
     // the queue and per-run logs have been queried from the other client.
     projects := []string{projA, projB}
@@ -396,7 +405,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     var prep struct {
         Data execution.View `json:"data"`
     }
-    if code != 1 || json.Unmarshal(out, &prep) != nil || prep.Data.ID == "" || prep.Data.Submission != "preparing" {
+    if code != 1 || json.Unmarshal(out, &prep) != nil || prep.Data.ID == "" || prep.Data.Submission != "not_submitted" {
         t.Fatalf("expected unstarted preparation on copy failure: exit=%d %s", code, out)
     }
     clean(prep.Data.ID)

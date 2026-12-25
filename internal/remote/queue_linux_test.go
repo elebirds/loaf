@@ -7,6 +7,7 @@ import (
     "io"
     "os"
     "path/filepath"
+    "slices"
     "testing"
     "time"
 
@@ -31,6 +32,9 @@ func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store)
     }
     store, err := queuestate.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), identity, true)
     if err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
         t.Fatal(err)
     }
     t.Cleanup(func() { store.Close() })
@@ -290,30 +294,31 @@ func TestQueueDirectorySeparatesFormalV1FromDevelopment(t *testing.T) {
 }
 
 func TestQueueEnableKeepsIdleShutdownAndWebhookIndependent(t *testing.T) {
-    directory, identity, _ := queueFixture(t)
-    call := func(command queue.Command) queue.Result {
+    directory, identity, store := queueFixture(t)
+    if err := store.Disable(t.Context()); err != nil {
+        t.Fatal(err)
+    }
+    call := func(command queue.Command) queue.Status {
         t.Helper()
         command.Action = "enable"
-        command.GPUs = []string{"0"}
         res, err := queueControlAt(t.Context(), wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &command}, directory, identity, func(string) error { return nil })
         if err != nil {
             t.Fatal(err)
         }
-        return res
+        return *res.Status
     }
-    file := filepath.Join(directory, "webhook.json")
     const url = "https://example.invalid/idle"
-    call(queue.Command{WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(60000))})
-    res := call(queue.Command{WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(0))})
-    if cfg := loadQueueWebhook(directory); cfg.URL != url || cfg.Bearer != "keep-me" || res.Status.IdleShutdownMillis != 0 {
-        t.Fatalf("disabling shutdown changed webhook or left shutdown enabled: %+v %+v", cfg, res.Status)
+    call(queue.Command{Slots: new(2), GPUs: []string{"2", "3", "4", "5"}, WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(60000))})
+    s := call(queue.Command{IdleShutdownMillis: new(int64(0))})
+    if cfg := loadQueueWebhook(directory); cfg.URL != url || cfg.Bearer != "keep-me" || s.IdleShutdownMillis != 0 ||
+        s.Slots != 2 || s.GPUsPerSlot != 2 || !slices.Equal(s.GPUs, []string{"2", "3", "4", "5"}) {
+        t.Fatalf("timer update changed configuration: %+v %+v", cfg, s)
     }
-    call(queue.Command{WebhookURL: url, IdleShutdownMillis: new(int64(45000))})
-    for range 2 { // Explicit clear also succeeds if the file is already absent.
-        res = call(queue.Command{})
-        if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) || res.Status.IdleShutdownMillis != 45000 {
-            t.Fatalf("clearing webhook did not remove it or changed shutdown policy: %+v %v", res.Status, err)
-        }
+    if err := store.Disable(t.Context()); err != nil {
+        t.Fatal(err)
+    }
+    if s = call(queue.Command{GPUs: []string{"0"}}); s.Slots != 1 || loadQueueWebhook(directory).URL != "" {
+        t.Fatal("re-enabled queue retained previous webhook or capacity", s)
     }
 }
 
@@ -330,14 +335,17 @@ func TestQueueEnableDerivesGPUsPerSlot(t *testing.T) {
         {name: "all_detected_gpus_for_one_slot", slots: 1, detected: true, want: 4},
         {name: "two_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 2, want: 2},
         {name: "one_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 4, want: 1},
-        {name: "oversubscribed", gpus: []string{"0", "1"}, slots: 4, want: 1},
+        {name: "oversubscribed", gpus: []string{"0", "1"}, slots: 4, wantErr: "QUEUE_INVALID_SLOTS"},
         {name: "cpu_only", slots: 2, want: 1},
         {name: "explicit_override", gpus: []string{"0", "1", "2", "3"}, slots: 1, explicit: new(2), want: 2},
         {name: "impossible_width", gpus: []string{"0", "1"}, slots: 1, explicit: new(3), wantErr: "QUEUE_INVALID_SLOTS"},
         {name: "zero_slots", gpus: []string{"0", "1"}, slots: 0, wantErr: "QUEUE_INVALID_SLOTS"},
     } {
         t.Run(tc.name, func(t *testing.T) {
-            dir, identity, _ := queueFixture(t)
+            dir, identity, store := queueFixture(t)
+            if err := store.Disable(t.Context()); err != nil {
+                t.Fatal(err)
+            }
             bin := t.TempDir()
             t.Setenv("PATH", bin)
             if tc.detected {
@@ -591,6 +599,9 @@ func TestQueuedExecutionInjectsCUDAVisibleDevicesFromGPUIDs(t *testing.T) {
 func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
     ctx := context.Background()
     directory, identity, store := queueFixture(t)
+    if err := store.Disable(ctx); err != nil {
+        t.Fatal(err)
+    }
     root := managedRoot(t)
     call := func(command queue.Command) (queue.Result, error) {
         req := wire.Request{FormatVersion: 1, Version: wire.Version, Queue: &command}
@@ -655,7 +666,10 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
         t.Fatalf("reset did not remove webhook.json: %+v", cfg)
     }
 
-    // Re-enabling on a CPU host (no nvidia-smi) clears stale GPUs and persists AllowInsecureHTTP.
+    // Only a fresh enable probes local devices and reads notification settings.
+    if _, err := call(queue.Command{Action: "disable"}); err != nil {
+        t.Fatal(err)
+    }
     t.Setenv("PATH", filepath.Join(t.TempDir(), "empty-bin"))
     slots1 := 1
     cpuRes, err := call(queue.Command{

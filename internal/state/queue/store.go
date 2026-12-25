@@ -174,7 +174,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
                 _, err = tx.ExecContext(ctx, schema)
             }
             if err == nil {
-                _, err = tx.ExecContext(ctx, "INSERT INTO queue_owner VALUES(1,?,?,?,?,'target_'||lower(hex(randomblob(12))),1,'[]',1,0,0)", identity.Host, identity.Binding, identity.Version, wire.StateSeries(wire.Version))
+                _, err = tx.ExecContext(ctx, "INSERT INTO queue_owner VALUES(1,?,?,?,?,'target_'||lower(hex(randomblob(12))),0,'[]',1,0,0)", identity.Host, identity.Binding, identity.Version, wire.StateSeries(wire.Version))
             }
         }
         if err == nil {
@@ -270,7 +270,7 @@ func (s *Store) rebindIfIdle(ctx context.Context, identity Identity) error {
     if busy {
         return errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=? WHERE singleton=1",
+    if _, err = tx.ExecContext(ctx, "UPDATE queue_owner SET host_identity=?, host_binding=?, software_version=?, slots=0, idle_shutdown_millis=0 WHERE singleton=1",
         identity.Host, identity.Binding, identity.Version); err != nil {
         return err
     }
@@ -334,13 +334,16 @@ func (s *Store) Status(ctx context.Context) (queue.Status, error) {
     return result, nil
 }
 
-// ConfigureOptions updates slot count, optional GPU pool, gpus-per-slot, and idle-shutdown.
+// ConfigureOptions merges omitted settings under the same lock as admission.
+// Zero slots and width here mean omitted. The CLI rejects explicit zero.
 func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, gpusPerSlot int, idleShutdownMillis *int64) (queue.Status, error) {
-    if slots < 1 || slots > 64 {
+    if slots < 0 || slots > 64 || gpusPerSlot < 0 || gpusPerSlot > 64 {
         return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
     }
-    if gpusPerSlot < 0 || gpusPerSlot > 64 {
-        return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
+    for i, gpu := range gpus {
+        if gpu == "" || strings.TrimSpace(gpu) != gpu || strings.ContainsAny(gpu, ",\r\n") || slices.Contains(gpus[:i], gpu) {
+            return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
+        }
     }
     if idleShutdownMillis != nil && *idleShutdownMillis < 0 {
         return queue.Status{}, errors.New("QUEUE_BAD_REQUEST")
@@ -350,11 +353,11 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         return queue.Status{}, err
     }
     defer tx.Rollback()
-    var reserved int
+    var reserved, currentSlots int
     var curGPUsRaw string
     var curGPUsPerSlot int
     var curIdle int64
-    if err = tx.QueryRowContext(ctx, "SELECT gpus,gpus_per_slot,idle_shutdown_millis,(SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')) FROM queue_owner WHERE singleton=1").Scan(&curGPUsRaw, &curGPUsPerSlot, &curIdle, &reserved); err != nil {
+    if err = tx.QueryRowContext(ctx, "SELECT slots,gpus,gpus_per_slot,idle_shutdown_millis,(SELECT count(*) FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted')) FROM queue_owner WHERE singleton=1").Scan(&currentSlots, &curGPUsRaw, &curGPUsPerSlot, &curIdle, &reserved); err != nil {
         return queue.Status{}, err
     }
     var curGPUs []string
@@ -362,6 +365,9 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         if err = json.Unmarshal([]byte(curGPUsRaw), &curGPUs); err != nil {
             return queue.Status{}, errors.New("QUEUE_BAD_SCHEMA")
         }
+    }
+    if slots == 0 {
+        slots = max(1, currentSlots)
     }
     if slots < reserved {
         return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
@@ -378,13 +384,16 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         effectiveGPUs = gpus
         curGPUsRaw = string(encoded)
     }
+    if currentSlots == 0 && gpusPerSlot == 0 {
+        gpusPerSlot = max(1, len(effectiveGPUs)/slots)
+    }
     if gpusPerSlot > 0 {
         if reserved > 0 && gpusPerSlot != curGPUsPerSlot {
             return queue.Status{}, errors.New("QUEUE_CAPACITY_BUSY")
         }
         curGPUsPerSlot = gpusPerSlot
     }
-    if len(effectiveGPUs) > 0 && curGPUsPerSlot > 1 && slots*curGPUsPerSlot > len(effectiveGPUs) {
+    if len(effectiveGPUs) > 0 && slots*curGPUsPerSlot > len(effectiveGPUs) {
         return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
     }
     if idleShutdownMillis != nil {
@@ -650,12 +659,12 @@ func (s *Store) Reserve(ctx context.Context) ([]Entry, error) {
         e.Request.State = "dispatching"
         e.Request.UpdatedAt = now
         e.Request.SlotIndex = &slot
-        if gpusPerSlot > 0 && gpusPerSlot <= len(gpus) {
-            assigned := make([]string, gpusPerSlot)
-            for k := range assigned {
-                assigned[k] = gpus[(slot*gpusPerSlot+k)%len(gpus)]
+        if len(gpus) > 0 {
+            offset := slot * gpusPerSlot
+            if offset+gpusPerSlot > len(gpus) {
+                return nil, errors.New("QUEUE_INVALID_SLOTS")
             }
-            e.Request.GPUIDs = assigned
+            e.Request.GPUIDs = gpus[offset : offset+gpusPerSlot]
         }
         if err = saveEntry(ctx, tx, e); err != nil {
             return nil, err

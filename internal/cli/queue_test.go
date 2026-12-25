@@ -36,9 +36,13 @@ func (q *fakeQueue) Enable(_ context.Context, in client.QueueEnableInput) (queue
     if in.GPUsPerSlot != nil {
         perSlot = *in.GPUsPerSlot
     }
+    slots := 1
+    if in.Slots != nil {
+        slots = *in.Slots
+    }
     result.Status = &queue.Status{
         TargetID:           "lab",
-        Slots:              in.Slots,
+        Slots:              slots,
         GPUs:               in.GPUs,
         GPUsPerSlot:        perSlot,
         IdleShutdownMillis: idleMs,
@@ -86,7 +90,7 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
-    if q.enabled.Target == nil || *q.enabled.Target != "gpu" || q.enabled.Slots != 2 || !reflect.DeepEqual(q.enabled.GPUs, []string{"0", "1", "2", "3"}) || q.enabled.GPUsPerSlot == nil || *q.enabled.GPUsPerSlot != 2 || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 15*time.Minute {
+    if q.enabled.Target == nil || *q.enabled.Target != "gpu" || q.enabled.Slots == nil || *q.enabled.Slots != 2 || !reflect.DeepEqual(q.enabled.GPUs, []string{"0", "1", "2", "3"}) || q.enabled.GPUsPerSlot == nil || *q.enabled.GPUsPerSlot != 2 || q.enabled.IdleShutdown == nil || *q.enabled.IdleShutdown != 15*time.Minute {
         t.Fatalf("unexpected enable input: %+v", q.enabled)
     }
     code, out, stderr = run(t, o, "queue", "enable", "--target", "gpu", "--slots", "2", "--idle-shutdown", "0s", "--json")
@@ -142,12 +146,12 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
     }
 }
 
-func TestQueueEnableDefaultsToOneSlotWithoutAliasSetup(t *testing.T) {
+func TestQueueEnableLeavesOmittedCapacityToRemote(t *testing.T) {
     o := fixture(t)
     q := &fakeQueue{}
     o.Queue = q
     code, out, stderr := run(t, o, "queue", "enable", "--json")
-    if code != 0 || stderr != "" || q.enabled.Slots != 1 || strings.Contains(out, "set_queue_default") || strings.Contains(out, "run_mode") {
+    if code != 0 || stderr != "" || q.enabled.Slots != nil || strings.Contains(out, "set_queue_default") || strings.Contains(out, "run_mode") {
         t.Fatal(code, out, stderr)
     }
 }
@@ -161,11 +165,11 @@ func TestDisabledQueueExplainsExplicitEnablement(t *testing.T) {
         var result struct {
             Error errorView `json:"error"`
         }
-        if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error.Code != "QUEUE_NOT_ENABLED" || result.Error.Stage != "queue" || !strings.Contains(result.Error.Message, "loaf queue enable --slots N") || !strings.Contains(result.Error.Message, "loaf run") || q.enabled.Slots != 0 {
+        if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error.Code != "QUEUE_NOT_ENABLED" || result.Error.Stage != "queue" || !strings.Contains(result.Error.Message, "loaf queue enable --slots N") || !strings.Contains(result.Error.Message, "loaf run") || q.enabled.Slots != nil {
             t.Fatal(code, out, diagnostic, q.enabled)
         }
         code, out, diagnostic = run(t, o, "queue", "list", "--lang", language)
-        if code != 1 || !strings.Contains(diagnostic, result.Error.Message) || strings.Contains(diagnostic, "saved request") || strings.Contains(diagnostic, "已保存的请求") || q.enabled.Slots != 0 {
+        if code != 1 || !strings.Contains(diagnostic, result.Error.Message) || strings.Contains(diagnostic, "saved request") || strings.Contains(diagnostic, "已保存的请求") || q.enabled.Slots != nil {
             t.Fatal(code, out, diagnostic, q.enabled)
         }
     }

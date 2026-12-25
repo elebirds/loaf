@@ -1601,8 +1601,14 @@ other = "暂停新派发，运行中任务继续。"
 [queue_resume_short]
 other = "从持久队列恢复派发。"
 
+[queue_invalid_slots]
+other = "GPU 编号不可重复，所有槽位所需的卡数不能超过可用数量。用 loaf queue 查看，必要时同时指定 --slots、--gpus 和 --gpus-per-slot。"
+
+[queue_gpu_override]
+other = "请从 run.env 或 -e 中移除 CUDA_VISIBLE_DEVICES。排队任务由队列分配设备。仅在明确要绕过队列时使用 --direct。"
+
 [flag_queue_slots]
-other = "此机器及远端用户共享的正数任务并发上限。"
+other = "并发任务数，范围 1–64。首次启用默认为 1。"
 
 [queue_state_queued]
 other = "等待派发"
@@ -2306,9 +2312,9 @@ other = "已跳过 {{.Target}} 的自动关机（{{.Code}}）。"
 [flag_ps_refresh]
 other = "即使已缓存终态也从远端复查该任务。"
 [flag_queue_gpus]
-other = "队列管理的逗号分隔 GPU ID（省略时自动探测）。"
+other = "用逗号分隔 GPU 编号。首次启用自动探测，更新时保留原值。"
 [flag_queue_gpus_per_slot]
-other = "每槽 GPU 数量。默认用可用 GPU 数除以槽数，向下取整，最少为 1。"
+other = "每槽位的 GPU 数量。首次启用按槽位均分，向下取整。"
 [flag_queue_idle_shutdown]
 other = "队列持续空闲达到该时长后自动关机（0s 禁用）。"
 [flag_queue_limit]

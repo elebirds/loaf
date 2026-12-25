@@ -28,7 +28,7 @@ type QueueService interface {
 // QueueEnableInput enables or reconfigures a target queue.
 type QueueEnableInput struct {
     Target       *string
-    Slots        int
+    Slots        *int
     GPUs         []string
     GPUsPerSlot  *int
     IdleShutdown *time.Duration
@@ -148,6 +148,8 @@ func queueFault(code string, cause error) *fault.Error {
     switch code {
     case "QUEUE_NOT_ENABLED":
         message = "queue_not_enabled"
+    case "QUEUE_INVALID_SLOTS":
+        message = "queue_invalid_slots"
     case "QUEUE_BAD_SCHEMA":
         message = "queue_bad_schema"
     case "QUEUE_IDENTITY_MISMATCH":
@@ -179,7 +181,7 @@ func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch boo
 }
 
 func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result, error) {
-    if in.Slots < 1 || in.Slots > 64 {
+    if in.Slots != nil && (*in.Slots < 1 || *in.Slots > 64) {
         f := fault.Invalid("--slots", "out_of_range", "queue_operation_failed")
         f.Params = map[string]any{"Code": "QUEUE_INVALID_SLOTS"}
         return queue.Result{}, f
@@ -194,9 +196,12 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
         f.Params = map[string]any{"Code": "QUEUE_BAD_REQUEST"}
         return queue.Result{}, f
     }
+    if in.GPUs != nil && len(in.GPUs) == 0 {
+        return queue.Result{}, fault.Invalid("--gpus", "invalid_value", "queue_invalid_slots")
+    }
     cmd := queue.Command{
         Action:      "enable",
-        Slots:       &in.Slots,
+        Slots:       in.Slots,
         GPUs:        append([]string(nil), in.GPUs...),
         GPUsPerSlot: in.GPUsPerSlot,
     }

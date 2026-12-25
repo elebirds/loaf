@@ -22,6 +22,9 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
     target := store.TargetID
     request := queue.Request{FormatVersion: 1, RunID: "r_old", ProjectID: "project", TargetID: target, CreatedAt: time.Now().UTC()}
     if _, err = store.Enqueue(ctx, request, wire.Request{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {

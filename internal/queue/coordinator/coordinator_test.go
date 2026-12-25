@@ -36,6 +36,9 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
     for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
         _, err = s.Enqueue(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
@@ -86,6 +89,9 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
     for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
         _, err = s.Enqueue(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
@@ -142,6 +148,9 @@ func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
     for _, id := range []string{"r_1", "r_2", "r_3"} {
         now := time.Now().UTC()
         _, err = s.Enqueue(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})

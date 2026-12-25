@@ -297,6 +297,9 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return View{}, err
         }
         if ref.QueueTargetID != "" {
+            if _, explicit := req.Env["CUDA_VISIBLE_DEVICES"]; explicit {
+                return View{}, fault.Invalid("CUDA_VISIBLE_DEVICES", "conflicting_arguments", "queue_gpu_override")
+            }
             if in.AutoStop {
                 return View{}, fault.Invalid("--auto-stop", "conflicting_arguments", "run_queue_auto_stop_conflict")
             }

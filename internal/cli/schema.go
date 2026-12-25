@@ -171,7 +171,7 @@ type queueListCommand struct {
 }
 
 type queueEnableCommand struct {
-    Slots        int            `default:"1" help:"flag_queue_slots"`
+    Slots        *int           `help:"flag_queue_slots"`
     GPUs         csvList        `name:"gpus" help:"flag_queue_gpus" value-type:"csv" ux-group:"common"`
     GPUsPerSlot  *int           `name:"gpus-per-slot" help:"flag_queue_gpus_per_slot" ux-group:"common"`
     IdleShutdown *time.Duration `help:"flag_queue_idle_shutdown" value-type:"duration" ux-group:"advanced"`

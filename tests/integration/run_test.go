@@ -124,11 +124,11 @@ printf '%s|%s|%s' "$EXPERIMENT" "$PREPARED" "$(basename "$PWD")"
     var preparation struct {
         Data execution.View `json:"data"`
     }
-    if code != 1 || json.Unmarshal(failedOutput, &preparation) != nil || preparation.Data.ID == "" || preparation.Data.Submission != "preparing" {
+    if code != 1 || json.Unmarshal(failedOutput, &preparation) != nil || preparation.Data.ID == "" || preparation.Data.Submission != "not_submitted" {
         t.Fatal(code, string(failedOutput))
     }
     saved := runCLI(t, project, "status", preparation.Data.ID, "--local", "--json")
-    if saved.ID != preparation.Data.ID || saved.Submission != "preparing" || saved.Status != "unknown" || saved.Target != "other" {
+    if saved.ID != preparation.Data.ID || saved.Submission != "not_submitted" || saved.Status != "unknown" || saved.Target != "other" {
         t.Fatalf("preparation identity was not retained: %+v", saved)
     }
     latest := runCLI(t, project, "logs", long.ID, "--json")

@@ -151,7 +151,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
         f.shell(`chmod 500 "$1/runs"`, stopping.RemoteDir)
         prepared := compatibilityData[execution.View](t, old, project, 1, "run", "--json", "--", "/bin/true")
         f.shell(`chmod 700 "$1/runs"`, stopping.RemoteDir)
-        if prepared.ID == "" || prepared.Submission != "preparing" || prepared.Version != before.Version {
+        if prepared.ID == "" || prepared.Submission != "not_submitted" || prepared.Version != before.Version {
             t.Fatal(prepared)
         }
         compatibilityData[client.CleanBatch](t, current, project, 0, "clean", prepared.ID, "--dry-run", "--json")

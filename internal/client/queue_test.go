@@ -197,6 +197,9 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
     if err != nil {
         t.Fatal(err)
     }
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+        t.Fatal(err)
+    }
     t.Cleanup(func() { store.Close() })
     remote := &queueRemote{store: store, order: &order, transfer: transfer}
     return NewQueueService(project, remote), remote, transfer, checker, root
@@ -247,18 +250,27 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     }
 }
 
+func TestQueueRejectsDeviceOverrideBeforeSync(t *testing.T) {
+    q, _, transfer, _, _ := queueClientFixture(t)
+    result, err := q.Projects.Run(t.Context(), RunInput{Env: []string{"CUDA_VISIBLE_DEVICES=0"}}, nil)
+    var f *fault.Error
+    if !errors.As(err, &f) || f.Code != "BAD_CONFIG" || len(transfer.snapshots) != 0 || result.Run != nil {
+        t.Fatal(err, result)
+    }
+}
+
 func TestQueueEnableUsesUserNotificationSettings(t *testing.T) {
     q, remote, _, checker, _ := queueClientFixture(t)
     ctx := t.Context()
     for _, value := range []int{-1, 0, 17} {
-        if _, err := q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: &value}); err == nil {
+        if _, err := q.Enable(ctx, QueueEnableInput{Slots: new(1), GPUsPerSlot: &value}); err == nil {
             t.Fatalf("accepted gpus-per-slot=%d", value)
         }
     }
     if len(checker.targets) != 0 {
         t.Fatalf("invalid capacity reached SSH: %v", checker.targets)
     }
-    enabled, err := q.Enable(ctx, QueueEnableInput{Slots: 1, IdleShutdown: new(time.Duration(0))})
+    enabled, err := q.Enable(ctx, QueueEnableInput{Slots: new(1), IdleShutdown: new(time.Duration(0))})
     if err != nil || enabled.Status == nil {
         t.Fatal(enabled, err)
     }
@@ -270,7 +282,7 @@ func TestQueueEnableUsesUserNotificationSettings(t *testing.T) {
     q.Projects.LookupEnv = func(string) (string, bool) {
         return "token", true
     }
-    enabled, err = q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2)})
+    enabled, err = q.Enable(ctx, QueueEnableInput{Slots: new(1), GPUsPerSlot: new(2)})
     if err != nil || enabled.Status == nil {
         t.Fatal(enabled, err)
     }

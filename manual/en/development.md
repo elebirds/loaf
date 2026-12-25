@@ -85,10 +85,10 @@ separate operations.
 
 ### Submission, state schemas, and cleanup
 
-The client saves the Run ID and frozen binding as `preparing`
-before sync; source sync populates `cache/` and creates an independent CoW work
-copy (`runs/<id>/work`) under the project lock (committing `sync_state` before
-`copyWork`). The client records `uncertain` before sending a launch or enqueue
+The client saves the Run ID and frozen binding as `preparing` before sync.
+Under the project lock, rsync populates `cache/`. Only a successful transfer
+can produce an independent work copy (`runs/<id>/work`) under that same lock.
+The client records `uncertain` before sending a launch or enqueue
 request, then records acceptance as `submitted` or `queued`, respectively.
 An unstarted preparation stays out of history and waits. If a response is
 lost, observe the same ID rather than replaying the mutation.
@@ -97,8 +97,8 @@ SQLite layouts in v1.0:
 - **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 7**,
   4 tables (`meta`, `projects`, `runs`, `cloud_requests`), using a
   pooled `*sql.DB` per store lifecycle.
-- **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 5**,
-  3 tables (`ownership`, `sync_state`, `runs`).
+- **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 6**,
+  2 tables (`ownership`, `runs`).
 - **Remote machine queue database** (under `~/.local/share/loaf`):
   `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
   for development and RC. **Schema 5**, 2 tables (`queue_owner`,

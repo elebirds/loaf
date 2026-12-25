@@ -33,7 +33,7 @@ loaf pull RUN_ID
 开发构建与预发布版（包括 `v1.0.0-rc.*`）使用 `state-v4/state.db`，并要求匹配的开发软件身份。v1.0 的 SQLite 布局如下：
 
 - **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 7**，4 张表（`meta`、`projects`、`runs`、`cloud_requests`）。
-- **远端项目数据库**（`<远端项目>/.loaf-control-v3/state.sqlite3`）：**schema 5**，3 张表（`ownership`、`sync_state`、`runs`）。
+- **远端项目数据库**（`<远端项目>/.loaf-control-v3/state.sqlite3`）：**schema 6**，2 张表（`ownership`、`runs`）。
 - **远端机器队列账本**：正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。均为 **schema 5**，2 张表（`queue_owner`、`queue_requests`）。
 
 每个数据库均记录正式或开发兼容系列。把开发库复制到正式目录不会使其成为受支持的正式状态；任何未知系列或 schema 都会在写入前被拒绝。
@@ -41,6 +41,8 @@ loaf pull RUN_ID
 从开发版切换到正式 `v1.0.0` 时，请使用新的受管远端项目根。正式与开发队列各用独立账本，彼此不协调 GPU 容量；在同一机器启用正式队列前，先让开发队列收尾并退役。Coordinator 仍在使用的账本须保留。
 
 ## 从开发版切换到正式版只分界一次
+
+当前构建要求远端项目库使用 schema 6。使用 schema 5 的任务请保留原程序和目录，用原程序管理。新任务可通过 `loaf machine add NAME --ssh HOST --remote-dir '~/loaf-new'` 指定新的远端存储根目录。
 
 `v0.x`、开发构建与 RC 的历史数据不受支持：不提供自动导入、数据库转换、旧版适配器或改绑。替换唯一的开发 CLI 前，请按版本号保留原程序及所需数据，用于收尾、观察、停止或取回存量任务并核对未确认的云端付费操作。正式版历史为空不代表此前的云资源申请未发生。
 

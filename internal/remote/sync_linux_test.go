@@ -87,10 +87,6 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
             t.Errorf("%s = %q, want %q: %v", name, data, want, err)
         }
     }
-    state, err := loadCacheState(root)
-    if err != nil || state == nil || !*state {
-        t.Fatalf("upload touched source cache completion: %+v %v", state, err)
-    }
 }
 
 func TestSharedUploadRejectsUnsafeReceiversAndHoldsActivityLocks(t *testing.T) {
@@ -217,24 +213,16 @@ func TestInitializeOnlyOwnedOrEmptyDirectories(t *testing.T) {
     expectCode(t, err, "UNSAFE_PATH")
 }
 
-func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
+func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
     root := managedRoot(t)
     err := updateCache(root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "half written")
         return errors.New("TRANSFER_FAILED")
-    }, nil)
+    }, func(string) error {
+        t.Fatal("tried to prepare work from a failed transfer")
+        return nil
+    })
     expectCode(t, err, "TRANSFER_FAILED")
-    state, err := loadCacheState(root)
-    if err != nil || state == nil || *state {
-        t.Fatal(state, err)
-    }
-    startRequest := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "start", Root: root, ProjectID: "project", RunID: "blocked", Args: []string{"/bin/true"}}
-    _, err = Handle(startRequest)
-    expectCode(t, err, "BAD_ACTION")
-    if _, err := os.Stat(filepath.Join(root, "runs", "blocked")); !errors.Is(err, os.ErrNotExist) {
-        t.Fatal("created a run from removed start action")
-    }
-    // A copyWork/afterSync failure after a complete sync must keep sync_state=true.
     err = updateCache(root, "project", func(cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "complete")
         return nil
@@ -242,9 +230,8 @@ func TestCacheFailureBlocksNewStartsAndCanBeRepaired(t *testing.T) {
         return errors.New("COPY_FAILED")
     })
     expectCode(t, err, "COPY_FAILED")
-    state, stateErr := loadCacheState(root)
-    if stateErr != nil || state == nil || !*state {
-        t.Fatalf("afterSync failure corrupted sync_state: state=%+v err=%v", state, stateErr)
+    if b, err := os.ReadFile(filepath.Join(root, "cache", "train.py")); err != nil || string(b) != "complete" {
+        t.Fatalf("copy failure changed synced inputs: %q %v", b, err)
     }
 }
 
@@ -275,11 +262,6 @@ func TestUnrecognizedCacheFormatIsPreserved(t *testing.T) {
     root := managedRoot(t)
     testSQL(t, root, "PRAGMA user_version=99")
     expectCode(t, updateCache(root, "project", func(string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
-    // A writer must refuse the unknown schema before changing any table.
-    if _, err := loadCacheState(root); err == nil {
-        t.Fatal("changed unknown schema")
-    }
-
 }
 
 func TestReceiverChecksContextAndDestinationWithoutReadingTheStream(t *testing.T) {

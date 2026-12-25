@@ -21,7 +21,7 @@ import (
 )
 
 const Namespace = ".loaf-control-v3"
-const SchemaVersion = 5
+const SchemaVersion = 6
 const applicationID = 0x4c4f4152
 
 // Path returns the database path without touching the filesystem.
@@ -33,7 +33,6 @@ type Store struct{ db *sql.DB }
 
 const schema = `
 CREATE TABLE ownership (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL, compatibility_series TEXT NOT NULL);
-CREATE TABLE sync_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 CREATE TABLE runs (
     run_id TEXT PRIMARY KEY,
     version TEXT NOT NULL,
@@ -63,7 +62,7 @@ CREATE TABLE runs (
     cleanup_inode TEXT NOT NULL DEFAULT '0'
 );
 PRAGMA application_id=1280262482;
-PRAGMA user_version=5;`
+PRAGMA user_version=6;`
 
 // Initialize claims an empty project directory. Existing projects are verified,
 // never imported or converted from another format.
@@ -261,26 +260,6 @@ func (s *Store) VerifyProject(project string) error {
     }
     if actual != project {
         return errors.New("PROJECT_MISMATCH")
-    }
-    return nil
-}
-
-func (s *Store) Sync() (*bool, error) {
-    var complete bool
-    err := s.db.QueryRow("SELECT complete FROM sync_state WHERE singleton=1").Scan(&complete)
-    if errors.Is(err, sql.ErrNoRows) {
-        return nil, nil
-    }
-    if err != nil {
-        return nil, errors.New("BAD_FORMAT")
-    }
-    return &complete, nil
-}
-
-func (s *Store) SetSync(complete bool) error {
-    _, err := s.db.Exec("INSERT INTO sync_state VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET complete=excluded.complete", complete)
-    if err != nil {
-        return errors.New("WRITE_FAILED")
     }
     return nil
 }

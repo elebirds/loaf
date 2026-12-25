@@ -61,7 +61,7 @@ saved work. The v1.0 SQLite layouts are:
 - **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 7**,
   4 tables (`meta`, `projects`, `runs`, `cloud_requests`).
 - **Remote project database** (`<remote-project>/.loaf-control-v3/state.sqlite3`):
-  **schema 5**, 3 tables (`ownership`, `sync_state`, `runs`).
+  **schema 6**, 2 tables (`ownership`, `runs`).
 - **Remote machine queue ledger**:
   `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`,
   `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC.
@@ -78,6 +78,10 @@ queue on the same machine, and keep the old ledger while its Coordinator
 still uses it.
 
 ## Move from development to formal releases once
+
+This build requires remote project schema 6. Keep the old binary and directory
+for schema 5 runs. Choose a fresh remote base for new work with
+`loaf machine add NAME --ssh HOST --remote-dir '~/loaf-new'`.
 
 `v0.x`, development, and RC histories are unsupported: no automatic import,
 database conversion, legacy adapter, or rebinding is provided. Before replacing

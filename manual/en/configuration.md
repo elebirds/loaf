@@ -88,7 +88,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
   selects the paired native transport installation; see
   [installation](installation.md).
 - **Remote project state:** `<remote-project>/.loaf-control-v3/state.sqlite3`
-  uses **schema 5** with **3 tables** (`ownership`, `sync_state`, `runs`).
+  uses **schema 6** with **2 tables** (`ownership`, `runs`).
   Sources (`cache/`), persistent shared directories (`shared/`), per-run working
   copies (`runs/<id>/work`), logs, and outputs remain ordinary files.
 - **Remote machine queue state:** Formal `1.x` uses

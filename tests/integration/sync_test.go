@@ -131,10 +131,6 @@ func TestRsyncWorkingSources(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    // Inspect the committed sync state through the real fixture database.
-    if state := f.remoteSQL(root, "SELECT complete FROM sync_state WHERE singleton=1"); state != "1" {
-        t.Fatal(state)
-    }
     _, err = f.client.Control(ctx, f.target, runner.Path, wire.Request{FormatVersion: 1, Version: wire.Version, Action: "version"}, true)
     if err != nil {
         t.Fatal(err)
@@ -262,7 +258,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$1/.loaf-control-v3"`, foreign)
 }
 
-func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
+func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh for isolated SSH tests")
     }
@@ -295,17 +291,19 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     if record, err := f.client.Control(ctx, f.target, runner.Path, existing, true); err != nil || record.Status != "running" {
         t.Fatal(record, err)
     }
-    sourceFile(t, project, "train.py", "print(2)\n")
+    sourceFile(t, project, "train.py", "print(22)\n")
     input := ssh.SyncInput{Root: root, ProjectID: "interrupted", Paths: []string{"large.bin", "train.py"}}
+    interrupted := input
+    interrupted.RunID = "interrupted-copy"
     transferCtx, abort := context.WithCancel(ctx)
     defer abort()
     done := make(chan error, 1)
     go func() {
-        _, err := (ssh.Rsync{Client: f.client, Binary: slow.Rsync}).Sync(transferCtx, f.target, runner.Path, project, input, true)
+        _, err := (ssh.Rsync{Client: f.client, Binary: slow.Rsync}).Sync(transferCtx, f.target, runner.Path, project, interrupted, true)
         done <- err
     }()
     wait(t, 10*time.Second, func() bool {
-        return f.remoteSQL(root, "SELECT complete FROM sync_state WHERE singleton=1") == "0"
+        return exec.Command("docker", "exec", f.id, "pgrep", "-u", "researcher", "-x", "rsync").Run() == nil
     })
     _, err = (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, input, true)
     var failure *fault.Error
@@ -327,14 +325,11 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     case <-time.After(5 * time.Second):
         t.Fatal("cancel did not close sender and SSH")
     }
-    if f.remoteSQL(root, "SELECT complete FROM sync_state WHERE singleton=1") != "0" {
-        t.Fatal("aborted sync falsely committed completion")
-    }
-    request := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "interrupted", RunID: "blocked", Args: []string{"/bin/true"}}
+    request := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "interrupted", RunID: interrupted.RunID, Args: []string{"/bin/true"}}
     if _, err := f.client.Control(ctx, f.target, runner.Path, request, true); err == nil || err.Error() != "RUN_NOT_FOUND" {
         t.Fatal("unprepared run launched after aborted sync", err)
     }
-    f.shell(`test ! -e "$1/runs/blocked"`, root)
+    f.shell(`test ! -e "$1/runs/blocked" && test ! -e "$1/runs/interrupted-copy"`, root)
     wait(t, 5*time.Second, func() bool {
         return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", "! pgrep -u researcher -x rsync").Run() == nil
     })
@@ -345,11 +340,11 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     if _, err := (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, input, true); err != nil {
         t.Fatal(err)
     }
-    if f.remoteSQL(root, "SELECT complete FROM sync_state WHERE singleton=1") != "1" {
-        t.Fatal("sync did not commit completion")
-    }
     f.shell(`test -s "$1/cache/large.bin"`, root)
-    f.shell(`grep -q 'print(1)' "$1/runs/existing/work/train.py"; grep -q 'print(2)' "$1/cache/train.py"; touch "$1/runs/existing/work/release"`, root)
+    f.shell(`set -eu
+grep -q 'print(1)' "$1/runs/existing/work/train.py"
+grep -q 'print(22)' "$1/cache/train.py"
+touch "$1/runs/existing/work/release"`, root)
     wait(t, 5*time.Second, func() bool {
         record, err := f.client.Control(ctx, f.target, runner.Path, existing, true)
         return err == nil && record.Status == "failed" && record.ExitCode != nil && *record.ExitCode == 7

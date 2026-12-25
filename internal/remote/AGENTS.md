@@ -12,8 +12,8 @@ or owning state. Command details live in the public guide and nearby tests.
   never start or wake work.
 - Receive holds the project lock through source syncing into `cache/` and CoW
   (`FICLONE` with `copy_file_range` fallback) copying into an independent run work
-  directory (`runs/<id>/work`). Commit `sync_state` completion before `copyWork` so
-  a copy failure never falsely marks a valid synced cache incomplete. Mount project
+  directory (`runs/<id>/work`). Only prepare work after this transfer succeeds.
+  Never launch directly from the mutable source cache. Mount project
   `shared_dirs` as relative symlinks to `<project>/shared/<dir>`. Do not replace
   native rsync with a relay or writable hard links.
 - The event-driven Supervisor owns execution and its process group: block on
@@ -77,7 +77,7 @@ or owning state. Command details live in the public guide and nearby tests.
   - Local SQLite: schema 7, 4 tables (`meta`, `projects`, `runs`,
     `cloud_requests`).
   - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
-    schema 5, 3 tables (`ownership`, `sync_state`, `runs`).
+    schema 6, 2 tables (`ownership`, `runs`).
   - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
     formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 5,
     2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.

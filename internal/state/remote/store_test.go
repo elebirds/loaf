@@ -2,13 +2,14 @@ package remotestate
 
 import (
     "database/sql"
-    "github.com/elebirds/loaf/internal/testutil"
+    "fmt"
     "os"
     "path/filepath"
     "sync"
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/testutil"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -38,7 +39,7 @@ func TestPrivateReadOnlyAndUnknownSchema(t *testing.T) {
     if err := store.VerifyProject("other"); err == nil {
         t.Fatal("accepted foreign ownership")
     }
-    if err := store.SetSync(true); err == nil {
+    if _, err := store.db.Exec("UPDATE ownership SET project_id = project_id"); err == nil {
         t.Fatal("writable read connection")
     }
     store.Close()
@@ -57,12 +58,18 @@ func TestPrivateReadOnlyAndUnknownSchema(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := db.Exec("PRAGMA user_version=99"); err != nil {
-        t.Fatal(err)
-    }
-    db.Close()
-    if _, err := Open(root, true); err == nil || err.Error() != "BAD_FORMAT" {
-        t.Fatal(err)
+    defer db.Close()
+    for _, version := range []int{5, 99} {
+        if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+            t.Fatal(err)
+        }
+        if _, err := Open(root, true); err == nil || err.Error() != "BAD_FORMAT" {
+            t.Fatal(err)
+        }
+        var saved int
+        if err := db.QueryRow("PRAGMA user_version").Scan(&saved); err != nil || saved != version {
+            t.Fatal("changed unsupported schema", saved, err)
+        }
     }
 }
 

@@ -229,9 +229,6 @@ func updateCache(root, project string, receive func(string, *activityLock) error
             return err
         }
     }
-    if _, err := loadCacheState(root); err != nil {
-        return err
-    }
     cache := filepath.Join(root, "cache")
     if err := os.Mkdir(cache, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
         return errors.New("WRITE_FAILED")
@@ -240,15 +237,8 @@ func updateCache(root, project string, receive func(string, *activityLock) error
     if err != nil || !info.IsDir() {
         return errors.New("UNSAFE_PATH")
     }
-    if err := writeCacheState(root, false); err != nil {
-        return err
-    }
+    // A run may only copy the result of this transfer while the lock is held.
     if err := receive(cache, lock); err != nil {
-        return err
-    }
-    // Commit cache completion before copying work so a copyWork failure
-    // never falsely marks a valid synced cache as incomplete.
-    if err := writeCacheState(root, true); err != nil {
         return err
     }
     if afterSync != nil {
@@ -476,22 +466,4 @@ func lockProject(root string) (*activityLock, error) {
         return nil, errors.New("WRITE_FAILED")
     }
     return &activityLock{File: f, machine: activity}, nil
-}
-
-func loadCacheState(root string) (*bool, error) {
-    state, err := remotestate.Open(root, false)
-    if err != nil {
-        return nil, err
-    }
-    defer state.Close()
-    return state.Sync()
-}
-
-func writeCacheState(root string, complete bool) error {
-    state, err := remotestate.Open(root, true)
-    if err != nil {
-        return err
-    }
-    defer state.Close()
-    return state.SetSync(complete)
 }

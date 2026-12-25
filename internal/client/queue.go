@@ -3,6 +3,7 @@ package client
 import (
     "context"
     "errors"
+    "path/filepath"
     "strings"
     "time"
 
@@ -334,7 +335,18 @@ func (q *Queues) List(ctx context.Context, in QueueListInput) (queue.Result, err
     if in.Limit < 1 || in.Limit > 1000 {
         return queue.Result{}, queueFailure("QUEUE_BAD_REQUEST", nil)
     }
-    return q.control(ctx, in.Target, in.Policy, queue.Command{Action: "list", Limit: in.Limit})
+    result, err := q.control(ctx, in.Target, in.Policy, queue.Command{Action: "list", Limit: in.Limit})
+    for i := range result.Requests {
+        r := &result.Requests[i]
+        // Labels belong to this client's saved binding. Other clients' runs
+        // remain visible by ID even without a local project.
+        r.ProjectName, r.JobKey = "", ""
+        ref, root, lookupErr := q.Projects.State.LookupRun(r.RunID)
+        if lookupErr == nil && ref.ProjectID == r.ProjectID && ref.QueueTargetID == r.TargetID {
+            r.ProjectName, r.JobKey = filepath.Base(root), ref.JobKey
+        }
+    }
+    return result, err
 }
 
 func (q *Queues) SetPaused(ctx context.Context, in QueuePauseInput) (queue.Result, error) {
@@ -362,5 +374,7 @@ func (q *Queues) control(ctx context.Context, target *string, policy CallPolicy,
     if err != nil {
         return queue.Result{}, err
     }
-    return q.call(ctx, task.RunRef{Target: name, Connection: m, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, wire.Request{Queue: &cmd}, policy.Batch)
+    result, err := q.call(ctx, task.RunRef{Target: name, Connection: m, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, wire.Request{Queue: &cmd}, policy.Batch)
+    result.Target = name
+    return result, err
 }

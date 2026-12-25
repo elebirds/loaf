@@ -215,8 +215,15 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
 // printRunRow keeps navigation compact without hiding errors or dated facts.
 func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, v.CreatedAt.Format(time.RFC3339))
+    if v.JobKey != "" {
+        fmt.Fprint(out, "  "+v.JobKey)
+    }
     if v.Status == "unknown" && v.ObservedAt.IsZero() {
-        fmt.Fprint(out, "  "+l.Text("ps_unobserved"))
+        label := "ps_unobserved"
+        if v.Submission == "queued" {
+            label = "ps_admitted"
+        }
+        fmt.Fprint(out, "  "+l.Text(label))
     } else {
         fmt.Fprint(out, "  "+localizedRunState(v.Status, l))
     }

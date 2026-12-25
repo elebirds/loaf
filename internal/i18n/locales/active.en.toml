@@ -2827,6 +2827,9 @@ other = "Use --local or --refresh with a run ID or --job-key. Bare status alread
 [ps_source_conflict]
 other = "Choose either --local or --refresh."
 
+[ps_admitted]
+other = "Admitted to queue, not refreshed"
+
 [ps_unobserved]
 other = "No observation yet"
 

@@ -282,13 +282,13 @@ func TestQueueEnableUsesUserNotificationSettings(t *testing.T) {
 }
 
 func TestQueueListPreservesBoundedCoverage(t *testing.T) {
-    q, _, _, _, _ := queueClientFixture(t)
+    q, _, _, _, root := queueClientFixture(t)
     ctx := context.Background()
     first, err := q.Projects.Run(ctx, RunInput{}, nil)
     if err != nil {
         t.Fatal(err)
     }
-    second, err := q.Projects.Run(ctx, RunInput{}, nil)
+    second, err := q.Projects.Run(ctx, RunInput{JobKey: new("pilot")}, nil)
     if err != nil {
         t.Fatal(err)
     }
@@ -298,6 +298,15 @@ func TestQueueListPreservesBoundedCoverage(t *testing.T) {
     result, err := q.List(ctx, QueueListInput{Limit: 1})
     if err != nil || result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != second.Run.Queue.RunID {
         t.Fatalf("list lost live work or coverage: %+v %v", result, err)
+    }
+    row := result.Requests[0]
+    if result.Target != "lab" || row.JobKey != "pilot" || row.ProjectName != filepath.Base(root) {
+        t.Fatal(result)
+    }
+    q.Projects.State = local.New(t.TempDir())
+    other, err := q.List(ctx, QueueListInput{Limit: 1, Target: new("lab")})
+    if err != nil || len(other.Requests) != 1 || other.Requests[0].ProjectName != "" || other.Requests[0].JobKey != "" {
+        t.Fatal(other, err)
     }
 }
 

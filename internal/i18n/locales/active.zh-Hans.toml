@@ -2827,6 +2827,9 @@ other = "--local 或 --refresh 需要任务 ID 或 --job-key。直接执行 loaf
 [ps_source_conflict]
 other = "--local 和 --refresh 只能选一个。"
 
+[ps_admitted]
+other = "已入队，尚未刷新"
+
 [ps_unobserved]
 other = "尚未观测"
 

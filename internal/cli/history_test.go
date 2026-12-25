@@ -76,6 +76,21 @@ func psResult(t *testing.T, o testOptions, args ...string) (int, execution.Histo
     return code, response.Data
 }
 
+func TestLocalHistoryLabelsQueuedAdmission(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    ref := refs[0]
+    ref.ID, ref.Submission, ref.QueueTargetID, ref.JobKey = "r_000000000000000000000010", "queued", "queue", "pilot"
+    if err := o.State.SaveRun(t.Context(), ref); err != nil {
+        t.Fatal(err)
+    }
+    for lang, want := range map[string]string{"en": "Admitted to queue", "zh-Hans": "已入队，尚未刷新"} {
+        code, out, _ := run(t, o, "--lang", lang, "status")
+        if code != 0 || !strings.Contains(out, "pilot  "+want) || remote.calls != 0 {
+            t.Fatal(code, out)
+        }
+    }
+}
+
 func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
     o, remote, refs := psFixture(t)
     o.Runs = nil

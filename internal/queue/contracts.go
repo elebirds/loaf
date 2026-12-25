@@ -10,6 +10,8 @@ const Version = 1
 type Request struct {
     FormatVersion int        `json:"format_version"`
     TargetID      string     `json:"target_id"`
+    ProjectName   string     `json:"project_name,omitempty"`
+    JobKey        string     `json:"job_key,omitempty"`
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
     State         string     `json:"state"`
@@ -57,6 +59,7 @@ type Command struct {
 
 // Result preserves selected identities and admission facts on partial failures.
 type Result struct {
+    Target   string    `json:"target,omitempty"`
     Request  *Request  `json:"request,omitempty"`
     Requests []Request `json:"requests,omitempty"`
     HasMore  bool      `json:"has_more,omitempty"`

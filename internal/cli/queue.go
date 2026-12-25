@@ -73,7 +73,7 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
             state = l.Text("queue_paused")
         }
         fmt.Fprintln(out, l.Text("queue_status", map[string]any{
-            "Target": s.TargetID,
+            "Target": r.Target,
             "Count":  s.Reserved,
             "Total":  s.Slots,
             "Queued": s.Queued,
@@ -113,7 +113,15 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
 }
 
 func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
-    fmt.Fprintf(out, "%s  %s  %s", req.RunID, req.ProjectID, localizedQueueState(req.State, l))
+    project := req.ProjectName
+    if project == "" || !displayableCommandWord(project) {
+        project = req.ProjectID
+    }
+    fmt.Fprintf(out, "%s  %s", req.RunID, project)
+    if req.JobKey != "" {
+        fmt.Fprintf(out, "  %s", req.JobKey)
+    }
+    fmt.Fprintf(out, "  %s", localizedQueueState(req.State, l))
     printQueueOrder(out, req, l)
     if len(req.GPUIDs) > 0 {
         fmt.Fprintf(out, "  GPU=%s", strings.Join(req.GPUIDs, ","))

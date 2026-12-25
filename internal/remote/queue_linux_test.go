@@ -63,7 +63,7 @@ func TestIdleShutdownRequiresNoPreparationsOrProjectActivity(t *testing.T) {
     if attempt() || calls != 0 {
         t.Fatal("shutdown with waiting work")
     }
-    if _, err := store.Cancel(ctx, q.RunID); err != nil {
+    if _, err := store.Cancel(ctx, q, wire.Request{Version: wire.Version, Root: "/queued-project"}); err != nil {
         t.Fatal(err)
     }
     // A direct project outside the queue's project roots is also protected.
@@ -147,12 +147,12 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    foreign := request
-    foreign.ProjectID = "other"
-    if _, err = call(queue.Command{Action: "enqueue", Request: &foreign}); err == nil {
+    input.ProjectID = "other"
+    if _, err = call(queue.Command{Action: "enqueue", CreatedAt: now}); err == nil {
         t.Fatal("admitted foreign run")
     }
-    if _, err = call(queue.Command{Action: "enqueue", Request: &request}); err != nil {
+    input.ProjectID = request.ProjectID
+    if _, err = call(queue.Command{Action: "enqueue", CreatedAt: now}); err != nil {
         t.Fatal(err)
     }
     if err = updateCache(root, "project", func(cache string, _ *activityLock) error {
@@ -164,7 +164,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if err != nil || string(frozen) != "frozen" {
         t.Fatalf("input=%q err=%v", frozen, err)
     }
-    if _, err = call(queue.Command{Action: "cancel", Request: &request}); err != nil {
+    if _, err = call(queue.Command{Action: "cancel", CreatedAt: now}); err != nil {
         t.Fatal(err)
     }
     if QueueRunGuard(run, true) == nil || QueueRunGuard(run, false) == nil {
@@ -226,7 +226,11 @@ func TestQueueListReturnsCoverageWithoutHidingLiveWork(t *testing.T) {
             t.Fatal(err)
         }
     }
-    if _, err := store.Cancel(ctx, "r_old"); err != nil {
+    old, err := store.Run(ctx, "r_old")
+    if err != nil {
+        t.Fatal(err)
+    }
+    if _, err := store.Cancel(ctx, old.Request, old.Execution); err != nil {
         t.Fatal(err)
     }
     command := queue.Command{Action: "list", Limit: 1}
@@ -374,7 +378,7 @@ func TestQueueQueriesCannotAdoptClones(t *testing.T) {
             if _, err := call(action); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
                 t.Fatalf("query adopted unfinished donor work: %v", err)
             }
-            if _, err := store.Cancel(t.Context(), r.RunID); err != nil {
+            if _, err := store.Cancel(t.Context(), r, wire.Request{Version: wire.Version, Root: "/project"}); err != nil {
                 t.Fatal(err)
             }
             if _, err := call("show"); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
@@ -440,16 +444,15 @@ func TestQueueOnlyResumeWakesBacklog(t *testing.T) {
 }
 
 func TestQueueRejectsOverlappingOutputs(t *testing.T) {
-    q := queue.Request{RunID: "r_sample", ProjectID: "project"}
-    spec := wire.Request{Action: "launch", Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
+    spec := wire.Request{Action: "launch", RunID: "r_sample", ProjectID: "project", Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
     for _, outputs := range [][]string{nil, {"outputs/metrics.json"}} {
         spec.Outputs = outputs
-        if err := validateQueueExecution(q, spec); err == nil || err.Error() != "UNSAFE_PATH" {
+        if err := validateQueueExecution(spec); err == nil || err.Error() != "UNSAFE_PATH" {
             t.Fatalf("accepted overlap with outputs %v: %v", outputs, err)
         }
     }
     spec.Outputs = []string{"results/metrics.json"}
-    if err := validateQueueExecution(q, spec); err != nil {
+    if err := validateQueueExecution(spec); err != nil {
         t.Fatalf("rejected disjoint explicit outputs: %v", err)
     }
 }
@@ -466,7 +469,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err = store.Cancel(ctx, missingEntry.Request.RunID); err != nil {
+    if _, err = store.Cancel(ctx, missingEntry.Request, missingEntry.Execution); err != nil {
         t.Fatal(err)
     }
     missingReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: missingEntry.Request.RunID}
@@ -479,7 +482,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err = store.Cancel(ctx, e.Request.RunID); err != nil {
+    if _, err = store.Cancel(ctx, e.Request, e.Execution); err != nil {
         t.Fatal(err)
     }
     e, err = store.Run(ctx, e.Request.RunID)
@@ -520,7 +523,7 @@ func TestQueueCancelBeforeEnqueueDurablyBlocksDelayedCopyAndLaunch(t *testing.T)
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
     r := queue.Request{FormatVersion: 1, RunID: "r_cancel_first", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: r.ProjectID, RunID: r.RunID, Queue: &queue.Command{Action: "cancel", TargetID: r.TargetID, Request: &r}}
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: r.ProjectID, RunID: r.RunID, Queue: &queue.Command{Action: "cancel", TargetID: r.TargetID, CreatedAt: r.CreatedAt}}
     result, err := queueControlAt(ctx, req, directory, identity, func(string) error { t.Fatal("cancel started Coordinator"); return nil })
     if err != nil || result.Request == nil || result.Request.State != "canceled" {
         t.Fatal(result, err)
@@ -530,7 +533,7 @@ func TestQueueCancelBeforeEnqueueDurablyBlocksDelayedCopyAndLaunch(t *testing.T)
             t.Fatal("delayed queue side effect allowed", launching)
         }
     }
-    req.Queue = &queue.Command{Action: "enqueue", TargetID: r.TargetID, Request: &r}
+    req.Queue = &queue.Command{Action: "enqueue", TargetID: r.TargetID, CreatedAt: r.CreatedAt}
     req.Args = []string{"/bin/true"}
     if _, err = queueControlAt(ctx, req, directory, identity, func(string) error { return nil }); err == nil {
         t.Fatal("late enqueue replaced no-start tombstone")
@@ -774,7 +777,7 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
     if err := disable(); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
         t.Fatal("disabled with waiting work", err)
     }
-    if _, err := store.Cancel(ctx, r.RunID); err != nil {
+    if _, err := store.Cancel(ctx, r, e); err != nil {
         t.Fatal(err)
     }
     if err := disable(); err != nil {

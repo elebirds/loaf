@@ -88,8 +88,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_BAD_REQUEST")
     }
     command := req.Queue
-    machineQuery := command.Action == "status" || command.Action == "list"
-    write := !machineQuery && command.Action != "show"
+    write := command.Action != "status" && command.Action != "list" && command.Action != "show"
     path := filepath.Join(root, "state.sqlite3")
     if command.Action != "enable" && command.Action != "reset" {
         if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
@@ -187,13 +186,25 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = start(root); err != nil {
             return result, err
         }
-    case "enqueue":
-        r := command.Request
-        if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || req.AutoStop || req.AutoStopDelayMillis != 0 {
+    case "enqueue", "cancel":
+        if command.TargetID == "" || command.CreatedAt.IsZero() || !identifier.MatchString(req.RunID) || !identifier.MatchString(req.ProjectID) || !filepath.IsAbs(req.Root) {
+            return result, errors.New("QUEUE_BAD_REQUEST")
+        }
+        r := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: req.ProjectID,
+            RunID: req.RunID, CreatedAt: command.CreatedAt, Priority: command.Priority}
+        if command.Action == "cancel" {
+            if err = claimQueuedRun(root, req.RunID); err != nil {
+                return result, err
+            }
+            e, cancelErr := store.Cancel(ctx, r, req)
+            request(e)
+            return result, cancelErr
+        }
+        if req.AutoStop || req.AutoStopDelayMillis != 0 {
             return result, errors.New("QUEUE_BAD_REQUEST")
         }
         req.Action, req.Queue = "launch", nil
-        if err = validateQueueExecution(*r, req); err != nil {
+        if err = validateQueueExecution(req); err != nil {
             return result, err
         }
         dir, pathErr := runPath(req)
@@ -218,7 +229,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = claimQueuedRun(root, r.RunID); err != nil {
             return result, err
         }
-        admitted, admitErr := store.Enqueue(ctx, *r, req)
+        admitted, admitErr := store.Enqueue(ctx, r, req)
         request(admitted)
         if admitErr != nil {
             return result, admitErr
@@ -251,19 +262,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         result.HasMore = more
         for _, e := range entries {
             result.Requests = append(result.Requests, e.Request)
-        }
-    case "cancel":
-        r := command.Request
-        if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || r.FormatVersion != queue.Version || r.CreatedAt.IsZero() || !identifier.MatchString(r.RunID) || !identifier.MatchString(r.ProjectID) || !filepath.IsAbs(req.Root) {
-            return result, errors.New("QUEUE_BAD_REQUEST")
-        }
-        if err = claimQueuedRun(root, r.RunID); err != nil {
-            return result, err
-        }
-        e, cancelErr := store.CancelUnprepared(ctx, *r, wire.Request{Version: wire.Version, Root: req.Root})
-        request(e)
-        if cancelErr != nil {
-            return result, cancelErr
         }
     case "pause":
         if command.Paused == nil {
@@ -457,11 +455,11 @@ func loadQueueWebhook(root string) queueWebhookConfig {
     return cfg
 }
 
-func validateQueueExecution(q queue.Request, e wire.Request) error {
+func validateQueueExecution(e wire.Request) error {
     if !wire.CompatibleVersion(wire.Version, e.Version) {
         return errors.New("VERSION_MISMATCH")
     }
-    if !identifier.MatchString(q.ProjectID) || !identifier.MatchString(q.RunID) || !filepath.IsAbs(e.Root) || filepath.Clean(e.Root) != e.Root || e.Root == "/" {
+    if filepath.Clean(e.Root) != e.Root || e.Root == "/" {
         return errors.New("QUEUE_BAD_REQUEST")
     }
     home, _ := os.UserHomeDir()

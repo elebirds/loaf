@@ -2847,3 +2847,9 @@ other = "--priority 需要已启用的队列。请在目标机器上执行 loaf 
 
 [queue_priority]
 other = "优先级={{.Value}}"
+
+[queue_bad_schema]
+other = "无法读取此队列格式。请保留远端队列目录，用原版 Loaf 管理已有任务。"
+
+[queue_identity_mismatch]
+other = "队列绑定不匹配。请核对原机器和 SSH 用户。若当前是空闲克隆机，可用 loaf queue enable 接管队列。"

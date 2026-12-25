@@ -39,19 +39,20 @@ type Status struct {
 
 // Command is the private machine-level control input carried over SSH.
 type Command struct {
-    Action                   string   `json:"action"`
-    TargetID                 string   `json:"target_id,omitempty"`
-    HostBinding              string   `json:"host_binding,omitempty"`
-    Slots                    *int     `json:"slots,omitempty"`
-    GPUs                     []string `json:"gpus,omitempty"`
-    GPUsPerSlot              *int     `json:"gpus_per_slot,omitempty"`
-    IdleShutdownMillis       *int64   `json:"idle_shutdown_millis,omitempty"`
-    WebhookURL               string   `json:"webhook_url,omitempty"`
-    WebhookBearer            string   `json:"webhook_bearer,omitempty"`
-    WebhookAllowInsecureHTTP bool     `json:"webhook_allow_insecure_http,omitempty"`
-    Paused                   *bool    `json:"paused,omitempty"`
-    Request                  *Request `json:"request,omitempty"`
-    Limit                    int      `json:"limit,omitempty"`
+    Action                   string    `json:"action"`
+    TargetID                 string    `json:"target_id,omitempty"`
+    HostBinding              string    `json:"host_binding,omitempty"`
+    Slots                    *int      `json:"slots,omitempty"`
+    GPUs                     []string  `json:"gpus,omitempty"`
+    GPUsPerSlot              *int      `json:"gpus_per_slot,omitempty"`
+    IdleShutdownMillis       *int64    `json:"idle_shutdown_millis,omitempty"`
+    WebhookURL               string    `json:"webhook_url,omitempty"`
+    WebhookBearer            string    `json:"webhook_bearer,omitempty"`
+    WebhookAllowInsecureHTTP bool      `json:"webhook_allow_insecure_http,omitempty"`
+    Paused                   *bool     `json:"paused,omitempty"`
+    Priority                 int       `json:"priority,omitempty"`
+    CreatedAt                time.Time `json:"created_at,omitzero"`
+    Limit                    int       `json:"limit,omitempty"`
 }
 
 // Result preserves selected identities and admission facts on partial failures.

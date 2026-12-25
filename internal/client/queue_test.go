@@ -72,6 +72,7 @@ type queueRemote struct {
 func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ string, req wire.Request, _ bool) (queue.Result, error) {
     r.targets = append(r.targets, target.Destination)
     c := req.Queue
+    admission := queue.Request{FormatVersion: queue.Version, TargetID: c.TargetID, ProjectID: req.ProjectID, RunID: req.RunID, Priority: c.Priority, CreatedAt: c.CreatedAt}
     *r.order = append(*r.order, c.Action)
     var result queue.Result
     var err error
@@ -89,7 +90,7 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
             }
         }
         req.Queue, req.Action = nil, "launch"
-        e, eErr := r.store.Enqueue(ctx, *c.Request, req)
+        e, eErr := r.store.Enqueue(ctx, admission, req)
         result.Request = &e.Request
         err = eErr
         if r.loseEnqueue {
@@ -104,7 +105,7 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
         result.Request = &e.Request
         err = eErr
     case "cancel":
-        e, eErr := r.store.CancelUnprepared(ctx, *c.Request, wire.Request{Version: wire.Version, Root: req.Root})
+        e, eErr := r.store.Cancel(ctx, admission, req)
         result.Request = &e.Request
         err = eErr
     case "list":
@@ -511,7 +512,7 @@ func TestRunWaitHandlesQueueCancellation(t *testing.T) {
         remote.onShow = func() {
             entries, _, _ := remote.store.List(ctx, 10)
             if len(entries) > 0 {
-                _, _ = remote.store.Cancel(ctx, entries[0].Request.RunID)
+                _, _ = remote.store.Cancel(ctx, entries[0].Request, entries[0].Execution)
             }
         }
         res, err := q.Projects.Run(ctx, RunInput{Wait: true}, nil)
@@ -582,7 +583,7 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
                         t.Fatal(err)
                     }
                 case "canceled":
-                    if _, err := remote.store.Cancel(ctx, id); err != nil {
+                    if _, err := q.CancelQueuedRun(ctx, result.Run.Ref, true); err != nil {
                         t.Fatal(err)
                     }
                 case "interrupted":

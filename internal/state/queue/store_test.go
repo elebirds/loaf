@@ -123,7 +123,11 @@ func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
     for _, id := range []string{"r_z_oldest", "r_gap", "r_a_next", "r_tail"} {
         enqueue(t, s, id, "project")
     }
-    if _, err := s.Cancel(ctx, "r_gap"); err != nil {
+    gap, err := s.Run(ctx, "r_gap")
+    if err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.Cancel(ctx, gap.Request, gap.Execution); err != nil {
         t.Fatal(err)
     }
     // The next batch's execution input must not be decoded in this transaction.
@@ -150,7 +154,15 @@ func TestCanceledRequestRetainsNoStart(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
     prepared := enqueue(t, s, "r_cancel", "project_1")
-    if _, err := s.Cancel(ctx, "r_cancel"); err != nil {
+    other := prepared.Execution
+    other.Root = "/another"
+    if _, err := s.Cancel(ctx, prepared.Request, other); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+        t.Fatalf("accepted a different binding: %v", err)
+    }
+    if got, err := s.Run(ctx, prepared.Request.RunID); err != nil || got.Request.State != "queued" {
+        t.Fatal("wrong binding canceled work", got, err)
+    }
+    if _, err := s.Cancel(ctx, prepared.Request, prepared.Execution); err != nil {
         t.Fatal(err)
     }
     if _, err := s.Enqueue(ctx, prepared.Request, prepared.Execution); err == nil {
@@ -435,7 +447,7 @@ func TestQueueDropsPrivateInputAfterHandoffOrTermination(t *testing.T) {
             case "complete", "clean_unstarted":
                 err = s.CompleteByRunID(ctx, q.RunID, "RUN_CLEANED")
             case "cancel":
-                _, err = s.Cancel(ctx, q.RunID)
+                _, err = s.Cancel(ctx, q, spec)
             case "rebind":
                 _, err = s.Reset(ctx, Identity{Host: "clone"})
             }
@@ -492,7 +504,7 @@ func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
 func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    enqueue(t, s, "r_race", "project_1")
+    race := enqueue(t, s, "r_race", "project_1")
     other, err := Open(ctx, s.Path, Identity{Host: "host-user-1"}, true)
     if err != nil {
         t.Fatal(err)
@@ -501,7 +513,7 @@ func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     start := make(chan struct{})
     var wg sync.WaitGroup
     wg.Add(2)
-    go func() { defer wg.Done(); <-start; s.Cancel(ctx, "r_race") }()
+    go func() { defer wg.Done(); <-start; s.Cancel(ctx, race.Request, race.Execution) }()
     go func() { defer wg.Done(); <-start; other.Reserve(ctx) }()
     close(start)
     wg.Wait()
@@ -547,7 +559,7 @@ func TestQueueDatabasePrivateAndUnknownSchemaUnchanged(t *testing.T) {
 func TestRemoteWaitReleasesLedgerAndHonorsCancellation(t *testing.T) {
     s := newStore(t)
     ctx := t.Context()
-    enqueue(t, s, "r_wait", "project")
+    waiting := enqueue(t, s, "r_wait", "project")
     canceled, cancel := context.WithCancel(ctx)
     cancel()
     if err := s.WaitForDispatch(canceled, "r_wait", time.Minute); !errors.Is(err, context.Canceled) {
@@ -560,7 +572,7 @@ func TestRemoteWaitReleasesLedgerAndHonorsCancellation(t *testing.T) {
         t.Fatalf("returned while still queued: %v", err)
     case <-time.After(20 * time.Millisecond):
     }
-    if _, err := s.Cancel(ctx, "r_wait"); err != nil {
+    if _, err := s.Cancel(ctx, waiting.Request, waiting.Execution); err != nil {
         t.Fatal(err)
     }
     select {
@@ -578,8 +590,8 @@ func TestQueueListOnlyCurrentWork(t *testing.T) {
     s := newStore(t)
     for i := 0; i < 25; i++ {
         id := fmt.Sprintf("r_history_%02d", i)
-        enqueue(t, s, id, "project")
-        if _, err := s.Cancel(ctx, id); err != nil {
+        e := enqueue(t, s, id, "project")
+        if _, err := s.Cancel(ctx, e.Request, e.Execution); err != nil {
             t.Fatal(err)
         }
     }
@@ -623,12 +635,11 @@ func TestQueueListOnlyCurrentWork(t *testing.T) {
     if _, _, err = s.List(ctx, 0); err == nil {
         t.Fatal("unbounded list accepted")
     }
-    if _, err := s.Cancel(ctx, "r_second"); err != nil {
+    if _, err := s.Cancel(ctx, entries[1].Request, entries[1].Execution); err != nil {
         t.Fatal(err)
     }
     selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 1, err)
-
 }
 
 func TestCancelBeforeEnqueueRetainsNoStartIdentity(t *testing.T) {
@@ -636,11 +647,11 @@ func TestCancelBeforeEnqueueRetainsNoStartIdentity(t *testing.T) {
     ctx := context.Background()
     r := queue.Request{FormatVersion: 1, RunID: "r_never_prepared", ProjectID: "project", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
     e := wire.Request{Version: "test", Root: "/private/project"}
-    canceled, err := s.CancelUnprepared(ctx, r, e)
+    canceled, err := s.Cancel(ctx, r, e)
     if err != nil || canceled.Request.State != "canceled" {
         t.Fatal(canceled, err)
     }
-    again, err := s.CancelUnprepared(ctx, r, e)
+    again, err := s.Cancel(ctx, r, e)
     if err != nil || again.Request.RunID != r.RunID {
         t.Fatal(again, err)
     }

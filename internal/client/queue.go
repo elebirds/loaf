@@ -144,8 +144,13 @@ func queueFailure(code string, cause error) error {
 
 func queueFault(code string, cause error) *fault.Error {
     message := "queue_operation_failed"
-    if code == "QUEUE_NOT_ENABLED" {
+    switch code {
+    case "QUEUE_NOT_ENABLED":
         message = "queue_not_enabled"
+    case "QUEUE_BAD_SCHEMA":
+        message = "queue_bad_schema"
+    case "QUEUE_IDENTITY_MISMATCH":
+        message = "queue_identity_mismatch"
     }
     f := fault.Wrap(code, message, cause)
     f.Params = map[string]any{"Code": code}
@@ -242,9 +247,7 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Reque
         return saved, err
     }
     saved = execution.SavedView(ref)
-    r := queueRequest(ref)
-    r.Priority = value(priority)
-    launch.Queue = &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID, Request: &r}
+    launch.Queue = &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID, Priority: value(priority), CreatedAt: ref.CreatedAt}
     admitted, err := q.call(ctx, ref, launch, batch)
     saved.Queue = admitted.Request
     if err != nil {
@@ -270,16 +273,6 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Reque
         return saved, errors.Join(err, saveErr)
     }
     return saved, err
-}
-
-func queueRequest(ref task.RunRef) queue.Request {
-    return queue.Request{
-        FormatVersion: queue.Version,
-        RunID:         ref.ID,
-        ProjectID:     ref.ProjectID,
-        TargetID:      ref.QueueTargetID,
-        CreatedAt:     ref.CreatedAt,
-    }
 }
 
 // ObserveQueue uses the already prepared control helper and the saved queue
@@ -325,7 +318,7 @@ func (q *Queues) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch boo
     if ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    cmd := queue.Command{Action: "cancel", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
+    cmd := queue.Command{Action: "cancel", TargetID: ref.QueueTargetID, CreatedAt: ref.CreatedAt}
     result, err := q.call(ctx, ref, wire.Request{Queue: &cmd}, batch)
     if err != nil {
         return result.Request, err

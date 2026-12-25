@@ -778,57 +778,36 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
     return e, err
 }
 
-// Cancel is the durable no-start transition serialized with reservation.
-func (s *Store) Cancel(ctx context.Context, id string) (Entry, error) { return s.cancel(ctx, id, nil) }
-
-// CancelUnprepared creates a no-start tombstone even if enqueue has not arrived.
-func (s *Store) CancelUnprepared(ctx context.Context, r queue.Request, e wire.Request) (Entry, error) {
-    if !s.validRequest(r, e) {
+// Cancel serializes the no-start decision with enqueue and reservation.
+// If stop arrived first the canceled row bars a late enqueue for this ID.
+func (s *Store) Cancel(ctx context.Context, r queue.Request, binding wire.Request) (Entry, error) {
+    if !s.validRequest(r, binding) {
         return Entry{}, errors.New("QUEUE_BAD_REQUEST")
     }
-    return s.cancel(ctx, r.RunID, &Entry{Request: r, Execution: e})
-}
-
-func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, error) {
     tx, err := s.database.BeginTx(ctx, nil)
     if err != nil {
         return Entry{}, err
     }
     defer tx.Rollback()
-    e, err := s.entry(tx.QueryRowContext(ctx, selectEntry+" WHERE run_id=?", id))
-    if errors.Is(err, sql.ErrNoRows) && fallback != nil {
-        e = *fallback
-        r := &e.Request
-        r.State, r.UpdatedAt = "canceled", time.Now().UTC()
-        err = tx.QueryRowContext(ctx, `INSERT INTO queue_requests(run_id,project_id,root,version,priority,state,created_at,updated_at)
-            VALUES(?,?,?,?,0,'canceled',?,?) RETURNING sequence`,
-            id, r.ProjectID, e.Execution.Root, e.Execution.Version, r.CreatedAt.UTC(), r.UpdatedAt).Scan(&r.Sequence)
-        if err != nil {
-            return Entry{}, err
-        }
-        return e, tx.Commit()
-    }
+    _, err = tx.ExecContext(ctx, `INSERT INTO queue_requests(run_id,project_id,root,version,priority,state,created_at,updated_at)
+        VALUES(?,?,?,?,0,'canceled',?,?)
+        ON CONFLICT(run_id) DO UPDATE SET state='canceled',updated_at=excluded.updated_at,execution=NULL
+        WHERE state='queued' AND project_id=excluded.project_id AND root=excluded.root`,
+        r.RunID, r.ProjectID, binding.Root, binding.Version, r.CreatedAt.UTC(), time.Now().UTC())
     if err != nil {
-        return e, err
+        return Entry{}, err
     }
-    if fallback != nil && (e.Request.TargetID != fallback.Request.TargetID || e.Request.ProjectID != fallback.Request.ProjectID || e.Execution.Root != fallback.Execution.Root) {
-        return e, errors.New("QUEUE_IDENTITY_MISMATCH")
+    e, err := s.entry(tx.QueryRowContext(ctx, selectEntry+" WHERE run_id=?", r.RunID))
+    if err != nil {
+        return Entry{}, err
     }
-    if e.Request.State == "canceled" {
-        return e, nil
+    if e.Request.ProjectID != r.ProjectID || e.Execution.Root != binding.Root {
+        return Entry{}, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    if e.Request.State != "queued" {
+    if e.Request.State != "canceled" {
         return e, errors.New("QUEUE_NOT_CANCELABLE")
     }
-    e.Request.State = "canceled"
-    e.Request.SlotIndex = nil
-    e.Request.GPUIDs = nil
-    e.Request.UpdatedAt = time.Now().UTC()
-    if err = saveEntry(ctx, tx, &e); err != nil {
-        return e, err
-    }
-    err = tx.Commit()
-    return e, err
+    return e, tx.Commit()
 }
 
 // ErrorCode bounds persistence errors before they cross the remote boundary.

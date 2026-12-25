@@ -2847,3 +2847,9 @@ other = "--priority requires a queue. Enable it with loaf queue enable on this t
 
 [queue_priority]
 other = "priority={{.Value}}"
+
+[queue_bad_schema]
+other = "Cannot read this queue format. Keep the remote queue directory and use the original Loaf binary to manage existing runs."
+
+[queue_identity_mismatch]
+other = "The saved queue binding does not match. Check the original machine and SSH user. On an idle clone, use loaf queue enable to adopt the queue."

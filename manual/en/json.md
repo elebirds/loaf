@@ -69,7 +69,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 - `log` and `log_tail`: `log` has `text`, `offset` (bytes), and `truncated`.
   `status ID`, `run --wait` and `wait ID` include available failure output in
   `log_tail` for `failed` and `lost` runs (last 60 lines, at most 32 KiB).
-  Lists and successful JSON waits omit logs. Use `logs ID` for output or
+  Lists and successful waits omit logs. Use `loaf logs ID` to read logs or add `-f` to follow live output. Use
   `status ID --refresh` to fetch a missing failure tail from a reachable machine.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.

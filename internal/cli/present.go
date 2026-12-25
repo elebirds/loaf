@@ -56,9 +56,7 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
     case execution.LocalDetails:
         printLocalDetails(out, r, l)
     case execution.View:
-        printRun(out, r, l)
-    case execution.WaitResult:
-        printRunDetail(out, r.View, l, true)
+        printRunDetail(out, r, l, r.TimedOut != nil)
     case execution.History:
         fmt.Fprintln(out, l.Text("inspect_local"))
         for _, run := range r.Runs {

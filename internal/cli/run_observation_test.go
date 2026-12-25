@@ -174,7 +174,7 @@ func TestWaitOneRunReturnsTaskAndWaitOutcome(t *testing.T) {
         want    int
     }{{refs[2].ID, "1s", 0}, {refs[0].ID, "50ms", 1}} {
         code, out, stderr := run(t, o, "wait", tc.id, "--pull", "--timeout", tc.timeout, "--json")
-        var reply struct{ Data execution.WaitResult }
+        var reply struct{ Data execution.View }
         if code != tc.want || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil ||
             reply.Data.ID != tc.id || strings.Contains(out, `"runs":`) {
             t.Fatal(code, out, stderr)
@@ -183,7 +183,7 @@ func TestWaitOneRunReturnsTaskAndWaitOutcome(t *testing.T) {
             if reply.Data.Status != "succeeded" || reply.Data.Pull == nil || reply.Data.Pull.RunID != tc.id || !strings.Contains(out, `"timed_out":false`) {
                 t.Fatal(out)
             }
-        } else if !reply.Data.TimedOut || reply.Data.Pull != nil || !strings.Contains(out, `"code":"WAIT_TIMEOUT"`) {
+        } else if !*reply.Data.TimedOut || reply.Data.Pull != nil || !strings.Contains(out, `"code":"WAIT_TIMEOUT"`) {
             t.Fatal(out)
         }
     }

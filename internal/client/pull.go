@@ -8,7 +8,6 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/localpath"
-    execution "github.com/elebirds/loaf/internal/run"
     sources "github.com/elebirds/loaf/internal/sync"
 )
 
@@ -32,17 +31,6 @@ func validatePullDirectory(pull bool, into *string) error {
         return fault.Invalid("--into", "invalid_value", "pull_into_invalid")
     }
     return nil
-}
-
-// Check for cleanup again at download time.
-func (c *Projects) pullWaitOutputs(ctx context.Context, in PullInput, emit ProgressFunc, run *execution.View) error {
-    if run.Status != "succeeded" || run.QueryError != "" {
-        return nil
-    }
-    in.ID = run.ID
-    result, err := c.Pull(ctx, in, emit)
-    run.Pull = result
-    return err
 }
 
 // Pull validates the saved binding and local destination before transferring.

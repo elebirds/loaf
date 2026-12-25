@@ -94,6 +94,7 @@ type AutoStopResult struct {
 
 // View exposes operational results without leaking private request environments.
 type View struct {
+    TimedOut         *bool                 `json:"timed_out,omitempty"`
     Shutdown         *cloud.ShutdownResult `json:"shutdown,omitempty"`
     ID               string                `json:"run_id"`
     Version          string                `json:"version"`

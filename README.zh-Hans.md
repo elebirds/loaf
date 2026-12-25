@@ -117,7 +117,7 @@ loaf run --target gpu --wait --pull --json -- python3 train.py
 若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 若同步失败且 `data.reason` 为 `NOT_SUBMITTED`，先解决提示的问题，再提交新任务。提交结果未确认时，用 `loaf status ID --json` 查询原 ID。详见[提交失败后的处理](manual/zh-Hans/guide.md#提交失败后的处理)。
 
-失败或 `lost` 时，单任务结果在 `data.log_tail` 中附带最多 60 行可用日志。列表和等待成功的 JSON 结果省略日志，用 `loaf logs ID` 查看。
+失败或 `lost` 时，单任务结果在 `data.log_tail` 中附带最多 60 行可用日志。列表和等待成功时省略日志，用 `loaf logs ID` 查看。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 
 ## 兼容性

@@ -219,8 +219,7 @@ Use `status ID --local` to find the submitting directory without SSH.
   terminal result is reused unless you pass `--refresh`. Use `queue list`
   for the selected machine’s live queue.
 - **Failure context** for one run includes up to 60 lines (32 KiB) of available
-  output in `log_tail`. Lists and successful JSON waits omit logs.
-  Use `loaf logs ID` to read them.
+  output in `log_tail`. Lists and successful waits omit logs. Use `loaf logs ID` to read logs or add `-f` to follow live output.
 - **Host reboot self-healing (`lost`):** If a remote host reboots (`boot_id`
   mismatch), Loaf automatically transitions active records to terminal
   `status: "lost"`, `reason: "HOST_REBOOTED"`, freeing any held queue slot.

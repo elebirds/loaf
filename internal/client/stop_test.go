@@ -8,7 +8,7 @@ func TestStopCancelsOnlyTheSelectedQueuedRun(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
     var ids []string
     for _, tag := range []string{"sweep", "sweep", "sweep"} {
-        result, err := q.Projects.Run(t.Context(), RunInput{Tags: []string{tag}}, RunFeedback{})
+        result, err := q.Projects.Run(t.Context(), RunInput{Tags: []string{tag}}, nil)
         if err != nil || result.Run == nil {
             t.Fatal(result, err)
         }

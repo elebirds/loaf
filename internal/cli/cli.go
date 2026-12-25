@@ -290,9 +290,6 @@ func (p *presenter) finishStream(data any, err error) int {
 func (p *presenter) finish(data any, err error) int {
     view := p.error(err)
     run, isRun := data.(execution.View)
-    if waited, ok := data.(execution.WaitResult); ok {
-        run, isRun = waited.View, true
-    }
     var actionErr error
     if view != nil && view.ExistingRunID != "" {
         action, err := newNextAction("status", []string{"loaf", "status", view.ExistingRunID}, false)

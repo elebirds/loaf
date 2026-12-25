@@ -9,61 +9,46 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-type WaitResult struct {
-    View
-    TimedOut bool `json:"timed_out"`
-}
-
 func waitComplete(v View) bool {
     return v.QueryError == "" && (wire.Terminal(v.Status) || v.QueueCanceled())
 }
 
-const (
-    waitLogLines    = 100
-    maxObserveSlice = 5 * time.Minute
-)
+const maxObserveSlice = 5 * time.Minute
 
 type WaitOptions struct {
     Timeout time.Duration
     Batch   bool
-    Log     func(View, string) error
 }
 
 // Wait observes exactly one saved run. A deadline only ends observation.
-func (s Service) Wait(ctx context.Context, ref task.RunRef, opts WaitOptions) (WaitResult, error) {
+func (s Service) Wait(ctx context.Context, ref task.RunRef, opts WaitOptions) (View, error) {
     waiting := ctx
     if opts.Timeout > 0 {
         var cancel context.CancelFunc
         waiting, cancel = context.WithTimeout(ctx, opts.Timeout)
         defer cancel()
     }
-    var result WaitResult
-    var err error
+    wait := opts.Timeout
+    if wait == 0 {
+        wait = maxObserveSlice
+    }
     for {
-        if opts.Log != nil {
-            result.View, err = s.Follow(waiting, ref, waitLogLines, opts.Batch, opts.Log)
-            result.Log = nil
-        } else {
-            wait := opts.Timeout
-            if wait == 0 {
-                wait = maxObserveSlice
-            }
-            result.View, err = s.ObserveLifecycle(waiting, ref, wait, 0, opts.Batch)
-        }
-        if waitComplete(result.View) {
+        result, err := s.ObserveLifecycle(waiting, ref, wait, 0, opts.Batch)
+        result.TimedOut = new(false)
+        if waitComplete(result) {
             return result, err
         }
         if ctx.Err() != nil {
             return result, fault.Wrap("OBSERVATION_CANCELED", "observation_canceled", ctx.Err())
         }
         if waiting.Err() != nil || err == nil && opts.Timeout > 0 && result.Status != "unknown" {
-            result.TimedOut = true
+            *result.TimedOut = true
             return result, fault.New("WAIT_TIMEOUT", "wait_timed_out", nil)
         }
         if err != nil {
             return result, err
         }
-        if opts.Log != nil || result.Status == "unknown" {
+        if result.Status == "unknown" {
             return result, fault.New("QUERY_PARTIAL", "run_query_partial", nil)
         }
         ref = result.Ref

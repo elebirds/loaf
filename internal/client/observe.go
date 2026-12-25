@@ -120,36 +120,61 @@ type WaitInput struct {
 }
 
 // Wait observes one run, then applies the requested download and cloud shutdown.
-func (c *Projects) Wait(ctx context.Context, in WaitInput) (execution.WaitResult, error) {
+func (c *Projects) Wait(ctx context.Context, in WaitInput) (execution.View, error) {
     if err := validatePullDirectory(in.Pull, in.Into); err != nil {
-        return execution.WaitResult{}, err
+        return execution.View{}, err
     }
     if in.Timeout != nil && *in.Timeout <= 0 {
-        return execution.WaitResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
+        return execution.View{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
     }
     if c.Runs == nil {
-        return execution.WaitResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+        return execution.View{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     ref, _, err := c.State.LookupRun(in.ID)
     if err != nil {
-        return execution.WaitResult{}, err
+        return execution.View{}, err
     }
     if !ref.Visible() {
-        return execution.WaitResult{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+        return execution.View{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
     if in.AutoStop && (ref.Connection.Cloud == nil || c.Cloud == nil) {
-        return execution.WaitResult{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
+        return execution.View{}, fault.Invalid("--auto-stop", "invalid_value", "wait_auto_stop_cloud_only")
     }
-    result, err := c.Runs.Wait(ctx, ref, execution.WaitOptions{Timeout: value(in.Timeout), Batch: in.Policy.Batch})
-    if err == nil && in.Pull {
-        err = c.pullWaitOutputs(ctx, PullInput{Into: in.Into, Policy: in.Policy}, nil, &result.View)
+    return c.waitRun(ctx, ref, in, false, nil)
+}
+
+func (c *Projects) waitRun(ctx context.Context, ref task.RunRef, in WaitInput, justSubmitted bool, emit ProgressFunc) (execution.View, error) {
+    service := *c.Runs
+    if justSubmitted {
+        // Preflight verified this runner. Only the submitting process armed a fallback.
+        service.Runner = nil
     }
-    if err == nil && in.AutoStop && wire.AutoStopEligible(result.Status, result.Reason) {
-        stop, stopErr := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
-        result.AutoStop = &stop
-        return result, stopErr
+    run, err := service.Wait(ctx, ref, execution.WaitOptions{Timeout: value(in.Timeout), Batch: in.Policy.Batch})
+    if err != nil {
+        return run, err
     }
-    return result, err
+    if in.Pull && run.Status == "succeeded" && run.QueryError == "" {
+        run.Pull, err = c.Pull(ctx, PullInput{ID: ref.ID, Into: in.Into, Policy: in.Policy}, emit)
+        if err != nil {
+            if justSubmitted && in.AutoStop {
+                _ = service.CancelAutoStop(ctx, ref, in.Policy.Batch)
+            }
+            return run, err
+        }
+    }
+    if !in.AutoStop || !wire.AutoStopEligible(run.Status, run.Reason) {
+        return run, nil
+    }
+    if ref.Connection.Cloud == nil || c.Cloud == nil {
+        run.AutoStop = &execution.AutoStopResult{Target: ref.Target, Method: "remote_shutdown", Status: "scheduled"}
+        return run, nil
+    }
+    stop, err := c.stopCloudIfIdle(ctx, ref, in.Policy.Batch)
+    run.AutoStop = &stop
+    if justSubmitted && stop.Status == "skipped" {
+        _ = service.CancelAutoStop(ctx, ref, in.Policy.Batch)
+    }
+    return run, err
 }
 
 // LogsInput describes bounded log reading or streaming follow.

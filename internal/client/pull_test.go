@@ -109,7 +109,7 @@ func TestAutomaticPullIgnoresLaterProjectChanges(t *testing.T) {
         setBase("second")
         return observe(ctx, target, runner, req, batch)
     }
-    result, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}, Wait: true, Pull: true}, RunFeedback{})
+    result, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}, Wait: true, Pull: true}, nil)
     if err != nil || result.Run == nil || result.Run.Pull == nil {
         t.Fatal(result, err)
     }
@@ -136,7 +136,7 @@ func TestRunAndWaitIntoAlwaysUseRunSubdirectory(t *testing.T) {
     }
     launched, err := c.Run(t.Context(), RunInput{
         Target: new("gpu"), Wait: true, Pull: true, Into: new("run-downloads"), Args: []string{"true"},
-    }, RunFeedback{})
+    }, nil)
     if err != nil || launched.Run == nil || launched.Run.Pull == nil {
         t.Fatalf("run pull failed: %+v %v", launched.Run, err)
     }

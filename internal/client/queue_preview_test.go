@@ -14,7 +14,7 @@ func TestUXHQueuePreviewStaysOffline(t *testing.T) {
     q.Projects.State = local.New(t.TempDir())
     args := []string{"printf", "space here", "$(literal)", ""}
     input := RunInput{Target: new("lab"), DryRun: true, Args: args, Tags: []string{"seed 1", "baseline", "seed 1"}}
-    result, err := q.Projects.Run(context.Background(), input, RunFeedback{})
+    result, err := q.Projects.Run(context.Background(), input, nil)
     if err != nil || result.Preview == nil || result.Run != nil || len(*remote.order) != 0 {
         t.Fatal(result, err)
     }
@@ -30,7 +30,7 @@ func TestUXHQueueStaticAliasesShareOneLedger(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
     ctx := context.Background()
     q.Projects.Settings.Targets["same-machine"] = q.Projects.Settings.Targets["lab"]
-    submitted, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
+    submitted, err := q.Projects.Run(ctx, RunInput{}, nil)
     if err != nil {
         t.Fatal(err)
     }

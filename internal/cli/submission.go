@@ -2,10 +2,8 @@ package cli
 
 import (
     "context"
-    "fmt"
 
     "github.com/elebirds/loaf/internal/client"
-    execution "github.com/elebirds/loaf/internal/run"
 )
 
 func (c *invocation) runInput() (client.RunInput, error) {
@@ -39,32 +37,12 @@ func (c *invocation) runInput() (client.RunInput, error) {
 
 // submitRun adapts the command directly to the shared project workflow.
 func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, error) {
-    feedback := client.RunFeedback{Progress: c.progress}
-    if !c.output.json {
-        lastPhase := ""
-        feedback.Log = func(v execution.View, kind string) error {
-            if v.Phase != "" && v.Phase != lastPhase {
-                lastPhase = v.Phase
-                fmt.Fprintln(c.output.err, localizedRunPhase(v.Phase, c.output.locale))
-            }
-            return writeLog(c.output.out, v)
-        }
-    }
-    result, err := c.app.Projects.Run(ctx, in, feedback)
+    result, err := c.app.Projects.Run(ctx, in, c.progress)
     if result.Preview != nil {
         return *result.Preview, err
     }
     if result.Run != nil {
-        view := *result.Run
-        if feedback.Log != nil {
-            // The human stream has already shown these lines. Keep the
-            // persisted tail for later status queries.
-            view.LogTail = ""
-        }
-        if result.Observed {
-            return execution.WaitResult{View: view, TimedOut: result.TimedOut}, err
-        }
-        return view, err
+        return *result.Run, err
     }
     return nil, err
 }

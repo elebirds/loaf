@@ -135,14 +135,14 @@ func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T)
     base := RunInput{Env: []string{"TOKEN=private-overridden", "VALUE=contains=equals", "TOKEN=private-final", "EMPTY="}}
     previewInput := base
     previewInput.DryRun = true
-    preview, err := c.Run(t.Context(), previewInput, RunFeedback{})
+    preview, err := c.Run(t.Context(), previewInput, nil)
     if err != nil || preview.Preview == nil || !slices.Equal(preview.Preview.EnvironmentKeys, []string{"EMPTY", "TOKEN", "VALUE"}) {
         t.Fatalf("queued preview: %+v %v", preview.Preview, err)
     }
     refs := []task.RunRef{}
     public := []any{preview.Preview}
     for range 2 {
-        got, err := c.Run(t.Context(), base, RunFeedback{})
+        got, err := c.Run(t.Context(), base, nil)
         if err != nil || got.Run == nil {
             t.Fatalf("queued run: %+v %v", got, err)
         }
@@ -215,7 +215,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
         }
         return nil
     }
-    result, err := q.Projects.Run(ctx, RunInput{JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")}, RunFeedback{})
+    result, err := q.Projects.Run(ctx, RunInput{JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")}, nil)
     if err != nil {
         t.Fatal(err)
     }
@@ -288,11 +288,11 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
 func TestQueueListPreservesBoundedCoverage(t *testing.T) {
     q, _, _, _, _ := queueClientFixture(t)
     ctx := context.Background()
-    first, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
+    first, err := q.Projects.Run(ctx, RunInput{}, nil)
     if err != nil {
         t.Fatal(err)
     }
-    second, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
+    second, err := q.Projects.Run(ctx, RunInput{}, nil)
     if err != nil {
         t.Fatal(err)
     }
@@ -309,7 +309,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     q, remote, transfer, _, _ := queueClientFixture(t)
     ctx := context.Background()
     remote.loseEnqueue = true
-    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"sweep"}}, RunFeedback{})
+    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"sweep"}}, nil)
     var failure *fault.Error
     if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || failure.Hint != "submission_query" || result.Run == nil || result.Run.Reason == "NOT_SUBMITTED" || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "uncertain" {
         t.Fatalf("lost identity: %+v %v", result, err)
@@ -348,7 +348,7 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     defer cancel()
     transfer.err = context.Canceled
     transfer.onSync = cancel
-    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"interrupted"}}, RunFeedback{})
+    result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"interrupted"}}, nil)
     if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
@@ -389,7 +389,7 @@ func TestQueueEnqueueOnlyRollsBackOnDefiniteRejection(t *testing.T) {
         t.Run(tc.name, func(t *testing.T) {
             q, remote, _, _, _ := queueClientFixture(t)
             remote.onEnqueue = func(wire.Request) error { return tc.failure }
-            result, err := q.Projects.Run(t.Context(), RunInput{}, RunFeedback{})
+            result, err := q.Projects.Run(t.Context(), RunInput{}, nil)
             if !errors.Is(err, tc.failure) || result.Run == nil || result.Run.Submission != tc.want {
                 t.Fatalf("enqueue outcome: %+v %v, want %q", result.Run, err, tc.want)
             }
@@ -433,7 +433,7 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
         t.Run(phase, func(t *testing.T) {
             q, remote, _, _, _ := queueClientFixture(t)
             ctx := context.Background()
-            result, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
+            result, err := q.Projects.Run(ctx, RunInput{}, nil)
             if err != nil {
                 t.Fatal(err)
             }
@@ -496,7 +496,7 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
     }
 }
 
-func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) {
+func TestRunWaitHandlesQueueCancellation(t *testing.T) {
     // 1. Canceled before start returns Reason="QUEUE_CANCELED".
     t.Run("queue_canceled", func(t *testing.T) {
         q, remote, _, _, _ := queueClientFixture(t)
@@ -507,11 +507,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
                 _, _ = remote.store.Cancel(ctx, entries[0].Request.RunID)
             }
         }
-        // First show returns queued, onShow cancels it, next show sees canceled!
-        // Even simpler: cancel right before show returns by checking inside onShow on 1st call.
-        res, err := q.Projects.Run(ctx, RunInput{Wait: true}, RunFeedback{
-            Log: func(execution.View, string) error { return nil },
-        })
+        res, err := q.Projects.Run(ctx, RunInput{Wait: true}, nil)
         if err != nil || res.Run == nil || res.Run.Status != "stopped" || res.Run.Reason != "QUEUE_CANCELED" {
             t.Fatalf("expected QUEUE_CANCELED, got res=%+v err=%v", res.Run, err)
         }
@@ -523,64 +519,18 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         ctx, cancel := context.WithCancel(context.Background())
         defer cancel()
         remote.onShow = func() { cancel() }
-        _, err := q.Projects.Run(ctx, RunInput{Wait: true}, RunFeedback{
-            Log: func(execution.View, string) error { return nil },
-        })
+        _, err := q.Projects.Run(ctx, RunInput{Wait: true}, nil)
         var f *fault.Error
         if !errors.As(err, &f) || f.Code != "OBSERVATION_CANCELED" {
             t.Fatalf("expected OBSERVATION_CANCELED, got %v", err)
         }
     })
 
-    t.Run("waits_past_dispatch_attempt_before_following_unconfirmed", func(t *testing.T) {
-        q, remote, _, _, _ := queueClientFixture(t)
-        ctx := context.Background()
-        shows, follows := 0, 0
-        q.Projects.Runs.Remote = remoteStub{follow: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool, emit func(wire.LogEvent) error) error {
-            follows++
-            if shows != 3 || req.WaitMillis != 0 {
-                t.Fatalf("Follow started before dispatch settled or set an unintended deadline: shows=%d wait=%d", shows, req.WaitMillis)
-            }
-            entry, err := remote.store.Run(ctx, req.RunID)
-            if err != nil {
-                return err
-            }
-            req.QueueTargetID, req.AttemptedAt = entry.Request.TargetID, entry.Request.AttemptedAt
-            return emit(wire.LogEvent{Type: "end", Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "succeeded"}})
-        }}
-        remote.onShow = func() {
-            shows++
-            switch shows {
-            case 1:
-                entries, err := remote.store.Reserve(ctx)
-                if err != nil || len(entries) != 1 {
-                    t.Fatal(entries, err)
-                }
-                if _, err := remote.store.MarkAttempted(ctx, entries[0].Request.RunID); err != nil {
-                    t.Fatal(err)
-                }
-            case 2:
-                entries, err := remote.store.Active(ctx)
-                if err != nil || len(entries) != 1 {
-                    t.Fatal(entries, err)
-                }
-                if _, err := remote.store.Unconfirmed(ctx, entries[0].Request.RunID, "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
-                    t.Fatal(err)
-                }
-            }
-        }
-        _, err := q.Projects.Run(ctx, RunInput{Wait: true}, RunFeedback{
-            Log: func(execution.View, string) error { return nil },
-        })
-        if err != nil || follows != 1 {
-            t.Fatalf("expected one Follow after unconfirmed dispatch: follows=%d err=%v", follows, err)
-        }
-    })
 }
 
 func TestQueuedLogsSnapshotDoesNotAddARunObservation(t *testing.T) {
     q, remote, _, _, _ := queueClientFixture(t)
-    result, err := q.Projects.Run(t.Context(), RunInput{}, RunFeedback{})
+    result, err := q.Projects.Run(t.Context(), RunInput{}, nil)
     if err != nil {
         t.Fatal(err)
     }
@@ -602,7 +552,7 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
             ctx, cancel := context.WithCancel(t.Context())
             defer cancel()
             q, remote, _, _, _ := queueClientFixture(t)
-            result, err := q.Projects.Run(ctx, RunInput{}, RunFeedback{})
+            result, err := q.Projects.Run(ctx, RunInput{}, nil)
             if err != nil {
                 t.Fatal(err)
             }

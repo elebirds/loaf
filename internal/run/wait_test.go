@@ -36,7 +36,7 @@ func TestWaitWithoutDeadlineSurvivesLongRuns(t *testing.T) {
             return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: status, SupervisorPID: 123}}, ctx.Err()
         }}}
         result, err := s.Wait(t.Context(), waitRef(), WaitOptions{})
-        if err != nil || result.TimedOut || result.Log != nil || result.Status != "succeeded" || calls != 7 {
+        if err != nil || result.TimedOut == nil || *result.TimedOut || result.Log != nil || result.Status != "succeeded" || calls != 7 {
             t.Fatal(result, err, calls)
         }
     })
@@ -69,7 +69,7 @@ func TestWaitReturnsQueryFailureWithoutWaitingForTimeout(t *testing.T) {
                 &ssh.RemoteError{Code: "RUN_NOT_FOUND"}
         }}}
         got, err := s.Wait(t.Context(), waitRef(), WaitOptions{})
-        if got.TimedOut || got.QueryError == "" || err == nil {
+        if got.TimedOut == nil || *got.TimedOut || got.QueryError == "" || err == nil {
             t.Fatalf("query failure was treated as a confirmed failure: %+v %v", got, err)
         }
     })

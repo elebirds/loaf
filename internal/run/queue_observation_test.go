@@ -45,11 +45,10 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
                 }
                 return
             }
-            waited, err := service.Wait(t.Context(), ref, WaitOptions{Timeout: time.Second, Batch: true})
-            if err != nil || waited.TimedOut {
-                t.Fatalf("wait missed the terminal queue failure: %+v %v", waited, err)
+            result, err := service.Wait(t.Context(), ref, WaitOptions{Timeout: time.Second, Batch: true})
+            if err != nil || result.TimedOut == nil || *result.TimedOut {
+                t.Fatalf("wait missed the terminal queue failure: %+v %v", result, err)
             }
-            result := waited.View
             if result.Status != "failed" || result.Reason != reason || result.QueueState() != "completed" ||
                 result.Submission != "queued" || result.CompletedAt == nil || !result.CompletedAt.Equal(now) || result.QueryError != "" {
                 t.Fatalf("incorrect terminal projection: %+v", result)

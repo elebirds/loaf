@@ -16,7 +16,6 @@ import (
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/webhook"
-    "github.com/elebirds/loaf/internal/wire"
 )
 
 // RunInput retains explicit overrides separately from configuration defaults.
@@ -41,18 +40,10 @@ type RunInput struct {
     Policy     CallPolicy
 }
 
-// RunFeedback observes preparation and successful log consumption.
-type RunFeedback struct {
-    Progress ProgressFunc
-    Log      func(execution.View, string) error
-}
-
 // RunResult is either an offline preview or the saved submission/observation.
 type RunResult struct {
-    Observed bool
-    TimedOut bool
-    Preview  *execution.RunPreview
-    Run      *execution.View
+    Preview *execution.RunPreview
+    Run     *execution.View
 }
 
 type runPlan struct {
@@ -187,7 +178,7 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
 }
 
 // Run plans locally, submits once, then optionally observes and pulls that same binding.
-func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (RunResult, error) {
+func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
     p, err := c.planRun(ctx, in)
     if err != nil {
         return RunResult{}, err
@@ -207,7 +198,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     if err != nil {
         return RunResult{}, err
     }
-    submitted, err := c.submit(ctx, p, in, feedback.Progress)
+    submitted, err := c.submit(ctx, p, in, emit)
     result := RunResult{}
     if submitted.ID != "" {
         if submitted.Reason == "NOT_SUBMITTED" {
@@ -218,7 +209,12 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     if err != nil || !in.Wait {
         return result, err
     }
-    return c.observeSubmitted(ctx, result, in, feedback)
+    progress(emit, Progress{Stage: "run_accepted", RunID: submitted.ID})
+    waited, err := c.waitRun(ctx, submitted.Ref, WaitInput{
+        Timeout: in.Timeout, Pull: in.Pull, Into: in.Into, AutoStop: in.AutoStop, Policy: in.Policy,
+    }, true, emit)
+    waited.Shutdown = submitted.Shutdown
+    return RunResult{Run: &waited}, err
 }
 
 func (p runPlan) remoteDir() string {
@@ -267,52 +263,6 @@ func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit Prog
     submitted, err := c.Runs.Submit(ctx, submit, func(stage string) { progress(emit, Progress{Stage: "run_" + stage}) })
     submitted.Shutdown = shutdown
     return submitted, err
-}
-
-func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, in RunInput, feedback RunFeedback) (RunResult, error) {
-    // This invocation has already verified the exact runner in the new binding.
-    service := *c.Runs
-    service.Runner = nil
-    result.Observed = true
-    ref := result.Run.Ref
-    if feedback.Log != nil {
-        progress(feedback.Progress, Progress{Stage: "run_accepted", RunID: ref.ID})
-    }
-    waited, err := service.Wait(ctx, ref, execution.WaitOptions{
-        Timeout: value(in.Timeout), Batch: in.Policy.Batch, Log: feedback.Log,
-    })
-    run := &waited.View
-    run.Shutdown = result.Run.Shutdown
-    result.Run, result.TimedOut = run, waited.TimedOut
-    if err != nil {
-        return result, err
-    }
-    if in.Pull {
-        input := PullInput{Into: in.Into, Policy: in.Policy}
-        if err := c.pullWaitOutputs(ctx, input, feedback.Progress, run); err != nil {
-            if in.AutoStop {
-                _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
-            }
-            return result, err
-        }
-    }
-    if !in.AutoStop || !wire.AutoStopEligible(run.Status, run.Reason) {
-        return result, nil
-    }
-    if run.Ref.Connection.Cloud != nil && c.Cloud != nil {
-        stopRes, stopErr := c.stopCloudIfIdle(ctx, run.Ref, in.Policy.Batch)
-        run.AutoStop = &stopRes
-        if stopRes.Status == "skipped" {
-            _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
-        }
-        return result, stopErr
-    }
-    run.AutoStop = &execution.AutoStopResult{
-        Target: run.Target,
-        Method: "remote_shutdown",
-        Status: "scheduled",
-    }
-    return result, nil
 }
 
 func (c *Projects) stopCloudIfIdle(ctx context.Context, ref task.RunRef, batch bool) (execution.AutoStopResult, error) {

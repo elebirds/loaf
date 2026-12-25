@@ -270,10 +270,10 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
         if len(remote.req.Args) != 4 || remote.req.Args[1] != "a b.py" || remote.req.Args[3] != "not-a-cli-flag" {
             t.Fatal(remote.req)
         }
-        var waited struct{ Data execution.WaitResult }
+        var waited struct{ Data execution.View }
         code, resumed, stderr := run(t, o, "wait", response.Data.ID, "--json")
         if code != 0 || stderr != "" || json.Unmarshal([]byte(resumed), &waited) != nil || waited.Data.ID != response.Data.ID ||
-            waited.Data.TimedOut || waited.Data.Log != nil || response.Data.Log != nil ||
+            *waited.Data.TimedOut || waited.Data.Log != nil || response.Data.Log != nil ||
             waited.Data.LogTail != "中文 log\n" || waited.Data.LogTail != response.Data.LogTail || !strings.Contains(out, `"timed_out":false`) {
             t.Fatal(out, resumed, stderr)
         }
@@ -317,7 +317,7 @@ func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     }
 }
 
-func TestHumanWaitStreamsWithoutDuplicateTail(t *testing.T) {
+func TestHumanWaitShowsFailureTailOnce(t *testing.T) {
     o, remote := runFixture(t)
     code, out, stderr := run(t, o, "--lang", "zh-Hans", "run", "--wait", "--timeout", "1s", "--", "python", "train.py")
     if code != 0 || strings.Count(out, "中文 log") != 1 || !strings.Contains(out, "失败") || !strings.Contains(stderr, "正在同步") || !strings.Contains(stderr, "远端已接管") {

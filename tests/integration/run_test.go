@@ -333,7 +333,7 @@ func TestPackagedCPUExamples(t *testing.T) {
             var output, progress bytes.Buffer
             human.Stdout = &output
             human.Stderr = &progress
-            if err := human.Run(); err != nil || !strings.Contains(progress.String(), "正在同步") || !strings.Contains(progress.String(), "远端已接管") || strings.Count(output.String(), "CPU example started") != 1 || !strings.Contains(output.String(), "成功") {
+            if err := human.Run(); err != nil || !strings.Contains(progress.String(), "正在同步") || !strings.Contains(progress.String(), "远端已接管") || strings.Contains(output.String(), "CPU example started") || !strings.Contains(output.String(), "成功") {
                 t.Fatal(err, output.String(), progress.String())
             }
             t.Logf("human Chinese run output:\n%s%s", progress.String(), output.String())

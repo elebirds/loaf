@@ -146,7 +146,7 @@ If a sync fails with `data.reason = "NOT_SUBMITTED"`, fix the reported problem
 before submitting a new run. An uncertain submission needs a check of the
 original ID with `loaf status ID --json`. See [submission recovery](manual/en/guide.md#recover-from-a-failed-submission).
 
-Single-run results include up to 60 available log lines in `data.log_tail` on failure or loss. Lists and successful JSON waits omit logs. Use `loaf logs ID` to read them. See
+Single-run results include up to 60 available log lines in `data.log_tail` on failure or loss. Lists and successful waits omit logs. Use `loaf logs ID` to read logs or add `-f` to follow live output. See
 `loaf help <cmd> --json`, the [JSON reference](manual/en/json.md), and the
 [command list](manual/en/commands.md).
 

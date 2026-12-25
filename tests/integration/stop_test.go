@@ -357,11 +357,11 @@ func TestStopSingleRunAfterWaitTimeout(t *testing.T) {
     f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
     out, err := cmd.Output()
     var waited struct {
-        OK   bool                 `json:"ok"`
-        Data execution.WaitResult `json:"data"`
+        OK   bool           `json:"ok"`
+        Data execution.View `json:"data"`
     }
     if err == nil || json.Unmarshal(out, &waited) != nil || waited.OK ||
-        !waited.Data.TimedOut || waited.Data.ID != sibling.ID {
+        !*waited.Data.TimedOut || waited.Data.ID != sibling.ID {
         t.Fatalf("wait timeout: %v %s", err, out)
     }
     failed := runCLI(t, project, "wait", failing.ID, "--timeout", "5s", "--json")

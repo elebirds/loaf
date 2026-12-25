@@ -144,7 +144,10 @@ Failed and `lost` runs include up to 60 lines in `data.log_tail`. See
 
 ## Compatibility
 
-Compatibility begins with formal `v1.0.0`: newer formal `1.x` clients manage
+During `0.x`, commands and JSON responses can change without compatibility aliases.
+Check your scripts against the [CLI reference](manual/en/commands.md) and [JSON guide](manual/en/json.md) when upgrading.
+
+Starting with formal `v1.0.0`, newer formal `1.x` clients manage
 earlier formal `1.x` work through supported formats. Development, `0.x`, and RC
 state is not imported or migrated. Read [upgrading](manual/en/upgrading.md)
 before replacing a development CLI used by active work.

@@ -197,8 +197,7 @@ loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
 - Select one run by ID or by its project-scoped `--job-key`. Add `--local`
-  to either form for saved details without SSH. Existing `inspect ID` and
-  `inspect --job-key KEY` calls remain offline aliases.
+  to either form for saved details without SSH.
 - **Fast status with terminal caching & batch RPC:** `loaf status` returns
   already confirmed terminal runs (`succeeded`, `failed`, `stopped`, `lost`,
   `cleaned`) directly from local SQLite—preventing dead/destroyed cloud

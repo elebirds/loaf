@@ -41,7 +41,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         return PSResult{}, err
     }
     if in.ID != "" && in.JobKey != nil {
-        return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
+        return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "ps_selection")
     }
     single := in.ID != "" || in.JobKey != nil
     if (!single || in.Local) && budget > 0 {

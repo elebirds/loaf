@@ -1313,9 +1313,6 @@ other = "要求包含此标签；重复指定时须全部匹配。"
 [ps_local_status]
 other = "本地资料不能满足实时状态筛选，请去掉 --status 或 --local。"
 
-[inspect_short]
-other = "兼容旧命令，等同于带任务 ID 或 --job-key 的 status --local。"
-
 [inspect_instance]
 other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{.ID}}。"
 
@@ -1724,9 +1721,6 @@ other = "将删除 {{.Count}} 个明确选定任务的数据："
 [run_submission_uncertain]
 other = "提交未确认，请查询此 ID"
 
-[run_next_inspect]
-other = "查看已保存的准备记录：{{.Value}}"
-
 [run_next_query]
 other = "查询同一任务：{{.Value}}。不要另行提交替代任务。"
 
@@ -1844,7 +1838,7 @@ other = "该任务键已被占用。请查询返回的原任务 ID，只有明�
 [job_key_not_found]
 other = "当前项目没有保存该任务键对应的 Run。"
 
-[inspect_selection]
+[ps_selection]
 other = "请提供一个 Run ID 或 --job-key。"
 
 [inspect_queue_request]

@@ -182,7 +182,7 @@ func TestWaitCLIAndOfflineObservations(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     o.Runs = nil
-    code, out, stderr = run(t, o, "inspect", refs[1].ID, "--json")
+    code, out, stderr = run(t, o, "status", refs[1].ID, "--local", "--json")
     if code != 0 || stderr != "" || !strings.Contains(out, `"last_observation"`) || !strings.Contains(out, `"status":"unknown"`) {
         t.Fatal(code, out, stderr)
     }

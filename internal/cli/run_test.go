@@ -63,6 +63,9 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
                 t.Fatal(actions, err)
             }
             for i, action := range actions {
+                if tc.view.Submission == "preparing" && action.Kind != "status" {
+                    t.Fatal(action)
+                }
                 if !reflect.DeepEqual(action.Command, tc.want[i]) || action.RequiresConfirmation {
                     t.Fatal(action, tc.want[i])
                 }
@@ -188,7 +191,7 @@ func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
             t.Fatalf("wrong recovery command: %+v", action)
         }
         code, out, stderr = run(t, o, slices.Concat(args, []string{"--lang", lang, "--", "duplicate"})...)
-        if code != 1 || stderr == "" || strings.Contains(out, "loaf inspect ") || !strings.Contains(out, "loaf status "+id) {
+        if code != 1 || stderr == "" || strings.Count(out, "loaf status "+id) != 1 {
             t.Fatal(code, out, stderr)
         }
     }

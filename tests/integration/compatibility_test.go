@@ -94,7 +94,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal(logs)
         }
         supervisor := f.remoteSQL(started.RemoteDir, "SELECT supervisor_pid FROM runs WHERE run_id='"+started.ID+"'")
-        inspected := compatibilityData[execution.LocalDetails](t, current, project, 0, "inspect", started.ID, "--json")
+        inspected := compatibilityData[execution.LocalDetails](t, current, project, 0, "status", started.ID, "--local", "--json")
         live := compatibilityData[execution.View](t, current, project, 0, "status", started.ID, "--json")
         if !inspected.Compatible || inspected.Version != before.Version || inspected.ClientVersion != after.Version || live.Version != before.Version || live.ID != started.ID {
             t.Fatal(inspected, live)
@@ -134,7 +134,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal(string(data), err)
         }
         compatibilityData[any](t, current, project, 0, "clean", started.ID, "--yes", "--json")
-        kept := compatibilityData[execution.LocalDetails](t, current, project, 0, "inspect", started.ID, "--json")
+        kept := compatibilityData[execution.LocalDetails](t, current, project, 0, "status", started.ID, "--local", "--json")
         if kept.Version != before.Version || kept.CleanedAt == nil {
             t.Fatal("cleanup lost old origin or completion", kept)
         }
@@ -159,7 +159,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
         if len(cleaned.Runs) != 1 || !cleaned.Runs[0].Cleaned || cleaned.Runs[0].Run.Version != before.Version {
             t.Fatal(cleaned)
         }
-        fenced := compatibilityData[execution.LocalDetails](t, current, project, 0, "inspect", prepared.ID, "--json")
+        fenced := compatibilityData[execution.LocalDetails](t, current, project, 0, "status", prepared.ID, "--local", "--json")
         if fenced.Version != before.Version || fenced.CleanedAt == nil {
             t.Fatal("unified clean lost old preparation origin", fenced)
         }

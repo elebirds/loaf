@@ -128,7 +128,7 @@ loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动�
 loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
-- 单个任务可按 ID 或当前项目的 `--job-key` 查询。两种写法都可以加 `--local`，只读本地记录，不连接 SSH。旧命令 `inspect ID` 和 `inspect --job-key KEY` 仍可用于离线查询。
+- 单个任务可按 ID 或当前项目的 `--job-key` 查询。两种写法都可以加 `--local`，只读本地记录，不连接 SSH。
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
 - **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。

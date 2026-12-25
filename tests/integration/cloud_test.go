@@ -355,7 +355,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
             }
             observedIDs = nil
             var details struct{ Data execution.LocalDetails }
-            raw := invoke("inspect", started.Data.ID)
+            raw := invoke("status", started.Data.ID, "--local")
             if json.Unmarshal(raw, &details) != nil || details.Data.Instance == nil || details.Data.Instance.ID != "instance-fixture" || details.Data.CurrentInstance == nil || details.Data.CurrentInstance.ID != "another-instance" || len(observedIDs) != 0 {
                 t.Fatal("offline inspection did not distinguish the original and current instances", string(raw))
             }

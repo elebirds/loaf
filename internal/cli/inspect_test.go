@@ -59,7 +59,7 @@ func TestStatusByJobKeyUsesOneSavedRun(t *testing.T) {
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &live) != nil || live.Data.ID != id || live.Data.Status != "failed" {
         t.Fatal(code, out, stderr)
     }
-    for _, args := range [][]string{{"status", id, "--job-key", "pilot/1"}, {"status", "--job-key", "pilot/1", "--tag", "a"}, {"status", "--job-key="}, {"inspect"}, {"inspect", id, "--job-key", "pilot/1"}} {
+    for _, args := range [][]string{{"status", id, "--job-key", "pilot/1"}, {"status", "--job-key", "pilot/1", "--tag", "a"}, {"status", "--job-key="}} {
         if code, out, stderr := run(t, o, append(args, "--json")...); code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
         }
@@ -70,7 +70,7 @@ func TestStatusByJobKeyUsesOneSavedRun(t *testing.T) {
     if code != 0 || stderr != "" || json.Unmarshal([]byte(local), &offline) != nil || offline.Data.ID != id || offline.Data.Source != "local" {
         t.Fatal(code, local, stderr)
     }
-    if code, out, stderr := run(t, o, "inspect", "--job-key", "pilot/1", "--json"); code != 0 || stderr != "" || out != local {
+    if code, out, stderr := run(t, o, "status", id, "--local", "--json"); code != 0 || stderr != "" || out != local {
         t.Fatal(code, out, stderr)
     }
     o.CWD = t.TempDir()
@@ -94,29 +94,25 @@ func TestOfflineInspectionSurvivesVersionAndAliasChangesWithoutSSH(t *testing.T)
     }
     o.Runs = nil
     for _, lang := range []string{"en", "zh-Hans"} {
-        for _, args := range [][]string{{"inspect", old.ID}, {"status", old.ID, "--local"}} {
-            code, out, stderr := run(t, o, append(args, "--lang", lang, "--json")...)
-            var r struct {
-                Data execution.LocalDetails `json:"data"`
-            }
-            if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Data.Version != old.Version || r.Data.ClientVersion != wire.Version || r.Data.Compatible || r.Data.Status != "unknown" || r.Data.Instance == nil || r.Data.Instance.ID != "instance-original" || strings.Contains(out, "must-not-show") {
-                t.Fatal(code, out, stderr)
-            }
-            code, out, stderr = run(t, o, append(args, "--lang", lang)...)
-            if code != 0 || stderr != "" || !strings.Contains(out, "instance-original") || !strings.Contains(out, old.Version) || strings.Contains(out, "must-not-show") {
-                t.Fatal(code, out, stderr)
-            }
+        code, out, stderr := run(t, o, "status", old.ID, "--local", "--lang", lang, "--json")
+        var r struct {
+            Data execution.LocalDetails `json:"data"`
+        }
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Data.Version != old.Version || r.Data.ClientVersion != wire.Version || r.Data.Compatible || r.Data.Status != "unknown" || r.Data.Instance == nil || r.Data.Instance.ID != "instance-original" || strings.Contains(out, "must-not-show") {
+            t.Fatal(code, out, stderr)
+        }
+        code, out, stderr = run(t, o, "status", old.ID, "--local", "--lang", lang)
+        if code != 0 || stderr != "" || !strings.Contains(out, "instance-original") || !strings.Contains(out, old.Version) || strings.Contains(out, "must-not-show") {
+            t.Fatal(code, out, stderr)
         }
     }
     if remote.calls != 0 {
         t.Fatal("offline command contacted a machine", remote.calls)
     }
-    for _, args := range [][]string{{"inspect", "missing"}, {"status", "missing", "--local"}} {
-        if code, out, stderr := run(t, o, append(args, "--json")...); code != 1 || stderr != "" || !strings.Contains(out, `"code":"RUN_NOT_FOUND"`) || strings.Contains(out, `"data"`) {
-            t.Fatal(args, code, out, stderr)
-        }
+    if code, out, stderr := run(t, o, "status", "missing", "--local", "--json"); code != 1 || stderr != "" || !strings.Contains(out, `"code":"RUN_NOT_FOUND"`) || strings.Contains(out, `"data"`) {
+        t.Fatal(code, out, stderr)
     }
-    for _, args := range [][]string{{"status", "--local", "--status", "running"}, {"status", old.ID, "--local", "--wait", "1s"}, {"status", old.ID, "--local", "--tag", "x"}, {"inspect", old.ID, "--target", "other"}} {
+    for _, args := range [][]string{{"status", "--local", "--status", "running"}, {"status", old.ID, "--local", "--wait", "1s"}, {"status", old.ID, "--local", "--tag", "x"}, {"status", old.ID, "--local", "--target", "other"}} {
         if code, out, stderr := run(t, o, append(args, "--json")...); code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(args, code, out, stderr)
         }
@@ -133,22 +129,20 @@ func TestOfflinePreparationIdentityDoesNotReplaceLatest(t *testing.T) {
     }
     o.Runs = nil
     for _, lang := range []string{"en", "zh-Hans"} {
-        for _, args := range [][]string{{"inspect", preparation.ID}, {"status", preparation.ID, "--local"}} {
-            code, out, stderr := run(t, o, append(args, "--lang", lang, "--json")...)
-            var result struct {
-                Data execution.LocalDetails `json:"data"`
-            }
-            if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.ID != preparation.ID || result.Data.Submission != "preparing" || result.Data.Status != "unknown" || result.Data.AttemptedAt != nil {
-                t.Fatal(code, out, stderr)
-            }
-            code, out, stderr = run(t, o, append(args, "--lang", lang)...)
-            label := "preparation record"
-            if lang == "zh-Hans" {
-                label = "准备记录"
-            }
-            if code != 0 || stderr != "" || !strings.Contains(out, label) {
-                t.Fatal(code, out, stderr)
-            }
+        code, out, stderr := run(t, o, "status", preparation.ID, "--local", "--lang", lang, "--json")
+        var result struct {
+            Data execution.LocalDetails `json:"data"`
+        }
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.ID != preparation.ID || result.Data.Submission != "preparing" || result.Data.Status != "unknown" || result.Data.AttemptedAt != nil {
+            t.Fatal(code, out, stderr)
+        }
+        code, out, stderr = run(t, o, "status", preparation.ID, "--local", "--lang", lang)
+        label := "preparation record"
+        if lang == "zh-Hans" {
+            label = "准备记录"
+        }
+        if code != 0 || stderr != "" || !strings.Contains(out, label) {
+            t.Fatal(code, out, stderr)
         }
     }
     code, out, stderr := run(t, o, "status", "--local", "--json")

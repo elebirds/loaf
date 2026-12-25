@@ -182,7 +182,7 @@ func TestNextActionCopiesPublicArgvWithoutApproval(t *testing.T) {
         {"loaf", "clean", "r_frozen", "--help", "--yes"}, {"loaf", "clean", "r_frozen", "-iy"},
         {"loaf", "cloud", "credentials", "instance", "--show-password"}, {"loaf", "cloud", "credentials", "instance", "--show-password=true"},
     } {
-        a, err := newNextAction("inspect", argv, false)
+        a, err := newNextAction("status", argv, false)
         if err == nil || len(a.Command) != 0 || strings.Contains(err.Error(), "private") {
             t.Fatal("unsafe action exported", argv, a, err)
         }

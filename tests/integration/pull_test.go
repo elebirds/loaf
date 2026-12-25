@@ -402,9 +402,9 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         t.Fatal("job key selected the wrong run", byKey)
     }
     for _, view := range []execution.View{first, second} {
-        saved := runCLI(t, project, "inspect", view.ID, "--json")
+        saved := runCLI(t, project, "status", view.ID, "--local", "--json")
         if saved.Status != "unknown" || saved.LastObservation == nil || saved.LastObservation.Status != "succeeded" {
-            t.Fatalf("inspect lost the last observed outcome: %+v", saved)
+            t.Fatalf("local status lost the last observed outcome: %+v", saved)
         }
     }
 

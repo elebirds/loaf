@@ -1313,9 +1313,6 @@ other = "Require this saved tag; repeat to require all tags."
 [ps_local_status]
 other = "Local task facts cannot satisfy live status filters. Omit --status or --local."
 
-[inspect_short]
-other = "Alias for status --local with a run ID or --job-key."
-
 [inspect_instance]
 other = "Bound instance: {{.Provider}}/{{.Product}}, account {{.Account}}, ID {{.ID}}."
 
@@ -1724,9 +1721,6 @@ other = "Delete data for {{.Count}} explicitly selected tasks:"
 [run_submission_uncertain]
 other = "submission unconfirmed; query this ID"
 
-[run_next_inspect]
-other = "Saved preparation: {{.Value}}"
-
 [run_next_query]
 other = "Observe the same task: {{.Value}}. Do not submit a replacement."
 
@@ -1844,7 +1838,7 @@ other = "This job key is taken. Check the returned run ID. Use a new key only fo
 [job_key_not_found]
 other = "No Run is saved under this job key in the current project."
 
-[inspect_selection]
+[ps_selection]
 other = "Provide one Run ID or --job-key."
 
 [inspect_queue_request]

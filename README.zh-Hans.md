@@ -117,7 +117,9 @@ loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 
 ## 兼容性
 
-兼容承诺从 `v1.0.0` 正式版开始：更新的正式 `1.x` 客户端继续管理受支持的旧正式 `1.x` 工作。
+`0.x` 期间命令和 JSON 回包可直接变更，不保留旧接口。升级时请按[命令参考](manual/zh-Hans/commands.md)和 [JSON 说明](manual/zh-Hans/json.md)核对脚本。
+
+从 `v1.0.0` 正式版开始，更新的正式 `1.x` 客户端继续管理受支持的旧正式 `1.x` 工作。
 开发版、`0.x` 与 RC 状态不导入、不迁移。替换仍用于管理活跃工作的开发版前，请先阅读[升级说明](manual/zh-Hans/upgrading.md)。
 
 ## 文档

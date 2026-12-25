@@ -100,11 +100,9 @@ func TestProjectRunWaitSetupAndRecovery(t *testing.T) {
     if code != 1 || json.Unmarshal(failedOutput, &preparation) != nil || preparation.Data.ID == "" || preparation.Data.Submission != "preparing" {
         t.Fatal(code, string(failedOutput))
     }
-    for _, args := range [][]string{{"inspect", preparation.Data.ID, "--json"}, {"status", preparation.Data.ID, "--local", "--json"}} {
-        saved := runCLI(t, project, args...)
-        if saved.ID != preparation.Data.ID || saved.Submission != "preparing" || saved.Status != "unknown" || saved.Target != "other" {
-            t.Fatalf("preparation identity was not retained: %+v", saved)
-        }
+    saved := runCLI(t, project, "status", preparation.Data.ID, "--local", "--json")
+    if saved.ID != preparation.Data.ID || saved.Submission != "preparing" || saved.Status != "unknown" || saved.Target != "other" {
+        t.Fatalf("preparation identity was not retained: %+v", saved)
     }
     latest := runCLI(t, project, "logs", "--json")
     if latest.ID != long.ID || latest.Target != "lab" {

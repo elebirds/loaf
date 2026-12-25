@@ -150,7 +150,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
     if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
         kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
     } else if v.Submission == "preparing" {
-        kind, argv = "inspect", []string{"loaf", "status", v.ID, "--local"}
+        argv = append(argv, "--local")
     } else if v.Submission == "uncertain" || v.QueryError != "" || v.Status == "unknown" {
         kind = "query"
     } else if v.Status == "succeeded" {
@@ -166,7 +166,7 @@ func runNextActions(v execution.View) ([]nextAction, error) {
         return nil, err
     }
     actions := []nextAction{next}
-    if kind == "status" {
+    if kind == "status" && v.Submission != "preparing" {
         follow, err := newNextAction("follow", []string{"loaf", "logs", v.ID, "-f"}, false)
         if err != nil {
             return nil, err

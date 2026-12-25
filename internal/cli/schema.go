@@ -25,7 +25,6 @@ type grammar struct {
     PS          psCommand      `cmd:"" name:"status" group:"experiments" help:"ps_short" example:"loaf status"`
     Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs"`
     Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop"`
-    Inspect     inspectCommand `cmd:"" hidden:"" group:"experiments" help:"inspect_short" example:"loaf inspect --job-key pilot/a/1"`
     Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs"`
     Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait --tag experiment"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull"`
@@ -57,11 +56,6 @@ type sshConfigCommand struct {
 type machineSetCommand struct {
     Name    string `arg:"" help:"name_arg" value-type:"name"`
     RunMode string `required:"" enum:"direct,queue" help:"flag_run_mode"`
-}
-
-type inspectCommand struct {
-    ID     string  `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
-    JobKey *string `help:"flag_job_key" exactly-one-of:"run-id --job-key"`
 }
 
 type requiredName struct {

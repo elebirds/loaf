@@ -93,7 +93,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `run`, `status ID`, `status --job-key KEY`, `stop [ID]`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
 | `stop ID1 ID2 …`, `stop --tag TAG` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
-| `status ID --local`, `status --job-key KEY --local` (also `inspect ID`, `inspect --job-key KEY`) | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
+| `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
 | `run --dry-run` | `run_mode`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook`, and per-field `provenance` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
@@ -229,7 +229,7 @@ Examples:
   changes the default for all local projects using that alias.
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `status ID --local`
-  (preparing, kind `inspect`). A duplicate job key points directly to
+  (preparing, kind `status`). A duplicate job key points directly to
   `status ID` for the original run. Reclaimed runs omit data actions.
 - Eligible finished cloud runs may suggest `stop_instance` with explicit confirmation.
 - Standard `cloud start` returning `NO_STOCK` suggests `wait_gpu` first.

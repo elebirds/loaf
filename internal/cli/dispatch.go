@@ -43,15 +43,8 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.upload(ctx)
     case "run":
         return c.run(ctx)
-    case "status", "inspect":
+    case "status":
         v := g.PS
-        if path == "inspect" {
-            // Preserve the original offline-only spelling and required selector.
-            v.ID, v.JobKey, v.Local = g.Inspect.ID, g.Inspect.JobKey, true
-            if v.ID == "" && v.JobKey == nil {
-                return nil, fault.Invalid("run-id/--job-key", "conflicting_arguments", "inspect_selection")
-            }
-        }
         result, err := c.app.Projects.PS(ctx, client.PSInput{
             ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Wait: v.Wait, Limit: v.Limit,
             Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until,

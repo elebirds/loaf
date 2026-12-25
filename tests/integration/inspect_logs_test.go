@@ -51,7 +51,7 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
         t.Fatalf("status --refresh --json did not auto-inline failure log_tail: %+v", statusView)
     }
 
-    for _, args := range [][]string{{"inspect", accepted.Data.ID, "--json"}, {"status", accepted.Data.ID, "--local", "--json"}, {"status", "--name", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
+    for _, args := range [][]string{{"status", accepted.Data.ID, "--local", "--json"}, {"status", "--name", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
         if code, out := cli(t, project, args...); code != 0 || !bytes.Contains(out, []byte(accepted.Data.ID)) || !bytes.Contains(out, []byte("seed A 中文")) {
             t.Fatal(code, string(out))
         }
@@ -143,7 +143,7 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
     if code, out := cli(t, project, "machine", "remove", "lab", "--json"); code != 0 {
         t.Fatal(string(out))
     }
-    if code, out := cli(t, project, "inspect", accepted.Data.ID, "--json"); code != 0 || !bytes.Contains(out, []byte(`"source":"local"`)) {
+    if code, out := cli(t, project, "status", accepted.Data.ID, "--local", "--json"); code != 0 || !bytes.Contains(out, []byte(`"source":"local"`)) {
         t.Fatal(code, string(out))
     }
     state := local.New(filepath.Join(project, "state", "loaf"))

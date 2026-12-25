@@ -47,8 +47,6 @@ func locateConfig(file string, err error) error {
         loc.Field = "status.limit"
     case "invalid_remote":
         loc.Field = "remote_dir"
-    case "sync_mode":
-        loc.Field = "sync.mode"
     case "sync_exclude":
         loc.Field = "sync.exclude"
     }

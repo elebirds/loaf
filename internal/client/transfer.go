@@ -14,16 +14,13 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-// SyncInput contains source-policy overrides; preview performs no remote work.
+// SyncInput selects a destination and transfer options; preview performs no remote work.
 type SyncInput struct {
-    Target           *string
-    DryRun           bool
-    Mode             *string
-    RespectGitignore *bool
-    Exclude          []string
-    Checksum         *bool
-    AllowLarge       *bool
-    Policy           CallPolicy
+    Target     *string
+    DryRun     bool
+    Checksum   *bool
+    AllowLarge *bool
+    Policy     CallPolicy
 }
 
 // SyncResult describes local selection and, when performed, transfer observation.
@@ -71,7 +68,7 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    syncOverride := config.SyncSettings{Mode: value(in.Mode), RespectGitignore: in.RespectGitignore, Exclude: in.Exclude, Checksum: in.Checksum, AllowLarge: in.AllowLarge}
+    syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
     policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
     if err != nil {
         return result, err

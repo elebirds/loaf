@@ -244,7 +244,6 @@ func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, in executio
         Version:                  wire.Version,
         Root:                     ref.RemoteDir,
         JobKey:                   ref.JobKey,
-        Name:                     ref.Name,
         Target:                   ref.Target,
         Args:                     in.Execution.Args,
         Setup:                    in.Execution.Setup,
@@ -310,7 +309,6 @@ func queueRequest(ref task.RunRef) queue.Request {
         State:         "preparing",
         CreatedAt:     ref.CreatedAt,
         UpdatedAt:     ref.CreatedAt,
-        Name:          ref.Name,
         Tags:          ref.Tags,
     }
 }

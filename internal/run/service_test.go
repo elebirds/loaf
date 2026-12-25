@@ -91,7 +91,7 @@ func executionFixture(t *testing.T) (Service, SubmitInput, *localSender, *localR
     if err != nil {
         t.Fatal(err)
     }
-    input := SubmitInput{Project: project, Target: "lab", Connection: config.Target{Destination: "lab", RemoteBase: "~/projects"}, Plan: sources.Plan{Root: t.TempDir(), Policy: config.SyncPolicy{Mode: "mirror"}}, Execution: spec, Batch: true}
+    input := SubmitInput{Project: project, Target: "lab", Connection: config.Target{Destination: "lab", RemoteBase: "~/projects"}, Plan: sources.Plan{Root: t.TempDir(), Policy: config.SyncPolicy{}}, Execution: spec, Batch: true}
     return service, input, sender, remote
 }
 

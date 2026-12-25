@@ -109,8 +109,8 @@ func TestQueueCommandsWireFlagsAndRender(t *testing.T) {
         q.result = queue.Result{
             Status: &queue.Status{TargetID: "gpu", Slots: 2, GPUs: []string{"0", "1"}, GPUsPerSlot: 1, IdleShutdownMillis: (15 * time.Minute).Milliseconds(), Reserved: 1, Queued: 1},
             Requests: []queue.Request{
-                {ID: "q_1", RunID: "r_1", State: "submitted", Name: "exp1", GPUIDs: []string{"0"}},
-                {ID: "q_2", RunID: "r_2", State: "queued", Name: "exp2", Position: new(1), Ahead: new(0)},
+                {ID: "q_1", RunID: "r_1", State: "submitted", GPUIDs: []string{"0"}},
+                {ID: "q_2", RunID: "r_2", State: "queued", Position: new(1), Ahead: new(0)},
             },
         }
         code, out, stderr = run(t, o, "--lang", lang, "queue", "list", "--limit", "50")

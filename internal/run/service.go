@@ -30,7 +30,7 @@ type RunIndex interface {
     Runs(string) ([]task.RunRef, error)
 }
 
-// MetadataStore persists optional run names and tags.
+// MetadataStore persists run tags.
 type MetadataStore interface {
     SaveRunMetadata(context.Context, string, string, task.RunMetadata) error
 }
@@ -107,7 +107,6 @@ type View struct {
     ID               string                `json:"run_id"`
     Version          string                `json:"version"`
     JobKey           string                `json:"job_key,omitempty"`
-    Name             string                `json:"name,omitempty"`
     Tags             []string              `json:"tags,omitempty"`
     Target           string                `json:"target"`
     RemoteDir        string                `json:"remote_dir"`
@@ -178,7 +177,6 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
         ID:             ref.ID,
         Version:        ref.Version,
         JobKey:         ref.JobKey,
-        Name:           ref.Name,
         Tags:           ref.Tags,
         Target:         ref.Target,
         RemoteDir:      ref.RemoteDir,
@@ -234,18 +232,11 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
     return v
 }
 
-func refTimestamp(ref task.RunRef) time.Time {
-    if ref.AttemptedAt != nil {
-        return *ref.AttemptedAt
-    }
-    return ref.CreatedAt
-}
-
 // SyncRun prepares the source before launch or enqueue. Only the invocation
 // that saw this failure can report NOT_SUBMITTED. Never infer it from a saved
 // preparation or from a later error with the same code.
 func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan, batch bool) (View, error) {
-    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: plan.Policy.Mode, Checksum: plan.Policy.Checksum}
+    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Checksum: plan.Policy.Checksum}
     for _, file := range plan.Files {
         input.Paths = append(input.Paths, file.Path)
     }
@@ -269,7 +260,7 @@ func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan
 // same already-persisted ID, not by replaying a start request.
 func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(string)) (View, error) {
     spec, metadata := in.Execution, in.Metadata
-    if (metadata.Name != "" || len(metadata.Tags) > 0) && s.Metadata == nil {
+    if len(metadata.Tags) > 0 && s.Metadata == nil {
         return View{}, fault.New("BAD_CONFIG", "run_metadata_unavailable", nil)
     }
     req := wire.Request{
@@ -316,7 +307,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         CreatedAt:  time.Now().UTC(),
         Submission: "preparing",
     }
-    ref.Name, ref.Tags = metadata.Name, metadata.Tags
+    ref.Tags = metadata.Tags
     if in.Admission != nil && !report.QueueAbsent {
         ref.QueueTargetID, err = in.Admission.QueueTarget(ctx, ref, in.Batch)
         if err != nil {
@@ -346,7 +337,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     } else if err := s.Index.SaveRun(ctx, ref); err != nil {
         return View{}, err
     }
-    if metadata.Name != "" || len(metadata.Tags) > 0 {
+    if len(metadata.Tags) > 0 {
         if err := s.Metadata.SaveRunMetadata(ctx, ref.ProjectID, ref.ID, metadata); err != nil {
             result := view(ref, nil)
             err = recordStateError(&result, err)
@@ -384,7 +375,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     req.RunID = ref.ID
     req.Root = ref.RemoteDir
     req.JobKey = ref.JobKey
-    req.Name = metadata.Name
     req.Target = ref.Target
     notify("submitting")
     submitCtx, stop := context.WithTimeout(ctx, 20*time.Second)

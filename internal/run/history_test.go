@@ -66,16 +66,16 @@ func historyRefs() []task.RunRef {
 
 func TestHistoryLocalFiltersPrecedeBoundedStatusQueries(t *testing.T) {
     refs := historyRefs()
-    refs[0].Target = "other"
+    refs[0].Target, refs[5].Target = "other", "other"
     remote := &historyRemote{status: map[string]string{"run-1": "running", "run-2": "running", "run-3": "failed", "run-4": "failed"}}
     service := Service{Index: historyIndex{refs}, Remote: remote}
-    result, err := service.History(context.Background(), "project", HistoryFilters{Target: "lab", Since: refs[4].AttemptedAt, Until: refs[1].AttemptedAt, Statuses: []string{"failed"}}, 2, true)
+    result, err := service.History(context.Background(), "project", HistoryFilters{Target: "lab", Statuses: []string{"failed"}}, 2, true)
     slices.Sort(remote.seen)
     if err != nil || result.Total != 6 || result.Eligible != 4 || result.Examined != 2 || result.Matched != 0 || result.Unresolved != 0 || !result.Truncated || len(result.Runs) != 0 || len(remote.seen) != 2 || remote.seen[0] != "run-1" || remote.seen[1] != "run-2" {
         t.Fatal(result, err, remote.seen)
     }
     // A larger explicit bound reaches matching older entries, not a hidden
-    // second scan behind a small limit. Inclusive timestamps select both ends.
+    // second scan behind a small limit.
     result, err = service.History(context.Background(), "project", result.Filters, 4, true)
     if err != nil || result.Examined != 4 || result.Matched != 2 || result.Truncated || len(result.Runs) != 2 || result.Runs[1].ID != "run-4" {
         t.Fatal(result, err)
@@ -115,7 +115,7 @@ func TestHistoryRejectsInvalidFiltersBeforeQueries(t *testing.T) {
     refs := historyRefs()
     remote := &historyRemote{}
     service := Service{Index: historyIndex{refs}, Remote: remote}
-    for _, filter := range []HistoryFilters{{Statuses: []string{"complete"}}, {Statuses: []string{""}}, {Since: refs[0].AttemptedAt, Until: refs[1].AttemptedAt}} {
+    for _, filter := range []HistoryFilters{{Statuses: []string{"complete"}}, {Statuses: []string{""}}} {
         if _, err := service.History(context.Background(), "project", filter, 20, true); err == nil {
             t.Fatal("accepted filters", filter)
         }

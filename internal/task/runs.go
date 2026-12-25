@@ -28,7 +28,6 @@ type RunRef struct {
     AttemptedAt    *time.Time    `json:"attempted_at,omitempty"`
     Submission     string        `json:"submission"`
     Cleanup        *RunCleanup   `json:"cleanup,omitempty"`
-    Name           string        `json:"-"`
     Tags           []string      `json:"-"`
 }
 

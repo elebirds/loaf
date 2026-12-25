@@ -121,7 +121,7 @@ func TestCommandScopedCloudConnections(t *testing.T) {
                 t.Fatal(err)
             }
             sourceFile(t, root, "experiment.sh", "set -eu\ntest -z \"${LOAF_CONNECTION_TEST_TOKEN-}\"\nmkdir outputs\necho scoped-ready\nwhile [ ! -f \"$HOME/scoped-release-"+project.ID+"\" ]; do sleep 0.05; done\nprintf collected >outputs/result.txt\necho scoped-run\n")
-            plan, err := sources.Select(ctx, root, sources.SelectOptions{Mode: "mirror"})
+            plan, err := sources.Select(ctx, root, sources.SelectOptions{})
             if err != nil {
                 t.Fatal(err)
             }

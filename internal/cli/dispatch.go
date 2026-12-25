@@ -47,7 +47,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         v := g.PS
         result, err := c.app.Projects.PS(ctx, client.PSInput{
             ID: v.ID, JobKey: v.JobKey, Local: v.Local, Refresh: v.Refresh, Limit: v.Limit,
-            Target: g.Target, Name: v.Name, Since: v.Since, Until: v.Until,
+            Target:   g.Target,
             Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
         })
         if result.View != nil {
@@ -158,8 +158,6 @@ func (c *invocation) progress(event client.Progress) {
     switch event.Stage {
     case "sync":
         key = "sync_start"
-    case "sync_update":
-        key = "sync_update_warning"
     case "run_accepted":
         key = "run_accepted"
     case "forward":

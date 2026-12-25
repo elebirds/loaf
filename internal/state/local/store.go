@@ -124,7 +124,6 @@ func scanRun(scan func(...any) error) (task.RunRef, error) {
         if json.Unmarshal(meta, &md) != nil {
             return task.RunRef{}, fault.New("BAD_CONFIG", "run_state", nil)
         }
-        ref.Name = md.Name
         ref.Tags = md.Tags
     }
     return ref, nil
@@ -327,7 +326,7 @@ func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next 
         if err = json.Unmarshal(oldData, &old); err != nil {
             return stateError(err)
         }
-        if old.Name != next.Name || !slices.Equal(old.Tags, next.Tags) {
+        if !slices.Equal(old.Tags, next.Tags) {
             return fault.New("BAD_CONFIG", "run_metadata_immutable", nil)
         }
         return nil

@@ -14,21 +14,21 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestNamedRunsAndLocalLabelFilters(t *testing.T) {
+func TestRunTagsAndLocalFilters(t *testing.T) {
     o, remote := runFixture(t)
     o.Runs.Metadata = o.State
-    code, out, stderr := run(t, o, "run", "--name", "中文 A", "--tag", "seed1", "--tag", "ab", "--tag", "seed1", "--json", "--", "python", "--name", "literal")
+    code, out, stderr := run(t, o, "run", "--tag", "seed1", "--tag", "ab", "--tag", "seed1", "--json", "--", "python", "--name", "literal")
     var accepted struct {
         Data execution.View `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || accepted.Data.Name != "中文 A" || len(accepted.Data.Tags) != 2 {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || len(accepted.Data.Tags) != 2 {
         t.Fatal(code, out, stderr)
     }
     if len(remote.req.Args) != 3 || remote.req.Args[1] != "--name" {
         t.Fatal(remote.req)
     }
     for _, local := range []bool{false, true} {
-        args := []string{"status", "--name", "中文 A", "--tag", "ab", "--tag", "seed1", "--json"}
+        args := []string{"status", "--tag", "ab", "--tag", "seed1", "--json"}
         if local {
             args = append(args, "--local")
         }

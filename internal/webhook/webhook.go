@@ -26,7 +26,6 @@ type Payload struct {
     Event       string    `json:"event"`
     RunID       string    `json:"run_id,omitempty"`
     JobKey      string    `json:"job_key,omitempty"`
-    Name        string    `json:"name,omitempty"`
     Target      string    `json:"target,omitempty"`
     Status      string    `json:"status,omitempty"`
     ExitCode    *int      `json:"exit_code,omitempty"`

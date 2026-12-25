@@ -247,7 +247,7 @@ func TestQueuedExecutionCarriesFrozenAdmissionMetadata(t *testing.T) {
         Request: queue.Request{ID: "q_example", ProjectID: "project", RunID: "run", AttemptedAt: &at},
         Execution: queue.Execution{
             Version: wire.Version, Root: "/tmp/project", Args: []string{"command"},
-            JobKey: "batch/2", Name: "Experiment 2", Target: "gpu", MaxRuntimeMillis: 7200000,
+            JobKey: "batch/2", Target: "gpu", MaxRuntimeMillis: 7200000,
             AutoStop: true, AutoStopDelayMillis: 60000, WebhookBearer: "test-bearer",
         },
     }
@@ -255,7 +255,7 @@ func TestQueuedExecutionCarriesFrozenAdmissionMetadata(t *testing.T) {
     if req.QueueRequestID != e.Request.ID || req.AttemptedAt == nil || !req.AttemptedAt.Equal(at) {
         t.Fatalf("missing admission metadata: %+v", req)
     }
-    if req.JobKey != e.Execution.JobKey || req.Name != e.Execution.Name || req.Target != e.Execution.Target ||
+    if req.JobKey != e.Execution.JobKey || req.Target != e.Execution.Target ||
         req.MaxRuntimeMillis != e.Execution.MaxRuntimeMillis || !req.AutoStop || req.AutoStopDelayMillis != e.Execution.AutoStopDelayMillis {
         t.Fatalf("missing frozen execution fields: %+v", req)
     }

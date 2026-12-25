@@ -121,10 +121,10 @@ loaf run --wait --pull -e MODE=pilot -- python3 train.py
 loaf status ID
 loaf logs ID -f
 loaf stop ID1 ID2
-loaf wait ID1 ID2 --pull
+loaf wait ID --pull
 loaf pull ID1 ID2
 loaf upload ./weights checkpoints --dry-run
-loaf check --targets a,b
+loaf check --target lab
 loaf cloud search --show-rejected --json
 loaf cloud acquire gpu-copy --clone-from old-gpu -i
 loaf cloud bind gpu --request REQUEST

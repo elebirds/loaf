@@ -28,7 +28,6 @@ type RunInput struct {
     MaxRuntime *string
     Args       []string
     Env        []string
-    Name       string
     Tags       []string
     JobKey     *string
     Direct     bool
@@ -107,7 +106,7 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     var p runPlan
     var err error
-    p.metadata, err = task.NormalizeRunMetadata(task.RunMetadata{Name: in.Name, Tags: in.Tags})
+    p.metadata, err = task.NormalizeRunMetadata(task.RunMetadata{Tags: in.Tags})
     if err != nil {
         return p, err
     }
@@ -230,9 +229,6 @@ func (p runPlan) remoteDir() string {
 }
 
 func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit ProgressFunc) (execution.View, error) {
-    if p.source.Policy.Mode == "update" {
-        progress(emit, Progress{Stage: "sync_update"})
-    }
     submit := execution.SubmitInput{
         Project:                  p.project,
         Execution:                p.execution,

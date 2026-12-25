@@ -27,10 +27,10 @@ type Rsync struct {
 
 // SyncInput is transient local invocation data, not a remote manifest or record.
 type SyncInput struct {
-    Root, ProjectID, Mode string
-    RunID                 string
-    Checksum              bool
-    Paths                 []string
+    Root, ProjectID string
+    RunID           string
+    Checksum        bool
+    Paths           []string
 }
 
 // UploadInput identifies one shared mount. Unlike sync, the sender never
@@ -49,7 +49,7 @@ type Transfer struct {
     Retried bool `json:"-"`
 }
 
-// Sync mirrors or updates selected working files. Only rsync carries the payload.
+// Sync mirrors selected working files. Only rsync carries the payload.
 func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root string, input SyncInput, batch bool) (result Transfer, err error) {
     defer func() { err = fault.At(err, "sync") }()
     if err := r.senderAvailable(); err != nil {
@@ -59,14 +59,7 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     if err != nil {
         return result, err
     }
-    args := []string{"--from0", "--include-from=-", "--exclude=*"}
-    switch input.Mode {
-    case "mirror":
-        args = append(args, "--delete", "--delete-excluded")
-    case "update":
-    default:
-        return result, fault.New("BAD_CONFIG", "sync_mode", nil)
-    }
+    args := []string{"--from0", "--include-from=-", "--exclude=*", "--delete", "--delete-excluded"}
     words := []string{runner, "__receive", wire.Version, input.Root, input.ProjectID}
     if input.RunID != "" {
         words = append(words, "--run", input.RunID)

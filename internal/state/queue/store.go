@@ -489,7 +489,7 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     existing, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", r.ID))
     if err == nil {
         old, _ := json.Marshal(existing.Execution)
-        if existing.Request.RunID != r.RunID || existing.Request.ProjectID != r.ProjectID || existing.Request.Name != r.Name || !slices.Equal(existing.Request.Tags, r.Tags) || !existing.Request.CreatedAt.Equal(r.CreatedAt) || string(old) != string(execution) {
+        if existing.Request.RunID != r.RunID || existing.Request.ProjectID != r.ProjectID || !slices.Equal(existing.Request.Tags, r.Tags) || !existing.Request.CreatedAt.Equal(r.CreatedAt) || string(old) != string(execution) {
             return Entry{}, errors.New("QUEUE_REQUEST_EXISTS")
         }
         return existing, nil

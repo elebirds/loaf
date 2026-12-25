@@ -68,12 +68,6 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if err != nil || len(refs) != 3 {
         t.Fatal(refs, err)
     }
-    // Time boundaries use the persisted attempt, including exact equality, not
-    // client clocks or the later remote execution-created timestamp.
-    boundary := refs[1].AttemptedAt.Format(time.RFC3339Nano)
-    if code, data := list("--since", boundary, "--until", boundary); code != 0 || data.Eligible != 1 || data.Matched != 1 || data.Runs[0].ID != failed.ID {
-        t.Fatal(code, data)
-    }
     if code, out := cli(t, project, "machine", "remove", "lab", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }

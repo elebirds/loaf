@@ -180,7 +180,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     }
     f := newFixture(t)
     project := t.TempDir()
-    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nmode = 'mirror'\nexclude = ['project.py']\n")
+    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nexclude = ['project.py']\n")
     for _, name := range []string{"train.py", "old.py", "archive.py", "ignored.py", "global.py", "project.py", ".env", "outputs/result", "checkpoints/model.pt"} {
         sourceFile(t, project, name, "working contents")
     }
@@ -237,16 +237,14 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
             ChangedFiles int `json:"changed_files"`
         }
     }
-    if json.Unmarshal(out, &result) != nil || result.Data.Policy.Mode != "mirror" || result.Data.Policy.RespectGitignore {
+    if json.Unmarshal(out, &result) != nil || result.Data.Policy.RespectGitignore {
         t.Fatal(string(out))
     }
     f.shell(`test -f "$1/cache/ignored.py"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/global.py"; test ! -e "$1/cache/project.py"; test ! -e "$1/cache/config"; test ! -e "$1/cache/state"; test ! -e "$1/cache/.git"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, root)
     if err := os.Remove(filepath.Join(project, "old.py")); err != nil {
         t.Fatal(err)
     }
-    syncCLI("--mode", "update", "--exclude", "archive.py")
-    f.shell(`test -f "$1/cache/old.py"; test -f "$1/cache/archive.py"`, root)
-    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nmode = 'mirror'\nexclude = ['project.py', 'archive.py']\n")
+    sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nexclude = ['project.py', 'archive.py']\n")
     syncCLI()
     f.shell(`test ! -e "$1/cache/old.py"; test ! -e "$1/cache/archive.py"`, root)
     for _, alias := range []string{"uri", "jump"} {
@@ -290,7 +288,7 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
     }
     root := "/home/researcher/interrupted"
     regular := ssh.Rsync{Client: f.client, Binary: binary}
-    if _, err := regular.Sync(ctx, f.target, runner.Path, project, ssh.SyncInput{Root: root, ProjectID: "interrupted", RunID: "existing", Mode: "mirror", Paths: []string{"train.py"}}, true); err != nil {
+    if _, err := regular.Sync(ctx, f.target, runner.Path, project, ssh.SyncInput{Root: root, ProjectID: "interrupted", RunID: "existing", Paths: []string{"train.py"}}, true); err != nil {
         t.Fatal(err)
     }
     existing := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "interrupted", RunID: "existing", Args: []string{"/bin/sh", "-c", "echo ready; while [ ! -f release ]; do sleep .05; done; exit 7"}}
@@ -298,7 +296,7 @@ func TestInterruptedSyncKeepsCacheUnavailableAndReleasesLock(t *testing.T) {
         t.Fatal(record, err)
     }
     sourceFile(t, project, "train.py", "print(2)\n")
-    input := ssh.SyncInput{Root: root, ProjectID: "interrupted", Mode: "mirror", Paths: []string{"large.bin", "train.py"}}
+    input := ssh.SyncInput{Root: root, ProjectID: "interrupted", Paths: []string{"large.bin", "train.py"}}
     transferCtx, abort := context.WithCancel(ctx)
     defer abort()
     done := make(chan error, 1)
@@ -365,7 +363,7 @@ func TestSyncGuardrailsAndExcludeNegation(t *testing.T) {
     f := newFixture(t)
     project := stopProject(t, f)
     remoteRoot := fixtureProjectDir(t, project)
-    sourceFile(t, project, "loaf.toml", "[sync]\nmode = 'mirror'\nexclude = ['*.bin', '!keep.bin']\n")
+    sourceFile(t, project, "loaf.toml", "[sync]\nexclude = ['*.bin', '!keep.bin']\n")
     sourceFile(t, project, "train.py", "print('ok')\n")
     sourceFile(t, project, "drop.bin", "should-be-excluded")
     sourceFile(t, project, "keep.bin", "negated-keep")

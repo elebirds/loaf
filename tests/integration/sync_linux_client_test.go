@@ -74,10 +74,9 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
         Data struct {
             RemoteDir    string `json:"remote_dir"`
             ChangedFiles int    `json:"changed_files"`
-            Policy       struct{ Mode string }
         }
     }
-    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || result.Data.Policy.Mode != "mirror" || !strings.HasPrefix(result.Data.RemoteDir, base+"/p_") {
+    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || !strings.HasPrefix(result.Data.RemoteDir, base+"/p_") {
         t.Fatal(string(out))
     }
     f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, result.Data.RemoteDir)

@@ -541,7 +541,6 @@ func queuedExecution(e queuestate.Entry, action string) wire.Request {
         ProjectID:                e.Request.ProjectID,
         RunID:                    e.Request.RunID,
         JobKey:                   e.Execution.JobKey,
-        Name:                     e.Execution.Name,
         Target:                   e.Execution.Target,
         Args:                     slices.Clone(e.Execution.Args),
         Setup:                    e.Execution.Setup,

@@ -164,7 +164,7 @@ func TestDownloadRecoveryKeepsCompletedFilesAndDoesNotReplaySourceSync(t *testin
                 t.Fatal(result, err, readErr, string(calls))
             }
         } else {
-            _, err := r.Sync(context.Background(), target, "/runner", dir, SyncInput{Root: "/root", ProjectID: "project", Mode: "mirror", Paths: []string{"source.py"}}, true)
+            _, err := r.Sync(context.Background(), target, "/runner", dir, SyncInput{Root: "/root", ProjectID: "project", Paths: []string{"source.py"}}, true)
             calls, readErr := os.ReadFile(count)
             if err == nil || readErr != nil || strings.Count(string(calls), "call") != 1 || fault.Stage(err) != "sync" {
                 t.Fatal(err, readErr, string(calls))

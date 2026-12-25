@@ -23,7 +23,6 @@ func (c *invocation) runInput() (client.RunInput, error) {
         MaxRuntime: v.MaxRuntime,
         Args:       args,
         Env:        v.Env,
-        Name:       v.Name,
         Tags:       v.Tag,
         JobKey:     v.JobKey,
         Direct:     v.Direct,
@@ -73,14 +72,11 @@ func (c *invocation) submitRun(ctx context.Context, in client.RunInput) (any, er
 func (c *invocation) syncInput() client.SyncInput {
     v := c.grammar.Sync
     return client.SyncInput{
-        Target:           c.grammar.Target,
-        DryRun:           v.DryRun,
-        Mode:             v.Mode,
-        RespectGitignore: v.RespectGitignore,
-        Exclude:          v.Exclude,
-        Checksum:         v.Checksum,
-        AllowLarge:       v.AllowLarge,
-        Policy:           c.policy,
+        Target:     c.grammar.Target,
+        DryRun:     v.DryRun,
+        Checksum:   v.Checksum,
+        AllowLarge: v.AllowLarge,
+        Policy:     c.policy,
     }
 }
 

@@ -9,14 +9,11 @@ import (
 func (c *invocation) check(ctx context.Context) (any, error) {
     v := c.grammar.Check
     result, err := c.app.Machines.Check(ctx, client.CheckInput{
-        Target: c.grammar.Target, Targets: v.Targets.Values,
+        Target:  c.grammar.Target,
         Timeout: v.Timeout, Runner: v.Runner, Policy: c.policy,
     })
-    if result.Single != nil {
-        return c.output.check(*result.Single), err
+    if result == nil {
+        return nil, err
     }
-    if result.Batch != nil {
-        return c.output.checks(*result.Batch), err
-    }
-    return nil, err
+    return c.output.check(*result), err
 }

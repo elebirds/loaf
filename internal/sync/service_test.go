@@ -55,13 +55,13 @@ func TestSyncServiceSequencesExistingCapabilities(t *testing.T) {
                     return "/private/runner", step("runner")
                 },
                 Send: sendFunc(func(_ context.Context, target config.Target, runner, root string, req ssh.SyncInput, batch bool) (ssh.Transfer, error) {
-                    if runner != "/private/runner" || root != "/local/project" || req.Root != "/home/researcher/projects/demo" || req.ProjectID != "project" || req.Mode != "update" || len(req.Paths) != 1 || !batch {
+                    if runner != "/private/runner" || root != "/local/project" || req.Root != "/home/researcher/projects/demo" || req.ProjectID != "project" || len(req.Paths) != 1 || !batch {
                         t.Fatal(runner, root, req, batch)
                     }
                     return ssh.Transfer{ChangedFiles: 1}, step("send")
                 }),
             }
-            result, err := service.Sync(context.Background(), config.Target{Destination: "host"}, "project", "~/projects/demo", Plan{Root: "/local/project", Policy: config.SyncPolicy{Mode: "update"}, Files: []File{{Path: "train.py", Kind: "file"}}}, true)
+            result, err := service.Sync(context.Background(), config.Target{Destination: "host"}, "project", "~/projects/demo", Plan{Root: "/local/project", Policy: config.SyncPolicy{}, Files: []File{{Path: "train.py", Kind: "file"}}}, true)
             want := []string{"check", "runner", "send"}
             if fail == "check" {
                 want = want[:1]

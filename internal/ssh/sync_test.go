@@ -70,7 +70,7 @@ func TestNativeRsyncUsesLiteralSSHAndReceiverArguments(t *testing.T) {
             }
             r := Rsync{Client: &Client{Binary: fakeSSH}, Binary: binary}
             configPath := filepath.Join(dir, `SSH 中文 'single' "double"`)
-            result, err := r.Sync(context.Background(), config.Target{Destination: destination, Args: []string{"-F", configPath}}, receiver, root, SyncInput{Root: remote, ProjectID: "project", Mode: "mirror", Paths: []string{"train.py"}}, true)
+            result, err := r.Sync(context.Background(), config.Target{Destination: destination, Args: []string{"-F", configPath}}, receiver, root, SyncInput{Root: remote, ProjectID: "project", Paths: []string{"train.py"}}, true)
             if err != nil {
                 var f *fault.Error
                 errors.As(err, &f)
@@ -110,16 +110,14 @@ func TestNativeRsyncFiltersMirrorOnlySelectedWorkingFiles(t *testing.T) {
     if err := os.WriteFile(filepath.Join(destination, "obsolete"), []byte("old"), 0600); err != nil {
         t.Fatal(err)
     }
-    transfer := func(paths []string, mirror bool) {
+    transfer := func(paths []string) {
         t.Helper()
         filters, err := sourceFilters(paths)
         if err != nil {
             t.Fatal(err)
         }
         args := []string{"-rlptc", "--safe-links", "--from0", "--include-from=-", "--exclude=*"}
-        if mirror {
-            args = append(args, "--delete", "--delete-excluded")
-        }
+        args = append(args, "--delete", "--delete-excluded")
         args = append(args, "--", root+"/", destination+"/")
         cmd := exec.Command(binary, args...)
         cmd.Stdin = strings.NewReader(filters)
@@ -127,7 +125,7 @@ func TestNativeRsyncFiltersMirrorOnlySelectedWorkingFiles(t *testing.T) {
             t.Fatal(err, string(out))
         }
     }
-    transfer(names, true)
+    transfer(names)
     for _, name := range names {
         data, err := os.ReadFile(filepath.Join(destination, name))
         if err != nil || string(data) != name {
@@ -154,23 +152,19 @@ func TestNativeRsyncFiltersMirrorOnlySelectedWorkingFiles(t *testing.T) {
     if err := os.WriteFile(filepath.Join(root, "now-dir/new.py"), []byte("directory"), 0600); err != nil {
         t.Fatal(err)
     }
-    transfer([]string{"now-file", "now-dir/new.py"}, true)
+    transfer([]string{"now-file", "now-dir/new.py"})
     if data, err := os.ReadFile(filepath.Join(destination, "now-file")); err != nil || string(data) != "file" {
         t.Fatal(string(data), err)
     }
     if data, err := os.ReadFile(filepath.Join(destination, "now-dir/new.py")); err != nil || string(data) != "directory" {
         t.Fatal(string(data), err)
     }
-    transfer(names[:len(names)-2], true)
-    transfer([]string{"src/main.py"}, false)
-    if _, err := os.Stat(filepath.Join(destination, "#hash")); err != nil {
-        t.Fatal("update deleted an unselected path", err)
-    }
-    transfer([]string{"src/main.py"}, true)
+    transfer(names[:len(names)-2])
+    transfer([]string{"src/main.py"})
     if _, err := os.Stat(filepath.Join(destination, "#hash")); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("mirror retained an unselected path", err)
     }
-    transfer(nil, true)
+    transfer(nil)
     entries, err := os.ReadDir(destination)
     if err != nil || len(entries) != 0 {
         t.Fatal("empty selection did not converge", entries, err)

@@ -38,7 +38,7 @@ func (s Service) Sync(ctx context.Context, target config.Target, projectID, remo
     if err != nil {
         return Result{}, err
     }
-    req := ssh.SyncInput{Root: report.RemoteDir, ProjectID: projectID, Mode: plan.Policy.Mode, Checksum: plan.Policy.Checksum}
+    req := ssh.SyncInput{Root: report.RemoteDir, ProjectID: projectID, Checksum: plan.Policy.Checksum}
     for _, file := range plan.Files {
         req.Paths = append(req.Paths, file.Path)
     }

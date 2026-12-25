@@ -147,8 +147,8 @@ chmod 755 /usr/bin/nvidia-smi "$gzip"`)
     if code != 0 {
         t.Fatal(code, string(out))
     }
-    code, out = cli(t, project, "check", "--targets", "lab,bad", "--timeout", "3s", "--trace", "--json")
-    if code != 1 || !strings.Contains(string(out), `"completed":1`) || !strings.Contains(string(out), `"failed":1`) {
+    code, out = cli(t, project, "check", "--target", "bad", "--timeout", "3s", "--trace", "--json")
+    if code != 1 || !strings.Contains(string(out), `"target":"bad"`) || !strings.Contains(string(out), `"failure_kind"`) {
         t.Fatal(code, string(out))
     }
 }

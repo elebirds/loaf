@@ -40,39 +40,20 @@ func TestUXBCheckDeadlinePreservesOriginalFaultAndReport(t *testing.T) {
     if !errors.Is(err, original) || !errors.Is(err, context.DeadlineExceeded) || ssh.FailureKind(err) != "observation_timeout" || fault.Stage(err) != "preflight" {
         t.Fatal(result, err, ssh.FailureKind(err), fault.Stage(err))
     }
-    if result.Single == nil || result.Single.Report.OS != "Linux" || result.Single.Steps["platform"] != "verified" || result.Single.FailureKind != "observation_timeout" {
-        t.Fatal(result.Single)
+    if result == nil || result.Report.OS != "Linux" || result.Steps["platform"] != "verified" || result.FailureKind != "observation_timeout" {
+        t.Fatal(result)
     }
 }
 
-func TestUXBCheckCancellationKeepsEverySelectedRow(t *testing.T) {
-    ctx, cancel := context.WithCancel(context.Background())
-    defer cancel()
-    calls := 0
-    machines := machinesFixture(t, checkerStub(func(_ context.Context, _ config.Target, _ string, batch bool) (ssh.Report, error) {
-        if batch {
-            t.Fatal("interactive checks must remain serial")
-        }
-        calls++
-        cancel()
-        return ssh.Report{}, fault.New("SSH_FAILED", "ssh_failed", nil)
+func TestCanceledCheckSkipsProbe(t *testing.T) {
+    machines := machinesFixture(t, checkerStub(func(context.Context, config.Target, string, bool) (ssh.Report, error) {
+        t.Fatal("probe after cancellation")
+        return ssh.Report{}, nil
     }))
-    result, err := machines.Check(ctx, CheckInput{Targets: []string{"one", "two", "three"}, Timeout: 20 * time.Second})
-    var problem *fault.Error
-    if !errors.As(err, &problem) || problem.Code != "CHECK_PARTIAL" || calls != 1 || result.Batch == nil {
-        t.Fatal(result, err, calls)
-    }
-    batch := result.Batch
-    if batch.Selected != 3 || batch.Completed != 0 || batch.Failed != 1 || batch.Unexamined != 2 || len(batch.Checks) != 3 {
-        t.Fatal(batch)
-    }
-    for i, name := range []string{"one", "two", "three"} {
-        if batch.Checks[i].Target != name {
-            t.Fatal(batch.Checks)
-        }
-    }
-    if ssh.FailureKind(batch.Checks[0].Error) != "canceled" {
-        t.Fatal(batch.Checks[0])
+    ctx, cancel := context.WithCancel(t.Context())
+    cancel()
+    if _, err := machines.Check(ctx, CheckInput{Target: new("one"), Timeout: time.Second}); !errors.Is(err, context.Canceled) {
+        t.Fatal(err)
     }
 }
 
@@ -84,10 +65,7 @@ func TestUXBCheckRejectsInvalidSelectionBeforeAnyObservation(t *testing.T) {
     }))
     name := "one"
     for _, input := range []CheckInput{
-        {Targets: []string{}, Timeout: 20 * time.Second},
-        {Targets: make([]string, 33), Timeout: 20 * time.Second},
-        {Targets: []string{"one", "one"}, Timeout: 20 * time.Second},
-        {Target: &name, Targets: []string{"one"}, Timeout: 20 * time.Second},
+        {Target: new("unknown"), Timeout: time.Second},
         {Target: &name, Timeout: 0},
     } {
         _, err := machines.Check(context.Background(), input)
@@ -116,15 +94,15 @@ func TestCheckKeepsSSHObservationsWithAndWithoutRunnerVerification(t *testing.T)
     name := "one"
     input := CheckInput{Target: &name, Timeout: 5 * time.Second}
     outcome, err := machines.Check(t.Context(), input)
-    if err != nil || outcome.Single == nil || probeCalls != 1 || verifyCalls != 0 {
-        t.Fatalf("plain check: %+v, probe calls=%d, verify calls=%d, err=%v", outcome.Single, probeCalls, verifyCalls, err)
+    if err != nil || outcome == nil || probeCalls != 1 || verifyCalls != 0 {
+        t.Fatalf("plain check: %+v, probe calls=%d, verify calls=%d, err=%v", outcome, probeCalls, verifyCalls, err)
     }
     input.Runner = true
     withRunner, err := machines.Check(t.Context(), input)
-    if !errors.Is(err, verifyErr) || withRunner.Single == nil || probeCalls != 2 || verifyCalls != 1 || withRunner.Single.Steps["runner"] != "failed" {
-        t.Fatalf("check --runner: %+v, probe calls=%d, verify calls=%d, err=%v", withRunner.Single, probeCalls, verifyCalls, err)
+    if !errors.Is(err, verifyErr) || withRunner == nil || probeCalls != 2 || verifyCalls != 1 || withRunner.Steps["runner"] != "failed" {
+        t.Fatalf("check --runner: %+v, probe calls=%d, verify calls=%d, err=%v", withRunner, probeCalls, verifyCalls, err)
     }
-    for _, row := range []*CheckResult{outcome.Single, withRunner.Single} {
+    for _, row := range []*CheckResult{outcome, withRunner} {
         if row.Report.Resources != resources || row.Report.DiskTotalBytes != 100<<30 || !row.Report.HasAutoDLTmp {
             t.Fatalf("check lost SSH observations: %+v", row.Report)
         }
@@ -256,7 +234,6 @@ func TestProjectsSourcePlanEnforcesPolicyLimitsAndSharedDirs(t *testing.T) {
         Shared: []string{"data", ".venv"},
     }
     policy := config.SyncPolicy{
-        Mode:              "mirror",
         RespectGitignore:  true,
         MaxFileSizeBytes:  256,
         MaxTotalSizeBytes: 1024,

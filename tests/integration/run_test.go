@@ -228,7 +228,7 @@ func TestPreparedLaunchClaimsAndStopDuringSetup(t *testing.T) {
     sourceFile(t, project, "source.txt", "original")
     sender := ssh.Rsync{Client: f.client, Binary: "rsync"}
     root := "/home/researcher/prepared 中文"
-    input := ssh.SyncInput{Root: root, ProjectID: "project", RunID: "claim", Mode: "mirror", Paths: []string{"source.txt"}}
+    input := ssh.SyncInput{Root: root, ProjectID: "project", RunID: "claim", Paths: []string{"source.txt"}}
     if _, err := sender.Sync(ctx, f.target, info.Path, project, input, true); err != nil {
         t.Fatal(err)
     }

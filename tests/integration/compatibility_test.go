@@ -147,10 +147,10 @@ func TestPackagedV1Compatibility(t *testing.T) {
 
         // Real copy failure leaves an old preparation, not an executed Run.
         // Unified clean fences and removes the unstarted preparation.
-        sourceFile(t, project, "loaf.toml", "[sync]\nmode='update'\n[outputs]\npaths=['outputs']\n")
         compatibilityData[any](t, old, project, 0, "sync", "--json")
-        f.shell(`touch "$1/cache/zz-v1-unreadable"; chmod 000 "$1/cache/zz-v1-unreadable"`, stopping.RemoteDir)
+        f.shell(`chmod 500 "$1/runs"`, stopping.RemoteDir)
         prepared := compatibilityData[execution.View](t, old, project, 1, "run", "--json", "--", "/bin/true")
+        f.shell(`chmod 700 "$1/runs"`, stopping.RemoteDir)
         if prepared.ID == "" || prepared.Submission != "preparing" || prepared.Version != before.Version {
             t.Fatal(prepared)
         }
@@ -163,7 +163,6 @@ func TestPackagedV1Compatibility(t *testing.T) {
         if fenced.Version != before.Version || fenced.CleanedAt == nil {
             t.Fatal("unified clean lost old preparation origin", fenced)
         }
-        f.shell(`chmod 600 "$1/cache/zz-v1-unreadable"; rm "$1/cache/zz-v1-unreadable"`, stopping.RemoteDir)
     })
 
     t.Run("old-coordinator-new-admission", func(t *testing.T) {

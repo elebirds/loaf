@@ -145,6 +145,8 @@ other = "SSH 连接或远端操作失败。"
 other = "请先用原生 ssh 检查已保存的连接及主机密钥。JSON/非交互命令需要密钥、SSH agent 或连接复用；单次密码登录不会让后续命令自动获得认证。"
 [probe_failed]
 other = "远端环境检查返回了无效响应，请检查登录脚本是否向标准输出写入额外内容。"
+[check_timeout]
+other = "--timeout 必须为正数。"
 [check_failed]
 other = "环境检查发现缺少必要条件，请查看下列问题。"
 [internal_error]
@@ -295,22 +297,6 @@ other = "链接目标不存在或不可访问"
 other = "链接目标未被选中"
 [sync_reason_special_file]
 other = "不是普通文件或符号链接"
-[sync_mode]
-other = "同步模式必须是 mirror 或 update。"
-[flag_sync_mode]
-other = "选择 mirror 或 update，覆盖项目及全局设置。"
-[flag_respect_gitignore]
-other = "遵循 Git 跟踪及忽略规则，使用 =false 关闭。"
-[flag_sync_exclude]
-other = "追加一条排除规则，可重复指定。"
-[sync_policy]
-other = "同步模式：{{.Mode}}"
-[sync_mode_mirror]
-other = "镜像（mirror）"
-[sync_mode_update]
-other = "只覆盖（update）"
-[sync_update_warning]
-other = "只覆盖模式会保留远端已在本地删除或新被排除的旧文件。"
 [sync_ignore_on]
 other = "Git 忽略规则：已启用"
 [sync_ignore_off]
@@ -624,29 +610,17 @@ other = "当前项目仍引用已移除的别名。发起新的远程操作前�
 [ps_flag_status]
 other = "按状态筛选，可重复指定多个状态；查询失败的任务仍会显示。"
 
-[ps_flag_since]
-other = "包含此 RFC3339 时间及之后的已保存提交尝试。"
-
-[ps_flag_until]
-other = "包含此 RFC3339 时间及之前的已保存提交尝试。"
-
 [ps_flag_target]
 other = "列表模式按已保存的机器别名筛选，不改变任务连接。"
 
 [ps_invalid_status]
 other = "状态必须为 queued、starting、running、succeeded、failed、stopped、lost 或 unknown；可重复指定 --status。"
 
-[ps_invalid_time]
-other = "提交时间筛选需要包含时区的 RFC3339 时间，例如 2026-10-21T00:00:00Z。"
-
-[ps_invalid_range]
-other = "--since 不能晚于 --until。"
-
 [ps_invalid_limit]
 other = "status.limit 和 --limit 必须在 1 到 1000 之间；零不表示无限查询。"
 
 [ps_list_only]
-other = "--status、--name、--tag、--since、--until、--target 和 --limit 仅适用于任务列表。请去掉任务 ID 或 --job-key。"
+other = "--status、--tag、--target 和 --limit 只用于列表。请省略任务 ID 或 --job-key。"
 
 [ps_no_matches]
 other = "本次有界查询中没有匹配的观测结果。"
@@ -1309,7 +1283,7 @@ other = "清理任务数据"
 other = "队列操作"
 
 [run_metadata_invalid]
-other = "名称须为不超过 128 字符的可打印文本；标签最多 16 个，每个非空且不超过 64 字符。"
+other = "最多使用 16 个非空标签，每个标签限 64 个可打印字符。"
 
 [run_metadata_immutable]
 other = "不能替换已保存的任务名称和标签。"
@@ -1317,17 +1291,11 @@ other = "不能替换已保存的任务名称和标签。"
 [run_metadata_unavailable]
 other = "任务名称和标签存储不可用。"
 
-[flag_run_name]
-other = "便于识别的任务名称，不替代任务 ID。"
-
 [flag_run_tag]
 other = "任务标签，可重复传入字面值；筛选时要求全部匹配。"
 
 [flag_ps_local]
 other = "只读本地任务资料，不连接或查询执行状态。"
-
-[ps_flag_name]
-other = "查询前按已保存的任务名称精确筛选。"
 
 [ps_flag_tag]
 other = "要求包含此标签；重复指定时须全部匹配。"
@@ -1496,15 +1464,6 @@ other = "在 {{.Root}} 下选择 {{.Count}} 个文件，源码大小 {{.Bytes}} 
 
 [run_preview_not_snapshot]
 other = "这是本地文件选择，不是冻结快照或传输量估计；尚未检查远端先决条件。"
-
-[flag_check_targets]
-other = "检查 1–32 个不同别名，以逗号分隔，不能与 --target 混用。"
-
-[check_batch_flags]
-other = "请使用正数超时和 1 至 32 个不同的 --targets，不能同时指定 --target。"
-
-[check_batch_partial]
-other = "部分目标检查失败或未执行；成功观察结果已保留。"
 
 [operation_stage_inventory]
 other = "输出浏览"
@@ -1736,9 +1695,6 @@ other = "远端运行时限：{{.Value}}"
 
 [preview_new_location]
 other = "提交时分配；预览不创建 ID"
-
-[preview_policies]
-other = "同步：{{.Mode}}"
 
 [input_out_of_range]
 other = "{{.Argument}} 超出支持的数值范围。"
@@ -2320,9 +2276,6 @@ other = "请提供机器别名。可用 loaf machine list 查看已注册机器�
 other = "SSH 连接"
 [ux_b_found]
 other = "可用"
-
-[ux_b_coverage]
-other = "已检查 {{.Count}}/{{.Total}}；失败 {{.Value}}；未检查 {{.Matched}}。"
 
 [ux_b_host_key_unknown]
 other = "主机密钥尚未受信任"

@@ -18,7 +18,6 @@ max_runtime = "2h"
 EXPERIMENT_NAME = "baseline"
 
 [sync]
-mode = "mirror"                # 改为 update 可保留远端已删除或被排除的旧文件
 respect_gitignore = true
 max_file_size = "50MiB"        # 单文件大文件护栏（默认 50MiB）
 max_total_size = "200MiB"      # 总上传体积护栏（默认 200MiB）
@@ -68,15 +67,14 @@ bearer_env = "LOAF_HOOK_TOKEN"
 
 ## 显式覆盖与离线预览
 
-- 个人和项目的 `sync.exclude` 依次追加，最后追加 `--exclude`。敏感文件始终排除。`--checksum` 和 `--allow-large` 仅对本次传输生效。
+- 个人和项目的 `sync.exclude` 依次追加。`sync` 和 `run` 都会把选中的源码镜像到项目缓存。敏感文件始终排除。`--checksum` 和 `--allow-large` 仅对本次传输生效。
 - 项目可覆盖个人 `run.max_runtime`，本次可传 `--max-runtime`，最长 168 小时，`0s` 清除上限。
 - 只有用户配置保存 `[notify]`。用 `--webhook` 指定其他地址时，不会转发原地址的凭据。
 - 等待、日志行数、历史条数、停止宽限、下载和前台工作目录均由本次调用决定。按完整 ID 操作使用原任务绑定，项目文件丢失或损坏也能继续。
 
 ```bash
 loaf run --dry-run --json -- python3 train.py
-loaf sync --dry-run --mode update
-loaf sync --respect-gitignore=false --exclude 'scratch/' --exclude '!small.pt' --json
+loaf sync --dry-run --json
 ```
 
 帮助输出中的 `default` 为内置默认值，而非已解析的项目配置。复制计划时请保留显式 `0s`、`0`、`false` 和有效空值；省略参数会重新继承配置。云资源 CSV 列表（`--gpu-model`、`--pool`、`--region`）替换低优先级列表，而 `sync.exclude` 追加。运行预览仅列出环境变量**名称**，不暴露私密值。

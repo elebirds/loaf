@@ -26,12 +26,12 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
     project := stopProject(t, f)
     const lastLine = "\x00\x1b[31mfixture-body\x1b[0m FATAL: synthetic CUDA OOM marker\n"
     const expected = "first 中文\n" + lastLine
-    code, out := cli(t, project, "run", "--name", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--trace", "--json", "--", "/bin/sh", "-c", `printf 'first 中文\n\000\033[31mfixture-body\033[0m FATAL: synthetic CUDA OOM marker\n'; exit 7`)
+    code, out := cli(t, project, "run", "--tag", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--trace", "--json", "--", "/bin/sh", "-c", `printf 'first 中文\n\000\033[31mfixture-body\033[0m FATAL: synthetic CUDA OOM marker\n'; exit 7`)
     var accepted struct {
         Data  execution.View   `json:"data"`
         Trace *ssh.TraceReport `json:"trace"`
     }
-    if code != 0 || json.Unmarshal(out, &accepted) != nil || accepted.Data.Name != "seed A 中文" || accepted.Data.Version != wire.Version || accepted.Data.Submission != "submitted" || accepted.Trace == nil || len(accepted.Trace.Stages) == 0 {
+    if code != 0 || json.Unmarshal(out, &accepted) != nil || accepted.Data.Version != wire.Version || accepted.Data.Submission != "submitted" || accepted.Trace == nil || len(accepted.Trace.Stages) == 0 {
         t.Fatal(code, string(out))
     }
     waitedRun := runCLI(t, project, "wait", accepted.Data.ID, "--timeout", "10s", "--json")
@@ -44,7 +44,7 @@ func TestInspectNamesTraceAndLogsFollow(t *testing.T) {
         t.Fatalf("status --refresh --json did not auto-inline failure log_tail: %+v", statusView)
     }
 
-    for _, args := range [][]string{{"status", accepted.Data.ID, "--local", "--json"}, {"status", "--name", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
+    for _, args := range [][]string{{"status", accepted.Data.ID, "--local", "--json"}, {"status", "--tag", "seed A 中文", "--tag", "ab", "--tag", "seed1", "--limit", "1", "--json"}} {
         if code, out := cli(t, project, args...); code != 0 || !bytes.Contains(out, []byte(accepted.Data.ID)) || !bytes.Contains(out, []byte("seed A 中文")) {
             t.Fatal(code, string(out))
         }

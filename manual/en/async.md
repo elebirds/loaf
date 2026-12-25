@@ -268,7 +268,7 @@ loaf run --target gpu --wait --webhook https://hooks.example/loaf -- python3 tra
 Security and delivery rules:
 - The remote Supervisor owns configured run notifications for direct and
   queued work. It sends the POST after saving the terminal result; the payload
-  includes `job_key`, `name`, and `target` when set. The Supervisor scrubs
+  includes `job_key` and `target` when set. The Supervisor scrubs
   `WebhookBearer` before saving its terminal run result, and the queue ledger
   clears the request's bearer when it completes or is canceled.
 - `wait` sends no notifications. The host can act on the returned result.

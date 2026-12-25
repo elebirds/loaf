@@ -74,16 +74,12 @@ type addCommand struct {
 type checkCommand struct {
     Runner  bool          `help:"flag_runner" ux-group:"advanced"`
     Timeout time.Duration `default:"20s" help:"flag_timeout" value-type:"duration" ux-group:"advanced"`
-    Targets csvList       `help:"flag_check_targets" value-type:"csv"`
 }
 
 type syncCommand struct {
-    DryRun           bool     `help:"flag_dry_run"`
-    Mode             *string  `help:"flag_sync_mode" builtin-default:"mirror" config:"sync.mode"`
-    RespectGitignore *bool    `help:"flag_respect_gitignore" builtin-default:"true" config:"sync.respect_gitignore" ux-group:"conditions"`
-    Exclude          []string `sep:"none" help:"flag_sync_exclude" config:"sync.exclude" ux-group:"conditions"`
-    Checksum         *bool    `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
-    AllowLarge       *bool    `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
+    DryRun     bool  `help:"flag_dry_run"`
+    Checksum   *bool `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
+    AllowLarge *bool `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
 }
 
 type uploadCommand struct {
@@ -98,7 +94,6 @@ type runCommand struct {
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
     DryRun        bool           `help:"flag_run_dry"`
-    Name          string         `help:"flag_run_name"`
     Tag           []string       `sep:"none" help:"flag_run_tag"`
     JobKey        *string        `help:"flag_job_key"`
     Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
@@ -117,15 +112,12 @@ type runCommand struct {
 
 type psCommand struct {
     ID      string   `arg:"" optional:"" help:"run_id_arg" value-type:"run-id"`
-    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --name --tag --since --until"`
+    JobKey  *string  `help:"flag_job_key" conflicts-with:"run-id --limit --status --target --tag"`
     Limit   *int     `help:"flag_limit" builtin-default:"20"`
     Status  []string `sep:"none" help:"ps_flag_status" ux-group:"conditions"`
     Local   bool     `help:"flag_ps_local"`
     Refresh bool     `help:"flag_ps_refresh" ux-group:"advanced"`
-    Name    *string  `help:"ps_flag_name" ux-group:"conditions"`
     Tag     []string `sep:"none" help:"ps_flag_tag" ux-group:"conditions"`
-    Since   *string  `help:"ps_flag_since" ux-group:"conditions"`
-    Until   *string  `help:"ps_flag_until" ux-group:"conditions"`
 }
 
 type logsCommand struct {

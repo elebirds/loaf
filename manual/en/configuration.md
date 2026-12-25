@@ -20,7 +20,6 @@ max_runtime = "2h"
 EXPERIMENT_NAME = "baseline"
 
 [sync]
-mode = "mirror"                # Or "update" to keep removed/excluded remote files
 respect_gitignore = true
 max_file_size = "50MiB"        # Single-file guardrail (default 50MiB)
 max_total_size = "200MiB"      # Total selected-source guardrail (default 200MiB)
@@ -106,8 +105,8 @@ and bounded lock timeouts. Compatibility starts with formal `v1.0.0`; see
 
 ## Overrides and offline preview
 
-- Personal and project `sync.exclude` lists append in that order, followed by
-  `--exclude`. Sensitive files stay excluded. Use `--checksum` and
+- Personal and project `sync.exclude` lists append in that order.
+  `sync` and `run` both mirror the selected sources into the project cache. Sensitive files stay excluded. Use `--checksum` and
   `--allow-large` explicitly for a single transfer.
 - The project can override the personal `run.max_runtime`. Use `--max-runtime`
   for one run. The maximum is 168h and `0s` clears the limit.
@@ -119,8 +118,7 @@ and bounded lock timeouts. Compatibility starts with formal `v1.0.0`; see
 
 ```bash
 loaf run --dry-run --json -- python3 train.py
-loaf sync --dry-run --mode update
-loaf sync --respect-gitignore=false --exclude 'scratch/' --exclude '!small.pt' --json
+loaf sync --dry-run --json
 ```
 
 Help's `default` shows built-in values, not resolved project settings. Keep

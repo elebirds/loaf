@@ -14,14 +14,14 @@ import (
 
 // PSInput selects either one run or a bounded project history.
 type PSInput struct {
-    ID                         string
-    JobKey                     *string
-    Local                      bool
-    Refresh                    bool
-    Limit                      *int
-    Target, Name, Since, Until *string
-    Statuses, Tags             []string
-    Policy                     CallPolicy
+    ID             string
+    JobKey         *string
+    Local          bool
+    Refresh        bool
+    Limit          *int
+    Target         *string
+    Statuses, Tags []string
+    Policy         CallPolicy
 }
 
 // PSResult preserves distinct single-run, offline and list contracts.
@@ -38,7 +38,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         return PSResult{}, fault.Invalid("run-id/--job-key", "conflicting_arguments", "ps_selection")
     }
     single := in.ID != "" || in.JobKey != nil
-    if single && (in.Target != nil || in.Name != nil || in.Since != nil || in.Until != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
+    if single && (in.Target != nil || in.Limit != nil || in.Statuses != nil || in.Tags != nil) {
         selector := "run-id"
         if in.JobKey != nil {
             selector = "--job-key"
@@ -96,21 +96,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if limit < 1 || limit > 1000 {
         return PSResult{}, fault.Invalid("--limit", "out_of_range", "ps_invalid_limit")
     }
-    filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Name: value(in.Name), Tags: in.Tags, Refresh: in.Refresh}
-    for _, bound := range []struct {
-        input *string
-        dest  **time.Time
-    }{{in.Since, &filters.Since}, {in.Until, &filters.Until}} {
-        if bound.input == nil {
-            continue
-        }
-        parsed, err := time.Parse(time.RFC3339Nano, *bound.input)
-        if err != nil {
-            return PSResult{}, fault.Invalid("--since/--until", "invalid_type", "ps_invalid_time")
-        }
-        parsed = parsed.UTC()
-        *bound.dest = &parsed
-    }
+    filters := execution.HistoryFilters{Statuses: in.Statuses, Target: value(in.Target), Tags: in.Tags, Refresh: in.Refresh}
     if in.Target != nil && !config.ValidName(*in.Target) {
         return PSResult{}, fault.New("BAD_CONFIG", "invalid_target", nil)
     }

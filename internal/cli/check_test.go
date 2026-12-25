@@ -59,7 +59,7 @@ func TestCheckRendersSSHResourcesBilingualAndJSON(t *testing.T) {
     }
 }
 
-func TestMultiTargetCheckKeepsPartialResults(t *testing.T) {
+func TestCheckClassifiesFailure(t *testing.T) {
     o := fixture(t)
     o.Checker = checkStub(func(_ context.Context, target config.Target, _ string, _ bool) (ssh.Report, error) {
         if target.Destination == "secret-host" {
@@ -78,11 +78,11 @@ func TestMultiTargetCheckKeepsPartialResults(t *testing.T) {
         }
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "check", "--targets", "ok,bad", "--trace", "--lang", lang, "--json")
-        if code != 1 || stderr != "" || strings.Contains(out, `"message":""`) || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"failure_kind":"name_resolution"`) {
+        code, out, stderr := run(t, o, "check", "--target", "bad", "--trace", "--lang", lang, "--json")
+        if code != 1 || stderr != "" || strings.Contains(out, `"message":""`) || !strings.Contains(out, `"failure_kind":"name_resolution"`) {
             t.Fatal(code, out, stderr)
         }
-        code, out, stderr = run(t, o, "check", "--targets", "ok,bad", "--lang", lang)
+        code, out, stderr = run(t, o, "check", "--target", "bad", "--lang", lang)
         if code != 1 || stderr == "" || out == "" {
             t.Fatal(code, out, stderr)
         }

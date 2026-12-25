@@ -16,18 +16,15 @@ import (
 // HistoryFilters narrows saved submission attempts before querying their bound
 // machines. Status filtering happens after observation and never expands a scan.
 type HistoryFilters struct {
-    Statuses []string   `json:"statuses,omitempty"`
-    Target   string     `json:"target,omitempty"`
-    Since    *time.Time `json:"since,omitempty"`
-    Until    *time.Time `json:"until,omitempty"`
-    Name     string     `json:"name,omitempty"`
-    Tags     []string   `json:"tags,omitempty"`
-    Refresh  bool       `json:"refresh,omitempty"`
+    Statuses []string `json:"statuses,omitempty"`
+    Target   string   `json:"target,omitempty"`
+    Tags     []string `json:"tags,omitempty"`
+    Refresh  bool     `json:"refresh,omitempty"`
 }
 
-// Validate rejects unknown statuses and inverted, inclusive submission boundaries.
+// Validate rejects unknown statuses and invalid tags.
 func (f HistoryFilters) Validate() error {
-    if _, err := task.NormalizeRunMetadata(task.RunMetadata{Name: f.Name, Tags: f.Tags}); err != nil {
+    if _, err := task.NormalizeRunMetadata(task.RunMetadata{Tags: f.Tags}); err != nil {
         return err
     }
     for _, status := range f.Statuses {
@@ -36,9 +33,6 @@ func (f HistoryFilters) Validate() error {
         default:
             return fault.Invalid("--status", "invalid_value", "ps_invalid_status")
         }
-    }
-    if f.Since != nil && f.Until != nil && f.Since.After(*f.Until) {
-        return fault.Invalid("--since/--until", "conflicting_arguments", "ps_invalid_range")
     }
     return nil
 }
@@ -91,13 +85,6 @@ func (s Service) history(ctx context.Context, projectID string, filters HistoryF
     eligible := make([]task.RunRef, 0, len(refs))
     for _, ref := range refs {
         if filters.Target != "" && ref.Target != filters.Target {
-            continue
-        }
-        ts := refTimestamp(ref)
-        if filters.Since != nil && ts.Before(*filters.Since) || filters.Until != nil && ts.After(*filters.Until) {
-            continue
-        }
-        if filters.Name != "" && ref.Name != filters.Name {
             continue
         }
         matched := true

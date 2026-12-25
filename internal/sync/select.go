@@ -48,7 +48,6 @@ type Plan struct {
 
 // SelectOptions contains project exclusions, size guardrails, and private local storage paths.
 type SelectOptions struct {
-    Mode              string
     RespectGitignore  *bool
     Checksum          bool
     Exclude           []string
@@ -139,7 +138,7 @@ func Select(ctx context.Context, root string, o SelectOptions) (Plan, error) {
         return p, fault.Wrap("SOURCE_FAILED", "source_read", err)
     }
     root, p.Root = actual, actual
-    p.Policy, err = config.ResolveSync(config.SyncSettings{Mode: o.Mode, RespectGitignore: o.RespectGitignore, Exclude: o.Exclude})
+    p.Policy, err = config.ResolveSync(config.SyncSettings{RespectGitignore: o.RespectGitignore, Exclude: o.Exclude})
     if err != nil {
         return p, err
     }

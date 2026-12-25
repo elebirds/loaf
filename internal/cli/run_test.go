@@ -337,10 +337,10 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
 func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     o, remote := runFixture(t)
     o.Runs.Metadata = o.State
-    code, out, stderr := run(t, o, "run", "--max-runtime", "1ns", "--name", "Pilot 1",
+    code, out, stderr := run(t, o, "run", "--max-runtime", "1ns",
         "--job-key", "train/pilot-1", "--webhook", "https://example.invalid/terminal", "--json", "--", "true")
     if code != 0 || stderr != "" || remote.req.MaxRuntimeMillis != 1 || remote.req.JobKey != "train/pilot-1" ||
-        remote.req.Name != "Pilot 1" || remote.req.Target != "lab" || remote.req.WebhookURL != "https://example.invalid/terminal" {
+        remote.req.Target != "lab" || remote.req.WebhookURL != "https://example.invalid/terminal" {
         t.Fatal(code, out, stderr, remote.req)
     }
     launched := remote.req.RunID

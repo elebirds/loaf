@@ -42,17 +42,16 @@ loaf machine ssh-config --write   # 写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/co
 
 静态目标生成标准 `Host`/`HostName`/`User`/`Port`/`IdentityFile` 配置；云目标生成 `ProxyCommand "<loaf>" __ssh-proxy <alias>`，让终端和 IDE 动态解析实例地址和端口。[绑定 AutoDL 实例](cloud.md)时还会尝试授权本机默认公钥，供原生客户端登录。
 
-### 健康检查、Runner 部署与多目标诊断
+### 健康检查与 Runner 部署
 
 ```bash
 loaf check --json
 loaf check --runner
-loaf check --targets lab-a,lab-b --timeout 20s --trace --json
+loaf check --target lab --timeout 20s --trace --json
 ```
 
 - `loaf check` 对每台机器执行一次 SSH 探测，检查平台和工具，并报告 CPU、内存、磁盘和逐卡 GPU 数据。AutoDL 数据盘可写时显示其状态，能读取 GPU 计算进程数时一并显示。所有读数位于 [JSON](json.md) 的 `report` 中。
 - `--runner` 校验内置 Linux Runner，必要时才部署。不加此选项的 `check` 不安装 Runner。
-- `--targets` 并发检查 1–32 个别名（批量模式最多 4 并发）。
 
 需要新租或克隆 AutoDL GPU？见[显式使用 AutoDL 资源](cloud.md)。
 
@@ -65,7 +64,7 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait --pull --json -- pyt
 `loaf run` 自动完成前置检查、校验缓存的 Linux helper、按护栏同步工作代码、在项目锁下使用 CoW（`FICLONE`）创建独立工作副本、挂载 `shared_dirs`，并启动事件驱动的后台 Supervisor，无需事先 `init`、`check` 或 `sync`。
 
 `loaf run` 核心参数：
-- `--name` / `--tag`（可重复）：不可变本地标签，用于筛选和查询（`loaf status --tag sweep`）。
+- `--tag`（可重复）：不可变本地标签，用于筛选和查询（`loaf status --tag sweep`）。
 - `--job-key <key>`：项目级幂等键；重复提交返回 `JOB_KEY_EXISTS` 和 `error.existing_run_id`，不会再次启动。用 `loaf status --job-key KEY --json` 直接查询原任务。
 - `-e KEY=VALUE`／`--env KEY=VALUE`：在 `--` 之前重复传入，为本次任务设置环境变量。同名键以最后一次为准，覆盖 `[run.env]`；`-e KEY=` 可设为空值。Loaf 预览只显示变量名，不会把值写进结果或日志；请避免任务自己打印这些值。
 - `--direct` 仅本次绕过自动排队。
@@ -141,7 +140,7 @@ loaf wait r_A --pull --json         # 等待该任务并自动拉回产物
 - **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。读取 `log_tail`，更多日志用 `loaf logs ID`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。
 - **日志体积保护：** 远端 Supervisor 将 `output.log` 上限控制在 256 MiB（单次轮转为 `output.log.prev`），防止 `tqdm` 写爆系统盘。
-- **筛选历史：** `loaf status` 支持 `--status`、`--name`、`--tag`（可重复，全匹配）、`--target`、`--since`、`--until`（RFC3339）与 `--limit`（默认 20，范围 1–1000）。
+- **筛选历史。** `--target` 和 `--tag` 先筛选任务，多个标签需全部匹配。Loaf 最多检查 `--limit` 条（默认 20，范围 1–1000），再按 `--status` 过滤。
 - **等待任务。** 每个任务分别执行一次等待。读取 `data.status` 和 `data.timed_out`。超时返回 `WAIT_TIMEOUT`。超时、中断或断线后用 `loaf wait ID` 续等。取消等待或日志跟踪不会停止远端执行。下载失败时只需重试 `loaf pull ID`。
 
 ## 前台机器操作、交互 SSH 与端口转发
@@ -223,13 +222,13 @@ loaf sync --allow-large
 loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
 loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
 loaf status --tag ablation --tag seed1
-loaf sync --dry-run --respect-gitignore=false
+loaf sync --dry-run
 loaf run -- python3 train.py
 ```
 
-`run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path`、`--tag`、`--status`、`--exclude` 接收字面值并可重复传入（`--path` 不做通配符展开）。`check --targets`、`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。
+`run --` 或 `exec --` 之后的 `--json` 属于远端程序，不属于 Loaf。带引号的空字符串保留为空 argv 元素。`--path`、`--tag`、`--status` 接收字面值并可重复传入（`--path` 不做通配符展开）。`queue enable --gpus` 以及云命令的 `--gpu-model`、`--pool`、`--region` 支持 CSV 与重复选项；`--region=` 显式清空已配置地区。
 
-布尔显式覆盖使用 `--checksum=false` 或 `--respect-gitignore=false`。省略会继承低优先级配置，而显式 `false`、`0`、`0s` 和允许的空字符串会覆盖它们。时长必须带单位（`10s`、`30m`），内存下限使用 `GiB`，算力价格上限使用人民币十进制字符串。
+布尔显式覆盖使用 `--checksum=false`。省略会继承低优先级配置，而显式 `false`、`0`、`0s` 和允许的空字符串会覆盖它们。时长必须带单位（`10s`、`30m`），内存下限使用 `GiB`，算力价格上限使用人民币十进制字符串。
 
 需要在 `exec` 中使用 Shell 语法时，显式调用 Shell：
 

@@ -231,7 +231,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
         }
         return nil
     }
-    result, err := q.Projects.Run(ctx, RunInput{Name: "Pilot 1", JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")}, RunFeedback{})
+    result, err := q.Projects.Run(ctx, RunInput{JobKey: new("sweep/pilot-1"), MaxRuntime: new("90s")}, RunFeedback{})
     if err != nil {
         t.Fatal(err)
     }
@@ -253,8 +253,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
         t.Fatal("Run locator lost its frozen queue identity")
     }
     prepared, err := remote.store.Run(ctx, saved.ID)
-    if err != nil || prepared.Execution.JobKey != "sweep/pilot-1" || prepared.Execution.Name != "Pilot 1" ||
-        prepared.Execution.Target != "lab" || prepared.Execution.MaxRuntimeMillis != 90000 || prepared.Execution.AutoStop {
+    if err != nil || prepared.Execution.JobKey != "sweep/pilot-1" || prepared.Execution.Target != "lab" || prepared.Execution.MaxRuntimeMillis != 90000 || prepared.Execution.AutoStop {
         t.Fatalf("queued execution lost its run identity or limits: %+v %v", prepared.Execution, err)
     }
     runs, err := q.Projects.State.Runs(result.Run.Queue.ProjectID)

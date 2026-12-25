@@ -380,14 +380,6 @@ type checkResult struct {
     Error         *errorView            `json:"error,omitempty"`
 }
 
-type checkBatch struct {
-    Checks     []checkResult `json:"checks"`
-    Selected   int           `json:"selected"`
-    Completed  int           `json:"completed"`
-    Failed     int           `json:"failed"`
-    Unexamined int           `json:"unexamined"`
-}
-
 type pullRow struct {
     Result sources.PullResult `json:"result"`
     Error  *errorView         `json:"error,omitempty"`
@@ -428,14 +420,6 @@ func (p *presenter) stops(r client.StopBatch) stopBatch {
 
 func (p *presenter) check(r client.CheckResult) checkResult {
     return checkResult{r.Target, r.Report, r.Runner, r.Steps, r.ElapsedMillis, p.error(r.Error)}
-}
-
-func (p *presenter) checks(r client.CheckBatch) checkBatch {
-    out := checkBatch{Checks: []checkResult{}, Selected: r.Selected, Completed: r.Completed, Failed: r.Failed, Unexamined: r.Unexamined}
-    for _, row := range r.Checks {
-        out.Checks = append(out.Checks, p.check(row))
-    }
-    return out
 }
 
 func (p *presenter) pulls(r client.PullBatch) pullBatch {

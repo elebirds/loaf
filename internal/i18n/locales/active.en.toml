@@ -145,6 +145,8 @@ other = "SSH connection or remote operation failed."
 other = "Check the saved connection and host key with native ssh. JSON/non-TTY commands need a key, SSH agent, or shared SSH connection; a one-off password login does not authenticate later commands."
 [probe_failed]
 other = "The remote environment returned an invalid probe response. Check login scripts for unexpected stdout."
+[check_timeout]
+other = "Use a positive --timeout."
 [check_failed]
 other = "Environment check found required capabilities missing. Review the issues below."
 [internal_error]
@@ -295,22 +297,6 @@ other = "link target is missing or inaccessible"
 other = "link target is not selected"
 [sync_reason_special_file]
 other = "not a regular file or symbolic link"
-[sync_mode]
-other = "Sync mode must be mirror or update."
-[flag_sync_mode]
-other = "Select mirror or update; overrides project and global settings."
-[flag_respect_gitignore]
-other = "Honor Git tracking and ignore rules; use =false to disable."
-[flag_sync_exclude]
-other = "Append an exclusion pattern; repeat for multiple patterns."
-[sync_policy]
-other = "Sync mode: {{.Mode}}"
-[sync_mode_mirror]
-other = "mirror"
-[sync_mode_update]
-other = "update"
-[sync_update_warning]
-other = "Update mode leaves removed or newly excluded remote files in place."
 [sync_ignore_on]
 other = "Git ignore rules: enabled"
 [sync_ignore_off]
@@ -624,29 +610,17 @@ other = "This project still names the removed alias. Select another with loaf ma
 [ps_flag_status]
 other = "Keep observations with this status; repeat for alternatives. Query failures remain visible."
 
-[ps_flag_since]
-other = "Include saved submission attempts at or after this RFC3339 timestamp."
-
-[ps_flag_until]
-other = "Include saved submission attempts at or before this RFC3339 timestamp."
-
 [ps_flag_target]
 other = "Filter saved machine aliases in list mode; never redirect a run."
 
 [ps_invalid_status]
 other = "Status must be queued, starting, running, succeeded, failed, stopped, lost, or unknown; repeat --status for alternatives."
 
-[ps_invalid_time]
-other = "Submission time filters require an RFC3339 timestamp with a timezone, for example 2026-10-21T00:00:00Z."
-
-[ps_invalid_range]
-other = "--since must not be later than --until."
-
 [ps_invalid_limit]
 other = "status.limit and --limit must be between 1 and 1000; zero is not an unlimited query."
 
 [ps_list_only]
-other = "--status, --name, --tag, --since, --until, --target and --limit apply only to lists. Omit the run ID or --job-key."
+other = "--status, --tag, --target and --limit apply only to lists. Omit the run ID or --job-key."
 
 [ps_no_matches]
 other = "No matching observations in this bounded scan."
@@ -1309,7 +1283,7 @@ other = "run cleanup"
 other = "queue operation"
 
 [run_metadata_invalid]
-other = "Use a printable name of at most 128 characters and at most 16 nonempty tags of 64 characters each."
+other = "Use up to 16 printable, nonempty tags of at most 64 characters each."
 
 [run_metadata_immutable]
 other = "Saved task names and tags cannot be replaced."
@@ -1317,17 +1291,11 @@ other = "Saved task names and tags cannot be replaced."
 [run_metadata_unavailable]
 other = "Task annotation storage is unavailable."
 
-[flag_run_name]
-other = "Human-readable task name; does not replace the run ID."
-
 [flag_run_tag]
 other = "Task tag; repeat for multiple literal tags (selection requires all tags)."
 
 [flag_ps_local]
 other = "Read saved task facts only; do not connect or query execution status."
-
-[ps_flag_name]
-other = "Match the exact saved task name before querying."
 
 [ps_flag_tag]
 other = "Require this saved tag; repeat to require all tags."
@@ -1496,15 +1464,6 @@ other = "Selected {{.Count}} files, {{.Bytes}} source bytes under {{.Root}}."
 
 [run_preview_not_snapshot]
 other = "This is a local selection, not a source snapshot or transfer estimate; remote prerequisites remain unchecked."
-
-[flag_check_targets]
-other = "Check 1–32 distinct aliases, comma-separated; cannot combine with --target."
-
-[check_batch_flags]
-other = "Use a positive timeout and 1–32 distinct --targets without --target."
-
-[check_batch_partial]
-other = "Some target checks failed or were not examined; successful observations are retained."
 
 [operation_stage_inventory]
 other = "output inventory"
@@ -1736,9 +1695,6 @@ other = "Remote runtime limit: {{.Value}}"
 
 [preview_new_location]
 other = "assigned at submission, without allocating an ID in this preview"
-
-[preview_policies]
-other = "Sync: {{.Mode}}"
 
 [input_out_of_range]
 other = "{{.Argument}} is outside the supported numeric range."
@@ -2320,9 +2276,6 @@ other = "Provide a machine alias. Use loaf machine list to see saved machines."
 other = "SSH connection"
 [ux_b_found]
 other = "available"
-
-[ux_b_coverage]
-other = "Checked {{.Count}}/{{.Total}}; failed {{.Value}}; not checked {{.Matched}}."
 
 [ux_b_host_key_unknown]
 other = "Host key is not trusted"

@@ -162,7 +162,7 @@ loaf run --target gpu --wait --webhook https://hooks.example/loaf -- python3 tra
 ```
 
 安全与发送规则：
-- 直连和队列任务的配置通知均由远端 Supervisor 发送。它先保存终态，再发送含 `job_key`、`name`、`target`（已设置时）的通知。Supervisor 保存终态前清除记录中的 `WebhookBearer`；队列请求完成或取消时，账本也会清除对应 Token。
+- 直连和队列任务的配置通知均由远端 Supervisor 发送。它先保存终态，再发送含 `job_key` 和 `target`（已设置时）的通知。Supervisor 保存终态前清除记录中的 `WebhookBearer`；队列请求完成或取消时，账本也会清除对应 Token。
 - `wait` 不发送通知。宿主可根据等待结果恢复会话。
 - HTTP `POST` 超时为 10 秒，不跟随重定向；投递失败不改变任务状态或 `wait` 结果。
 - `bearer_env` 仅允许写在用户 `~/.config/loaf/config.toml` 中（禁止出现在仓库共享的 `loaf.toml`），且只保存环境变量名；Token 值不会写入 TOML 或公开输出，覆盖 Webhook URL 时也不会把原端点的 `bearer_env` 发往其他域名。

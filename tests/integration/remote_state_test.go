@@ -36,7 +36,7 @@ func (f *fixture) managedRemote(root string) {
 func (f *fixture) prepareRun(ctx context.Context, runner, root, projectID, runID string) {
     f.t.Helper()
     sender := ssh.Rsync{Client: f.client, Binary: f.client.RsyncBinary}
-    if _, err := sender.Sync(ctx, f.target, runner, f.t.TempDir(), ssh.SyncInput{Root: root, ProjectID: projectID, RunID: runID, Mode: "update"}, true); err != nil {
+    if _, err := sender.Sync(ctx, f.target, runner, f.t.TempDir(), ssh.SyncInput{Root: root, ProjectID: projectID, RunID: runID}, true); err != nil {
         f.t.Fatalf("prepareRun(%s): %v", runID, err)
     }
 }

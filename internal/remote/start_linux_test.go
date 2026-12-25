@@ -37,7 +37,7 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
     req := wire.Request{
         FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch",
         Root: root, ProjectID: "project", RunID: "duplicate", Args: []string{"/bin/true"},
-        JobKey: "pilot/1", Name: "Baseline", Target: "gpu", MaxRuntimeMillis: 30000, AutoStopDelayMillis: 1500,
+        JobKey: "pilot/1", Target: "gpu", MaxRuntimeMillis: 30000, AutoStopDelayMillis: 1500,
         WebhookBearer: "private",
     }
     dir := filepath.Join(root, "runs", req.RunID)
@@ -72,7 +72,7 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
     if exit != 0 || !resp.OK || resp.Record == nil || resp.Record.Status != "failed" || resp.Record.ExitCode == nil || *resp.Record.ExitCode != 7 {
         t.Fatalf("lost retained result on contended launch: exit=%d %s", exit, out.String())
     }
-    if public := resp.Record.Request; public.JobKey != req.JobKey || public.Name != req.Name || public.Target != req.Target ||
+    if public := resp.Record.Request; public.JobKey != req.JobKey || public.Target != req.Target ||
         public.MaxRuntimeMillis != req.MaxRuntimeMillis || public.AutoStopDelayMillis != req.AutoStopDelayMillis ||
         public.WebhookBearer != "" || len(public.Args) != 0 {
         t.Fatalf("unexpected public request: %+v", public)
@@ -81,7 +81,6 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
     for _, modify := range []func(*wire.Request){
         func(r *wire.Request) { r.Args = []string{"/bin/false"} },
         func(r *wire.Request) { r.JobKey += "/different" },
-        func(r *wire.Request) { r.Name += " different" },
         func(r *wire.Request) { r.Target += "-different" },
         func(r *wire.Request) { r.MaxRuntimeMillis++ },
         func(r *wire.Request) { r.AutoStopDelayMillis++ },
@@ -192,7 +191,7 @@ func TestExecuteRunDrainsPipeAfterLogWriteFails(t *testing.T) {
 
 func TestSuperviseSendsWebhookAfterSavingTerminalRecordWithoutBearer(t *testing.T) {
     dir, record := supervisorFixture(t, wire.Request{
-        Args: []string{"/bin/true"}, JobKey: "pilot/1", Name: "Baseline", Target: "gpu", WebhookBearer: "test-token",
+        Args: []string{"/bin/true"}, JobKey: "pilot/1", Target: "gpu", WebhookBearer: "test-token",
     })
     posted := make(chan webhook.Payload, 1)
     server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -228,7 +227,7 @@ func TestSuperviseSendsWebhookAfterSavingTerminalRecordWithoutBearer(t *testing.
     select {
     case got := <-posted:
         if got.Event != "run.completed" || got.RunID != record.Request.RunID || got.JobKey != record.Request.JobKey ||
-            got.Name != record.Request.Name || got.Target != record.Request.Target || got.Status != "succeeded" ||
+            got.Target != record.Request.Target || got.Status != "succeeded" ||
             got.ExitCode == nil || *got.ExitCode != 0 || got.AutoStopped || got.OccurredAt.IsZero() {
             t.Fatalf("unexpected webhook payload: %+v", got)
         }

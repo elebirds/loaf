@@ -298,12 +298,12 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     f.shell(`test ! -e "$HOME/canceled-run-started"`)
 
     // A failed direct preparation can still be fenced and cleaned when the target defaults to queue mode.
-    sourceFile(t, projA, "loaf.toml", "[sync]\nmode = 'update'\n")
     if code, out := cli(t, projA, "sync", "--json"); code != 0 {
         t.Fatalf("sync: exit=%d %s", code, out)
     }
-    f.shell(`touch "$1/cache/zz-unreadable"; chmod 000 "$1/cache/zz-unreadable"`, runs[0].RemoteDir)
+    f.shell(`chmod 500 "$1/runs"`, runs[0].RemoteDir)
     code, out := cli(t, projA, "run", "--direct", "--json", "--", "/bin/true")
+    f.shell(`chmod 700 "$1/runs"`, runs[0].RemoteDir)
     var prep struct {
         Data execution.View `json:"data"`
     }
@@ -311,7 +311,6 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatalf("expected unstarted preparation on copy failure: exit=%d %s", code, out)
     }
     clean(prep.Data.ID)
-    f.shell(`chmod 600 "$1/cache/zz-unreadable"; rm "$1/cache/zz-unreadable"`, runs[0].RemoteDir)
 }
 
 func TestQueueSupervisorLossReleasesSlot(t *testing.T) {

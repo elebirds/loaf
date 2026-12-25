@@ -44,10 +44,6 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
         limit := (time.Duration(r.MaxRuntimeMillis) * time.Millisecond).String()
         fmt.Fprintln(out, l.Text("preview_max_runtime", map[string]any{"Value": limit}))
     }
-    fmt.Fprintln(out, l.Text("preview_policies", map[string]any{"Mode": l.Text("sync_mode_" + r.Source.Policy.Mode)}))
-    if r.Source.Policy.Mode == "update" {
-        fmt.Fprintln(out, l.Text("sync_update_warning"))
-    }
     fmt.Fprintln(out, l.Text("run_preview_not_snapshot"))
 }
 

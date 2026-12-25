@@ -35,7 +35,7 @@ Use `--into DIR` to redirect them or if that project has moved.
 
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
-`name`, `tags`, `submission`, `queue_request_id`, `queue`, `phase`,
+`tags`, `submission`, `queue_request_id`, `queue`, `phase`,
 `completed_at`, `duration_millis`, `signal`, `reason`, `query_error`, `state_error`, `log`,
 `log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
 `cleanup_pending`, `last_observation`, `last_query_failure`, and `observed_at`.
@@ -113,7 +113,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
 | `pull ID [--into DIR]` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
 | `pull ID1 ID2 … [--into DIR]` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the original project’s `loaf-results` or `--into DIR` |
-| `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. Batch uses `checks[]` and counts. |
+| `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. |
 | `run --wait`, `wait ID` | Task `View` with `timed_out` (boolean), optional `pull` and `auto_stop` |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
 | `queue list/enable/disable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
@@ -192,7 +192,7 @@ or `SHUTDOWN_UNVERIFIED`. Never fall back to stopping the alias automatically.
   `JOB_KEY_EXISTS` (`error.existing_run_id` and the original run in `data`),
   `JOB_KEY_NOT_FOUND`,
   `OUTPUT_MISSING`, `RUN_CLEANED`, `RUN_NOT_FOUND`, `QUERY_PARTIAL`,
-  `WAIT_TIMEOUT`, `CHECK_PARTIAL`, `EXEC_FAILED`.
+  `WAIT_TIMEOUT`, `EXEC_FAILED`.
 - **Skipped automatic cloud shutdown (exit 1).** `QUEUE_NOT_IDLE`,
   `QUEUE_STATUS_UNAVAILABLE`, `MACHINE_NOT_IDLE` or `SHUTDOWN_UNVERIFIED`.
   Inspect `data.auto_stop` for `run` and `wait`.

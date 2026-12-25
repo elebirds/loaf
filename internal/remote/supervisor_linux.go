@@ -584,7 +584,6 @@ func sendRunWebhook(dir string, r *wire.RunRecord, bearer string, autoStopped bo
         Event:       "run.completed",
         RunID:       r.Request.RunID,
         JobKey:      r.Request.JobKey,
-        Name:        r.Request.Name,
         Target:      r.Request.Target,
         Status:      r.Status,
         ExitCode:    r.ExitCode,

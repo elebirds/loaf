@@ -52,15 +52,11 @@ func printSync(out io.Writer, r client.SyncResult, l *i18n.Localizer) {
     if r.SelectedBytes >= 1<<30 {
         fmt.Fprintln(out, l.Text("source_large_warning"))
     }
-    fmt.Fprintln(out, l.Text("sync_policy", map[string]any{"Mode": l.Text("sync_mode_" + r.Policy.Mode)}))
     ignore := "sync_ignore_on"
     if !r.Policy.RespectGitignore {
         ignore = "sync_ignore_off"
     }
     fmt.Fprintln(out, l.Text(ignore))
-    if r.Policy.Mode == "update" {
-        fmt.Fprintln(out, l.Text("sync_update_warning"))
-    }
     if r.ChangedFiles != nil {
         fmt.Fprintln(out, l.Text("sync_changes", map[string]any{"Count": *r.ChangedFiles}))
         fmt.Fprintln(out, l.Text("sync_cache", map[string]any{"Path": path.Join(r.RemoteDir, "cache")}))

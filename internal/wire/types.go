@@ -42,7 +42,6 @@ type Request struct {
     RunIDs                   []string          `json:"run_ids,omitempty"`
     QueueRequestID           string            `json:"queue_request_id,omitempty"`
     JobKey                   string            `json:"job_key,omitempty"`
-    Name                     string            `json:"name,omitempty"`
     Target                   string            `json:"target,omitempty"`
     AttemptedAt              *time.Time        `json:"attempted_at,omitempty"`
     Args                     []string          `json:"args,omitempty"`

@@ -24,9 +24,6 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
         state = localizedQueueState(v.Queue.State, l)
     }
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, state)
-    if v.Name != "" {
-        fmt.Fprintf(out, "  %q", v.Name)
-    }
     if len(v.Tags) > 0 {
         fmt.Fprintf(out, "  %v", v.Tags)
     }
@@ -205,9 +202,6 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
 // printRunRow keeps navigation compact without hiding errors or dated facts.
 func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, localizedRunState(v.Status, l))
-    if v.Name != "" {
-        fmt.Fprintf(out, "  %q", v.Name)
-    }
     printRunDuration(out, v, l)
     fmt.Fprintln(out)
     if !v.CreatedAt.IsZero() {

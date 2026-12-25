@@ -46,7 +46,7 @@ func (s *uploadTransfer) Upload(_ context.Context, target config.Target, runner,
 
 func TestUploadValidatesLocallyThenTransfersOnlyToDeclaredMount(t *testing.T) {
     root := t.TempDir()
-    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("shared_dirs=['data/']\n[sync]\nmode='mirror'\nmax_file_size='5B'\nmax_total_size='9B'\n"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("shared_dirs=['data/']\n[sync]\nmax_file_size='5B'\nmax_total_size='9B'\n"), 0600); err != nil {
         t.Fatal(err)
     }
     dir := filepath.Join(root, "input folder")

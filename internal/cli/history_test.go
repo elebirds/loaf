@@ -82,10 +82,6 @@ func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
     if code != 0 || list.Examined != 2 || list.Matched != 1 || !list.Truncated || list.Total != 4 || len(list.Runs) != 1 || list.Runs[0].ID != refs[1].ID || remote.calls != 2 {
         t.Fatal(code, list, remote.calls)
     }
-    code, list = psResult(t, o, "status", "--since", "2026-10-21T16:00:00+08:00", "--until", "2026-10-21T17:00:00+08:00", "--status", "failed", "--status", "succeeded")
-    if code != 0 || list.Eligible != 2 || list.Matched != 2 || list.Truncated || list.Filters.Since == nil || list.Filters.Since.Location() != time.UTC || list.Runs[0].ID != refs[1].ID || list.Runs[1].ID != refs[2].ID {
-        t.Fatal(code, list)
-    }
     for _, args := range [][]string{{"status", "--target", "retired"}, {"--target", "retired", "status"}} {
         code, list = psResult(t, o, args...)
         if code != 0 || list.Eligible != 1 || list.Matched != 1 || list.Runs[0].ID != refs[3].ID {
@@ -99,10 +95,10 @@ func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
     }
     for _, lang := range []string{"en", "zh-Hans"} {
         code, out, stderr := run(t, o, "--lang", lang, "status", "--help")
-        if code != 0 || stderr != "" || !strings.Contains(out, "--status") || !strings.Contains(out, "--target") || !strings.Contains(out, "RFC3339") {
+        if code != 0 || stderr != "" || !strings.Contains(out, "--status") || !strings.Contains(out, "--target") {
             t.Fatal(code, out, stderr)
         }
-        code, out, stderr = run(t, o, "--lang", lang, "status", "--since", "2027-01-01T00:00:00Z")
+        code, out, stderr = run(t, o, "--lang", lang, "status", "--tag", "absent")
         if code != 0 || stderr != "" || out == "" || strings.Contains(out, "<no value>") {
             t.Fatal(code, out, stderr)
         }
@@ -119,8 +115,7 @@ func TestPSPreferencesAndInvalidCombinations(t *testing.T) {
     }
     for _, args := range [][]string{
         {"status", "--limit", "0"}, {"status", "--status", "complete"}, {"status", "--status", "failed,succeeded"},
-        {"status", "--since", "2026-10-21"}, {"status", "--since", ""}, {"status", "--until", "yesterday"},
-        {"status", "--since", "2026-10-22T00:00:00Z", "--until", "2026-10-21T00:00:00Z"},
+        {"status", "--since", "2026-10-21T00:00:00Z"}, {"status", "--until", "2026-10-21T00:00:00Z"}, {"status", "--name", "x"},
         {"status", "--target", ""}, {"status", "--wait", "1s"},
     } {
         for _, lang := range []string{"en", "zh-Hans"} {

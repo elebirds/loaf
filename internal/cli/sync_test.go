@@ -174,7 +174,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
     if err := os.WriteFile(o.Config.ConfigFile, []byte(global), 0600); err != nil {
         t.Fatal(err)
     }
-    project := "[sync]\nmode = 'mirror'\nrespect_gitignore = false\nexclude = ['project.py']\n"
+    project := "[sync]\nrespect_gitignore = false\nexclude = ['project.py']\n"
     if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte(project), 0600); err != nil {
         t.Fatal(err)
     }
@@ -186,7 +186,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
     if err := os.WriteFile(filepath.Join(o.CWD, ".gitignore"), []byte("ignored.py\n"), 0600); err != nil {
         t.Fatal(err)
     }
-    code, out, stderr := run(t, o, "sync", "--dry-run", "--exclude", "command.py", "--json")
+    code, out, stderr := run(t, o, "sync", "--dry-run", "--json")
     var response struct {
         Data client.SyncResult `json:"data"`
     }
@@ -194,21 +194,12 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     p := response.Data.Policy
-    if p.Mode != "mirror" || p.RespectGitignore || strings.Join(p.Exclude, ",") != "global.py,project.py,command.py" || len(response.Data.Files) != 2 {
+    if p.RespectGitignore || strings.Join(p.Exclude, ",") != "global.py,project.py" || len(response.Data.Files) != 3 {
         t.Fatal(out)
     }
-    code, out, stderr = run(t, o, "sync", "--dry-run", "--mode", "update", "--respect-gitignore", "--json")
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &response) != nil || response.Data.Policy.Mode != "update" || !response.Data.Policy.RespectGitignore {
-        t.Fatal(code, out, stderr)
-    }
-    for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "--lang", lang, "sync", "--dry-run", "--mode", "update")
-        if code != 0 || stderr != "" || !strings.Contains(out, "update") || strings.Contains(out, "<no value>") {
-            t.Fatal(code, out, stderr)
-        }
-        code, out, stderr = run(t, o, "--lang", lang, "sync", "--dry-run", "--mode", "typo", "--json")
-        if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) {
-            t.Fatal(code, out, stderr)
+    for _, flag := range []string{"--mode=update", "--exclude=command.py", "--respect-gitignore=false"} {
+        if code, out, _ := run(t, o, "sync", "--dry-run", flag, "--json"); code != 2 {
+            t.Fatal(flag, code, out)
         }
     }
 }

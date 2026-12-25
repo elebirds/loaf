@@ -171,7 +171,6 @@ func machine(ctx context.Context, explicit, cwd string, state *local.Store, sett
 func (c *Projects) sourcePlan(ctx context.Context, root string, file config.ProjectFile, policy config.SyncPolicy) (sources.Plan, error) {
     shared := append([]string(nil), file.Shared...)
     return sources.Select(ctx, root, sources.SelectOptions{
-        Mode:              policy.Mode,
         RespectGitignore:  &policy.RespectGitignore,
         Checksum:          policy.Checksum,
         Exclude:           policy.Exclude,

@@ -56,12 +56,12 @@ IDE and terminal resolve the instance's current host and port. On AutoDL,
 [binding](cloud.md) also attempts to authorize your default public key for
 native clients.
 
-### Check health, runner deployment, and multi-target diagnostics
+### Check machine health and runner deployment
 
 ```bash
 loaf check --json
 loaf check --runner
-loaf check --targets lab-a,lab-b --timeout 20s --trace --json
+loaf check --target lab --timeout 20s --trace --json
 ```
 
 - `loaf check` uses one SSH probe per target to check the platform and tools
@@ -70,7 +70,6 @@ loaf check --targets lab-a,lab-b --timeout 20s --trace --json
   [JSON](json.md) puts these observations in `report`.
 - `--runner` verifies the bundled Linux helper and deploys it if needed.
   Plain `check` never installs it.
-- `--targets` checks 1–32 aliases concurrently (up to 4 at once in batch mode).
 
 Need an AutoDL GPU instead of a static SSH machine? See
 [Use AutoDL resources explicitly](cloud.md).
@@ -88,7 +87,7 @@ and launches an event-driven detached Supervisor. No prior `init`, `check`, or
 `sync` is required.
 
 Key flags on `loaf run`:
-- `--name` / `--tag` (repeatable): immutable local metadata for filtering and
+- `--tag` (repeatable): immutable local metadata for filtering and
   listing (`loaf status --tag sweep`).
 - `--job-key <key>`: idempotent project-scoped claim. Re-submitting the same
   key returns `JOB_KEY_EXISTS` and `error.existing_run_id`. Check the original
@@ -227,9 +226,9 @@ Use `status ID --local` to find the submitting directory without SSH.
 - **Capped remote logs:** The remote Supervisor caps `output.log` at 256 MiB
   (rotating once to `output.log.prev`) so chatty progress bars never fill a
   small system disk.
-- **Filtering history:** Filter `loaf status` with `--status`, `--name`,
-  `--tag` (repeatable, AND-matched), `--target`, `--since`, `--until`
-  (RFC3339), and `--limit` (default 20, range 1–1000).
+- **Filtering history.** `--target` and repeated `--tag` flags narrow the selection.
+  Loaf checks up to `--limit` runs (default 20, range 1–1000) and then filters
+  by `--status`. All supplied tags must match.
 - **Waiting.** Start one wait per ID. Read `data.status` and `data.timed_out`.
   A timeout returns `WAIT_TIMEOUT`.
   Resume with `loaf wait ID` after a timeout, interruption or connection failure.
@@ -365,18 +364,18 @@ private OpenSSH ControlMaster.
 loaf run -- python3 train.py --label 'seed 1' --rate -1 --json
 loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'
 loaf status --tag ablation --tag seed1
-loaf sync --dry-run --respect-gitignore=false
+loaf sync --dry-run
 loaf run -- python3 train.py
 ```
 
 `--json` after the `run --` or `exec --` separator belongs to the remote
 program, not Loaf. Quoted empty strings remain empty argv elements. `--path`,
-`--tag`, `--status`, and `--exclude` take literal values and repeat for
-multiple items (no glob expansion on `--path`). `check --targets`,
-`queue enable --gpus`, and cloud `--gpu-model`, `--pool`, and `--region` accept
+`--tag`, and `--status` take literal values and repeat for
+multiple items (no glob expansion on `--path`). `queue enable --gpus`
+and cloud `--gpu-model`, `--pool`, and `--region` accept
 CSV and repeated flags; `--region=` explicitly clears configured regions.
 
-Boolean overrides use `--checksum=false` or `--respect-gitignore=false`.
+Boolean overrides use `--checksum=false`.
 Omission inherits lower-precedence settings; explicit `false`, `0`, `0s`, and
 valid empty strings override them. Durations require units (`10s`, `30m`),
 memory floors use `GiB`, and compute price caps are decimal CNY strings.

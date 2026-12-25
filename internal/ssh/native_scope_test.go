@@ -69,7 +69,7 @@ func TestNativePrivateConnectionWithRsync(t *testing.T) {
     const projectID = "p_0123456789abcdef01234567"
     const runID = "r_0123456789abcdef01234567"
     sender := Rsync{Client: client, Binary: "rsync"}
-    if _, err := sender.Sync(ctx, target, runner, source, SyncInput{Root: root, ProjectID: projectID, RunID: runID, Mode: "mirror", Paths: []string{name, "payload.bin"}}, true); err != nil {
+    if _, err := sender.Sync(ctx, target, runner, source, SyncInput{Root: root, ProjectID: projectID, RunID: runID, Paths: []string{name, "payload.bin"}}, true); err != nil {
         t.Fatal(err)
     }
     req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Root: root, ProjectID: projectID, RunID: runID, Args: []string{"/bin/sh", "-c", "mkdir outputs; cp " + Quote(name) + " outputs/a-result.txt; cp payload.bin outputs/z-payload.bin"}}

@@ -22,10 +22,6 @@ func checkState(row checkResult, l *i18n.Localizer) string {
     return l.Text("check_step_state_verified")
 }
 
-func checkCoverage(batch checkBatch, l *i18n.Localizer) string {
-    return l.Text("ux_b_coverage", map[string]any{"Count": batch.Completed + batch.Failed, "Total": batch.Selected, "Value": batch.Failed, "Matched": batch.Unexamined})
-}
-
 func printCheck(out io.Writer, row checkResult, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s — %s\n", row.Target, checkState(row, l))
     if row.Error != nil {
@@ -132,13 +128,6 @@ func probeGiB(value *int64, l *i18n.Localizer) string {
         return l.Text("probe_unknown")
     }
     return fmt.Sprintf("%.2f", float64(*value)/(1<<30))
-}
-
-func printCheckBatch(out io.Writer, batch checkBatch, l *i18n.Localizer) {
-    for _, row := range batch.Checks {
-        printCheck(out, row, l)
-    }
-    fmt.Fprintln(out, checkCoverage(batch, l))
 }
 
 func checkDisplay(text string) string {

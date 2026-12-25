@@ -13,7 +13,6 @@ type Request struct {
     TargetID      string     `json:"target_id"`
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
-    Name          string     `json:"name,omitempty"`
     Tags          []string   `json:"tags,omitempty"`
     State         string     `json:"state"`
     Sequence      uint64     `json:"sequence"`
@@ -45,7 +44,6 @@ type Execution struct {
     Version                  string            `json:"version"`
     Root                     string            `json:"root"`
     JobKey                   string            `json:"job_key,omitempty"`
-    Name                     string            `json:"name,omitempty"`
     Target                   string            `json:"target,omitempty"`
     Args                     []string          `json:"args"`
     Setup                    string            `json:"setup,omitempty"`

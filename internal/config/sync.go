@@ -14,7 +14,6 @@ const (
 
 // SyncSettings holds optional overrides. Pointers distinguish explicit false/zero from unset.
 type SyncSettings struct {
-    Mode             string   `toml:"mode,omitempty"`
     RespectGitignore *bool    `toml:"respect_gitignore,omitempty"`
     Checksum         *bool    `toml:"-"`
     AllowLarge       *bool    `toml:"-"`
@@ -25,7 +24,6 @@ type SyncSettings struct {
 
 // SyncPolicy is the effective strategy, independent of transfer implementation.
 type SyncPolicy struct {
-    Mode              string   `json:"mode"`
     RespectGitignore  bool     `json:"respect_gitignore"`
     Checksum          bool     `json:"checksum"`
     AllowLarge        bool     `json:"allow_large,omitempty"`
@@ -74,7 +72,6 @@ func ParseByteSize(raw string) (int64, error) {
 // Scalars override individually; exclusions append (supporting ! negation).
 func ResolveSync(layers ...SyncSettings) (SyncPolicy, error) {
     result := SyncPolicy{
-        Mode:              "mirror",
         RespectGitignore:  true,
         Checksum:          false,
         MaxFileSizeBytes:  DefaultMaxSyncFileBytes,
@@ -82,12 +79,6 @@ func ResolveSync(layers ...SyncSettings) (SyncPolicy, error) {
         Exclude:           []string{},
     }
     for _, layer := range layers {
-        if layer.Mode != "" {
-            if layer.Mode != "mirror" && layer.Mode != "update" {
-                return result, fault.New("BAD_CONFIG", "sync_mode", nil)
-            }
-            result.Mode = layer.Mode
-        }
         if layer.RespectGitignore != nil {
             result.RespectGitignore = *layer.RespectGitignore
         }

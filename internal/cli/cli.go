@@ -297,7 +297,7 @@ func (p *presenter) finish(data any, err error) int {
             p.nextActions = []nextAction{action}
         }
     } else if isRun && p.command == "run" && view != nil && run.Reason == "NOT_SUBMITTED" {
-        p.nextActions, actionErr = p.runSyncFailure(run, view)
+        p.runSyncFailure(run, view)
     } else if isRun && view != nil && view.Code == "WAIT_TIMEOUT" {
         var next nextAction
         next, actionErr = newNextAction("wait_run", []string{"loaf", "wait", run.ID}, false)

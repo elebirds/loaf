@@ -187,7 +187,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = start(root); err != nil {
             return result, err
         }
-    case "prepare":
+    case "enqueue":
         r := command.Request
         if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || req.AutoStop || req.AutoStopDelayMillis != 0 {
             return result, errors.New("QUEUE_BAD_REQUEST")
@@ -196,60 +196,29 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = validateQueueExecution(*r, req); err != nil {
             return result, err
         }
-        activity, err := lockMachineActivity(false)
-        if err != nil {
-            return result, errors.New("QUEUE_CAPACITY_BUSY")
-        }
-        defer activity.Close()
-        prepared, prepareErr := store.Prepare(ctx, *r, req)
-        request(prepared)
-        if prepareErr != nil {
-            return result, prepareErr
-        }
-        if prepared.Request.State != "preparing" {
-            return result, errors.New("QUEUE_REQUEST_EXISTS")
-        }
-        if err = claimQueuedRun(root, prepared.Request.RunID); err != nil {
-            return result, err
-        }
-    case "show", "enqueue":
-        if command.Action == "show" {
-            if err = validateObservation(req); err != nil {
-                return result, err
-            }
-            if err = store.WaitForDispatch(ctx, req.RunID, time.Duration(req.WaitMillis)*time.Millisecond); err != nil {
-                return result, err
-            }
-        }
-        e, entryErr := store.Run(ctx, req.RunID)
-        if entryErr != nil {
-            return result, entryErr
-        }
-        if e.Request.ProjectID != req.ProjectID || e.Execution.Root != req.Root || e.Request.TargetID != command.TargetID {
-            return result, errors.New("QUEUE_IDENTITY_MISMATCH")
-        }
-        request(e)
-        if command.Action == "show" {
-            break
-        }
-        runReq := queuedExecution(e, "status")
-        dir, pathErr := runPath(runReq)
+        dir, pathErr := runPath(req)
         if pathErr != nil {
             return result, pathErr
         }
-        lock, lockErr := lockProject(e.Execution.Root)
+        lock, lockErr := lockProject(req.Root)
         if lockErr != nil {
             return result, lockErr
         }
         defer lock.Close()
+        if err = preparationAvailability(req); err != nil {
+            return result, err
+        }
         record, readErr := read(dir)
         if readErr != nil {
             return result, readErr
         }
-        if record.Phase != "prepared" || record.SupervisorPID != 0 {
+        if record.Phase != "prepared" || record.SupervisorPID != 0 || record.Request.Version != req.Version {
             return result, errors.New("QUEUE_INPUT_NOT_PREPARED")
         }
-        admitted, admitErr := store.Admit(ctx, req.RunID)
+        if err = claimQueuedRun(root, r.RunID); err != nil {
+            return result, err
+        }
+        admitted, admitErr := store.Enqueue(ctx, *r, req)
         request(admitted)
         if admitErr != nil {
             return result, admitErr
@@ -257,6 +226,22 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = start(root); err != nil {
             return result, err
         }
+    case "show":
+        if err = validateObservation(req); err != nil {
+            return result, err
+        }
+        if err = store.WaitForDispatch(ctx, req.RunID, time.Duration(req.WaitMillis)*time.Millisecond); err != nil {
+            return result, err
+        }
+        e, err := store.Run(ctx, req.RunID)
+        if err != nil {
+            return result, err
+        }
+        if e.Request.ProjectID != req.ProjectID || e.Execution.Root != req.Root || e.Request.TargetID != command.TargetID {
+            return result, errors.New("QUEUE_IDENTITY_MISMATCH")
+        }
+        request(e)
+        return result, nil
     case "list":
         entries, more, listErr := store.List(ctx, command.Limit)
         if listErr != nil {
@@ -550,6 +535,9 @@ func QueueRunGuard(req wire.Request, launching bool) error {
     } else if err != nil {
         return errors.New("QUEUE_UNSAFE_STATE")
     }
+    if !launching {
+        return errors.New("QUEUE_NO_START")
+    }
     identity, err := queueIdentity("")
     if err != nil {
         return err
@@ -569,19 +557,12 @@ func QueueRunGuard(req wire.Request, launching bool) error {
     if e.Request.ProjectID != req.ProjectID || e.Execution.Root != req.Root {
         return errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    if launching {
-        if e.Request.State != "dispatching" || !e.Attempted {
-            return errors.New("QUEUE_NO_START")
-        }
-        if req.QueueTargetID != e.Request.TargetID || req.AttemptedAt == nil || e.Request.AttemptedAt == nil || !req.AttemptedAt.Equal(*e.Request.AttemptedAt) {
-            return errors.New("QUEUE_IDENTITY_MISMATCH")
-        }
-        expected := queuedExecution(e, "launch")
-        if !sameExecution(expected, req) {
-            return errors.New("QUEUE_IDENTITY_MISMATCH")
-        }
-    } else if e.Request.State != "preparing" {
+    if e.Request.State != "dispatching" || e.Request.AttemptedAt == nil {
         return errors.New("QUEUE_NO_START")
+    }
+    if req.QueueTargetID != e.Request.TargetID || req.AttemptedAt == nil || !req.AttemptedAt.Equal(*e.Request.AttemptedAt) ||
+        !sameExecution(queuedExecution(e, "launch"), req) {
+        return errors.New("QUEUE_IDENTITY_MISMATCH")
     }
     return nil
 }
@@ -808,14 +789,7 @@ func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) coordinator.Out
     if ctx.Err() != nil {
         return coordinator.Outcome{}
     }
-    req := queuedExecution(e, "launch")
-    if err := QueueRunGuard(req, true); err != nil {
-        if code, permanent := permanentQueueRunError(err); permanent {
-            return coordinator.Outcome{Terminal: true, Code: code}
-        }
-        return coordinator.Outcome{Code: "QUEUE_NO_START"}
-    }
-    r, err := Handle(req)
+    r, err := Handle(queuedExecution(e, "launch"))
     return queueOutcomeWithError(e, r, err)
 }
 
@@ -847,7 +821,7 @@ func queueOutcome(e queuestate.Entry, r *wire.RunRecord) coordinator.Outcome {
     if r.Phase == "prepared" && len(r.Request.Args) == 0 {
         return coordinator.Outcome{Code: "QUEUE_DISPATCH_UNCONFIRMED"}
     }
-    if !sameExecution(r.Request, queuedExecution(e, "launch")) {
+    if e.Request.State != "submitted" && !sameExecution(r.Request, queuedExecution(e, "launch")) {
         return coordinator.Outcome{Code: "QUEUE_RUN_MISMATCH"}
     }
     if r.Request.QueueTargetID != e.Request.TargetID || r.Request.AttemptedAt == nil || e.Request.AttemptedAt == nil || !r.Request.AttemptedAt.Equal(*e.Request.AttemptedAt) {

@@ -222,13 +222,10 @@ other = "not submitted"
 other = "No launch request was sent. {{.Value}}"
 
 [run_sync_not_enqueued]
-other = "Queue preparation was recorded, but no enqueue request was sent. {{.Value}}"
+other = "No enqueue request was sent. {{.Value}}"
 
 [run_sync_key_claimed]
 other = "Job key {{.Value}} is bound to {{.ID}}. Use a new key for a new attempt."
-
-[run_next_cancel_preparation]
-other = "To abandon this queue preparation, run {{.Value}}."
 
 [sync_new_directory]
 other = "Use machine add --remote-dir to choose another storage root. Keep the existing remote directory intact."
@@ -1606,9 +1603,6 @@ other = "Resume dispatch from the saved queue."
 
 [flag_queue_slots]
 other = "Positive concurrent-task limit shared by this machine and remote user."
-
-[queue_state_preparing]
-other = "preparing input"
 
 [queue_state_queued]
 other = "queued"

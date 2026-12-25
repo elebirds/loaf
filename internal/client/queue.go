@@ -131,8 +131,6 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, request wire.Request
             return result, err
         }
         return result, queueFailure("QUEUE_ENQUEUE_UNCONFIRMED", err)
-    case "prepare":
-        return result, queueFailure("QUEUE_PREPARATION_UNCONFIRMED", err)
     case "cancel":
         return result, queueFailure("QUEUE_CANCEL_UNCONFIRMED", err)
     default:
@@ -151,7 +149,7 @@ func queueFault(code string, cause error) *fault.Error {
     }
     f := fault.Wrap(code, message, cause)
     f.Params = map[string]any{"Code": code}
-    if code == "QUEUE_ENQUEUE_UNCONFIRMED" || code == "QUEUE_PREPARATION_UNCONFIRMED" {
+    if code == "QUEUE_ENQUEUE_UNCONFIRMED" {
         f.Message = "queue_submission_unknown"
         f.Hint = "submission_query"
     }
@@ -231,13 +229,7 @@ func (q *Queues) queueStatus(ctx context.Context, ref task.RunRef, batch bool) (
     return *result.Status, nil
 }
 
-func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, launch wire.Request, batch bool) error {
-    launch.Queue = &queue.Command{Action: "prepare", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
-    _, err := q.call(ctx, ref, launch, batch)
-    return err
-}
-
-func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (execution.View, error) {
+func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, launch wire.Request, batch bool) (execution.View, error) {
     saved := execution.SavedView(ref)
     if err := ctx.Err(); err != nil {
         return saved, err
@@ -250,12 +242,13 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (exec
         return saved, err
     }
     saved = execution.SavedView(ref)
-    admitted, err := q.call(ctx, ref, wire.Request{Queue: &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID}}, batch)
+    launch.Queue = &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
+    admitted, err := q.call(ctx, ref, launch, batch)
     saved.Queue = admitted.Request
     if err != nil {
         var rejected *fault.Error
         if !errors.As(err, &rejected) || strings.HasSuffix(rejected.Code, "_UNCONFIRMED") || rejected.Code == "QUEUE_RESPONSE_MISMATCH" ||
-            (admitted.Request != nil && admitted.Request.State != "preparing" && admitted.Request.State != "canceled") {
+            (admitted.Request != nil && admitted.Request.State != "canceled") {
             return saved, err
         }
         ref.Submission = "preparing"
@@ -283,9 +276,7 @@ func queueRequest(ref task.RunRef) queue.Request {
         RunID:         ref.ID,
         ProjectID:     ref.ProjectID,
         TargetID:      ref.QueueTargetID,
-        State:         "preparing",
         CreatedAt:     ref.CreatedAt,
-        UpdatedAt:     ref.CreatedAt,
     }
 }
 
@@ -315,7 +306,7 @@ func validAdmission(req queue.Request, ref task.RunRef) bool {
     switch req.State {
     case "dispatching":
         return req.AttemptedAt == nil || attempted
-    case "preparing", "queued", "canceled":
+    case "queued", "canceled":
         return req.AttemptedAt == nil
     case "unconfirmed", "submitted":
         return attempted

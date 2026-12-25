@@ -57,7 +57,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
         {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "status", id, "--local"}}},
         {name: "unconfirmed", view: execution.View{Submission: "uncertain", Status: "running"}, want: [][]string{{"loaf", "status", id}}},
         {name: "lost-enqueue", view: execution.View{Status: "queued", Submission: "uncertain", Ref: task.RunRef{QueueTargetID: "queue"}}, want: [][]string{{"loaf", "status", id}}},
-        {name: "lost-prepare", view: execution.View{Status: "unknown", Submission: "preparing", Ref: task.RunRef{QueueTargetID: "queue"}}, want: [][]string{{"loaf", "status", id}}},
+        {name: "preparing-queued", view: execution.View{Status: "unknown", Submission: "preparing", Ref: task.RunRef{QueueTargetID: "queue"}}, want: [][]string{{"loaf", "status", id, "--local"}}},
         {name: "query-failed", view: execution.View{Status: "unknown", QueryError: "SSH_FAILED"}, want: [][]string{{"loaf", "status", id}}},
         {name: "cleaned-success", view: execution.View{Status: "succeeded", CleanedAt: &now}},
         {name: "partial-deletion", view: execution.View{Status: "succeeded", CleanupPending: true}},
@@ -69,7 +69,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
                 t.Fatal(actions, err)
             }
             for i, action := range actions {
-                if tc.view.Submission == "preparing" && tc.view.Ref.QueueTargetID == "" && action.Kind != "status" {
+                if tc.view.Submission == "preparing" && action.Kind != "status" {
                     t.Fatal(action)
                 }
                 if !reflect.DeepEqual(action.Command, tc.want[i]) || action.RequiresConfirmation {

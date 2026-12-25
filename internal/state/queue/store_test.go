@@ -27,10 +27,10 @@ func newStore(t *testing.T) *Store {
     return s
 }
 
-func prepare(t *testing.T, s *Store, id, project string) Entry {
+func enqueue(t *testing.T, s *Store, id, project string) Entry {
     t.Helper()
     now := time.Now().UTC()
-    e, err := s.Prepare(context.Background(), queue.Request{FormatVersion: 1, ProjectID: project, RunID: id, TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
+    e, err := s.Enqueue(context.Background(), queue.Request{FormatVersion: 1, ProjectID: project, RunID: id, TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -40,14 +40,8 @@ func prepare(t *testing.T, s *Store, id, project string) Entry {
 func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "r_1", "project_1")
-    prepare(t, s, "r_2", "project_2")
-    if _, err := s.Admit(ctx, "r_2"); err != nil {
-        t.Fatal(err)
-    }
-    if _, err := s.Admit(ctx, "r_1"); err != nil {
-        t.Fatal(err)
-    }
+    enqueue(t, s, "r_2", "project_2")
+    enqueue(t, s, "r_1", "project_1")
     selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 1 || selected[0].Request.RunID != "r_2" {
         t.Fatalf("selected=%v error=%v", selected, err)
@@ -73,6 +67,53 @@ func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     }
 }
 
+func TestPriorityRanksOnlyWaitingRunsAcrossProjects(t *testing.T) {
+    s := newStore(t)
+    ctx := t.Context()
+    enqueue(t, s, "running", "a")
+    if _, err := s.Reserve(ctx); err != nil {
+        t.Fatal(err)
+    }
+    for _, input := range []struct {
+        id, project string
+        priority    int
+    }{
+        {"low", "a", -1}, {"normal", "b", 0}, {"first", "b", 10}, {"second", "a", 10},
+    } {
+        r := queue.Request{FormatVersion: queue.Version, RunID: input.id, ProjectID: input.project, TargetID: s.TargetID, CreatedAt: time.Now().UTC(), Priority: input.priority}
+        if _, err := s.Enqueue(ctx, r, wire.Request{Version: "test", Root: "/" + input.project}); err != nil {
+            t.Fatal(err)
+        }
+    }
+    if got, err := s.Reserve(ctx); err != nil || len(got) != 0 {
+        t.Fatal("preempted an existing reservation", got, err)
+    }
+    list, more, err := s.List(ctx, 5)
+    if err != nil || more || len(list) != 5 || list[0].Request.RunID != "running" {
+        t.Fatal(list, more, err)
+    }
+    order := []string{"first", "second", "normal", "low"}
+    for i, id := range order {
+        r := list[i+1].Request
+        e, err := s.Run(ctx, id)
+        if err != nil || r.RunID != id || r.Position == nil || *r.Position != i+1 || e.Request.Position == nil || *e.Request.Position != i+1 {
+            t.Fatal(id, r, e.Request, err)
+        }
+    }
+    if err := s.CompleteByRunID(ctx, "running", "RUN_CLEANED"); err != nil {
+        t.Fatal(err)
+    }
+    for _, id := range order {
+        selected, err := s.Reserve(ctx)
+        if err != nil || len(selected) != 1 || selected[0].Request.RunID != id {
+            t.Fatal(id, selected, err)
+        }
+        if err := s.CompleteByRunID(ctx, id, "RUN_CLEANED"); err != nil {
+            t.Fatal(err)
+        }
+    }
+}
+
 func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
     ctx := t.Context()
     s := newStore(t)
@@ -80,10 +121,7 @@ func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
         t.Fatal(err)
     }
     for _, id := range []string{"r_z_oldest", "r_gap", "r_a_next", "r_tail"} {
-        prepare(t, s, id, "project")
-        if _, err := s.Admit(ctx, id); err != nil {
-            t.Fatal(err)
-        }
+        enqueue(t, s, id, "project")
     }
     if _, err := s.Cancel(ctx, "r_gap"); err != nil {
         t.Fatal(err)
@@ -108,26 +146,26 @@ func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
     }
 }
 
-func TestCanceledRequestRetainsNoStartAndPrivateFrozenInput(t *testing.T) {
+func TestCanceledRequestRetainsNoStart(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepared := prepare(t, s, "r_cancel", "project_1")
+    prepared := enqueue(t, s, "r_cancel", "project_1")
     if _, err := s.Cancel(ctx, "r_cancel"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Admit(ctx, "r_cancel"); err == nil {
+    if _, err := s.Enqueue(ctx, prepared.Request, prepared.Execution); err == nil {
         t.Fatal("canceled request readmitted")
     }
     if _, err := s.MarkAttempted(ctx, "r_cancel"); err == nil {
         t.Fatal("canceled request attempted")
     }
-    existing, err := s.Prepare(ctx, prepared.Request, prepared.Execution)
+    existing, err := s.Run(ctx, prepared.Request.RunID)
     if err != nil || existing.Request.State != "canceled" {
         t.Fatalf("identity was replaced: %v %v", existing.Request, err)
     }
     changed := prepared.Execution
     changed.Args = []string{"different"}
-    if _, err = s.Prepare(ctx, prepared.Request, changed); err == nil {
+    if _, err = s.Enqueue(ctx, prepared.Request, changed); err == nil {
         t.Fatal("frozen input replaced")
     }
 }
@@ -155,10 +193,8 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
     if _, err := s.ConfigureOptions(ctx, 2, gpus, 2, nil); err != nil {
         t.Fatal(err)
     }
-    prepare(t, s, "r_gpu1", "project_1")
-    prepare(t, s, "r_gpu2", "project_1")
-    _, _ = s.Admit(ctx, "r_gpu1")
-    _, _ = s.Admit(ctx, "r_gpu2")
+    enqueue(t, s, "r_gpu1", "project_1")
+    enqueue(t, s, "r_gpu2", "project_1")
     selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 2 {
         t.Fatalf("selected=%v err=%v", selected, err)
@@ -209,16 +245,11 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
 }
 
 func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
-    for _, state := range []string{"preparing", "queued", "dispatching", "submitted", "unconfirmed"} {
+    for _, state := range []string{"queued", "dispatching", "submitted", "unconfirmed"} {
         t.Run(state, func(t *testing.T) {
             ctx := t.Context()
             s := newStore(t)
-            r := prepare(t, s, "r_donor", "project").Request
-            if state != "preparing" {
-                if _, err := s.Admit(ctx, r.RunID); err != nil {
-                    t.Fatal(err)
-                }
-            }
+            r := enqueue(t, s, "r_donor", "project").Request
             if state == "dispatching" || state == "submitted" || state == "unconfirmed" {
                 if _, err := s.Reserve(ctx); err != nil {
                     t.Fatal(err)
@@ -272,7 +303,7 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 t.Fatalf("reset did not clear donor work: %+v %v", status, err)
             }
             want := "completed"
-            if state == "preparing" || state == "queued" {
+            if state == "queued" {
                 want = "canceled"
             }
             closed, err := reset.Run(ctx, r.RunID)
@@ -305,10 +336,7 @@ func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
                 t.Fatal(err)
             }
             for i := range tc.want {
-                r := prepare(t, s, fmt.Sprintf("r_gpu_%d", i), "project").Request
-                if _, err := s.Admit(ctx, r.RunID); err != nil {
-                    t.Fatal(err)
-                }
+                enqueue(t, s, fmt.Sprintf("r_gpu_%d", i), "project")
             }
             reserved, err := s.Reserve(ctx)
             if err != nil || len(reserved) != len(tc.want) {
@@ -352,10 +380,7 @@ func TestConfigureOptionsRejectsOversubscribedMultiGPUSlots(t *testing.T) {
 func TestTerminalConfirmAfterSupervisorCompletionIsIdempotent(t *testing.T) {
     ctx := t.Context()
     s := newStore(t)
-    r := prepare(t, s, "r_fast", "project").Request
-    if _, err := s.Admit(ctx, r.RunID); err != nil {
-        t.Fatal(err)
-    }
+    r := enqueue(t, s, "r_fast", "project").Request
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
@@ -376,17 +401,14 @@ func TestTerminalConfirmAfterSupervisorCompletionIsIdempotent(t *testing.T) {
     }
 }
 
-func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
-    for _, transition := range []string{"confirm", "fail", "complete", "clean_unstarted", "cancel", "rebind"} {
+func TestQueueDropsPrivateInputAfterHandoffOrTermination(t *testing.T) {
+    for _, transition := range []string{"submitted", "confirm", "fail", "complete", "clean_unstarted", "cancel", "rebind"} {
         t.Run(transition, func(t *testing.T) {
             s := newStore(t)
             ctx := t.Context()
             q := queue.Request{FormatVersion: queue.Version, ProjectID: "project", RunID: "r_scrub", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
             spec := wire.Request{Version: "test", Root: "/project", Args: []string{"train"}, WebhookURL: "https://example.invalid", WebhookBearer: "private-token"}
-            if _, err := s.Prepare(ctx, q, spec); err != nil {
-                t.Fatal(err)
-            }
-            if _, err := s.Admit(ctx, q.RunID); err != nil {
+            if _, err := s.Enqueue(ctx, q, spec); err != nil {
                 t.Fatal(err)
             }
             terminal := "completed"
@@ -403,6 +425,9 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
             }
             var err error
             switch transition {
+            case "submitted":
+                terminal = "submitted"
+                _, err = s.Confirm(ctx, q.RunID, false)
             case "confirm":
                 _, err = s.Confirm(ctx, q.RunID, true)
             case "fail":
@@ -419,12 +444,12 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
             }
             saved, err := s.Run(ctx, q.RunID)
             if err != nil || saved.Request.State != terminal || saved.Execution.WebhookBearer != "" ||
-                saved.Execution.WebhookURL != spec.WebhookURL || !slices.Equal(saved.Execution.Args, spec.Args) {
-                t.Fatalf("terminal state did not preserve scrubbed execution: %+v %v", saved, err)
+                saved.Execution.WebhookURL != "" || len(saved.Execution.Args) != 0 || saved.Execution.Root != spec.Root || saved.Execution.Version != spec.Version {
+                t.Fatalf("expected only the binding after handoff: %+v %v", saved, err)
             }
             var removed bool
-            if err := s.database.QueryRowContext(ctx, "SELECT json_type(execution,'$.webhook_bearer') IS NULL FROM queue_requests WHERE run_id=?", q.RunID).Scan(&removed); err != nil || !removed {
-                t.Fatalf("bearer field remains in SQLite: %v", err)
+            if err := s.database.QueryRowContext(ctx, "SELECT execution IS NULL FROM queue_requests WHERE run_id=?", q.RunID).Scan(&removed); err != nil || !removed {
+                t.Fatalf("launch payload remains in SQLite: %v", err)
             }
         })
     }
@@ -433,10 +458,7 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
 func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "r_fail", "project_1")
-    if _, err := s.Admit(ctx, "r_fail"); err != nil {
-        t.Fatal(err)
-    }
+    enqueue(t, s, "r_fail", "project_1")
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
@@ -470,8 +492,7 @@ func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
 func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "r_race", "project_1")
-    s.Admit(ctx, "r_race")
+    enqueue(t, s, "r_race", "project_1")
     other, err := Open(ctx, s.Path, Identity{Host: "host-user-1"}, true)
     if err != nil {
         t.Fatal(err)
@@ -526,10 +547,7 @@ func TestQueueDatabasePrivateAndUnknownSchemaUnchanged(t *testing.T) {
 func TestRemoteWaitReleasesLedgerAndHonorsCancellation(t *testing.T) {
     s := newStore(t)
     ctx := t.Context()
-    prepare(t, s, "r_wait", "project")
-    if _, err := s.Admit(ctx, "r_wait"); err != nil {
-        t.Fatal(err)
-    }
+    enqueue(t, s, "r_wait", "project")
     canceled, cancel := context.WithCancel(ctx)
     cancel()
     if err := s.WaitForDispatch(canceled, "r_wait", time.Minute); !errors.Is(err, context.Canceled) {
@@ -560,26 +578,17 @@ func TestQueueListOnlyCurrentWork(t *testing.T) {
     s := newStore(t)
     for i := 0; i < 25; i++ {
         id := fmt.Sprintf("r_history_%02d", i)
-        prepare(t, s, id, "project")
-        if _, err := s.Admit(ctx, id); err != nil {
-            t.Fatal(err)
-        }
+        enqueue(t, s, id, "project")
         if _, err := s.Cancel(ctx, id); err != nil {
             t.Fatal(err)
         }
     }
-    prepare(t, s, "r_active", "project")
-    if _, err := s.Admit(ctx, "r_active"); err != nil {
-        t.Fatal(err)
-    }
+    enqueue(t, s, "r_active", "project")
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"r_second", "r_first"} {
-        prepare(t, s, id, "project")
-        if _, err := s.Admit(ctx, id); err != nil {
-            t.Fatal(err)
-        }
+        enqueue(t, s, id, "project")
     }
     entries, more, err := s.List(ctx, 3)
     if err != nil || more {
@@ -619,13 +628,10 @@ func TestQueueListOnlyCurrentWork(t *testing.T) {
     }
     selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 1, err)
-    var persisted bool
-    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL FROM queue_requests WHERE run_id='r_first'").Scan(&persisted); err != nil || persisted {
-        t.Fatalf("derived rank was persisted: %v", err)
-    }
+
 }
 
-func TestCancelBeforePrepareRetainsNoStartIdentity(t *testing.T) {
+func TestCancelBeforeEnqueueRetainsNoStartIdentity(t *testing.T) {
     s := newStore(t)
     ctx := context.Background()
     r := queue.Request{FormatVersion: 1, RunID: "r_never_prepared", ProjectID: "project", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
@@ -638,11 +644,7 @@ func TestCancelBeforePrepareRetainsNoStartIdentity(t *testing.T) {
     if err != nil || again.Request.RunID != r.RunID {
         t.Fatal(again, err)
     }
-    delayed, err := s.Prepare(ctx, r, e)
-    if err != nil || delayed.Request.State != "canceled" {
-        t.Fatal("delayed prepare lost cancellation", delayed, err)
-    }
-    if _, err = s.Admit(ctx, r.RunID); err == nil {
+    if _, err = s.Enqueue(ctx, r, e); err == nil {
         t.Fatal("canceled input admitted")
     }
 }

@@ -37,9 +37,8 @@ func (c Coordinator) IdleShutdownReady(ctx context.Context, idle time.Duration) 
     if err != nil || status.Paused || threshold <= 0 || idle < threshold {
         return 0, err
     }
-    unfinished, err := c.Store.HasUnfinished(ctx)
-    if err != nil || unfinished {
-        return 0, err
+    if status.Queued > 0 || status.Reserved > 0 {
+        return 0, nil
     }
     return threshold, nil
 }
@@ -55,7 +54,7 @@ func (c Coordinator) Tick(ctx context.Context) error {
         if err = ctx.Err(); err != nil {
             return err
         }
-        if !e.Attempted {
+        if e.Request.AttemptedAt == nil {
             err = c.launch(ctx, e)
         } else {
             err = c.recordOutcome(ctx, e.Request.RunID, c.Runs.Observe(ctx, e), "QUEUE_EXECUTION_UNCONFIRMED")

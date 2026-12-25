@@ -101,13 +101,13 @@ SQLite layouts in v1.0:
   2 tables (`ownership`, `runs`).
 - **Remote machine queue database** (under `~/.local/share/loaf`):
   `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
-  for development and RC. **Schema 5**, 2 tables (`queue_owner`,
+  for development and RC. **schema 6**, 2 tables (`queue_owner`,
   `queue_requests`), with `FileControlPersistWAL`.
 
 SQL transactions cover short metadata updates only; they never span SSH, HTTP,
 file copying, or process lifetimes. `internal/state/queue.Store.Reserve`
-computes free capacity, selects queued rows in FIFO order
-(`ORDER BY sequence, id LIMIT ?`), assigns free GPU slots, and persists
+computes free capacity, selects queued rows by priority then arrival
+(`ORDER BY priority DESC, sequence LIMIT ?`), assigns free GPU slots, and persists
 reservations in a single SQLite transaction. The Coordinator launches
 after commit.
 

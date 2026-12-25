@@ -419,15 +419,9 @@ func TestProjectMismatchRecovery(t *testing.T) {
                 bytes.Contains(observed, []byte("SSH")) || bytes.Contains(observed, []byte("NOT_SUBMITTED")) {
                 t.Fatalf("a new query cannot attest to an earlier launch: %d %s", code, observed)
             }
-        } else {
-            if len(reply.Actions) != 1 || !reply.Actions[0].RequiresConfirmation ||
-                strings.Join(reply.Actions[0].Command, " ") != "loaf stop "+id || !strings.Contains(reply.Error.Message, "no enqueue request") {
-                t.Fatal(string(out))
-            }
-            stopped := runCLI(t, other, "stop", id, "--json")
-            if stopped.ID != id || !stopped.QueueCanceled() {
-                t.Fatalf("could not abandon queue preparation: %+v", stopped)
-            }
+        } else if len(reply.Actions) != 0 || !strings.Contains(reply.Error.Message, "No enqueue request") ||
+            len(queueCLI(t, other, "list").Requests) != 0 {
+            t.Fatalf("failed sync left queue work or requested cancellation: %s", out)
         }
         saved := runCLI(t, other, "status", id, "--local", "--json")
         if saved.ID != id || saved.Reason == "NOT_SUBMITTED" || saved.JobKey != mode {

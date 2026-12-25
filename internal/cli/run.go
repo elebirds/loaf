@@ -121,7 +121,7 @@ func printAutoStop(out io.Writer, a execution.AutoStopResult, l *i18n.Localizer)
 
 // A failed source transfer needs a local fix. Never reconstruct a private
 // launch command or suggest querying the same preparation to learn its cause.
-func (p *presenter) runSyncFailure(v execution.View, failure *errorView) ([]nextAction, error) {
+func (p *presenter) runSyncFailure(v execution.View, failure *errorView) {
     message := "run_sync_not_launched"
     if v.Ref.QueueTargetID != "" {
         message = "run_sync_not_enqueued"
@@ -131,14 +131,6 @@ func (p *presenter) runSyncFailure(v execution.View, failure *errorView) ([]next
         note := p.locale.Text("run_sync_key_claimed", map[string]any{"Value": v.JobKey, "ID": v.ID})
         failure.Hint = strings.TrimSpace(failure.Hint + " " + note)
     }
-    if v.Ref.QueueTargetID == "" {
-        return nil, nil
-    }
-    stop, err := newNextAction("cancel_preparation", []string{"loaf", "stop", v.ID}, true)
-    if err != nil {
-        return nil, err
-    }
-    return []nextAction{stop}, nil
 }
 
 // runNextActions gives humans and Agents the same explicit-ID continuation.
@@ -159,9 +151,9 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
     kind, argv := "status", []string{"loaf", "status", v.ID}
     if v.QueryError == "PROJECT_MISMATCH" {
         argv = append(argv, "--local")
-    } else if v.Submission == "uncertain" || v.Submission == "preparing" && v.Ref.QueueTargetID != "" && v.Queue == nil {
+    } else if v.Submission == "uncertain" {
         kind = "query"
-    } else if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
+    } else if v.Status == "queued" || (v.QueueState() != "" && v.Status == "unknown") {
         kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
     } else if v.Submission == "preparing" {
         argv = append(argv, "--local")

@@ -80,7 +80,7 @@ loaf run --job-key lr-1e-4 -e MODE=pilot --pull --json -- python3 train.py --lr 
 
 保留任务 ID。若 `loaf run` 在同步阶段返回 `NOT_SUBMITTED`，本次没有发送启动或入队请求。修正问题后可以提交新任务。已占用的 `--job-key` 仍绑定原 ID，重新提交时请使用新键。
 
-遇到 `PROJECT_MISMATCH` 时，保留原目录，用 `machine add --remote-dir` 指定其他存储根目录。队列模式下，如需放弃已登记的准备记录，获得授权后执行 `loaf stop ID`。
+遇到 `PROJECT_MISMATCH` 时，保留原目录，用 `machine add --remote-dir` 指定其他存储根目录。
 
 若 `submission` 为 `uncertain`，用 `loaf status ID --json` 查询原任务，不要重提。仅凭超时、查询失败或本地的 `preparing` 记录，无法判断任务是否启动。
 

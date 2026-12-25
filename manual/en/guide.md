@@ -123,8 +123,7 @@ starting a new run. A claimed `--job-key` stays with its original ID.
 Use a fresh key for an intentional new attempt.
 
 For `PROJECT_MISMATCH`, preserve the other project's directory. Select a
-different storage root with `machine add --remote-dir`. If authorized,
-abandon an unstarted queue preparation with `loaf stop ID`.
+different storage root with `machine add --remote-dir`.
 
 For `submission: "uncertain"`, check `loaf status ID --json` and keep the
 same ID. A timeout, a failed query or a saved `preparing` record alone

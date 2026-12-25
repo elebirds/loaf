@@ -34,7 +34,7 @@ loaf pull RUN_ID
 
 - **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 7**，4 张表（`meta`、`projects`、`runs`、`cloud_requests`）。
 - **远端项目数据库**（`<远端项目>/.loaf-control-v3/state.sqlite3`）：**schema 6**，2 张表（`ownership`、`runs`）。
-- **远端机器队列账本**：正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。均为 **schema 5**，2 张表（`queue_owner`、`queue_requests`）。
+- **远端机器队列账本**：正式 `1.x` 使用 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`。均为 **schema 6**，2 张表（`queue_owner`、`queue_requests`）。
 
 每个数据库均记录正式或开发兼容系列。把开发库复制到正式目录不会使其成为受支持的正式状态；任何未知系列或 schema 都会在写入前被拒绝。
 

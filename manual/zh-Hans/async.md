@@ -49,7 +49,7 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
 - `--slots` 设置机器上允许同时执行的队列任务槽位数（1–64）。
 - `--gpus` 指定队列管理的 GPU ID 列表；省略时远端 helper 会通过 `nvidia-smi` 自动探测 NVIDIA GPU。
 - `--gpus-per-slot` 默认取 `max(1, len(gpus)/slots)`（整数除法）。有 GPU 时，每槽卡数不能超过卡池大小。若 `slots * gpus_per_slot <= len(gpus)`，各槽位互不共享 GPU；超出时按 GPU 列表循环分配，让各卡均衡分担槽位。派发时选择空闲的 `slot_index`（`0..slots-1`）并设置该槽的 `CUDA_VISIBLE_DEVICES`，但不覆盖 `[run.env]` 或 `run -e` 的显式设置。无 GPU 时仅限制并发数。
-- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，尚未完成的入队准备、同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时。
+- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时。
 
 同一 SSH 用户／主机下的多个项目与别名共享这份容量账本。直接提交（`loaf run --direct`）和外部 SSH 进程不经过协作队列限流。
 
@@ -68,7 +68,7 @@ loaf run --target gpu --direct -- python3 quick_probe.py
 
 用 `--max-runtime`（或 `[run] max_runtime`）限制远端实际执行时长，默认 `0s` 表示不限制，上限 `168h`。排队与本地等待不计入执行时长。超限后由 Supervisor 停止进程组，返回 `status: "stopped"`、`reason: "MAX_RUNTIME_EXCEEDED"`。
 
-队列会在文件同步前登记准备记录。若 `run` 首次返回 `NOT_SUBMITTED`，该请求未进入 FIFO。如需放弃这条记录，获得授权后执行 `loaf stop ID`。取消准备记录不会释放任务键。入队结果未确认时，先用 `loaf status ID --json` 查询原任务。
+客户端在同步前保存 Run ID，工作副本就绪后才入队。若同步失败并返回 `NOT_SUBMITTED`，队列中没有需要取消的任务，任务键仍绑定原 ID。入队结果未确认时，先用 `loaf status ID --json` 查询原任务。
 
 队列任务是一等公民：
 - 用 `loaf status ID` 或 `loaf status --job-key KEY` 查询排队中和已派发的任务。加 `--local` 只读本地记录。
@@ -88,8 +88,8 @@ loaf queue reset --target gpu
 - `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与正在占用槽位和排队的任务、所属项目和 Run ID，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含实时计算的 FIFO `position`（从 1 开始）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。历史任务见 `loaf status`。
 - `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续按 FIFO 派发。
 - Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。查询不会启动调度或重绑账本。重启后若仍有任务，请执行 `queue resume`。
-- 在**克隆机**上，`queue enable` 仅在没有占位、排队或准备中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队与准备请求，保留历史且不重放这些请求。
-- 在**原主机**上，`queue reset` 保留排队与准备中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。
+- 在**克隆机**上，`queue enable` 仅在没有占位或排队中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队请求，保留历史且不重放这些请求。
+- 在**原主机**上，`queue reset` 保留排队中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。
 
 ## 取消排队任务与清理数据
 
@@ -137,7 +137,7 @@ loaf run --target gpu --auto-stop -- python3 train.py
 ```
 
 - **可触发关机的结果：** 任务成功、失败，或因 `MAX_RUNTIME_EXCEEDED` 被停止。手动停止、取消排队和 `lost` 均不触发关机。
-- **前台云关机。** `run --wait --auto-stop`、`run --pull --auto-stop` 和 `wait ID --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有入队准备、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
+- **前台云关机。** `run --wait --auto-stop`、`run --pull --auto-stop` 和 `wait ID --auto-stop` 都要求任务达到可关机终态且所需产物拉取成功。队列有占位或待运行请求（`QUEUE_NOT_IDLE`）、队列无法核实（`QUEUE_STATUS_UNAVAILABLE`）时跳过关机。即使没有启用队列，Loaf 也会在发出关机请求前复查原实例是否仍有排队任务、直连任务或传输。机器忙或无法确认空闲时跳过请求（`MACHINE_NOT_IDLE` 或 `SHUTDOWN_UNVERIFIED`）。这次检查无法保护独立 SSH 进程和检查后新开始的工作。共享机器建议统一使用经授权的队列空闲关机。
 - **云目标直连任务。** Supervisor 保存终态、发送可选 Webhook 后保留 60 秒兜底，然后等待正在进行的拉取完成并检查机器活动。前台拉取失败或跳过云关机时，客户端会尝试取消远端兜底。断线时可能无法确认取消结果。
 - **等待。** 取消等待、超时或查询失败均不发起关机。
 - **离手直连任务与空闲队列：** 带 `--auto-stop` 且省略 `--wait` 和 `--pull` 的直连任务在结束、发送可选 Webhook 并留出短暂拉取宽限期后执行远端 `shutdown`。空闲队列由 Coordinator 按配置的计时和队列 Webhook 关机。两者都不会把云凭据发送到远端。
@@ -194,7 +194,7 @@ loaf run --target gpu --wait -- python3 train.py
 | --- | --- | --- |
 | 任务定位、本地终态缓存、项目内唯一的任务键、云操作收据 | 本地 SQLite（`stable-v1/state.db`／`state-v4/state.db`，schema 7） | 保留在本地；`loaf status` 直接读取终态缓存，无需连旧机。 |
 | 远端权威任务控制状态 | 项目 `<remote-dir>/.loaf-control-v3/state.sqlite3`（schema 6，2 张表） | 随远端磁盘移除。 |
-| 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 5，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
+| 单机共享队列账本 | 正式 `1.x` 使用 SSH 用户的 `~/.local/share/loaf/queue-stable-v1/state.sqlite3`，开发版与 RC 使用 `~/.local/share/loaf/queue-v2/state.sqlite3`（schema 6，2 张表） | 随远端磁盘移除；克隆后按[上述条件](#查看暂停恢复与重置队列)重绑。 |
 | 工作副本、日志、产物、共享目录 | 项目 `runs/<run-id>/` 与 `shared/` | 仅保留已拉回本地（或已克隆到新实例）的文件。 |
 
 在释放或销毁远端实例前，请先确认任务结束并拉回所需产物（`loaf pull <run-id>`）。

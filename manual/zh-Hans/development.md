@@ -34,7 +34,7 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 
 `scripts/build.sh` 构建 Linux amd64 和 arm64 Runner，将其压缩成 `internal/bundle/assets/loaf-runner-linux-*.gz` 并嵌入 CLI。首次部署经 SSH 传输 gzip 流，校验解压后的大小，再原子发布到远端按版本命名的路径并校验身份。只有远端明确返回缺少 `gzip` 时，才改传未压缩的二进制。
 
-目标已部署匹配版本时，`run`、队列准备、`sync` 与 `upload` 通过精简的 `loaf-probe-4` 在一次 SSH 往返内完成前置检查和 Runner 精确版本校验。完整的 `check` 探针在同一份响应中返回工具和资源读数。rsync 和启动各自独立。
+目标已部署匹配版本时，`run`、`sync` 与 `upload` 通过精简的 `loaf-probe-4` 在一次 SSH 往返内完成前置检查和 Runner 精确版本校验。完整的 `check` 探针在同一份响应中返回工具和资源读数。rsync 和启动各自独立。
 
 ### 提交、状态 Schema 与清理
 
@@ -43,9 +43,9 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 v1.0 SQLite 布局：
 - **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 7**，4 张表（`meta`、`projects`、`runs`、`cloud_requests`），单次 CLI 生命周期复用连接池。
 - **远端项目数据库**（`.loaf-control-v3/state.sqlite3`）：**schema 6**，2 张表（`ownership`、`runs`）。
-- **远端机器队列库**（`~/.local/share/loaf` 下）：正式 `1.x` 用 `queue-stable-v1/state.sqlite3`，开发版与 RC 用 `queue-v2/state.sqlite3`。**schema 5**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
+- **远端机器队列库**（`~/.local/share/loaf` 下）：正式 `1.x` 用 `queue-stable-v1/state.sqlite3`，开发版与 RC 用 `queue-v2/state.sqlite3`。**schema 6**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
 
-SQL 事务只覆盖短元信息更新，绝不跨越 SSH、HTTP、文件拷贝或进程生命周期。`internal/state/queue.Store.Reserve` 在一次 SQLite 事务内计算空位、按 FIFO 取出待派发请求（`ORDER BY sequence, id LIMIT ?`）、分配 GPU 槽位并保存占位；Coordinator 在提交后才启动任务。
+SQL 事务只覆盖短元信息更新，绝不跨越 SSH、HTTP、文件拷贝或进程生命周期。`internal/state/queue.Store.Reserve` 在一次 SQLite 事务内计算空位、按优先级和入队顺序取出待派发请求（`ORDER BY priority DESC, sequence LIMIT ?`）、分配 GPU 槽位并保存占位；Coordinator 在提交后才启动任务。
 
 同步、Supervisor 生命周期与数据删除由 OS 锁保护。`Clean` 核验归属，并确认不存在活着的 Supervisor 或同一次开机的任务进程组；随后记录清理墓碑或 `no_start_at` 围栏并擦除私密请求体，最后通过 `os.OpenRoot` 仅删除 `runs/<id>`。
 

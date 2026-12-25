@@ -51,7 +51,9 @@ or owning state. Command details live in the public guide and nearby tests.
   `SIGUSR1` wakeup (verified via `coordinator.lock` and PID/start-time/boot-ID in
   `coordinator.pid`), assigns free `slot_index` and `CUDA_VISIBLE_DEVICES` from
   configured/detected GPUs, exits after 5 minutes idle, or runs `--idle-shutdown`.
-  Shutdown requires no unfinished admissions or active project locks, and sends
+  Enqueue only after sync and copy. The queue drops its private launch payload
+  once the Supervisor accepts it or the request ends. Shutdown requires no
+  unfinished admissions or active project locks, and sends
   any configured webhook first.
 
 ## Unified stop, clean and state schemas
@@ -78,10 +80,10 @@ or owning state. Command details live in the public guide and nearby tests.
   - Remote project SQLite: `<remote-project>/.loaf-control-v3/state.sqlite3`,
     schema 6, 2 tables (`ownership`, `runs`).
   - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
-    formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 5,
+    formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 6,
     2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
     Machine queue `enable` can rebind a clone only with no
-    reserved, queued, or preparing requests. Explicit `reset` closes all
+    reserved or queued requests. Explicit `reset` closes all
     unfinished donor requests on a clone; on the same host it refuses live or
     unconfirmed startup and keeps queued work. Use `queue resume` after reboot.
     Queries never rebind or wake the queue.

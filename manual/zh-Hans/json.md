@@ -125,7 +125,7 @@ loaf help run --json
 
 常见示例：
 - `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，直跑的准备记录建议 `status ID --local`（动作类型为 `status`）。任务键重复或提交结果未确认时建议查询原任务 `status ID`。已清理任务不建议数据操作。
-- 若本次返回 `NOT_SUBMITTED`，直跑不附加后续命令。队列模式提供 `cancel_preparation`（`loaf stop ID`，`requires_confirmation: true`），可放弃这条准备记录。
+- 同步失败返回 `NOT_SUBMITTED` 时没有入队，不附加后续命令。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
 - 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
 - `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。

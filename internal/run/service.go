@@ -59,8 +59,7 @@ type Service struct {
 // Admission checks the remote queue before any local claim or launch.
 type Admission interface {
     QueueTarget(context.Context, task.RunRef, bool) (string, error)
-    PrepareQueued(context.Context, task.RunRef, wire.Request, bool) error
-    Enqueue(context.Context, task.RunRef, bool) (View, error)
+    Enqueue(context.Context, task.RunRef, wire.Request, bool) (View, error)
 }
 
 // SubmitInput carries the execution and metadata resolved during local planning.
@@ -315,18 +314,13 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     }
     req.RunID, req.Root = ref.ID, ref.RemoteDir
     req.JobKey, req.Target = ref.JobKey, ref.Target
-    if ref.QueueTargetID != "" {
-        if err := in.Admission.PrepareQueued(ctx, ref, req, in.Batch); err != nil {
-            return SavedView(ref), err
-        }
-    }
     notify("syncing")
     prepared, err := s.SyncRun(ctx, ref, in.Plan, in.Batch)
     if err != nil {
         return prepared, err
     }
     if ref.QueueTargetID != "" {
-        return in.Admission.Enqueue(ctx, ref, in.Batch)
+        return in.Admission.Enqueue(ctx, ref, req, in.Batch)
     }
     if in.BeforeLaunch != nil {
         if err := in.BeforeLaunch(ctx, ref); err != nil {
@@ -506,7 +500,7 @@ func queueSnapshot(ref task.RunRef, admission *queue.Request, now time.Time) Vie
     v := view(ref, nil)
     v.Queue = admission
     switch admission.State {
-    case "queued", "preparing":
+    case "queued":
         v.Status = admission.State
     case "dispatching":
         v.Status = "queued"

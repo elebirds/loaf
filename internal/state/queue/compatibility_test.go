@@ -22,20 +22,9 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    var oldColumns int
-    if err := store.database.QueryRow("SELECT count(*) FROM pragma_table_info('queue_requests') WHERE name='gpu_ids'").Scan(&oldColumns); err != nil || oldColumns != 0 {
-        t.Fatal("fresh ledger contains the redundant GPU column", oldColumns, err)
-    }
-    // Existing ledgers can still contain the unused column.
-    if _, err := store.database.Exec("ALTER TABLE queue_requests ADD COLUMN gpu_ids TEXT NOT NULL DEFAULT '[]'"); err != nil {
-        t.Fatal(err)
-    }
     target := store.TargetID
     request := queue.Request{FormatVersion: 1, RunID: "r_old", ProjectID: "project", TargetID: target, CreatedAt: time.Now().UTC()}
-    if _, err = store.Prepare(ctx, request, wire.Request{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {
-        t.Fatal(err)
-    }
-    if _, err = store.Admit(ctx, request.RunID); err != nil {
+    if _, err = store.Enqueue(ctx, request, wire.Request{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
     store.Close()
@@ -49,10 +38,7 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
         t.Fatal(kept, err)
     }
     request.RunID = "r_new"
-    if _, err = store.Prepare(ctx, request, wire.Request{Version: "v1.1.0", Root: "/project", Args: []string{"true"}}); err != nil {
-        t.Fatal(err)
-    }
-    if _, err = store.Admit(ctx, request.RunID); err != nil {
+    if _, err = store.Enqueue(ctx, request, wire.Request{Version: "v1.1.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
     store.Close()
@@ -71,6 +57,22 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     var ownerVersion string
     if err = store.database.QueryRow("SELECT software_version FROM queue_owner").Scan(&ownerVersion); err != nil || ownerVersion != "v1.0.0" {
         t.Fatal("client rewrote the Coordinator origin", ownerVersion, err)
+    }
+}
+
+func TestPreviousQueueSchemaIsLeftUntouched(t *testing.T) {
+    s := newStore(t)
+    if _, err := s.database.Exec("PRAGMA user_version=5"); err != nil {
+        t.Fatal(err)
+    }
+    for _, write := range []bool{false, true} {
+        if _, err := Open(t.Context(), s.Path, Identity{Host: "host"}, write); err == nil || err.Error() != "QUEUE_BAD_SCHEMA" {
+            t.Fatalf("accepted prior queue format: %v", err)
+        }
+    }
+    var version int
+    if err := s.database.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+        t.Fatalf("old queue was modified: %d %v", version, err)
     }
 }
 

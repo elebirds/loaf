@@ -91,7 +91,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
   copies (`runs/<id>/work`), logs, and outputs remain ordinary files.
 - **Remote machine queue state:** Formal `1.x` uses
   `~/.local/share/loaf/queue-stable-v1/state.sqlite3`; development and RC use
-  `~/.local/share/loaf/queue-v2/state.sqlite3`. Both use **schema 5** with
+  `~/.local/share/loaf/queue-v2/state.sqlite3`. Both use **schema 6** with
   **2 tables** (`queue_owner`, `queue_requests`), storing GPU slot assignments
   (`slot_index`, `gpu_ids`) and `--idle-shutdown` policy.
 

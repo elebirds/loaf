@@ -74,10 +74,7 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
                 ProjectID: record.Request.ProjectID, RunID: record.Request.RunID, CreatedAt: record.CreatedAt,
             }
             spec := wire.Request{Version: wire.Version, Root: record.Request.Root, Args: args, WebhookBearer: "private"}
-            if _, err := store.Prepare(ctx, r, spec); err != nil {
-                t.Fatal(err)
-            }
-            if _, err := store.Admit(ctx, r.RunID); err != nil {
+            if _, err := store.Enqueue(ctx, r, spec); err != nil {
                 t.Fatal(err)
             }
             if _, err := store.Reserve(ctx); err != nil {

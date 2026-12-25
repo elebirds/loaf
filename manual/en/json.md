@@ -239,12 +239,10 @@ destructive actions.
 Examples:
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `status ID --local`
-  (saved direct preparation, kind `status`). A duplicate job key or an
+  (saved preparation, kind `status`). A duplicate job key or an
   unconfirmed submission points to `status ID` for the original run.
   Reclaimed runs omit data actions.
-- With `NOT_SUBMITTED`, direct runs omit follow-up commands. Queued runs
-  offer `cancel_preparation` (`loaf stop ID`, `requires_confirmation: true`)
-  to abandon the preparation.
+- Sync failures with `NOT_SUBMITTED` leave no queue entry and omit follow-up commands.
 - Eligible finished cloud runs may suggest `stop_instance` with explicit confirmation.
 - Standard `cloud start` returning `NO_STOCK` suggests `wait_gpu` first.
   Alias-based recovery also offers `start_no_gpu`

@@ -222,13 +222,10 @@ other = "未提交"
 other = "本次未发送启动请求。{{.Value}}"
 
 [run_sync_not_enqueued]
-other = "已登记队列准备记录，本次未发送入队请求。{{.Value}}"
+other = "未发送入队请求。{{.Value}}"
 
 [run_sync_key_claimed]
 other = "任务键 {{.Value}} 已绑定 {{.ID}}。如要重新提交，请使用新键。"
-
-[run_next_cancel_preparation]
-other = "如要放弃这条队列准备记录，请执行 {{.Value}}。"
 
 [sync_new_directory]
 other = "请用 machine add --remote-dir 选择其他存储根目录，保留原远端目录。"
@@ -1606,9 +1603,6 @@ other = "从持久队列恢复派发。"
 
 [flag_queue_slots]
 other = "此机器及远端用户共享的正数任务并发上限。"
-
-[queue_state_preparing]
-other = "准备输入中"
 
 [queue_state_queued]
 other = "等待派发"

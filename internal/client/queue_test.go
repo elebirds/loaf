@@ -79,11 +79,6 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
     case "status":
     case "enable":
         r.enabled = c
-    case "prepare":
-        req.Queue, req.Action = nil, "launch"
-        e, eErr := r.store.Prepare(ctx, *c.Request, req)
-        result.Request = &e.Request
-        err = eErr
     case "enqueue":
         if _, ok := r.transfer.snapshots[req.RunID]; !ok {
             return result, errors.New("input not transferred")
@@ -93,7 +88,8 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
                 return result, err
             }
         }
-        e, eErr := r.store.Admit(ctx, req.RunID)
+        req.Queue, req.Action = nil, "launch"
+        e, eErr := r.store.Enqueue(ctx, *c.Request, req)
         result.Request = &e.Request
         err = eErr
         if r.loseEnqueue {
@@ -222,7 +218,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     if result.Run == nil || result.Run.Queue == nil || result.Run.Queue.State != "queued" || result.Run.Submission != "queued" {
         t.Fatalf("admission status unexpected: %+v", result)
     }
-    if !slices.Equal(*remote.order, []string{"status", "prepare", "sync", "enqueue"}) {
+    if !slices.Equal(*remote.order, []string{"status", "sync", "enqueue"}) {
         t.Fatalf("unsafe order: %v", *remote.order)
     }
     os.WriteFile(filepath.Join(root, "input.txt"), []byte("changed"), 0600)
@@ -341,7 +337,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     }
 }
 
-func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing.T) {
+func TestQueueInterruptedSyncLeavesNoRemoteWork(t *testing.T) {
     q, remote, transfer, _, _ := queueClientFixture(t)
     ctx, cancel := context.WithCancel(t.Context())
     defer cancel()
@@ -351,7 +347,7 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
-    if slices.Contains(*remote.order, "enqueue") {
+    if busy, err := remote.store.HasUnfinished(t.Context()); err != nil || busy || slices.Contains(*remote.order, "enqueue") {
         t.Fatal("failed source was admitted")
     }
     ref := result.Run.Ref

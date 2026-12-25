@@ -409,11 +409,10 @@ func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
             b, ledger, transfer, _, _ := queueClientFixture(t)
             b.Projects.Settings.Targets["lab"] = config.Target{Cloud: &binding, RemoteBase: "/remote/projects"}
             NewQueueService(a, ledger)
-            // The queue counters are both zero until B finishes syncing. The
-            // machine probe must also see its unfinished admission.
+            // During sync the machine activity lock protects B before enqueue.
             remote.checkIdle = func(ctx context.Context, target config.Target, runner string) error {
                 busy, err := ledger.store.HasUnfinished(ctx)
-                if err != nil || !busy || provider.getPolls == 0 || target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != "/remote/runner" {
+                if err != nil || busy || provider.getPolls == 0 || target.Cloud == nil || target.Cloud.Ref != binding.Ref || runner != "/remote/runner" {
                     t.Fatalf("expected a final check on the original busy instance: busy=%v target=%+v runner=%s err=%v", busy, target, runner, err)
                 }
                 return &ssh.RemoteError{Code: "MACHINE_NOT_IDLE"}
@@ -451,7 +450,9 @@ func TestCloudAutoStopDuringAnotherProjectsSync(t *testing.T) {
             if !errors.Is(err, transfer.err) || result.Run == nil || result.Run.Submission != "preparing" {
                 t.Fatal(result, err)
             }
-            checkStop() // The unfinished admission still blocks shutdown after the transfer exits.
+            if busy, err := ledger.store.HasUnfinished(ctx); err != nil || busy {
+                t.Fatal("failed sync left a shutdown blocker", err)
+            }
         })
     }
 }

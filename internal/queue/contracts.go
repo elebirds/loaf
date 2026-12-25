@@ -13,6 +13,7 @@ type Request struct {
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
     State         string     `json:"state"`
+    Priority      int        `json:"priority"`
     Sequence      uint64     `json:"sequence"`
     Position      *int       `json:"position,omitempty"`
     SlotIndex     *int       `json:"slot_index,omitempty"`

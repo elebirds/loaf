@@ -80,7 +80,7 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
   On CPU-only machines the queue only limits concurrency.
 - `--idle-shutdown <duration>` optionally shuts down the remote machine after
   the queue has been empty with zero active runs for that duration (useful for
-  overnight cloud batches). Unfinished admissions and Loaf activity locks
+  overnight cloud batches). Loaf activity locks
   also block shutdown, including direct Supervisors, sync and upload work
   outside the queue. The Coordinator sends any configured webhook, rechecks
   queue eligibility, then shuts down. Use `queue enable --idle-shutdown 0s` to
@@ -115,10 +115,9 @@ client waiting do not count toward this limit. The Supervisor stops the process
 group at the limit and reports `status: "stopped"` with
 `reason: "MAX_RUNTIME_EXCEEDED"`.
 
-The queue records a preparation before syncing files. If the original
-`run` response says `NOT_SUBMITTED`, the request never entered the FIFO.
-To abandon it, use `loaf stop ID` after authorization.
-Canceling the preparation leaves the job key bound to its original ID.
+The client saves the Run ID before sync. The queue admits only a completed
+work copy. A sync failure with `NOT_SUBMITTED` leaves no queue entry to cancel.
+A claimed job key stays bound to its original Run ID.
 If admission is uncertain, query `loaf status ID --json` before taking action.
 
 Queued tasks are first-class runs:
@@ -156,10 +155,10 @@ loaf queue reset --target gpu
   If work remains after a reboot, use `queue resume`.
 - On a clone, `queue enable` can rebind an idle ledger. Unfinished work gives
   `QUEUE_IDENTITY_MISMATCH`. Run `queue reset` on the **clone** to adopt the
-  ledger explicitly. It closes donor reservations and cancels queued or
-  preparing donor requests with `reason_code: "HOST_REBOUND"`; it keeps
+  ledger explicitly. It closes donor reservations and cancels queued
+  donor requests with `reason_code: "HOST_REBOUND"`; it keeps
   history and never dispatches those requests on the clone.
-- On the **same host**, `queue reset` keeps queued and preparing work. It
+- On the **same host**, `queue reset` keeps queued work. It
   refuses with `QUEUE_CAPACITY_BUSY` when dispatch is in progress or there
   is a live Supervisor, live workload group, or unconfirmed startup.
 
@@ -306,7 +305,7 @@ RC builds use `state-v4/state.db`), using local schema 7 (4 tables).
 | --- | --- | --- |
 | Run locators, cached terminal status, project job keys, cloud receipts | Local SQLite (`stable-v1/state.db` / `state-v4/state.db`, schema 7) | Retained locally. `loaf status` serves cached terminal runs without SSH. |
 | Authoritative remote run control state | Project `<remote-dir>/.loaf-control-v3/state.sqlite3` (schema 6, 2 tables) | Removed with the remote disk. |
-| Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 5, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
+| Shared machine queue ledger | SSH user's `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`; `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC (schema 6, 2 tables) | Removed with the remote disk. See [queue rebinding](#inspect-pause-resume-and-reset-a-queue) for clones. |
 | Work copies, logs, outputs, shared dirs | Project `runs/<run-id>/` and `shared/` | Only outputs already pulled locally (or cloned to a new instance) remain. |
 
 Before releasing or destroying a remote instance, finish or stop active work and

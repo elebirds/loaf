@@ -57,11 +57,11 @@ func TestIdleShutdownRequiresNoPreparationsOrProjectActivity(t *testing.T) {
     }
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID,
         ProjectID: "queued-project", RunID: "r_upload", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(ctx, q, wire.Request{Version: wire.Version, Root: "/queued-project"}); err != nil {
+    if _, err := store.Enqueue(ctx, q, wire.Request{Version: wire.Version, Root: "/queued-project"}); err != nil {
         t.Fatal(err)
     }
     if attempt() || calls != 0 {
-        t.Fatal("shutdown while a queue request was still preparing")
+        t.Fatal("shutdown with waiting work")
     }
     if _, err := store.Cancel(ctx, q.RunID); err != nil {
         t.Fatal(err)
@@ -95,10 +95,7 @@ func TestSameHostResetDoesNotRaceWithDispatchOrCancelBacklog(t *testing.T) {
     ctx := t.Context()
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID,
         ProjectID: "project", RunID: "r_backlog", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(ctx, q, wire.Request{Version: wire.Version, Root: "/project"}); err != nil {
-        t.Fatal(err)
-    }
-    if _, err := store.Admit(ctx, q.RunID); err != nil {
+    if _, err := store.Enqueue(ctx, q, wire.Request{Version: wire.Version, Root: "/project"}); err != nil {
         t.Fatal(err)
     }
     starts := 0
@@ -136,17 +133,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
         req.Queue = &command
         return queueControlAt(ctx, req, directory, identity, func(string) error { return nil })
     }
-    if _, err := call(queue.Command{Action: "prepare", Request: &request}); err != nil {
-        t.Fatal(err)
-    }
-    e, err := store.Run(ctx, request.RunID)
-    if err != nil {
-        t.Fatal(err)
-    }
-    run := queuedExecution(e, "launch")
-    if err = QueueRunGuard(run, false); err != nil {
-        t.Fatal(err)
-    }
+    run := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID}
     lock, err := lockProject(root)
     if err != nil {
         t.Fatal(err)
@@ -160,10 +147,12 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    foreign := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "other", RunID: request.RunID, Queue: &queue.Command{Action: "enqueue", TargetID: store.TargetID}}
-    _, err = queueControlAt(ctx, foreign, directory, identity, func(string) error { t.Fatal("dispatched foreign run"); return nil })
-    expectCode(t, err, "QUEUE_IDENTITY_MISMATCH")
-    if _, err = call(queue.Command{Action: "enqueue"}); err != nil {
+    foreign := request
+    foreign.ProjectID = "other"
+    if _, err = call(queue.Command{Action: "enqueue", Request: &foreign}); err == nil {
+        t.Fatal("admitted foreign run")
+    }
+    if _, err = call(queue.Command{Action: "enqueue", Request: &request}); err != nil {
         t.Fatal(err)
     }
     if err = updateCache(root, "project", func(cache string, _ *activityLock) error {
@@ -232,7 +221,7 @@ func TestQueueListReturnsCoverageWithoutHidingLiveWork(t *testing.T) {
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
     for _, id := range []string{"r_old", "r_live"} {
-        _, err := store.Prepare(ctx, queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: time.Now().UTC()}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
+        _, err := store.Enqueue(ctx, queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: time.Now().UTC()}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -242,7 +231,7 @@ func TestQueueListReturnsCoverageWithoutHidingLiveWork(t *testing.T) {
     }
     command := queue.Command{Action: "list", Limit: 1}
     result, err := queueControlAt(ctx, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &command}, directory, identity, func(string) error { return nil })
-    if err != nil || !result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != "r_live" {
+    if err != nil || result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != "r_live" {
         t.Fatalf("list lost coverage: %+v %v", result, err)
     }
 }
@@ -372,7 +361,7 @@ func TestQueueQueriesCannotAdoptClones(t *testing.T) {
             clone := donor
             clone.Host += "-clone"
             r := queue.Request{FormatVersion: queue.Version, RunID: "r_donor", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-            if _, err := store.Prepare(t.Context(), r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+            if _, err := store.Enqueue(t.Context(), r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
                 t.Fatal(err)
             }
             call := func(a string) (queue.Result, error) {
@@ -404,10 +393,7 @@ func TestQueueOnlyResumeWakesBacklog(t *testing.T) {
             dir, identity, store := queueFixture(t)
             ctx := t.Context()
             r := queue.Request{FormatVersion: queue.Version, RunID: "r_backlog", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-            if _, err := store.Prepare(ctx, r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
-                t.Fatal(err)
-            }
-            if _, err := store.Admit(ctx, r.RunID); err != nil {
+            if _, err := store.Enqueue(ctx, r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
                 t.Fatal(err)
             }
             starts := 0
@@ -428,8 +414,9 @@ func TestQueueOnlyResumeWakesBacklog(t *testing.T) {
                 }
                 return *result.Status
             }
-            if call("show").CoordinatorRunning || starts != 0 {
-                t.Fatal("show woke backlog")
+            show := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, RunID: r.RunID, ProjectID: r.ProjectID, Root: "/project", Queue: &queue.Command{Action: "show", TargetID: store.TargetID}}
+            if res, err := queueControlAt(ctx, show, dir, identity, start); err != nil || res.Request == nil || starts != 0 {
+                t.Fatalf("show failed or woke backlog: %v %v", res, err)
             }
             if _, err := store.SetPaused(ctx, true); err != nil {
                 t.Fatal(err)
@@ -452,7 +439,7 @@ func TestQueueOnlyResumeWakesBacklog(t *testing.T) {
     }
 }
 
-func TestQueuePreparationRejectsOverlappingOutputsBeforeSync(t *testing.T) {
+func TestQueueRejectsOverlappingOutputs(t *testing.T) {
     q := queue.Request{RunID: "r_sample", ProjectID: "project"}
     spec := wire.Request{Action: "launch", Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
     for _, outputs := range [][]string{nil, {"outputs/metrics.json"}} {
@@ -475,7 +462,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
         t.Fatal(err)
     }
     now := time.Now().UTC()
-    missingEntry, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "missing_run", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
+    missingEntry, err := store.Enqueue(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "missing_run", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -488,7 +475,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     }
 
     // failCopy leaves phase=copying with no Supervisor/child. Unified Clean reclaims it safely.
-    e, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "partial", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
+    e, err := store.Enqueue(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "partial", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -528,7 +515,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     }
 }
 
-func TestQueueCancelBeforePrepareDurablyBlocksDelayedCopyAndLaunch(t *testing.T) {
+func TestQueueCancelBeforeEnqueueDurablyBlocksDelayedCopyAndLaunch(t *testing.T) {
     ctx := context.Background()
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
@@ -543,10 +530,10 @@ func TestQueueCancelBeforePrepareDurablyBlocksDelayedCopyAndLaunch(t *testing.T)
             t.Fatal("delayed queue side effect allowed", launching)
         }
     }
-    req.Queue = &queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r}
+    req.Queue = &queue.Command{Action: "enqueue", TargetID: r.TargetID, Request: &r}
     req.Args = []string{"/bin/true"}
     if _, err = queueControlAt(ctx, req, directory, identity, func(string) error { return nil }); err == nil {
-        t.Fatal("late preparation replaced no-start tombstone")
+        t.Fatal("late enqueue replaced no-start tombstone")
     }
 }
 
@@ -604,11 +591,6 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
     root := managedRoot(t)
     call := func(command queue.Command) (queue.Result, error) {
         req := wire.Request{FormatVersion: 1, Version: wire.Version, Queue: &command}
-        if command.Request != nil {
-            req.ProjectID, req.RunID, req.Root = command.Request.ProjectID, command.Request.RunID, root
-            command.TargetID = command.Request.TargetID
-            req.Args = []string{"/bin/true"}
-        }
         return queueControlAt(ctx, req, directory, identity, func(string) error { return nil })
     }
     slots, gpusPerSlot := 2, 2
@@ -629,14 +611,14 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
         t.Fatalf("webhook config not saved: %+v", cfg)
     }
 
-    // Prepare & admit 2 jobs, reserve them, verify disjoint CUDA_VISIBLE_DEVICES and QueueRunGuard acceptance.
+    // Enqueue 2 jobs, reserve them, verify disjoint CUDA_VISIBLE_DEVICES and QueueRunGuard acceptance.
     now := time.Now().UTC()
     for _, id := range []string{"q1", "q2"} {
         qReq := queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: now}
-        if _, err := call(queue.Command{Action: "prepare", Request: &qReq}); err != nil {
+        if err := claimQueuedRun(directory, id); err != nil {
             t.Fatal(err)
         }
-        if _, err := store.Admit(ctx, id); err != nil {
+        if _, err := store.Enqueue(ctx, qReq, wire.Request{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}); err != nil {
             t.Fatal(err)
         }
     }
@@ -694,13 +676,10 @@ func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *t
     now := time.Now().UTC()
     qReq := queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "r_perm", CreatedAt: now}
     execSpec := wire.Request{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
-    if _, err := store.Prepare(ctx, qReq, execSpec); err != nil {
+    if _, err := store.Enqueue(ctx, qReq, execSpec); err != nil {
         t.Fatal(err)
     }
     if err := claimQueuedRun(directory, qReq.RunID); err != nil {
-        t.Fatal(err)
-    }
-    if _, err := store.Admit(ctx, qReq.RunID); err != nil {
         t.Fatal(err)
     }
     if _, err := store.Reserve(ctx); err != nil {
@@ -768,7 +747,7 @@ func TestCheckShutdownRequiresEligibleRunSameBootAndIdleMachine(t *testing.T) {
         t.Fatal(err)
     }
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "another", RunID: "r_other", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(t.Context(), q, wire.Request{Version: wire.Version, Root: "/another"}); err != nil {
+    if _, err := store.Enqueue(t.Context(), q, wire.Request{Version: wire.Version, Root: "/another"}); err != nil {
         t.Fatal(err)
     }
     _, err = Handle(req)
@@ -789,11 +768,11 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
     }
     r := queue.Request{FormatVersion: queue.Version, RunID: "r_hold", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
     e := wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}
-    if _, err := store.Prepare(ctx, r, e); err != nil {
+    if _, err := store.Enqueue(ctx, r, e); err != nil {
         t.Fatal(err)
     }
     if err := disable(); err == nil || err.Error() != "QUEUE_CAPACITY_BUSY" {
-        t.Fatal("disabled during preparation", err)
+        t.Fatal("disabled with waiting work", err)
     }
     if _, err := store.Cancel(ctx, r.RunID); err != nil {
         t.Fatal(err)
@@ -814,13 +793,13 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
         t.Fatal("a missing file during a queue operation cannot authorize direct execution")
     }
     r.RunID = "r_new"
-    if _, err := store.Prepare(ctx, r, e); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
+    if _, err := store.Enqueue(ctx, r, e); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
         t.Fatal("stale admission", err)
     }
     if _, err := store.ConfigureOptions(ctx, 1, nil, 1, nil); err != nil {
         t.Fatal(err)
     }
-    if _, err := store.Prepare(ctx, r, e); err != nil {
+    if _, err := store.Enqueue(ctx, r, e); err != nil {
         t.Fatal(err)
     }
 }

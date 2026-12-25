@@ -68,7 +68,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         return result, cleanupFault("CLEAN_NOT_CONFIRMED", nil)
     }
     // Unsubmitted preparations and canceled queue runs are eligible via remote no-start fence.
-    if ref.Submission == "preparing" && ref.QueueTargetID == "" {
+    if ref.Submission == "preparing" {
         result.Eligible = true
         return result, nil
     }
@@ -86,7 +86,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
             return result, cleanupFault(errorCode(err), err)
         }
         result.Run.Queue = admission
-        if admission.State == "canceled" || admission.State == "preparing" {
+        if admission.State == "canceled" {
             result.Eligible = true
             return result, nil
         }
@@ -100,10 +100,6 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
     req.Action = "status"
     record, err := s.Runs.Remote.Control(timeout, ref.Connection, runner, req, batch)
     if err != nil {
-        if errorCode(err) == "RUN_NOT_FOUND" && ref.Submission == "preparing" {
-            result.Eligible = true
-            return result, nil
-        }
         return result, cleanupFault(errorCode(err), err)
     }
     result.Run = view(ref, record)

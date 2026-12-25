@@ -80,7 +80,8 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
     case "enable":
         r.enabled = c
     case "prepare":
-        e, eErr := r.store.Prepare(ctx, *c.Request, *c.Execution)
+        req.Queue, req.Action = nil, "launch"
+        e, eErr := r.store.Prepare(ctx, *c.Request, req)
         result.Request = &e.Request
         err = eErr
     case "enqueue":
@@ -107,7 +108,7 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
             r.onShow()
         }
     case "cancel":
-        e, eErr := r.store.CancelUnprepared(ctx, *c.Request, queue.Execution{Version: wire.Version, Root: req.Root})
+        e, eErr := r.store.CancelUnprepared(ctx, *c.Request, wire.Request{Version: wire.Version, Root: req.Root})
         result.Request = &e.Request
         err = eErr
     case "list":

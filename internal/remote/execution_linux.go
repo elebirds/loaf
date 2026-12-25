@@ -32,8 +32,6 @@ func validateExecution(req wire.Request) error {
         }
     }
     outputs := req.Outputs
-    // Queue preparation also calls this with just the command and shared dirs.
-    // Apply the output default to the complete, executable request.
     if len(outputs) == 0 && req.Action == "launch" {
         outputs = []string{"outputs"}
     }

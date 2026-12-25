@@ -8,6 +8,7 @@ import (
 
     "github.com/elebirds/loaf/internal/queue"
     queuestate "github.com/elebirds/loaf/internal/state/queue"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 type runs struct {
@@ -37,7 +38,7 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     }
     for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -90,7 +91,7 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
     defer s.Close()
     for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -149,7 +150,7 @@ func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
     defer s.Close()
     for _, id := range []string{"r_1", "r_2", "r_3"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }

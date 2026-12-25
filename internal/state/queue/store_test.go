@@ -12,6 +12,7 @@ import (
 
     "github.com/elebirds/loaf/internal/queue"
     "github.com/elebirds/loaf/internal/testutil"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 func newStore(t *testing.T) *Store {
@@ -28,7 +29,7 @@ func newStore(t *testing.T) *Store {
 func prepare(t *testing.T, s *Store, id, project string) Entry {
     t.Helper()
     now := time.Now().UTC()
-    e, err := s.Prepare(context.Background(), queue.Request{FormatVersion: 1, ProjectID: project, RunID: id, TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
+    e, err := s.Prepare(context.Background(), queue.Request{FormatVersion: 1, ProjectID: project, RunID: id, TargetID: s.TargetID, CreatedAt: now}, wire.Request{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -381,7 +382,7 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
             s := newStore(t)
             ctx := t.Context()
             q := queue.Request{FormatVersion: queue.Version, ProjectID: "project", RunID: "r_scrub", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
-            spec := queue.Execution{Version: "test", Root: "/project", Args: []string{"train"}, WebhookURL: "https://example.invalid", WebhookBearer: "private-token"}
+            spec := wire.Request{Version: "test", Root: "/project", Args: []string{"train"}, WebhookURL: "https://example.invalid", WebhookBearer: "private-token"}
             if _, err := s.Prepare(ctx, q, spec); err != nil {
                 t.Fatal(err)
             }
@@ -597,7 +598,7 @@ func TestCancelBeforePrepareRetainsNoStartIdentity(t *testing.T) {
     s := newStore(t)
     ctx := context.Background()
     r := queue.Request{FormatVersion: 1, RunID: "r_never_prepared", ProjectID: "project", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
-    e := queue.Execution{Version: "test", Root: "/private/project"}
+    e := wire.Request{Version: "test", Root: "/private/project"}
     canceled, err := s.CancelUnprepared(ctx, r, e)
     if err != nil || canceled.Request.State != "canceled" {
         t.Fatal(canceled, err)

@@ -94,15 +94,17 @@ func queueHostBinding(machine config.Target) string {
     return strings.Join([]string{ref.Provider, ref.Product, ref.ID}, ":")
 }
 
-func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Command, batch bool, runIDs ...string) (queue.Result, error) {
+func (q *Queues) call(ctx context.Context, ref task.RunRef, request wire.Request, batch bool) (queue.Result, error) {
     if q.Remote == nil {
         return queue.Result{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     if ref.Version != "" && !wire.CompatibleVersion(wire.Version, ref.Version) {
         return queue.Result{}, queueFailure("VERSION_MISMATCH", nil)
     }
+    command := request.Queue
     command.HostBinding = queueHostBinding(ref.Connection)
-    request := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "queue", Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, RunIDs: runIDs, Queue: &command}
+    request.FormatVersion, request.Version, request.Action = wire.FormatVersion, wire.Version, "queue"
+    request.Root, request.ProjectID, request.RunID = ref.RemoteDir, ref.ProjectID, ref.ID
     bounded, cancel := context.WithTimeout(ctx, 25*time.Second)
     defer cancel()
     result, err := q.Remote.QueueControl(bounded, ref.Connection, ref.Runner, request, batch)
@@ -220,7 +222,7 @@ func (q *Queues) QueueTarget(ctx context.Context, ref task.RunRef, batch bool) (
 }
 
 func (q *Queues) queueStatus(ctx context.Context, ref task.RunRef, batch bool) (queue.Status, error) {
-    result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
+    result, err := q.call(ctx, ref, wire.Request{Queue: &queue.Command{Action: "status"}}, batch)
     var f *fault.Error
     if errors.As(err, &f) && f.Code == "QUEUE_NOT_ENABLED" {
         return queue.Status{}, nil
@@ -234,24 +236,9 @@ func (q *Queues) queueStatus(ctx context.Context, ref task.RunRef, batch bool) (
     return *result.Status, nil
 }
 
-func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, in execution.SubmitInput) error {
-    r := queueRequest(ref)
-    private := queue.Execution{
-        Version:                  wire.Version,
-        Root:                     ref.RemoteDir,
-        JobKey:                   ref.JobKey,
-        Target:                   ref.Target,
-        Args:                     in.Execution.Args,
-        Setup:                    in.Execution.Setup,
-        Env:                      in.Execution.Env,
-        SharedDirs:               in.Execution.SharedDirs,
-        Outputs:                  in.Execution.Outputs,
-        MaxRuntimeMillis:         in.MaxRuntimeMillis,
-        WebhookURL:               in.WebhookURL,
-        WebhookBearer:            in.WebhookBearer,
-        WebhookAllowInsecureHTTP: in.WebhookAllowInsecureHTTP,
-    }
-    _, err := q.call(ctx, ref, queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r, Execution: &private}, in.Batch)
+func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, launch wire.Request, batch bool) error {
+    launch.Queue = &queue.Command{Action: "prepare", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
+    _, err := q.call(ctx, ref, launch, batch)
     return err
 }
 
@@ -268,7 +255,7 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (exec
         return saved, err
     }
     saved = execution.SavedView(ref)
-    admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID}, batch)
+    admitted, err := q.call(ctx, ref, wire.Request{Queue: &queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID}}, batch)
     saved.Queue = admitted.Request
     if err != nil {
         var rejected *fault.Error
@@ -314,7 +301,7 @@ func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) 
     if ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    result, err := q.call(ctx, ref, queue.Command{Action: "show", TargetID: ref.QueueTargetID}, batch)
+    result, err := q.call(ctx, ref, wire.Request{Queue: &queue.Command{Action: "show", TargetID: ref.QueueTargetID}}, batch)
     if err != nil {
         return nil, err
     }
@@ -367,7 +354,7 @@ func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) 
     if len(ids) == 0 {
         return nil, nil
     }
-    result, err := q.call(ctx, first, queue.Command{Action: wire.QueueActionListRuns, TargetID: first.QueueTargetID}, batch, ids...)
+    result, err := q.call(ctx, first, wire.Request{Queue: &queue.Command{Action: wire.QueueActionListRuns, TargetID: first.QueueTargetID}, RunIDs: ids}, batch)
     if err != nil {
         return nil, err
     }
@@ -387,7 +374,7 @@ func (q *Queues) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch boo
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
     cmd := queue.Command{Action: "cancel", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
-    result, err := q.call(ctx, ref, cmd, batch)
+    result, err := q.call(ctx, ref, wire.Request{Queue: &cmd}, batch)
     if err != nil {
         return result.Request, err
     }
@@ -430,5 +417,5 @@ func (q *Queues) control(ctx context.Context, target *string, policy CallPolicy,
     if err != nil {
         return queue.Result{}, err
     }
-    return q.call(ctx, task.RunRef{Target: name, Connection: m, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, cmd, policy.Batch)
+    return q.call(ctx, task.RunRef{Target: name, Connection: m, RemoteDir: report.RemoteDir, Runner: runner, Version: wire.Version}, wire.Request{Queue: &cmd}, policy.Batch)
 }

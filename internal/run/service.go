@@ -59,7 +59,7 @@ type Service struct {
 // Admission checks the remote queue before any local claim or launch.
 type Admission interface {
     QueueTarget(context.Context, task.RunRef, bool) (string, error)
-    PrepareQueued(context.Context, task.RunRef, SubmitInput) error
+    PrepareQueued(context.Context, task.RunRef, wire.Request, bool) error
     Enqueue(context.Context, task.RunRef, bool) (View, error)
 }
 
@@ -321,8 +321,10 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         }
         return View{}, err
     }
+    req.RunID, req.Root = ref.ID, ref.RemoteDir
+    req.JobKey, req.Target = ref.JobKey, ref.Target
     if ref.QueueTargetID != "" {
-        if err := in.Admission.PrepareQueued(ctx, ref, in); err != nil {
+        if err := in.Admission.PrepareQueued(ctx, ref, req, in.Batch); err != nil {
             return SavedView(ref), err
         }
     }
@@ -349,10 +351,6 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         err = recordStateError(&result, err)
         return result, err
     }
-    req.RunID = ref.ID
-    req.Root = ref.RemoteDir
-    req.JobKey = ref.JobKey
-    req.Target = ref.Target
     notify("submitting")
     submitCtx, stop := context.WithTimeout(ctx, 20*time.Second)
     record, err := s.Remote.Control(submitCtx, ref.Connection, ref.Runner, req, in.Batch)

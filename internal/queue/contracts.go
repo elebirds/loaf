@@ -38,42 +38,22 @@ type Status struct {
     CoordinatorRunning bool     `json:"coordinator_running"`
 }
 
-// Execution is private input for a queue-owned prepared Run, not a public view.
-type Execution struct {
-    Version                  string            `json:"version"`
-    Root                     string            `json:"root"`
-    JobKey                   string            `json:"job_key,omitempty"`
-    Target                   string            `json:"target,omitempty"`
-    Args                     []string          `json:"args"`
-    Setup                    string            `json:"setup,omitempty"`
-    Env                      map[string]string `json:"env,omitempty"`
-    SharedDirs               []string          `json:"shared_dirs,omitempty"`
-    Outputs                  []string          `json:"outputs"`
-    MaxRuntimeMillis         int64             `json:"max_runtime_millis,omitempty"`
-    AutoStop                 bool              `json:"auto_stop,omitempty"`
-    AutoStopDelayMillis      int64             `json:"auto_stop_delay_millis,omitempty"`
-    WebhookURL               string            `json:"webhook_url,omitempty"`
-    WebhookBearer            string            `json:"webhook_bearer,omitempty"`
-    WebhookAllowInsecureHTTP bool              `json:"webhook_allow_insecure_http,omitempty"`
-}
-
 // Command is the private machine-level control input carried over SSH.
 type Command struct {
-    Action                   string     `json:"action"`
-    TargetID                 string     `json:"target_id,omitempty"`
-    HostBinding              string     `json:"host_binding,omitempty"`
-    Slots                    *int       `json:"slots,omitempty"`
-    GPUs                     []string   `json:"gpus,omitempty"`
-    GPUsPerSlot              *int       `json:"gpus_per_slot,omitempty"`
-    IdleShutdownMillis       *int64     `json:"idle_shutdown_millis,omitempty"`
-    ClearWebhook             bool       `json:"clear_webhook,omitempty"`
-    WebhookURL               string     `json:"webhook_url,omitempty"`
-    WebhookBearer            string     `json:"webhook_bearer,omitempty"`
-    WebhookAllowInsecureHTTP bool       `json:"webhook_allow_insecure_http,omitempty"`
-    Paused                   *bool      `json:"paused,omitempty"`
-    Request                  *Request   `json:"request,omitempty"`
-    Execution                *Execution `json:"execution,omitempty"`
-    Limit                    int        `json:"limit,omitempty"`
+    Action                   string   `json:"action"`
+    TargetID                 string   `json:"target_id,omitempty"`
+    HostBinding              string   `json:"host_binding,omitempty"`
+    Slots                    *int     `json:"slots,omitempty"`
+    GPUs                     []string `json:"gpus,omitempty"`
+    GPUsPerSlot              *int     `json:"gpus_per_slot,omitempty"`
+    IdleShutdownMillis       *int64   `json:"idle_shutdown_millis,omitempty"`
+    ClearWebhook             bool     `json:"clear_webhook,omitempty"`
+    WebhookURL               string   `json:"webhook_url,omitempty"`
+    WebhookBearer            string   `json:"webhook_bearer,omitempty"`
+    WebhookAllowInsecureHTTP bool     `json:"webhook_allow_insecure_http,omitempty"`
+    Paused                   *bool    `json:"paused,omitempty"`
+    Request                  *Request `json:"request,omitempty"`
+    Limit                    int      `json:"limit,omitempty"`
 }
 
 // Result preserves selected identities and admission facts on partial failures.

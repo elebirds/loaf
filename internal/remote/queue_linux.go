@@ -14,7 +14,6 @@ import (
     "os/exec"
     "os/signal"
     "path/filepath"
-    "slices"
     "strconv"
     "strings"
     "syscall"
@@ -203,14 +202,12 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, err
         }
     case "prepare":
-        if command.Request == nil || command.Execution == nil || command.Request.RunID != req.RunID || command.Request.ProjectID != req.ProjectID || command.Request.TargetID != store.TargetID || command.Execution.Root != req.Root {
+        r := command.Request
+        if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || req.AutoStop || req.AutoStopDelayMillis != 0 {
             return result, errors.New("QUEUE_BAD_REQUEST")
         }
-        e := *command.Execution
-        if req.WebhookAllowInsecureHTTP && !e.WebhookAllowInsecureHTTP {
-            e.WebhookAllowInsecureHTTP = true
-        }
-        if err = validateQueueExecution(*command.Request, e); err != nil {
+        req.Action, req.Queue = "launch", nil
+        if err = validateQueueExecution(*r, req); err != nil {
             return result, err
         }
         activity, err := lockMachineActivity(false)
@@ -218,7 +215,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, errors.New("QUEUE_CAPACITY_BUSY")
         }
         defer activity.Close()
-        prepared, prepareErr := store.Prepare(ctx, *command.Request, e)
+        prepared, prepareErr := store.Prepare(ctx, *r, req)
         request(prepared)
         if prepareErr != nil {
             return result, prepareErr
@@ -299,7 +296,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = claimQueuedRun(root, r.RunID); err != nil {
             return result, err
         }
-        e, cancelErr := store.CancelUnprepared(ctx, *r, queue.Execution{Version: wire.Version, Root: req.Root})
+        e, cancelErr := store.CancelUnprepared(ctx, *r, wire.Request{Version: wire.Version, Root: req.Root})
         request(e)
         if cancelErr != nil {
             return result, cancelErr
@@ -501,7 +498,7 @@ func loadQueueWebhook(root string) queueWebhookConfig {
     return cfg
 }
 
-func validateQueueExecution(q queue.Request, e queue.Execution) error {
+func validateQueueExecution(q queue.Request, e wire.Request) error {
     if !wire.CompatibleVersion(wire.Version, e.Version) {
         return errors.New("VERSION_MISMATCH")
     }
@@ -512,43 +509,26 @@ func validateQueueExecution(q queue.Request, e queue.Execution) error {
     if e.Root == home {
         return errors.New("UNSAFE_PATH")
     }
-    return validateExecution(wire.Request{Action: "launch", Args: e.Args, Setup: e.Setup, Env: e.Env, SharedDirs: e.SharedDirs, Outputs: e.Outputs})
+    return validateExecution(e)
 }
 
 func queuedExecution(e queuestate.Entry, action string) wire.Request {
-    env := maps.Clone(e.Execution.Env)
-    if action == "launch" && len(e.Request.GPUIDs) > 0 {
-        if env == nil {
-            env = map[string]string{}
-        }
-        if _, explicit := env["CUDA_VISIBLE_DEVICES"]; !explicit {
-            env["CUDA_VISIBLE_DEVICES"] = strings.Join(e.Request.GPUIDs, ",")
-        }
-    }
-    req := wire.Request{
-        FormatVersion:            wire.FormatVersion,
-        Version:                  e.Execution.Version,
-        Action:                   action,
-        Root:                     e.Execution.Root,
-        ProjectID:                e.Request.ProjectID,
-        RunID:                    e.Request.RunID,
-        JobKey:                   e.Execution.JobKey,
-        Target:                   e.Execution.Target,
-        Args:                     slices.Clone(e.Execution.Args),
-        Setup:                    e.Execution.Setup,
-        Env:                      env,
-        SharedDirs:               slices.Clone(e.Execution.SharedDirs),
-        Outputs:                  slices.Clone(e.Execution.Outputs),
-        MaxRuntimeMillis:         e.Execution.MaxRuntimeMillis,
-        AutoStop:                 e.Execution.AutoStop,
-        AutoStopDelayMillis:      e.Execution.AutoStopDelayMillis,
-        WebhookURL:               e.Execution.WebhookURL,
-        WebhookBearer:            e.Execution.WebhookBearer,
-        WebhookAllowInsecureHTTP: e.Execution.WebhookAllowInsecureHTTP,
-    }
+    // The ledger owns admission identity. Only launch needs the private program.
+    req := wire.Request{Version: e.Execution.Version, Root: e.Execution.Root}
     if action == "launch" {
-        req.QueueTargetID = e.Request.TargetID
-        req.AttemptedAt = e.Request.AttemptedAt
+        req = e.Execution
+    }
+    req.FormatVersion, req.Action = wire.FormatVersion, action
+    req.ProjectID, req.RunID = e.Request.ProjectID, e.Request.RunID
+    if action == "launch" {
+        req.QueueTargetID, req.AttemptedAt = e.Request.TargetID, e.Request.AttemptedAt
+        if _, explicit := req.Env["CUDA_VISIBLE_DEVICES"]; !explicit && len(e.Request.GPUIDs) > 0 {
+            req.Env = maps.Clone(req.Env)
+            if req.Env == nil {
+                req.Env = map[string]string{}
+            }
+            req.Env["CUDA_VISIBLE_DEVICES"] = strings.Join(e.Request.GPUIDs, ",")
+        }
     }
     return req
 }

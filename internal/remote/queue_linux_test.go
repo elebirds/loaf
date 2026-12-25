@@ -57,7 +57,7 @@ func TestIdleShutdownRequiresNoPreparationsOrProjectActivity(t *testing.T) {
     }
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID,
         ProjectID: "queued-project", RunID: "r_upload", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(ctx, q, queue.Execution{Version: wire.Version, Root: "/queued-project"}); err != nil {
+    if _, err := store.Prepare(ctx, q, wire.Request{Version: wire.Version, Root: "/queued-project"}); err != nil {
         t.Fatal(err)
     }
     if attempt() || calls != 0 {
@@ -95,7 +95,7 @@ func TestSameHostResetDoesNotRaceWithDispatchOrCancelBacklog(t *testing.T) {
     ctx := t.Context()
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID,
         ProjectID: "project", RunID: "r_backlog", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(ctx, q, queue.Execution{Version: wire.Version, Root: "/project"}); err != nil {
+    if _, err := store.Prepare(ctx, q, wire.Request{Version: wire.Version, Root: "/project"}); err != nil {
         t.Fatal(err)
     }
     if _, err := store.Admit(ctx, q.RunID); err != nil {
@@ -129,12 +129,14 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     }
     now := time.Now().UTC()
     request := queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "run", CreatedAt: now}
-    input := queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/sh", "-c", "touch should-not-run"}, Env: map[string]string{"TOKEN": "private"}, Outputs: []string{"outputs"}}
+    input := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID, Args: []string{"/bin/sh", "-c", "touch should-not-run"}, Env: map[string]string{"TOKEN": "private"}, Outputs: []string{"outputs"}}
     call := func(command queue.Command) (queue.Result, error) {
         command.TargetID = request.TargetID
-        return queueControlAt(ctx, wire.Request{FormatVersion: 1, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID, Queue: &command}, directory, identity, func(string) error { return nil })
+        req := input
+        req.Queue = &command
+        return queueControlAt(ctx, req, directory, identity, func(string) error { return nil })
     }
-    if _, err := call(queue.Command{Action: "prepare", Request: &request, Execution: &input}); err != nil {
+    if _, err := call(queue.Command{Action: "prepare", Request: &request}); err != nil {
         t.Fatal(err)
     }
     e, err := store.Run(ctx, request.RunID)
@@ -230,7 +232,7 @@ func TestQueueListReturnsCoverageWithoutHidingLiveWork(t *testing.T) {
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
     for _, id := range []string{"r_old", "r_live"} {
-        _, err := store.Prepare(ctx, queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: time.Now().UTC()}, queue.Execution{Version: wire.Version, Root: root, Args: []string{"command"}})
+        _, err := store.Prepare(ctx, queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: time.Now().UTC()}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -249,7 +251,7 @@ func TestQueuedExecutionCarriesFrozenAdmissionMetadata(t *testing.T) {
     at := time.Now().UTC()
     e := queuestate.Entry{
         Request: queue.Request{TargetID: "target", ProjectID: "project", RunID: "run", AttemptedAt: &at},
-        Execution: queue.Execution{
+        Execution: wire.Request{
             Version: wire.Version, Root: "/tmp/project", Args: []string{"command"},
             JobKey: "batch/2", Target: "gpu", MaxRuntimeMillis: 7200000,
             AutoStop: true, AutoStopDelayMillis: 60000, WebhookBearer: "test-bearer",
@@ -370,7 +372,7 @@ func TestQueueStatusAndListRebindAnIdleCloneButShowDoesNot(t *testing.T) {
             clone := donor
             clone.Host += "-clone"
             r := queue.Request{FormatVersion: queue.Version, RunID: "r_donor", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-            if _, err := store.Prepare(t.Context(), r, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+            if _, err := store.Prepare(t.Context(), r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
                 t.Fatal(err)
             }
             call := func(a string) (queue.Result, error) {
@@ -407,7 +409,7 @@ func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T)
             dir, identity, store := queueFixture(t)
             ctx := t.Context()
             r := queue.Request{FormatVersion: queue.Version, RunID: "r_backlog", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-            if _, err := store.Prepare(ctx, r, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+            if _, err := store.Prepare(ctx, r, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
                 t.Fatal(err)
             }
             if _, err := store.Admit(ctx, r.RunID); err != nil {
@@ -465,7 +467,7 @@ func TestQueueListRunsNeverWakesOrAdoptsAndChecksFrozenIdentity(t *testing.T) {
     now := time.Now().UTC()
     for _, name := range []string{"project", "other"} {
         req := queue.Request{FormatVersion: queue.Version, RunID: "r_" + name, ProjectID: name, TargetID: store.TargetID, CreatedAt: now}
-        if _, err := store.Prepare(ctx, req, queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
+        if _, err := store.Prepare(ctx, req, wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}); err != nil {
             t.Fatal(err)
         }
         if _, err := store.Admit(ctx, req.RunID); err != nil {
@@ -504,7 +506,7 @@ func TestQueueListRunsNeverWakesOrAdoptsAndChecksFrozenIdentity(t *testing.T) {
 
 func TestQueuePreparationRejectsOverlappingOutputsBeforeSync(t *testing.T) {
     q := queue.Request{RunID: "r_sample", ProjectID: "project"}
-    spec := queue.Execution{Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
+    spec := wire.Request{Action: "launch", Version: wire.Version, Root: t.TempDir(), Args: []string{"/bin/true"}, SharedDirs: []string{"outputs"}}
     for _, outputs := range [][]string{nil, {"outputs/metrics.json"}} {
         spec.Outputs = outputs
         if err := validateQueueExecution(q, spec); err == nil || err.Error() != "UNSAFE_PATH" {
@@ -525,7 +527,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
         t.Fatal(err)
     }
     now := time.Now().UTC()
-    missingEntry, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "missing_run", CreatedAt: now}, queue.Execution{Version: wire.Version, Root: root, Args: []string{"command"}})
+    missingEntry, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "missing_run", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -538,7 +540,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     }
 
     // failCopy leaves phase=copying with no Supervisor/child. Unified Clean reclaims it safely.
-    e, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "partial", CreatedAt: now}, queue.Execution{Version: wire.Version, Root: root, Args: []string{"command"}})
+    e, err := store.Prepare(ctx, queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "partial", CreatedAt: now}, wire.Request{Version: wire.Version, Root: root, Args: []string{"command"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -593,7 +595,8 @@ func TestQueueCancelBeforePrepareDurablyBlocksDelayedCopyAndLaunch(t *testing.T)
             t.Fatal("delayed queue side effect allowed", launching)
         }
     }
-    req.Queue = &queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r, Execution: &queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/true"}, Outputs: []string{}}}
+    req.Queue = &queue.Command{Action: "prepare", TargetID: r.TargetID, Request: &r}
+    req.Args = []string{"/bin/true"}
     if _, err = queueControlAt(ctx, req, directory, identity, func(string) error { return nil }); err == nil {
         t.Fatal("late preparation replaced no-start tombstone")
     }
@@ -609,7 +612,7 @@ func TestQueuedExecutionInjectsCUDAVisibleDevicesFromGPUIDs(t *testing.T) {
             AttemptedAt: &at,
             GPUIDs:      []string{"2", "3"},
         },
-        Execution: queue.Execution{
+        Execution: wire.Request{
             Version: wire.Version,
             Root:    "/tmp/project",
             Args:    []string{"python", "train.py"},
@@ -628,8 +631,8 @@ func TestQueuedExecutionInjectsCUDAVisibleDevicesFromGPUIDs(t *testing.T) {
 
     // Non-launch actions (e.g. status) do not inject CUDA_VISIBLE_DEVICES.
     statusReq := queuedExecution(e, "status")
-    if _, injected := statusReq.Env["CUDA_VISIBLE_DEVICES"]; injected {
-        t.Fatalf("status request should not inject CUDA_VISIBLE_DEVICES: %+v", statusReq.Env)
+    if statusReq.Env != nil || statusReq.Args != nil || statusReq.WebhookBearer != "" {
+        t.Fatalf("status request carried private launch data: %+v", statusReq.Env)
     }
 
     // Explicit user CUDA_VISIBLE_DEVICES is preserved untouched.
@@ -656,6 +659,7 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
         if command.Request != nil {
             req.ProjectID, req.RunID, req.Root = command.Request.ProjectID, command.Request.RunID, root
             command.TargetID = command.Request.TargetID
+            req.Args = []string{"/bin/true"}
         }
         return queueControlAt(ctx, req, directory, identity, func(string) error { return nil })
     }
@@ -681,8 +685,7 @@ func TestQueueEnableGPUAllocationGuardAndReset(t *testing.T) {
     now := time.Now().UTC()
     for _, id := range []string{"q1", "q2"} {
         qReq := queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: id, CreatedAt: now}
-        execSpec := queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
-        if _, err := call(queue.Command{Action: "prepare", Request: &qReq, Execution: &execSpec}); err != nil {
+        if _, err := call(queue.Command{Action: "prepare", Request: &qReq}); err != nil {
             t.Fatal(err)
         }
         if _, err := store.Admit(ctx, id); err != nil {
@@ -742,7 +745,7 @@ func TestQueueRunsPermanentRejectionReturnsTerminalAndSignalIgnoresStalePID(t *t
     root := managedRoot(t)
     now := time.Now().UTC()
     qReq := queue.Request{FormatVersion: 1, TargetID: store.TargetID, ProjectID: "project", RunID: "r_perm", CreatedAt: now}
-    execSpec := queue.Execution{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
+    execSpec := wire.Request{Version: wire.Version, Root: root, Args: []string{"/bin/true"}}
     if _, err := store.Prepare(ctx, qReq, execSpec); err != nil {
         t.Fatal(err)
     }
@@ -817,7 +820,7 @@ func TestCheckShutdownRequiresEligibleRunSameBootAndIdleMachine(t *testing.T) {
         t.Fatal(err)
     }
     q := queue.Request{FormatVersion: queue.Version, TargetID: store.TargetID, ProjectID: "another", RunID: "r_other", CreatedAt: time.Now().UTC()}
-    if _, err := store.Prepare(t.Context(), q, queue.Execution{Version: wire.Version, Root: "/another"}); err != nil {
+    if _, err := store.Prepare(t.Context(), q, wire.Request{Version: wire.Version, Root: "/another"}); err != nil {
         t.Fatal(err)
     }
     _, err = Handle(req)
@@ -837,7 +840,7 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
         return err
     }
     r := queue.Request{FormatVersion: queue.Version, RunID: "r_hold", ProjectID: "project", TargetID: store.TargetID, CreatedAt: time.Now().UTC()}
-    e := queue.Execution{Version: wire.Version, Root: "/project", Args: []string{"true"}}
+    e := wire.Request{Version: wire.Version, Root: "/project", Args: []string{"true"}}
     if _, err := store.Prepare(ctx, r, e); err != nil {
         t.Fatal(err)
     }

@@ -71,7 +71,7 @@ type Store struct {
 // Entry retains the private frozen input separately from its public request.
 type Entry struct {
     Request   queue.Request
-    Execution queue.Execution
+    Execution wire.Request
     Attempted bool
 }
 
@@ -457,7 +457,7 @@ func (s *Store) SetPaused(ctx context.Context, paused bool) (queue.Status, error
 }
 
 // Prepare durably binds one request and Run before any source side effect.
-func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution) (Entry, error) {
+func (s *Store) Prepare(ctx context.Context, r queue.Request, e wire.Request) (Entry, error) {
     if r.FormatVersion != queue.Version || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
         return Entry{}, errors.New("QUEUE_BAD_REQUEST")
     }
@@ -852,7 +852,7 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
 func (s *Store) Cancel(ctx context.Context, id string) (Entry, error) { return s.cancel(ctx, id, nil) }
 
 // CancelUnprepared creates a no-start tombstone even if the first prepare never arrived.
-func (s *Store) CancelUnprepared(ctx context.Context, r queue.Request, e queue.Execution) (Entry, error) {
+func (s *Store) CancelUnprepared(ctx context.Context, r queue.Request, e wire.Request) (Entry, error) {
     if r.FormatVersion != queue.Version || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
         return Entry{}, errors.New("QUEUE_BAD_REQUEST")
     }

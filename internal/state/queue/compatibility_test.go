@@ -32,7 +32,7 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     }
     target := store.TargetID
     request := queue.Request{FormatVersion: 1, RunID: "r_old", ProjectID: "project", TargetID: target, CreatedAt: time.Now().UTC()}
-    if _, err = store.Prepare(ctx, request, queue.Execution{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {
+    if _, err = store.Prepare(ctx, request, wire.Request{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
     if _, err = store.Admit(ctx, request.RunID); err != nil {
@@ -49,7 +49,7 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
         t.Fatal(kept, err)
     }
     request.RunID = "r_new"
-    if _, err = store.Prepare(ctx, request, queue.Execution{Version: "v1.1.0", Root: "/project", Args: []string{"true"}}); err != nil {
+    if _, err = store.Prepare(ctx, request, wire.Request{Version: "v1.1.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
     if _, err = store.Admit(ctx, request.RunID); err != nil {

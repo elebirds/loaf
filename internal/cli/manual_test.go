@@ -212,7 +212,7 @@ func TestPublicJSONContractExamples(t *testing.T) {
             var h execution.History
             decoder = json.NewDecoder(bytes.NewReader(e.Data))
             decoder.DisallowUnknownFields()
-            if err := decoder.Decode(&h); err != nil || h.Source != "local" || h.Total != 2 || len(h.Runs) != 2 || !e.OK || h.Runs[0].LastObservation == nil {
+            if err := decoder.Decode(&h); err != nil || h.Source != "local" || h.Total != 2 || len(h.Runs) != 2 || !e.OK || h.Runs[0].ObservedAt.IsZero() || h.Runs[0].Status != "succeeded" {
                 t.Fatal(file, err, h)
             }
         } else {

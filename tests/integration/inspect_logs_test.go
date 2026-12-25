@@ -105,11 +105,11 @@ func TestInspectTagsTraceAndLogsFollow(t *testing.T) {
         t.Fatalf("status list --json failed: code=%d out=%s", code, string(out))
     }
     for _, r := range history.Data.Runs {
-        if r.LogTail != "" || r.Log != nil || r.LastObservation == nil || r.LastObservation.Status != "failed" || r.LastObservation.LogTail != "" {
+        if r.LogTail != "" || r.Log != nil || r.ObservedAt.IsZero() || r.Status != "failed" {
             t.Fatalf("list repeated failure details: %+v", r)
         }
         cached := runCLI(t, project, "status", r.ID, "--json")
-        if !strings.Contains(cached.LogTail, "FATAL:") || cached.LastObservation != nil {
+        if !strings.Contains(cached.LogTail, "FATAL:") || !cached.ObservedAt.Equal(r.ObservedAt) {
             t.Fatalf("cached status lost or duplicated failure details: %+v", cached)
         }
     }

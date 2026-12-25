@@ -390,7 +390,7 @@ func TestPullFrozenOutputsByID(t *testing.T) {
     }
     for _, view := range []execution.View{first, second} {
         saved := runCLI(t, project, "status", view.ID, "--local", "--json")
-        if saved.Status != "unknown" || saved.LastObservation == nil || saved.LastObservation.Status != "succeeded" {
+        if saved.ObservedAt.IsZero() || saved.Status != "succeeded" {
             t.Fatalf("local status lost the last observed outcome: %+v", saved)
         }
     }

@@ -1275,7 +1275,7 @@ other = "绑定实例：{{.Provider}}/{{.Product}}，账号 {{.Account}}，ID {{
 other = "绑定 SSH 目标：{{.Destination}}。"
 
 [inspect_local]
-other = "以下为本地资料，未查询远端执行状态。"
+other = "仅显示本地记录。"
 
 [inspect_version]
 other = "任务版本：{{.Version}}；当前 CLI：{{.Client}}。"
@@ -1347,10 +1347,7 @@ other = "--timeout 必须大于 0s。省略此参数可一直等待。"
 other = "本地等待超时。用原任务 ID 执行 loaf wait 续等。"
 
 [last_observation]
-other = "  上次观察 {{.Stage}}：{{.Value}} / {{.Code}}"
-
-[last_observed_exit]
-other = "  上次观察的退出码：{{.Value}}"
+other = "  上次观测 {{.Stage}}"
 
 [last_query_failure]
 other = "  最近查询失败 {{.Value}}：{{.Code}}（{{.Stage}}）"

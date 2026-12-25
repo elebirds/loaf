@@ -368,7 +368,14 @@ func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
     if err != nil || v.DurationMillis == nil || *v.DurationMillis != v.ObservedAt.Sub(created).Milliseconds() {
         t.Fatalf("live duration: %+v %v", v, err)
     }
+    saved, err := s.Inspect(input.Project.Root, started.Ref)
+    if err != nil || saved.Status != "running" || !saved.ObservedAt.Equal(v.ObservedAt) {
+        t.Fatal("offline status lost the dated observation", saved, err)
+    }
     record.Status, record.CompletedAt = "failed", new(created.Add(20*time.Millisecond))
+    if current, err := s.ObserveCached(t.Context(), started.Ref, 0, 0, true, false); err != nil || current.Status != "failed" {
+        t.Fatal("saved running state suppressed a fresh query", current, err)
+    }
     v, err = s.Observe(t.Context(), started.Ref, 0, 100, true)
     if err != nil || v.DurationMillis == nil || *v.DurationMillis != 20 || v.Log == nil || v.LogTail != "" {
         t.Fatalf("explicit logs repeated failure tail or changed duration: %+v %v", v, err)

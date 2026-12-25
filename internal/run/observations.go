@@ -17,21 +17,25 @@ type ObservationStore interface {
 
 func (s Service) localView(ref task.RunRef) (View, error) {
     v := view(ref, nil)
-    if ref.Cleanup == nil {
-        // Admission to a queue does not prove the run is still waiting.
-        v.Status = "unknown"
+    if ref.Cleanup != nil {
+        return v, nil
     }
-    if s.Observations != nil {
-        observation, err := s.Observations.RunObservation(ref.ProjectID, ref.ID)
-        if err != nil {
-            return v, err
-        }
-        if observation.Last != nil {
-            last := *observation.Last
-            last.LogTail = appendFailureTail("", last.LogTail)
-            v.LastObservation = &last
-        }
-        v.LastQueryFailure = observation.Failure
+    // Queue admission alone is not an observation of execution.
+    v.Status = "unknown"
+    if s.Observations == nil {
+        return v, nil
+    }
+    observation, err := s.Observations.RunObservation(ref.ProjectID, ref.ID)
+    if err != nil {
+        return v, err
+    }
+    v.LastQueryFailure = observation.Failure
+    if last := observation.Last; last != nil {
+        v.Status, v.Phase = last.Status, last.Phase
+        v.CompletedAt, v.ExitCode = last.CompletedAt, last.ExitCode
+        v.Signal, v.Reason, v.StopGraceMillis = last.Signal, last.Reason, last.StopGraceMillis
+        v.LogTail = appendFailureTail("", last.LogTail)
+        v.markObserved(last.ObservedAt)
     }
     return v, nil
 }

@@ -81,7 +81,7 @@ func TestPSFiltersBoundedHistoryAndSavedAliases(t *testing.T) {
     o.Runs = nil
     code, list := psResult(t, o, "status", "--limit", "2")
     if code != 0 || list.Source != "local" || !list.Truncated || list.Total != 4 || len(list.Runs) != 2 ||
-        list.Runs[0].ID != refs[0].ID || list.Runs[0].Status != "unknown" || list.Runs[0].LastObservation != nil || remote.calls != 0 {
+        list.Runs[0].ID != refs[0].ID || list.Runs[0].Status != "unknown" || !list.Runs[0].ObservedAt.IsZero() || remote.calls != 0 {
         t.Fatal(code, list, remote.calls)
     }
     for _, args := range [][]string{{"status", "--target", "retired"}, {"--target", "retired", "status"}} {

@@ -47,9 +47,7 @@ runs:
         if err != nil {
             return result, err
         }
-        if v.LastObservation != nil {
-            v.LastObservation.LogTail = ""
-        }
+        v.LogTail = ""
         result.Runs = append(result.Runs, v)
     }
     return result, nil

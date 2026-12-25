@@ -126,7 +126,7 @@ loaf status                                 # 本地项目历史，无需连接�
 loaf status <run-id> --json                 # 查询一次
 loaf wait <run-id> --timeout 5m --json      # 最多等待五分钟
 loaf status <run-id> --refresh --json       # 强制远端复查已终态任务
-loaf status --tag sweep --json             # 离线查看本地保存事实
+loaf status --tag sweep --json              # 离线查看本地保存事实
 loaf status --job-key lr-1e-4 --json        # 一次查询获得原 ID 和任务状态
 loaf status <run-id> --local --json         # 离线查看绑定与版本信息
 loaf logs <run-id> -n 100                   # 读取有界日志尾部（默认 100 行，≤ 256 KiB）

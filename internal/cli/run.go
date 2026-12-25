@@ -63,12 +63,6 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
         fmt.Fprintf(out, "  %s", l.Text("run_state_save_failed", map[string]any{"Code": v.StateError}))
     }
     fmt.Fprintln(out)
-    if v.LastObservation != nil {
-        fmt.Fprintln(out, l.Text("last_observation", map[string]any{"Value": localizedRunState(v.LastObservation.Status, l), "Code": localizedRunPhase(v.LastObservation.Phase, l), "Stage": v.LastObservation.ObservedAt.Format(time.RFC3339)}))
-        if v.LastObservation.ExitCode != nil {
-            fmt.Fprintln(out, l.Text("last_observed_exit", map[string]any{"Value": *v.LastObservation.ExitCode}))
-        }
-    }
     if v.LastQueryFailure != nil {
         fmt.Fprintln(out, l.Text("last_query_failure", map[string]any{"Code": v.LastQueryFailure.Code, "Stage": v.LastQueryFailure.Stage, "Value": v.LastQueryFailure.ObservedAt.Format(time.RFC3339)}))
     }
@@ -202,14 +196,15 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
 // printRunRow keeps navigation compact without hiding errors or dated facts.
 func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, v.CreatedAt.Format(time.RFC3339))
-    if v.CleanedAt != nil {
-        fmt.Fprint(out, "  "+localizedRunState(v.Status, l))
-    } else if last := v.LastObservation; last != nil {
-        fmt.Fprint(out, l.Text("last_observation", map[string]any{"Value": localizedRunState(last.Status, l), "Code": localizedRunPhase(last.Phase, l), "Stage": last.ObservedAt.Format(time.RFC3339)}))
-    } else {
+    if v.Status == "unknown" && v.ObservedAt.IsZero() {
         fmt.Fprint(out, "  "+l.Text("ps_unobserved"))
+    } else {
+        fmt.Fprint(out, "  "+localizedRunState(v.Status, l))
     }
-    fmt.Fprintln(out)
+    if v.Phase != "" {
+        fmt.Fprint(out, "  "+localizedRunPhase(v.Phase, l))
+    }
+    fmt.Fprintln(out, lastObserved(v.ObservedAt, l))
     if v.Submission == "uncertain" {
         fmt.Fprintln(out, "  "+l.Text("run_submission_uncertain"))
     }
@@ -221,6 +216,13 @@ func printRunRow(out io.Writer, v execution.View, l *i18n.Localizer) {
     } else if v.CleanupPending {
         fmt.Fprintln(out, "  "+l.Text("clean_status_pending"))
     }
+}
+
+func lastObserved(at time.Time, l *i18n.Localizer) string {
+    if at.IsZero() {
+        return ""
+    }
+    return l.Text("last_observation", map[string]any{"Stage": at.Format(time.RFC3339)})
 }
 
 func localizedRunState(state string, l *i18n.Localizer) string {

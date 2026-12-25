@@ -202,7 +202,7 @@ func TestWaitCLIAndOfflineObservations(t *testing.T) {
     }
     o.Runs = nil
     code, out, stderr = run(t, o, "status", refs[1].ID, "--local", "--json")
-    if code != 0 || stderr != "" || !strings.Contains(out, `"last_observation"`) || !strings.Contains(out, `"status":"unknown"`) {
+    if code != 0 || stderr != "" || strings.Contains(out, `"last_observation"`) || !strings.Contains(out, `"observed_at"`) || !strings.Contains(out, `"status":"failed"`) {
         t.Fatal(code, out, stderr)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
@@ -250,7 +250,7 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
             out.Reset()
             stamp := time.Now().UTC()
             view.CreatedAt = stamp.Add(-time.Minute)
-            view.LastObservation = &task.ObservedRun{Status: tc.status, Phase: tc.phase, ObservedAt: stamp}
+            view.ObservedAt = stamp
             printRunRow(out, view, locale)
             if !strings.Contains(out.String(), phase) || !strings.Contains(out.String(), stamp.Format(time.RFC3339)) {
                 t.Fatal(out)

@@ -1275,7 +1275,7 @@ other = "Bound instance: {{.Provider}}/{{.Product}}, account {{.Account}}, ID {{
 other = "Bound SSH destination: {{.Destination}}."
 
 [inspect_local]
-other = "Saved local facts; execution status was not queried."
+other = "Local records only."
 
 [inspect_version]
 other = "Task version: {{.Version}}; current CLI: {{.Client}}."
@@ -1347,10 +1347,7 @@ other = "Use a positive --timeout or omit it to wait without a deadline."
 other = "Local wait expired. Use loaf wait with the same run ID to continue."
 
 [last_observation]
-other = "  Last observed {{.Stage}}: {{.Value}} / {{.Code}}"
-
-[last_observed_exit]
-other = "  Last observed exit: {{.Value}}"
+other = "  Last observed {{.Stage}}"
 
 [last_query_failure]
 other = "  Last query failure {{.Value}}: {{.Code}} ({{.Stage}})"

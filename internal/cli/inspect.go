@@ -9,8 +9,8 @@ import (
 )
 
 func printLocalDetails(out io.Writer, v execution.LocalDetails, l *i18n.Localizer) {
+    fmt.Fprintln(out, l.Text("inspect_local")+lastObserved(v.ObservedAt, l))
     printRun(out, v.View, l)
-    fmt.Fprintln(out, l.Text("inspect_local"))
     fmt.Fprintln(out, l.Text("inspect_version", map[string]any{"Version": v.Version, "Client": v.ClientVersion}))
     if v.Instance != nil {
         fmt.Fprintln(out, l.Text("inspect_instance", map[string]any{"Provider": v.Instance.Provider, "Product": v.Instance.Product, "Account": v.Instance.Account, "ID": v.Instance.ID}))

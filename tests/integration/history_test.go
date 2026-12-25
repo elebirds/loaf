@@ -51,7 +51,7 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if code, data := list("--limit", "1"); code != 0 || data.Total != 3 || !data.Truncated || len(data.Runs) != 1 || data.Runs[0].ID != other.ID {
         t.Fatal(code, data)
     }
-    if code, data := list("--target", "lab"); code != 0 || data.Total != 2 || data.Truncated || len(data.Runs) != 2 || data.Runs[0].ID != failed.ID || data.Runs[0].LastObservation == nil || data.Runs[0].LastObservation.Status != "failed" {
+    if code, data := list("--target", "lab"); code != 0 || data.Total != 2 || data.Truncated || len(data.Runs) != 2 || data.Runs[0].ID != failed.ID || data.Runs[0].ObservedAt.IsZero() || data.Runs[0].Status != "failed" {
         t.Fatal(code, data)
     }
     settings := config.New(project, filepath.Join(project, "config"), filepath.Join(project, "state"))

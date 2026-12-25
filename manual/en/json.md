@@ -38,7 +38,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `tags`, `submission`, `queue`, `phase`,
 `completed_at`, `duration_millis`, `signal`, `reason`, `query_error`, `state_error`, `log`,
 `log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
-`cleanup_pending`, `last_observation`, `last_query_failure`, and `observed_at`.
+`cleanup_pending`, `last_query_failure`, and `observed_at`.
 
 - `status`: `preparing`, `queued`, `starting`, `running`, `succeeded`, `failed`,
   `stopped`, `lost`, `cleaned`, or `unknown`.
@@ -85,9 +85,10 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 - `query_error`: remote observation failed; not a training failure.
 - `state_error`: local persistence failed; verified remote status/exit still
   counts.
-- Lists and `status ID --local` show dated saved facts in `last_observation`. Single-run status
-  reports a cached terminal outcome once at the top level.
-  `last_query_failure` records the most recent query failure.
+- Lists and `status ID --local` report `source` as `local`. Read `status` and
+  `observed_at` together. A saved `running` state describes the last observation.
+  Use `status ID` to check again. A later `last_query_failure` leaves that
+  observation intact.
 
 For saved work, `version` retains its origin software identity. From formal
 `v1.0.0`, newer formal `1.x` clients accept earlier formal `1.x` formats; see
@@ -104,7 +105,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | Command | Finite `data` shape |
 | --- | --- |
 | `run`, `status ID`, `status --job-key KEY`, `stop ID`, `logs` | Task `View` (finite `logs` uses `data.log`; `run --wait --pull` inlines `data.pull`; `run --auto-stop` may include `data.auto_stop`) |
-| `status` | `source` is `local`. `runs` contains up to `limit` entries. `total` counts all local matches before the limit. `truncated` means more entries matched. Read `last_observation.status` and `last_observation.observed_at` for saved facts. A missing observation means no known reading. |
+| `status` | `source` is `local`. `runs` contains up to `limit` entries. `total` counts all local matches before the limit. `truncated` means more entries matched. Each row reports `status` and, when observed, `observed_at`. Queue admission alone leaves `status` as `unknown`. |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
 | `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `tags`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |

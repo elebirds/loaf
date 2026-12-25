@@ -25,7 +25,7 @@
 
 共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
 
-任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`tags`、`submission`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure` 与 `observed_at`。
+任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`tags`、`submission`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_query_failure` 与 `observed_at`。
 
 - `status`：`preparing`、`queued`、`starting`、`running`、`succeeded`、`failed`、`stopped`、`lost`、`cleaned` 或 `unknown`。
   - `queued` 表示仍在等候派发；即使尚无任务日志，有限的 `logs` 查询也能返回此状态。
@@ -42,7 +42,7 @@
 - `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
 - `query_error`：远端查询失败，不代表训练失败。
 - `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。
-- 列表和 `status ID --local` 在 `last_observation` 中显示带时间戳的本地记录。普通查询命中终态缓存时只在顶层显示一次结果。`last_query_failure` 单独记录最近一次查询失败。
+- 列表和 `status ID --local` 返回 `source` 为 `local` 的本地记录。`status` 与 `observed_at` 一起读，`running` 表示上次观测时仍在运行。用 `status ID` 复查。后续查询失败单独记为 `last_query_failure`，保留上次观测。
 
 已保存任务的 `version` 保留来源软件版本。从正式 `v1.0.0` 起，更新的正式 `1.x` 客户端兼容较早正式 `1.x` 格式，详见[升级说明](upgrading.md)。
 
@@ -53,7 +53,7 @@
 | 命令 | 有限响应 `data` 结构 |
 | --- | --- |
 | `run`、`status ID`、`status --job-key KEY`、`stop ID`、`logs` | 任务 `View`（有限 `logs` 使用 `data.log`；`run --wait --pull` 内联 `data.pull`；`run --auto-stop` 可返回 `data.auto_stop`） |
-| `status` | `source` 为 `local`。`runs` 最多返回 `limit` 条记录，`total` 为筛选后、截断前的总数，`truncated` 表示还有更多记录。用 `last_observation.status` 和 `last_observation.observed_at` 读取上次观测，缺失表示没有观测记录。 |
+| `status` | `source` 为 `local`。`runs` 最多返回 `limit` 条记录，`total` 为筛选后、截断前的总数，`truncated` 表示还有更多记录。每条记录给出 `status`，有观测时附带 `observed_at`。只有入队回执时 `status` 为 `unknown`。 |
 | `status ID --local`、`status --job-key KEY --local` | 任务 `View` 加 `source: "local"`、`project_id`、`project_root`、`attempted_at`、`outputs`、`client_version`、`compatible`、`instance` 或 `destination`，别名已改绑其他云实例时另有 `current_instance` |
 | `run --dry-run` | `run_mode`（`auto` 或 `direct`）、`wait`（布尔值）、可选 `timeout_millis`、规范化 `args`、`setup_present`、`environment_keys`（仅变量名）、`shared_dirs`、`source` 计划、`outputs`、可选 `pull`、`job_key`、`tags`、`max_runtime_millis`（0 表示不限）、`auto_stop`、`webhook` |
 | `machine`、`machine list/show` | `targets` 数组和 `project` 选择 |

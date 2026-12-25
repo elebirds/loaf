@@ -9,16 +9,12 @@
         "version": "example-build",
         "target": "lab",
         "remote_dir": "/home/researcher/projects/example",
-        "status": "unknown",
+        "status": "succeeded",
         "submission": "submitted",
         "created_at": "2026-01-01T00:00:00Z",
-        "exit_code": null,
-        "last_observation": {
-          "observed_at": "2026-01-01T00:01:00Z",
-          "status": "succeeded",
-          "phase": "command",
-          "exit_code": 0
-        }
+        "exit_code": 0,
+        "observed_at": "2026-01-01T00:01:00Z",
+        "phase": "command"
       },
       {
         "run_id": "r_0123456789abcdef01234568",

@@ -176,7 +176,7 @@ func TestFollowPreparationFailureKeepsQueryErrorWhenRememberAlsoFails(t *testing
     }
 }
 
-func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
+func TestLocalStatusKeepsDatedObservationAcrossQueryFailures(t *testing.T) {
     s, in, _, _ := executionFixture(t)
     s.Observations = s.Index.(*local.Store)
     v, err := s.Submit(context.Background(), in, nil)
@@ -188,7 +188,7 @@ func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
         t.Fatal(err)
     }
     local, err := s.Inspect(in.Project.Root, v.Ref)
-    if err != nil || local.Status != "unknown" || local.LastObservation == nil || local.LastObservation.Status != live.Status {
+    if err != nil || local.Status != live.Status || local.ObservedAt.IsZero() || !local.ObservedAt.Equal(live.ObservedAt) {
         t.Fatal(local, err)
     }
     s.Remote = remoteStub{follow: func(context.Context, config.Target, string, wire.Request, bool, func(wire.LogEvent) error) error {
@@ -196,7 +196,7 @@ func TestObservationSidecarNeverChangesOfflineStatus(t *testing.T) {
     }}
     _, _ = s.Follow(context.Background(), v.Ref, 0, true, nil)
     local, err = s.Inspect(in.Project.Root, v.Ref)
-    if err != nil || local.LastObservation.Status != live.Status || local.LastQueryFailure == nil || local.LastQueryFailure.Code != "SSH_FAILED" {
+    if err != nil || local.Status != live.Status || !local.ObservedAt.Equal(live.ObservedAt) || local.LastQueryFailure == nil || local.LastQueryFailure.Code != "SSH_FAILED" {
         t.Fatal(local, err)
     }
     failureTime := local.LastQueryFailure.ObservedAt

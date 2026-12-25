@@ -199,7 +199,7 @@ loaf status                                 # Local project history, no SSH
 loaf status <run-id> --json                 # Check once
 loaf wait <run-id> --timeout 5m --json      # Wait up to five minutes
 loaf status <run-id> --refresh --json       # Force remote re-check for terminal runs
-loaf status --tag sweep --json             # Offline saved facts
+loaf status --tag sweep --json              # Offline saved facts
 loaf status --job-key lr-1e-4 --json        # Original ID and status in one call
 loaf status <run-id> --local --json         # Saved binding and version, offline
 loaf logs <run-id> -n 100                   # Bounded log tail (default 100 lines, <= 256 KiB)
@@ -362,7 +362,7 @@ loaf run -- python3 train.py
 ```
 
 `--json` after the `run --` or `exec --` separator belongs to the remote
-program, not Loaf. Quoted empty strings remain empty argv elements. `--path`,
+program, not Loaf. Quoted empty strings remain empty argv elements. `--path`
 and `--tag` take literal values and repeat for
 multiple items (no glob expansion on `--path`). `queue enable --gpus`
 and cloud `--gpu-model`, `--pool`, and `--region` accept

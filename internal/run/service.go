@@ -120,7 +120,6 @@ type View struct {
     StopGraceMillis  *int64                `json:"stop_grace_millis,omitempty"`
     CleanedAt        *time.Time            `json:"cleaned_at,omitempty"`
     CleanupPending   bool                  `json:"cleanup_pending,omitempty"`
-    LastObservation  *task.ObservedRun     `json:"last_observation,omitempty"`
     LastQueryFailure *task.QueryFailure    `json:"last_query_failure,omitempty"`
     ObservedAt       time.Time             `json:"observed_at,omitzero"`
     Ref              task.RunRef           `json:"-"`
@@ -451,32 +450,6 @@ func (s Service) CancelAutoStop(ctx context.Context, ref task.RunRef, batch bool
     return err
 }
 
-// CachedTerminalView returns a locally saved terminal outcome if available.
-func (s Service) CachedTerminalView(ref task.RunRef) (View, bool) {
-    if ref.Cleanup != nil {
-        return view(ref, nil), true
-    }
-    if s.Observations == nil {
-        return View{}, false
-    }
-    obs, err := s.Observations.RunObservation(ref.ProjectID, ref.ID)
-    if err != nil || obs.Last == nil || !wire.Terminal(obs.Last.Status) {
-        return View{}, false
-    }
-    v := view(ref, nil)
-    v.Status = obs.Last.Status
-    v.Phase = obs.Last.Phase
-    v.ExitCode = obs.Last.ExitCode
-    v.Signal = obs.Last.Signal
-    v.Reason = obs.Last.Reason
-    v.StopGraceMillis = obs.Last.StopGraceMillis
-    v.LogTail = appendFailureTail("", obs.Last.LogTail)
-    v.CompletedAt = obs.Last.CompletedAt
-    v.markObserved(obs.Last.ObservedAt)
-    v.LastQueryFailure = obs.Failure
-    return v, true
-}
-
 // Observe queries a bound locator without reading today's target configuration.
 func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
     return s.observe(ctx, ref, wait, tail, batch, false, true)
@@ -639,7 +612,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         return view(ref, nil), nil
     }
     if !refresh && wait == 0 && tail == 0 {
-        if cached, ok := s.CachedTerminalView(ref); ok {
+        if cached, err := s.localView(ref); err == nil && wire.Terminal(cached.Status) {
             return cached, nil
         }
     }

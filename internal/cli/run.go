@@ -17,7 +17,10 @@ func printRun(out io.Writer, v execution.View, l *i18n.Localizer) {
 
 func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDuration bool) {
     state := localizedRunState(v.Status, l)
-    if v.Status == "unknown" && v.Queue != nil {
+    notSubmitted := v.Reason == "NOT_SUBMITTED"
+    if notSubmitted {
+        state = localizedRunReason(v.Reason, l)
+    } else if v.Status == "unknown" && v.Queue != nil {
         state = localizedQueueState(v.Queue.State, l)
     }
     fmt.Fprintf(out, "%s  %s  %s", v.ID, v.Target, state)
@@ -33,7 +36,7 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
     if v.Submission == "uncertain" {
         fmt.Fprintf(out, "  %s", l.Text("run_submission_uncertain"))
     }
-    if v.Submission == "preparing" && v.Queue == nil {
+    if v.Submission == "preparing" && v.Queue == nil && !notSubmitted {
         fmt.Fprintf(out, "  %s", l.Text("run_submission_preparing"))
     }
     if v.Phase != "" {
@@ -48,7 +51,7 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
     if v.Signal != "" {
         fmt.Fprintf(out, "  %s", v.Signal)
     }
-    if v.Reason != "" {
+    if v.Reason != "" && !notSubmitted {
         fmt.Fprintf(out, "  %s", localizedRunReason(v.Reason, l))
     }
     if v.CleanedAt != nil {
@@ -131,6 +134,28 @@ func printAutoStop(out io.Writer, a execution.AutoStopResult, l *i18n.Localizer)
     }
 }
 
+// A failed source transfer needs a local fix. Never reconstruct a private
+// launch command or suggest querying the same preparation to learn its cause.
+func (p *presenter) runSyncFailure(v execution.View, failure *errorView) ([]nextAction, error) {
+    message := "run_sync_not_launched"
+    if v.QueueRequestID != "" {
+        message = "run_sync_not_enqueued"
+    }
+    failure.Message = p.locale.Text(message, map[string]any{"Value": failure.Message})
+    if v.JobKey != "" {
+        note := p.locale.Text("run_sync_key_claimed", map[string]any{"Value": v.JobKey, "ID": v.ID})
+        failure.Hint = strings.TrimSpace(failure.Hint + " " + note)
+    }
+    if v.QueueRequestID == "" {
+        return nil, nil
+    }
+    stop, err := newNextAction("cancel_preparation", []string{"loaf", "stop", v.ID}, true)
+    if err != nil {
+        return nil, err
+    }
+    return []nextAction{stop}, nil
+}
+
 // runNextActions gives humans and Agents the same explicit-ID continuation.
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
@@ -139,7 +164,7 @@ func runNextActions(v execution.View, outsideProject bool) ([]nextAction, error)
         return nil, nil
     }
     var shutdown []nextAction
-    if !outsideProject && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
+    if !outsideProject && v.Submission != "uncertain" && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
         next, err := newNextAction("stop_instance", []string{"loaf", "cloud", "stop", "--run", v.ID}, true)
         if err != nil {
             return nil, err
@@ -147,11 +172,15 @@ func runNextActions(v execution.View, outsideProject bool) ([]nextAction, error)
         shutdown = append(shutdown, next)
     }
     kind, argv := "status", []string{"loaf", "status", v.ID}
-    if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
+    if v.QueryError == "PROJECT_MISMATCH" {
+        argv = append(argv, "--local")
+    } else if v.Submission == "uncertain" || v.Submission == "preparing" && v.QueueRequestID != "" && v.Queue == nil {
+        kind = "query"
+    } else if v.Status == "queued" || (v.QueueState() != "" && v.QueueState() != "preparing" && v.Status == "unknown") {
         kind, argv = "wait_run", []string{"loaf", "wait", v.ID}
     } else if v.Submission == "preparing" {
         argv = append(argv, "--local")
-    } else if v.Submission == "uncertain" || v.QueryError != "" || v.Status == "unknown" {
+    } else if v.QueryError != "" || v.Status == "unknown" {
         kind = "query"
     } else if v.Status == "succeeded" {
         if v.Pull != nil && len(v.Pull.MissingPaths) == 0 {
@@ -169,7 +198,7 @@ func runNextActions(v execution.View, outsideProject bool) ([]nextAction, error)
         return nil, err
     }
     actions := []nextAction{next}
-    if kind == "status" && v.Submission != "preparing" {
+    if kind == "status" && v.Submission != "preparing" && v.QueryError == "" {
         follow, err := newNextAction("follow", []string{"loaf", "logs", v.ID, "-f"}, false)
         if err != nil {
             return nil, err

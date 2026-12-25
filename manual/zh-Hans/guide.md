@@ -78,6 +78,14 @@ loaf run --tag sweep --job-key lr-1e-4 -e MODE=pilot --wait 30m --pull --json --
 - `--webhook <url>`：单次覆盖 `[notify] webhook` 接收终态通知。
 - `--dry-run`：完全离线预览生效计划、选中文件、环境变量**名称**及逐字段来源。
 
+### 提交失败后的处理
+
+保留任务 ID。若 `loaf run` 在同步阶段返回 `NOT_SUBMITTED`，本次没有发送启动或入队请求。修正问题后可以提交新任务。已占用的 `--job-key` 仍绑定原 ID，重新提交时请使用新键。
+
+遇到 `PROJECT_MISMATCH` 时，保留另一项目的远端目录。移除当前项目 `loaf.toml` 顶层的 `remote_dir` 可自动分配独立目录。如果原本就没设置，请显式指定一个独立的空目录。队列模式下，如需放弃已登记的准备记录，获得授权后在原项目执行 `loaf stop ID`。
+
+若 `submission` 为 `uncertain`，用 `loaf status ID --json` 查询原任务，不要重提。仅凭超时、查询失败或本地的 `preparing` 记录，无法判断任务是否启动。
+
 ### 持久环境、`setup` 串联与自动 PATH
 
 在项目 `loaf.toml` 中按需配置：

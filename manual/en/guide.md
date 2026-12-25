@@ -121,6 +121,23 @@ Key flags on `loaf run`:
 - `--dry-run`: preview the resolved plan, files, environment variable **names**,
   and per-field provenance completely offline.
 
+### Recover from a failed submission
+
+Keep the run ID. If `loaf run` reports `NOT_SUBMITTED` during sync, this
+invocation sent no launch or enqueue request. Correct the problem before
+starting a new run. A claimed `--job-key` stays with its original ID.
+Use a fresh key for an intentional new attempt.
+
+For `PROJECT_MISMATCH`, preserve the other project's directory. Remove the
+top-level `remote_dir` from your project's `loaf.toml` for automatic isolation.
+If it was already unset, choose a separate empty directory explicitly.
+If you used the queue, abandon the prepared request with `loaf stop ID`
+in the original project when authorized.
+
+For `submission: "uncertain"`, check `loaf status ID --json` and keep the
+same ID. A timeout, a failed query or a saved `preparing` record alone
+cannot tell you whether a task started.
+
 ### Persistent environments, `setup`, and auto-PATH
 
 Configure optional project defaults in `loaf.toml`:

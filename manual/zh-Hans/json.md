@@ -33,6 +33,7 @@
   - `lost`（配合 `reason: "HOST_REBOOTED"`）是在远端宿主机 `boot_id` 变化后自动收敛的确认终态。
   - `unknown` 配合 `reason: "SUPERVISOR_LOST_CHILD_ALIVE"` 表示同一次开机的任务进程组仍存活。先停止任务，再尝试清理。
 - `submission`：`preparing`、`queued`、`uncertain` 或 `submitted`。已确认提交不会因后续观察失败而回退。
+- `run` 首次返回的 `error.stage = "sync"` 和 `data.reason = "NOT_SUBMITTED"` 表示本次未发送启动或入队请求。准备记录仍为 `data.submission = "preparing"`，未观察到远端执行状态，所以 `data.status` 仍为 `unknown`。按 `error.hint` 修正问题。此原因只出现在本次回执中，之后查到的 `PROJECT_MISMATCH` 或准备记录都不足以证明未启动。接收端返回 `PROJECT_MISMATCH` 时，即使 rsync 同时报管道中断，`error.failure_kind` 仍为 `configuration`。
 - `exit_code`：`null` 表示尚无确认退出码；`0` 表示真实的零退出码。
 - `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
 - `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status` 与 `wait` 可在 `log_tail` 附带最多 60 行、32 KiB 的失败日志。有限的 `run --wait --json` 观察到 `failed` 或 `lost` 时，把可用的失败日志按相同上限保存在 `log.text`，不重复返回 `log_tail`。需要更多时调用 `logs`。
@@ -127,7 +128,8 @@ loaf help run --json
 
 常见示例：
 - 若本地别名默认直跑，成功的 `queue enable` 会建议 `set_queue_default`，并标记 `requires_confirmation: true`。执行建议会影响本地所有使用该别名的项目。
-- `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，准备中建议 `status ID --local`（动作类型为 `status`）。任务键重复时直接建议查询原任务 `status ID`。已清理任务不建议数据操作。
+- `run`／单任务 `status`：排队中建议 `wait`，运行中建议 `status` + `logs -f`，成功建议 `pull`，失败／停止／`lost` 建议 `logs`，直跑的准备记录建议 `status ID --local`（动作类型为 `status`）。任务键重复或提交结果未确认时建议查询原任务 `status ID`。已清理任务不建议数据操作。
+- 若本次返回 `NOT_SUBMITTED`，直跑不附加后续命令。队列模式提供 `cancel_preparation`（`loaf stop ID`，`requires_confirmation: true`），可在原项目放弃这条准备记录。
 - 已结束且符合条件的云任务可建议需要明确确认的 `stop_instance`。
 - 普通实例 `cloud start` 遇到 `NO_STOCK` 优先建议 `wait_gpu`。按别名开机时还会建议 `start_no_gpu`（`["loaf","cloud","start","<id>","--no-gpu"]`）与（对已绑定云别名）`clone_replace`（`["loaf","cloud","acquire","<alias>","--clone-from","<alias>","--replace"]`）。
 - `cloud acquire` 就绪超时：返回 `resume_binding`（`["loaf","cloud","bind","--request","<request-id>"]`），不会建议重新购买。

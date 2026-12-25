@@ -342,3 +342,77 @@ func TestRunMaxRuntimeAndSetupArgv(t *testing.T) {
     }
 
 }
+
+// Two distinct projects share a machine and accidentally point at one remote
+// directory. Only the owner may update it, even during queue preparation.
+func TestProjectMismatchRecovery(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    owner, other := stopProject(t, f), stopProject(t, f)
+    const config = "remote_dir = '/home/researcher/owned'\n"
+    sourceFile(t, owner, "loaf.toml", config)
+    sourceFile(t, owner, "owner.txt", "keep")
+    sourceFile(t, other, "loaf.toml", config)
+    if code, out := cli(t, owner, "sync", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    if code, out := cli(t, other, "sync", "--json"); code != 1 || !bytes.Contains(out, []byte(`"code":"PROJECT_MISMATCH"`)) ||
+        !bytes.Contains(out, []byte("Remove remote_dir")) || bytes.Contains(out, []byte("launch request")) {
+        t.Fatalf("standalone sync: exit=%d %s", code, out)
+    }
+    queueCLI(t, other, "enable", "--slots", "1")
+    for _, mode := range []string{"direct", "queue"} {
+        code, out := cli(t, other, "run", "--"+mode, "--job-key", mode, "--json", "--", "/bin/sh", "-c", "touch /home/researcher/should-not-start")
+        var reply struct {
+            Data    execution.View
+            Error   struct{ Code, Stage, Message, Hint string }
+            Actions []struct {
+                Command              []string
+                RequiresConfirmation bool `json:"requires_confirmation"`
+            }   `json:"next_actions"`
+        }
+        if code != 1 || json.Unmarshal(out, &reply) != nil || reply.Error.Code != "PROJECT_MISMATCH" || reply.Error.Stage != "sync" ||
+            reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "preparing" ||
+            !strings.Contains(reply.Error.Hint, "Remove remote_dir") || !strings.Contains(reply.Error.Hint, reply.Data.ID) ||
+            !bytes.Contains(out, []byte(`"failure_kind":"configuration"`)) ||
+            strings.Contains(string(out), "should-not-start") {
+            t.Fatalf("%s: exit=%d %s", mode, code, out)
+        }
+        id := reply.Data.ID
+        if mode == "direct" {
+            if len(reply.Actions) != 0 || !strings.Contains(reply.Error.Message, "No launch request") {
+                t.Fatal(string(out))
+            }
+            code, observed := cli(t, other, "status", id, "--json")
+            if code != 1 || !bytes.Contains(observed, []byte(`"query_error":"PROJECT_MISMATCH"`)) ||
+                bytes.Contains(observed, []byte("SSH")) || bytes.Contains(observed, []byte("NOT_SUBMITTED")) {
+                t.Fatalf("a new query cannot attest to an earlier launch: %d %s", code, observed)
+            }
+        } else {
+            if reply.Data.QueueRequestID == "" || len(reply.Actions) != 1 || !reply.Actions[0].RequiresConfirmation ||
+                strings.Join(reply.Actions[0].Command, " ") != "loaf stop "+id || !strings.Contains(reply.Error.Message, "no enqueue request") {
+                t.Fatal(string(out))
+            }
+            stopped := runCLI(t, other, "stop", id, "--json")
+            if stopped.ID != id || !stopped.QueueCanceled() {
+                t.Fatalf("could not abandon queue preparation: %+v", stopped)
+            }
+        }
+        saved := runCLI(t, other, "status", id, "--local", "--json")
+        if saved.ID != id || saved.Reason == "NOT_SUBMITTED" || saved.JobKey != mode {
+            t.Fatal(saved)
+        }
+        if code, out := cli(t, other, "run", "--job-key", mode, "--json", "--", "true"); code != 1 ||
+            !bytes.Contains(out, []byte(`"code":"JOB_KEY_EXISTS"`)) || !bytes.Contains(out, []byte(id)) {
+            t.Fatal(code, string(out))
+        }
+    }
+    f.shell(`test "$(cat /home/researcher/owned/cache/owner.txt)" = keep && test ! -e /home/researcher/should-not-start`)
+    sourceFile(t, other, "loaf.toml", "")
+    recovered := runCLI(t, other, "run", "--job-key", "new-attempt", "--wait", "5s", "--json", "--", "/bin/true")
+    if recovered.Status != "succeeded" || recovered.RemoteDir == "/home/researcher/owned" {
+        t.Fatalf("expected an independent project directory: %+v", recovered)
+    }
+}

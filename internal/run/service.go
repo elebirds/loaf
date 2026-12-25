@@ -246,6 +246,30 @@ func refTimestamp(ref task.RunRef) time.Time {
     return ref.CreatedAt
 }
 
+// SyncRun prepares the source before launch or enqueue. Only the invocation
+// that saw this failure can report NOT_SUBMITTED. Never infer it from a saved
+// preparation or from a later error with the same code.
+func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan, batch bool) (View, error) {
+    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: plan.Policy.Mode, Checksum: plan.Policy.Checksum}
+    for _, file := range plan.Files {
+        input.Paths = append(input.Paths, file.Path)
+    }
+    prepared := view(ref, nil)
+    _, err := s.Send.Sync(ctx, ref.Connection, ref.Runner, plan.Root, input, batch)
+    if err == nil {
+        return prepared, nil
+    }
+    prepared.Reason = "NOT_SUBMITTED"
+    var failure *fault.Error
+    if errors.As(err, &failure) && failure.Hint == "sync_retry" {
+        copy := *failure
+        copy.Hint = "run_sync_retry"
+        copy.Cause = err
+        err = &copy
+    }
+    return prepared, fault.At(err, "sync")
+}
+
 // Submit never retries execution. Lost confirmation is resolved against the
 // same already-persisted ID, not by replaying a start request.
 func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(string)) (View, error) {
@@ -319,23 +343,14 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return result, err
         }
     }
-    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: in.Plan.Policy.Mode, Checksum: in.Plan.Policy.Checksum}
-    for _, file := range in.Plan.Files {
-        input.Paths = append(input.Paths, file.Path)
-    }
     notify("syncing")
-    if _, err := s.Send.Sync(ctx, in.Connection, runner, in.Plan.Root, input, in.Batch); err != nil {
-        var failure *fault.Error
-        if errors.As(err, &failure) && failure.Hint == "sync_retry" {
-            copy := *failure
-            copy.Hint = "run_sync_retry"
-            err = &copy
-        }
-        return view(ref, nil), err
+    prepared, err := s.SyncRun(ctx, ref, in.Plan, in.Batch)
+    if err != nil {
+        return prepared, err
     }
     if in.BeforeLaunch != nil {
         if err := in.BeforeLaunch(ctx, ref); err != nil {
-            return view(ref, nil), err
+            return prepared, err
         }
     }
     now := time.Now().UTC()
@@ -928,10 +943,16 @@ func remoteFault(err error) error {
     if errors.As(err, &f) {
         return err
     }
-    if errorCode(err) == "VERSION_MISMATCH" {
+    code := errorCode(err)
+    switch code {
+    case "VERSION_MISMATCH":
         return versionMismatch("unknown")
+    case "PROJECT_MISMATCH":
+        f = fault.Wrap(code, "sync_mismatch", err)
+        f.Hint = "run_mismatch_hint"
+        return f
     }
-    f = fault.Wrap(errorCode(err), "run_query", err)
+    f = fault.Wrap(code, "run_query", err)
     f.Hint = "run_query_hint"
     return f
 }

@@ -2,6 +2,7 @@ package client
 
 import (
     "context"
+    "errors"
     "path"
     "path/filepath"
     "strings"
@@ -39,6 +40,21 @@ type SyncResult struct {
     ChangedFiles    *int                `json:"changed_files,omitempty"`
     Files           []sources.File      `json:"files,omitempty"`
     Excluded        []sources.Exclusion `json:"excluded"`
+}
+
+// Only suggest removing remote_dir if the submitting project actually set it.
+func projectSyncError(err error, remoteDir string) error {
+    var failure *fault.Error
+    if !errors.As(err, &failure) || failure.Code != "PROJECT_MISMATCH" || fault.Stage(err) != "sync" {
+        return err
+    }
+    copy := *failure
+    copy.Cause = err
+    copy.Hint = "sync_new_directory"
+    if remoteDir != "" {
+        copy.Hint = "sync_remove_remote_dir"
+    }
+    return &copy
 }
 
 // Sync selects working files, resolves one target and performs one transfer.
@@ -99,7 +115,7 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     progress(emit, Progress{Stage: "sync", Target: name, Count: result.SelectedFiles})
     synced, err := c.Syncer.Sync(ctx, machine, personal.ID, remote, plan, in.Policy.Batch)
     if err != nil {
-        return result, err
+        return result, projectSyncError(err, file.RemoteDir)
     }
     result.Target, result.ProjectID, result.RemoteDir = name, personal.ID, synced.RemoteDir
     result.ChangedFiles = &synced.ChangedFiles

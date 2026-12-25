@@ -186,6 +186,10 @@ func queueFault(code string, cause error) *fault.Error {
     }
     f := fault.Wrap(code, message, cause)
     f.Params = map[string]any{"Code": code}
+    if code == "QUEUE_ENQUEUE_UNCONFIRMED" || code == "QUEUE_PREPARATION_UNCONFIRMED" {
+        f.Message = "queue_submission_unknown"
+        f.Hint = "submission_query"
+    }
     return f
 }
 
@@ -339,12 +343,9 @@ func (q *Queues) submitPlanned(ctx context.Context, p runPlan, in RunInput, emit
     if err != nil {
         return saved, err
     }
-    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Mode: p.source.Policy.Mode, Checksum: p.source.Policy.Checksum}
-    for _, file := range p.source.Files {
-        input.Paths = append(input.Paths, file.Path)
-    }
-    progress(emit, Progress{Stage: "queue_syncing", Target: p.target, RunID: ref.ID, Count: len(input.Paths)})
-    if _, err = q.Projects.Runs.Send.Sync(ctx, p.machine, runner, p.source.Root, input, in.Policy.Batch); err != nil {
+    progress(emit, Progress{Stage: "queue_syncing", Target: p.target, RunID: ref.ID, Count: len(p.source.Files)})
+    saved, err = q.Projects.Runs.SyncRun(ctx, ref, p.source, in.Policy.Batch)
+    if err != nil {
         return saved, err
     }
     if err = ctx.Err(); err != nil {

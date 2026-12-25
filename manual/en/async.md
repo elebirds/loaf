@@ -117,6 +117,12 @@ client waiting do not count toward this limit. The Supervisor stops the process
 group at the limit and reports `status: "stopped"` with
 `reason: "MAX_RUNTIME_EXCEEDED"`.
 
+The queue records a preparation before syncing files. If the original
+`run` response says `NOT_SUBMITTED`, the request never entered the FIFO.
+To abandon it, use `loaf stop ID` in the original project after authorization.
+Canceling the preparation leaves the job key bound to its original ID.
+If admission is uncertain, query `loaf status ID --json` before taking action.
+
 Queued tasks are first-class runs:
 - Check queued and dispatched runs with `loaf status ID` or
   `loaf status --job-key KEY`. Add `--local` for saved facts only.

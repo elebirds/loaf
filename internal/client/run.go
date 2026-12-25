@@ -255,6 +255,9 @@ func (c *Projects) Run(ctx context.Context, in RunInput, feedback RunFeedback) (
     }
     result := RunResult{}
     if submitted.ID != "" {
+        if submitted.Reason == "NOT_SUBMITTED" {
+            err = projectSyncError(err, p.file.RemoteDir)
+        }
         result.Run = &submitted
     }
     if err != nil || p.wait == 0 {

@@ -51,7 +51,7 @@ other = "日志尾部行数必须在 0 到 10000 之间。"
 [run_state]
 other = "无法读取或保存本地任务位置，请检查状态文件的权限和格式。"
 [run_sync_retry]
-other = "解决同步问题后再显式重试 loaf run，本次尝试没有启动训练。"
+other = "解决同步问题后再提交新任务。"
 [add_short]
 other = "保存 SSH 机器别名。"
 [use_short]
@@ -215,6 +215,33 @@ other = "远端项目或缓存路径不安全，或其中的目录为符号链�
 other = "远端接收器拒绝了传输格式或 rsync 参数，请重新构建 CLI 并检查已安装 rsync 的能力。"
 [sync_write]
 other = "无法更新远端缓存，请检查目录权限及可用磁盘空间。"
+[run_reason_NOT_SUBMITTED]
+other = "未提交"
+
+[run_sync_not_launched]
+other = "本次未发送启动请求。{{.Value}}"
+
+[run_sync_not_enqueued]
+other = "已登记队列准备记录，本次未发送入队请求。{{.Value}}"
+
+[run_sync_key_claimed]
+other = "任务键 {{.Value}} 已绑定 {{.ID}}。如要重新提交，请使用新键。"
+
+[run_next_cancel_preparation]
+other = "如要放弃这条队列准备记录，请在原项目执行 {{.Value}}。"
+
+[sync_remove_remote_dir]
+other = "移除当前项目 loaf.toml 中的 remote_dir，使用自动分配的独立目录后再试。请保留原远端目录。"
+
+[sync_new_directory]
+other = "在当前项目的 loaf.toml 中将 remote_dir 设为独立的空目录后再试。请保留原远端目录。"
+
+[queue_submission_unknown]
+other = "队列请求结果未确认（{{.Code}}）。已保存原任务 ID。"
+
+[run_mismatch_hint]
+other = "用 loaf status ID --local 核对原任务绑定，保留远端目录。仅凭此错误无法判断任务是否启动。"
+
 [sync_directory_hint]
 other = "请设置独立的空 remote_dir，或使用已属于当前项目的目录；Loaf 不会接管已有文件。"
 [sync_short]
@@ -1224,7 +1251,7 @@ other = "失败阶段：{{.Stage}}。"
 other = "提交已确认；请查询同一任务 ID"
 
 [run_submission_preparing]
-other = "准备记录；尚未接管提交"
+other = "本地准备记录"
 
 [operation_stage_local_state]
 other = "保存本地状态"

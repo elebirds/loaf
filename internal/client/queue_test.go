@@ -332,7 +332,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     remote.loseEnqueue = true
     result, err := submitQueuedForTest(ctx, q, RunInput{Tags: []string{"sweep"}})
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "uncertain" {
+    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || failure.Hint != "submission_query" || result.Run == nil || result.Run.Reason == "NOT_SUBMITTED" || result.Run.QueueRequestID == "" || result.Run.Submission != "uncertain" {
         t.Fatalf("lost identity: %+v %v", result, err)
     }
     ref := result.Run.Ref
@@ -370,7 +370,7 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     transfer.err = context.Canceled
     transfer.onSync = cancel
     result, err := submitQueuedForTest(ctx, q, RunInput{Tags: []string{"interrupted"}})
-    if !errors.Is(err, context.Canceled) || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "preparing" {
+    if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
     if slices.Contains(*remote.order, "enqueue") {

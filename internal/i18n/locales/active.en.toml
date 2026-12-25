@@ -51,7 +51,7 @@ other = "Log tail must be between 0 and 10000 lines."
 [run_state]
 other = "Cannot read or save the local run locator. Check state file permissions and format."
 [run_sync_retry]
-other = "Resolve this sync problem, then explicitly retry loaf run; this attempt did not start training."
+other = "Fix the sync problem before submitting a new run."
 [add_short]
 other = "Save an SSH machine alias."
 [use_short]
@@ -215,6 +215,33 @@ other = "The remote project or cache path is unsafe, or contains a symlinked dir
 other = "The receiver rejected the transfer format or rsync options. Rebuild the CLI and check the installed rsync capabilities."
 [sync_write]
 other = "Cannot update the remote cache. Check directory permissions and available disk space."
+[run_reason_NOT_SUBMITTED]
+other = "not submitted"
+
+[run_sync_not_launched]
+other = "No launch request was sent. {{.Value}}"
+
+[run_sync_not_enqueued]
+other = "Queue preparation was recorded, but no enqueue request was sent. {{.Value}}"
+
+[run_sync_key_claimed]
+other = "Job key {{.Value}} is bound to {{.ID}}. Use a new key for a new attempt."
+
+[run_next_cancel_preparation]
+other = "To abandon this queue preparation, run {{.Value}} in the original project."
+
+[sync_remove_remote_dir]
+other = "Remove remote_dir from this project’s loaf.toml to use its own directory, then try again. Leave the existing remote directory intact."
+
+[sync_new_directory]
+other = "Set remote_dir in this project’s loaf.toml to a separate empty directory, then try again. Leave the existing remote directory intact."
+
+[queue_submission_unknown]
+other = "Cannot confirm the queue request ({{.Code}}). The original run ID is saved."
+
+[run_mismatch_hint]
+other = "Check the saved binding with loaf status ID --local. Leave the remote directory intact. This error alone does not establish whether the run started."
+
 [sync_directory_hint]
 other = "Choose a separate empty remote_dir or the directory already owned by this project. Loaf will not take over existing files."
 [sync_short]
@@ -1224,7 +1251,7 @@ other = "Failed stage: {{.Stage}}."
 other = "submission confirmed; query this same ID"
 
 [run_submission_preparing]
-other = "preparation record; submission not accepted"
+other = "local preparation record"
 
 [operation_stage_local_state]
 other = "local state persistence"

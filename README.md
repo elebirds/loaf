@@ -138,6 +138,10 @@ If the wait expires, continue in the same project with `loaf wait RUN_ID --pull 
 Use `loaf pull ID1 ID2` to retrieve several runs later. Add `--into DIR` to download one or more runs to `DIR/<run-id>`.
 If you submitted with a job key and only have that key, use
 `loaf status --job-key KEY --json` to get the original ID and status together.
+If a sync fails with `data.reason = "NOT_SUBMITTED"`, fix the reported problem
+before submitting a new run. An uncertain submission needs a check of the
+original ID with `loaf status ID --json`. See [submission recovery](manual/en/guide.md#recover-from-a-failed-submission).
+
 Failed and `lost` runs include up to 60 lines in `data.log_tail`. See
 `loaf help <cmd> --json`, the [JSON reference](manual/en/json.md), and the
 [command list](manual/en/commands.md).

@@ -55,6 +55,8 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
         {name: "lost", view: execution.View{Status: "lost", Reason: "HOST_REBOOTED"}, want: [][]string{{"loaf", "logs", id}}},
         {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "status", id, "--local"}}},
         {name: "unconfirmed", view: execution.View{Submission: "uncertain", Status: "running"}, want: [][]string{{"loaf", "status", id}}},
+        {name: "lost-enqueue", view: execution.View{Status: "queued", Submission: "uncertain", QueueRequestID: "q_1"}, want: [][]string{{"loaf", "status", id}}},
+        {name: "lost-prepare", view: execution.View{Status: "unknown", Submission: "preparing", QueueRequestID: "q_1"}, want: [][]string{{"loaf", "status", id}}},
         {name: "query-failed", view: execution.View{Status: "unknown", QueryError: "SSH_FAILED"}, want: [][]string{{"loaf", "status", id}}},
         {name: "cleaned-success", view: execution.View{Status: "succeeded", CleanedAt: &now}},
         {name: "partial-deletion", view: execution.View{Status: "succeeded", CleanupPending: true}},
@@ -66,7 +68,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
                 t.Fatal(actions, err)
             }
             for i, action := range actions {
-                if tc.view.Submission == "preparing" && action.Kind != "status" {
+                if tc.view.Submission == "preparing" && tc.view.QueueRequestID == "" && action.Kind != "status" {
                     t.Fatal(action)
                 }
                 if !reflect.DeepEqual(action.Command, tc.want[i]) || action.RequiresConfirmation {
@@ -229,10 +231,10 @@ func TestBatchWarningsOnlyReportActualGaps(t *testing.T) {
     }
 }
 
-type runSender struct{}
+type runSender struct{ err error }
 
-func (runSender) Sync(context.Context, config.Target, string, string, ssh.SyncInput, bool) (ssh.Transfer, error) {
-    return ssh.Transfer{}, nil
+func (s runSender) Sync(context.Context, config.Target, string, string, ssh.SyncInput, bool) (ssh.Transfer, error) {
+    return ssh.Transfer{}, s.err
 }
 
 func (runSender) Upload(context.Context, config.Target, string, string, ssh.UploadInput, bool) (ssh.Transfer, error) {
@@ -476,5 +478,89 @@ func TestTerminalRunKeepsProgramFlagsAndAllowsSSHInput(t *testing.T) {
     code, out, stderr := run(t, o, "run", "--wait", "0s", "--", "echo", "-i", "--interactive", "--json")
     if code != 0 || out == "" || !checked || remote.launches != 1 || len(remote.req.Args) != 4 || strings.Join(remote.req.Args, "|") != "echo|-i|--interactive|--json" {
         t.Fatal(code, out, stderr, remote.req.Args, remote.launches)
+    }
+}
+
+func TestRunSyncFailureExplainsOriginalAttempt(t *testing.T) {
+    for _, lang := range []string{"en", "zh-Hans"} {
+        for _, fixed := range []bool{true, false} {
+            o, remote := runFixture(t)
+            if fixed {
+                if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("remote_dir='/remote/project'\n"), 0600); err != nil {
+                    t.Fatal(err)
+                }
+            }
+            failure := fault.New("PROJECT_MISMATCH", "sync_mismatch", map[string]any{"Detail": "diagnostic"})
+            failure.Hint = "sync_directory_hint"
+            o.Runs.Send = runSender{err: fault.At(failure, "sync")}
+            args := []string{"--lang", lang, "run", "--json"}
+            if fixed {
+                args = append(args, "--job-key", "pilot")
+            }
+            code, out, stderr := run(t, o, append(args, "--", "private-argument")...)
+            var reply struct {
+                Data    execution.View
+                Error   errorView
+                Actions []nextAction `json:"next_actions"`
+            }
+            if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil || remote.req.Action != "" ||
+                reply.Error.FailureKind != "configuration" || reply.Data.ID == "" || reply.Data.Reason != "NOT_SUBMITTED" || reply.Data.Submission != "preparing" ||
+                reply.Error.Code != "PROJECT_MISMATCH" || reply.Error.Stage != "sync" || reply.Error.Detail != "diagnostic" ||
+                len(reply.Actions) != 0 || strings.Contains(out, "private-argument") || strings.Contains(out, "SSH") {
+                t.Fatal(lang, code, out, stderr)
+            }
+            noLaunch, remove, useNewKey := "No launch request", "Remove remote_dir", "new key"
+            if lang == "zh-Hans" {
+                noLaunch, remove, useNewKey = "未发送启动请求", "移除", "新键"
+            }
+            hint := reply.Error.Hint
+            if !strings.Contains(reply.Error.Message, noLaunch) || !strings.Contains(hint, "remote_dir") ||
+                strings.Contains(hint, remove) != fixed || strings.Contains(hint, useNewKey) != fixed ||
+                fixed && (!strings.Contains(hint, "pilot") || !strings.Contains(hint, reply.Data.ID)) {
+                t.Fatal(out)
+            }
+            code, out, stderr = run(t, o, "--lang", lang, "run", "--", "private-argument")
+            if code != 1 || !strings.Contains(stderr, noLaunch) || strings.Contains(out, "loaf status") || strings.Contains(out, "unknown") || strings.Contains(out, "未知") {
+                t.Fatal(lang, code, out, stderr)
+            }
+            code, out, stderr = run(t, o, "status", reply.Data.ID, "--local", "--json")
+            if code != 0 || stderr != "" || strings.Contains(out, "NOT_SUBMITTED") || !strings.Contains(out, reply.Data.ID) {
+                t.Fatal(code, out, stderr)
+            }
+        }
+    }
+}
+
+func TestLostLaunchAndLaterMismatchDoNotAuthorizeRetry(t *testing.T) {
+    o, _ := runFixture(t)
+    var calls []string
+    o.Runs.Remote = remoteStub{
+        control: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (*wire.RunRecord, error) {
+            calls = append(calls, req.Action)
+            return nil, context.DeadlineExceeded
+        },
+        observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
+            return wire.Observation{}, fault.At(&ssh.RemoteError{Code: "PROJECT_MISMATCH"}, "observe")
+        },
+    }
+    type response struct {
+        Data    execution.View
+        Error   errorView
+        Actions []nextAction `json:"next_actions"`
+    }
+    code, out, stderr := run(t, o, "run", "--job-key", "pilot", "--json", "--", "train")
+    var lost response
+    if code != 3 || stderr != "" || json.Unmarshal([]byte(out), &lost) != nil || !slices.Equal(calls, []string{"launch", "status"}) ||
+        lost.Error.Code != "SUBMISSION_UNKNOWN" || lost.Data.Submission != "uncertain" || lost.Data.ID == "" ||
+        len(lost.Actions) != 1 || strings.Join(lost.Actions[0].Command, " ") != "loaf status "+lost.Data.ID || strings.Contains(out, "NOT_SUBMITTED") {
+        t.Fatal(calls, code, out, stderr)
+    }
+    code, out, stderr = run(t, o, "status", lost.Data.ID, "--json")
+    var checked response
+    if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &checked) != nil || checked.Error.Code != "PROJECT_MISMATCH" ||
+        checked.Error.Stage != "observe" || checked.Data.Submission != "uncertain" || checked.Data.QueryError != "PROJECT_MISMATCH" ||
+        strings.Contains(out, "SSH") || strings.Contains(out, "NOT_SUBMITTED") || strings.Contains(out, "new key") ||
+        len(checked.Actions) != 1 || strings.Join(checked.Actions[0].Command, " ") != "loaf status "+lost.Data.ID+" --local" {
+        t.Fatal(code, out, stderr)
     }
 }

@@ -117,11 +117,11 @@ func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.
     sender.err = syncFailure
     preparation, err := service.Submit(context.Background(), input, nil)
     after, _ := service.Select(input.Project.ID, "")
-    if err == nil || after.ID != latest.ID || remote.launches != 1 {
+    if err == nil || after.ID != latest.ID || remote.launches != 1 || preparation.Reason != "NOT_SUBMITTED" {
         t.Fatal(after, err, remote)
     }
     var f *fault.Error
-    if !errors.As(err, &f) || f.Hint != "run_sync_retry" || syncFailure.Hint != "sync_retry" {
+    if !errors.As(err, &f) || f.Hint != "run_sync_retry" || syncFailure.Hint != "sync_retry" || fault.Stage(err) != "sync" || !errors.Is(err, syncFailure) {
         t.Fatal(err)
     }
     ref, err := service.Select(input.Project.ID, preparation.ID)

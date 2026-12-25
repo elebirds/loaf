@@ -53,6 +53,14 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
     group is still alive on the same boot. Stop it before attempting cleanup.
 - `submission`: `preparing`, `queued`, `uncertain`, or `submitted`. Confirmed
   acceptance survives later observation failures.
+- On the original `run` response, `error.stage = "sync"` and
+  `data.reason = "NOT_SUBMITTED"` mean the client sent no launch or enqueue
+  request. `data.submission` remains `preparing` and `data.status` remains
+  `unknown` because no remote execution was observed. Read `error.hint` for
+  the fix. The reason is specific to this response. A later `PROJECT_MISMATCH`
+  or a saved preparation alone carries no such guarantee.
+  A receiver's `PROJECT_MISMATCH` has `error.failure_kind = "configuration"`
+  even when rsync also reports a broken pipe.
 - `exit_code`: `null` when no confirmed process exit exists; `0` is a real exit
   code.
 - `duration_millis`: elapsed time from `created_at` to `completed_at` for
@@ -235,8 +243,12 @@ Examples:
   changes the default for all local projects using that alias.
 - `run` / single-run `status`: suggests `wait` (queued), `status` + `logs -f`
   (running), `pull` (succeeded), `logs` (failed/stopped/lost), or `status ID --local`
-  (preparing, kind `status`). A duplicate job key points directly to
-  `status ID` for the original run. Reclaimed runs omit data actions.
+  (saved direct preparation, kind `status`). A duplicate job key or an
+  unconfirmed submission points to `status ID` for the original run.
+  Reclaimed runs omit data actions.
+- With `NOT_SUBMITTED`, direct runs omit follow-up commands. Queued runs
+  offer `cancel_preparation` (`loaf stop ID`, `requires_confirmation: true`)
+  to abandon the preparation in its original project.
 - Eligible finished cloud runs may suggest `stop_instance` with explicit confirmation.
 - Standard `cloud start` returning `NO_STOCK` suggests `wait_gpu` first.
   Alias-based recovery also offers `start_no_gpu`

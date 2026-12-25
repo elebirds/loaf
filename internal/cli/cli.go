@@ -297,6 +297,8 @@ func (p *presenter) finish(data any, err error) int {
         if err == nil {
             p.nextActions = []nextAction{action}
         }
+    } else if isRun && p.command == "run" && view != nil && run.Reason == "NOT_SUBMITTED" {
+        p.nextActions, actionErr = p.runSyncFailure(run, view)
     } else if isRun && (p.command == "run" || p.command == "status") {
         p.nextActions, actionErr = runNextActions(run, p.outsideProject)
     }

@@ -7,6 +7,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 
 - Use `--json`, not `-i`. Keep Loaf flags before `--`; everything after it is literal workload argv. Discover options with `loaf help COMMAND --json`.
 - For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. For standalone `pull`, read `data.destination` for one run and `data.runs[].result.destination` for multiple IDs. This also applies with `--into DIR`.
+- Only the original `run` result with `error.stage = "sync"` and `data.reason = "NOT_SUBMITTED"` confirms no launch or enqueue request was sent during that transfer. For `PROJECT_MISMATCH`, follow `error.hint` and preserve the other project's directory. If authorized, abandon a queued preparation via `loaf stop ID` in the submitting project. A claimed key stays bound. Use a fresh key for an intentional new run.
 - On `JOB_KEY_EXISTS`, use `error.existing_run_id`. For exit 3 or `submission: "uncertain"`, check the original run with `loaf status ID --json`. If you only have the key, use `loaf status --job-key KEY --json` in the same project. Add `--local` for saved facts only. Do not resubmit.
 
 ## Submit and retrieve work

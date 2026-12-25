@@ -75,10 +75,19 @@ func (f *cloudFeedback) emit(e cloud.Event) error {
     if e.Target != "" {
         parts = append(parts, e.Target)
     }
+    if e.GPUModel != "" {
+        parts = append(parts, e.GPUModel)
+    }
     if e.Instance != nil && e.Instance.ID != "" {
         parts = append(parts, e.Instance.ID)
     } else if e.RequestID != "" {
         parts = append(parts, e.RequestID)
+    }
+    if e.Code == "FAST_REJECT_COOLDOWN" {
+        parts = append(parts, l.Text("cloud_colab_fast_reject_cooldown"))
+    }
+    if e.KeepAlive != nil && e.KeepAlive.Kernels != nil {
+        parts = append(parts, formatKernelSummary(l, e.KeepAlive.Kernels))
     }
     if stage == "waiting_gpu" {
         if e.Code == "READ_RETRY" {
@@ -106,10 +115,21 @@ func (f *cloudFeedback) emit(e cloud.Event) error {
 }
 
 func cloudProductLabel(l *i18n.Localizer, product string) string {
-    if product == "standard" || product == "pro" {
-        return l.Text("cloud_ui_product_" + product)
+    if product == "standard" || product == "pro" || product == "api" || product == "tun" {
+        return l.TextOrFallback("cloud_ui_product_"+product, product)
     }
     return product
+}
+
+func formatKernelSummary(l *i18n.Localizer, k *cloud.KernelSummary) string {
+    if k == nil {
+        return ""
+    }
+    out := l.Text("cloud_colab_kernels", map[string]any{"Count": k.Count, "Busy": k.BusyCount, "Connections": k.Connections})
+    if k.LastActivity != nil {
+        out += " · " + l.Text("cloud_colab_kernel_last", map[string]any{"Value": k.LastActivity.Format(time.RFC3339)})
+    }
+    return out
 }
 
 func cloudScopeLine(l *i18n.Localizer, account, product, target string) string {
@@ -136,6 +156,32 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
     lines := []string{}
     add := func(id, value string) {
         lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_"+id), value))
+    }
+    if cloud.ProviderForProduct(p.Product) == "colab" {
+        if p.Colab.Variant == "cpu" {
+            add("gpu", "CPU (0 CCU/h)")
+        } else if len(p.Requirements.Pool) > 0 {
+            add("pool", strings.Join(cloudPoolStrings(p.Requirements.Pool), ", "))
+        } else if len(p.Requirements.GPUModels) > 0 {
+            add("gpu", strings.Join(p.Requirements.GPUModels, " / "))
+        }
+        shape := "standard"
+        if p.Colab.HighMem {
+            shape = "highmem"
+        }
+        add("shape", shape)
+        if p.Colab.MinCCUBalance != nil {
+            add("min_ccu", fmt.Sprintf("%.2f CCU", *p.Colab.MinCCUBalance))
+        }
+        waiting := p.WaitTimeout
+        if p.Continuous {
+            waiting = l.Text("cloud_ui_wait_continuous")
+        } else if waiting == "0s" {
+            waiting = l.Text("cloud_ui_wait_once")
+        }
+        add("wait", waiting)
+        add("poll", p.PollInterval)
+        return lines
     }
     models := strings.Join(p.Requirements.GPUModels, " / ")
     if models == "" {
@@ -508,10 +554,16 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
                 mark = " *"
             }
             location := a.Credential.Env
-            if location == "" {
+            if location == "" && a.Credential.Key != "" {
                 location = a.Credential.Store + ":" + a.Credential.Key
+            } else if location == "" {
+                location = a.Credential.Mode
             }
-            fmt.Fprintf(out, "%s%s  %s/%s  %s  %s\n", name, mark, a.Provider, a.DefaultProduct, a.Credential.Mode, location)
+            extra := ""
+            if a.QuotaProject != "" {
+                extra = "  project=" + a.QuotaProject
+            }
+            fmt.Fprintf(out, "%s%s  %s/%s  %s  %s%s\n", name, mark, a.Provider, a.DefaultProduct, a.Credential.Mode, location, extra)
         }
         if len(names) == 0 {
             fmt.Fprintln(out, l.Text("cloud_accounts_empty"))
@@ -596,9 +648,22 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if r.NoGPU {
             parts = append(parts, l.Text("cloud_instance_no_gpu"))
         }
+        if r.MachineShape != "" {
+            parts = append(parts, r.MachineShape)
+        }
         fmt.Fprintln(out, strings.Join(parts, "  "))
         if len(r.Aliases) > 0 {
             fmt.Fprintln(out, strings.Join(r.Aliases, ", "))
+        }
+        if r.ProxyURL != "" {
+            line := "proxy: " + r.ProxyURL
+            if r.ProxyExpiresAt != nil {
+                line += " (expires " + r.ProxyExpiresAt.Format(time.RFC3339) + ")"
+            }
+            fmt.Fprintln(out, line)
+        }
+        if r.Kernels != nil {
+            fmt.Fprintln(out, formatKernelSummary(l, r.Kernels))
         }
         if r.CloneDataStatus != "" {
             fmt.Fprintln(out, l.TextOrFallback("cloud_clone_data_"+r.CloneDataStatus, r.CloneDataStatus))
@@ -607,9 +672,34 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         fmt.Fprintf(out, "%s  %s/%s\n", r.ID, r.Account, r.Product)
     case client.CloudCredentials:
         printCloud(out, r.Instance, l)
-        fmt.Fprintf(out, "ssh -p %d %s@%s\n", r.Connection.Port, r.Connection.User, r.Connection.Host)
+        if r.Proxy != nil {
+            fmt.Fprintf(out, "proxy: %s\n", r.Proxy.URL)
+            if r.Proxy.ExpiresAt != nil {
+                fmt.Fprintf(out, "expires: %s\n", r.Proxy.ExpiresAt.Format(time.RFC3339))
+            }
+            if r.ProxyToken != nil {
+                fmt.Fprintln(out, *r.ProxyToken)
+            }
+            break
+        }
+        if r.Connection != nil {
+            fmt.Fprintf(out, "ssh -p %d %s@%s\n", r.Connection.Port, r.Connection.User, r.Connection.Host)
+        }
         if r.Password != nil {
             fmt.Fprintln(out, *r.Password)
+        }
+    case cloud.KeepAliveSummary:
+        printCloud(out, r.Instance, l)
+        fmt.Fprintln(out, l.Text("cloud_keepalive_done", map[string]any{
+            "Count":   r.Pings,
+            "Reason":  l.TextOrFallback("cloud_keepalive_reason_"+r.Reason, r.Reason),
+            "Elapsed": (time.Duration(r.ElapsedMS) * time.Millisecond).Round(time.Second),
+        }))
+        if r.Last != nil && r.Last.Kernels != nil {
+            fmt.Fprintln(out, formatKernelSummary(l, r.Last.Kernels))
+        }
+        if r.ReleaseReceipt != nil {
+            printCloud(out, *r.ReleaseReceipt, l)
         }
     case cloud.Receipt:
         if r.Shutdown != nil {
@@ -640,6 +730,13 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
             fmt.Fprintln(out, l.Text("cloud_requests_empty"))
         }
     case cloud.Plan:
+        if cloud.ProviderForProduct(r.Product) == "colab" {
+            for _, line := range cloudPlanSummaryLines(l, r, nil) {
+                fmt.Fprintln(out, strings.TrimSpace(line))
+            }
+            fmt.Fprintln(out, l.Text("cloud_colab_billing_warning"))
+            break
+        }
         req := r.Requirements
         price := l.Text("cloud_price_unknown")
         if req.MaxComputeHourlyPrice != nil {

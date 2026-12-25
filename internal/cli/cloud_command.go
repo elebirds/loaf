@@ -81,7 +81,20 @@ func cloudPlanCommand(in client.CloudAcquireInput, p client.CloudPreview) []stri
     add("--max-compute-hourly-price", price, "", explicit("max_compute_hourly_price", e.MaxComputeHourlyPrice != nil))
     add("--max-storage-daily-price", storage, "", explicit("max_storage_daily_price", e.MaxStorageDailyPrice != nil))
     add("--currency", "CNY", "CNY", explicit("currency", e.Currency != nil))
-    add("--poll-interval", plan.PollInterval, "2s", explicit("poll_interval", e.PollInterval != nil))
+    pollBuiltin := "2s"
+    if cloud.ProviderForProduct(plan.Product) == "colab" {
+        pollBuiltin = "60s"
+    }
+    add("--poll-interval", plan.PollInterval, pollBuiltin, explicit("poll_interval", e.PollInterval != nil))
+    if plan.Colab.Variant != "" {
+        add("--colab-variant", plan.Colab.Variant, "", explicit("colab.variant", e.Colab.Variant != nil))
+    }
+    if plan.Colab.HighMem {
+        add("--colab-high-mem", "true", "false", explicit("colab.high_mem", e.Colab.HighMem != nil))
+    }
+    if plan.Colab.MinCCUBalance != nil {
+        add("--min-ccu-balance", strconv.FormatFloat(*plan.Colab.MinCCUBalance, 'f', -1, 64), "", explicit("colab.min_ccu_balance", e.Colab.MinCCUBalance != nil))
+    }
     waitDefault, readyDefault := "0s", 5*time.Minute
     if in.CloneFrom != nil {
         waitDefault, readyDefault = "30m", client.DefaultCloneReadyTimeout

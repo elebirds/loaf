@@ -6,6 +6,7 @@ import (
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
 )
 
@@ -20,6 +21,9 @@ func cloudConnection(open cloud.OpenProvider) ssh.ResolveConnection {
 }
 
 func resolveCloudConnection(ctx context.Context, open cloud.OpenProvider, b cloud.Binding) (cloud.Connection, error) {
+    if b.Ref.Provider == "colab" {
+        return cloud.Connection{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+    }
     p, err := open(ctx, b.Ref.Account, b.Settings, b.Ref.Product)
     if err != nil {
         return cloud.Connection{}, cloud.Failure(err)

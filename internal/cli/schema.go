@@ -218,27 +218,28 @@ type queueEnableCommand struct {
 }
 
 type cloudCommand struct {
-    Catalog         catalogCommand       `cmd:"" group:"cloud_advanced" help:"cloud_catalog_short" example:"loaf cloud catalog gpu"`
-    Profile         profileCommand       `cmd:"" group:"cloud_advanced" help:"cloud_profile_short" example:"loaf cloud profile"`
-    Account         *string              `help:"cloud_flag_account" config:"cloud.default_account"`
-    Product         *string              `help:"cloud_flag_product" config:"resources.product"`
-    Login           loginCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_login_short" example:"loaf cloud login main"`
-    Logout          requiredName         `cmd:"" group:"cloud_advanced" help:"cloud_logout_short" example:"loaf cloud logout main"`
-    List            cloudListCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_list_short" example:"loaf cloud list"`
-    Info            cloudInstanceCommand `cmd:"" group:"cloud_lifecycle" help:"cloud_info_short" example:"loaf cloud info instance-id"`
-    Credentials     credentialsCommand   `cmd:"" group:"cloud_advanced" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
-    Start           cloudStartCommand    `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id"`
-    Restart         cloudRestartCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_restart_short" example:"loaf cloud restart gpu --wait 3m -i"`
-    Stop            cloudStopCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
-    Resize          cloudResizeCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_resize_short" example:"loaf cloud resize gpu --data-disk 200GB --quote"`
-    Release         cloudReleaseCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
-    Search          searchCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
-    Watch           searchOptions        `cmd:"" group:"cloud_advanced" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
-    Acquire         acquireCommand       `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire"`
-    Bind            bindCommand          `cmd:"" group:"cloud_lifecycle" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
-    Requests        optionalID           `cmd:"" group:"cloud_advanced" help:"cloud_requests_short" example:"loaf cloud requests"`
-    Reconcile       reconcileCommand     `cmd:"" group:"cloud_advanced" help:"cloud_reconcile_short" example:"loaf cloud reconcile request-id --instance instance-id"`
-    AccountCommands accountsCommand      `cmd:"" name:"account" group:"cloud_advanced" help:"cloud_account_short" example:"loaf cloud account"`
+    Catalog         catalogCommand        `cmd:"" group:"cloud_advanced" help:"cloud_catalog_short" example:"loaf cloud catalog gpu"`
+    Profile         profileCommand        `cmd:"" group:"cloud_advanced" help:"cloud_profile_short" example:"loaf cloud profile"`
+    Account         *string               `help:"cloud_flag_account" config:"cloud.default_account"`
+    Product         *string               `help:"cloud_flag_product" config:"resources.product"`
+    Login           loginCommand          `cmd:"" group:"cloud_lifecycle" help:"cloud_login_short" example:"loaf cloud login main"`
+    Logout          requiredName          `cmd:"" group:"cloud_advanced" help:"cloud_logout_short" example:"loaf cloud logout main"`
+    List            cloudListCommand      `cmd:"" group:"cloud_lifecycle" help:"cloud_list_short" example:"loaf cloud list"`
+    Info            cloudInstanceCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_info_short" example:"loaf cloud info instance-id"`
+    Credentials     credentialsCommand    `cmd:"" group:"cloud_advanced" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
+    Start           cloudStartCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id"`
+    Restart         cloudRestartCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_restart_short" example:"loaf cloud restart gpu --wait 3m -i"`
+    Stop            cloudStopCommand      `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
+    Resize          cloudResizeCommand    `cmd:"" group:"cloud_lifecycle" help:"cloud_resize_short" example:"loaf cloud resize gpu --data-disk 200GB --quote"`
+    Release         cloudReleaseCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
+    KeepAlive       cloudKeepAliveCommand `cmd:"" name:"keepalive" group:"cloud_lifecycle" help:"cloud_keepalive_short" example:"loaf cloud keepalive gpu --for 30m"`
+    Search          searchCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
+    Watch           searchOptions         `cmd:"" group:"cloud_advanced" help:"cloud_watch_short" example:"loaf cloud watch --wait 10m"`
+    Acquire         acquireCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire"`
+    Bind            bindCommand           `cmd:"" group:"cloud_lifecycle" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
+    Requests        optionalID            `cmd:"" group:"cloud_advanced" help:"cloud_requests_short" example:"loaf cloud requests"`
+    Reconcile       reconcileCommand      `cmd:"" group:"cloud_advanced" help:"cloud_reconcile_short" example:"loaf cloud reconcile request-id --instance instance-id"`
+    AccountCommands accountsCommand       `cmd:"" name:"account" group:"cloud_advanced" help:"cloud_account_short" example:"loaf cloud account"`
 }
 
 type cloudInstanceCommand struct {
@@ -252,6 +253,7 @@ type cloudListCommand struct {
 type credentialsCommand struct {
     ID           string `arg:"" help:"cloud_instance_arg" value-type:"instance-id"`
     ShowPassword bool   `help:"cloud_flag_password"`
+    ShowToken    bool   `name:"show-token" help:"cloud_flag_token"`
 }
 
 type cloudStopCommand struct {
@@ -304,29 +306,41 @@ type cloudReleaseCommand struct {
     Yes bool   `short:"y" help:"cloud_flag_yes"`
 }
 
+type cloudKeepAliveCommand struct {
+    ID            string        `arg:"" help:"cloud_instance_arg" value-type:"instance-id"`
+    For           time.Duration `required:"" help:"cloud_flag_keepalive_for" value-type:"duration"`
+    Interval      time.Duration `help:"cloud_flag_keepalive_interval" value-type:"duration"`
+    ReleaseOnExit bool          `name:"release-on-exit" help:"cloud_flag_keepalive_release"`
+    Yes           bool          `short:"y" help:"cloud_flag_yes"`
+    Progress      string        `enum:"auto,plain,json,none" default:"auto" help:"cloud_flag_progress"`
+}
+
 type ResourceFlags struct {
-    MaxStorageDailyPrice  *string `help:"cloud_flag_storage_cap" config:"resources.max_storage_daily_price" value-type:"decimal" ux-group:"conditions"`
-    Profile               string  `help:"cloud_flag_profile" ux-group:"common"`
-    GPUVendor             *string `name:"gpu-vendor" help:"cloud_flag_gpu_vendor" config:"resources.gpu_vendor" ux-group:"conditions"`
-    GPUModel              csvList `name:"gpu-model" help:"cloud_flag_gpu_model" config:"resources.gpu_models" value-type:"csv" ux-group:"common"`
-    Pool                  csvList `help:"cloud_flag_pool" config:"resources.pool" value-type:"csv" ux-group:"common"`
-    GPUCount              *int    `name:"gpu-count" help:"cloud_flag_gpu_count" builtin-default:"1" config:"resources.gpu_count" ux-group:"common"`
-    MinGPUMemory          *string `name:"min-gpu-memory" help:"cloud_flag_min_gpu_memory" config:"resources.min_gpu_memory_gib" value-type:"gib" ux-group:"conditions"`
-    MinCPUs               *int    `name:"min-cpus" help:"cloud_flag_min_cpus" config:"resources.min_cpus" ux-group:"conditions"`
-    MinMemory             *string `help:"cloud_flag_min_memory" config:"resources.min_memory_gib" value-type:"gib" ux-group:"conditions"`
-    MinDisk               *string `help:"cloud_flag_min_disk" config:"resources.min_disk_gib" value-type:"gib" ux-group:"conditions"`
-    Region                csvList `help:"cloud_flag_region" config:"resources.regions" value-type:"csv" ux-group:"common"`
-    MaxComputeHourlyPrice *string `help:"cloud_flag_max_compute_hourly_price" config:"resources.max_compute_hourly_price" value-type:"decimal" ux-group:"common"`
-    Currency              *string `help:"cloud_flag_currency" builtin-default:"CNY" config:"resources.currency" ux-group:"advanced"`
-    Wait                  *string `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration" ux-group:"advanced"`
-    PollInterval          *string `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" ux-group:"advanced"`
-    Image                 *string `help:"cloud_flag_image" config:"resources.autodl.image" exactly-one-of:"--image --private-image" applicable-when:"operation:acquire clone:false" ux-group:"environment"`
-    PrivateImage          *string `help:"cloud_flag_private_image" config:"resources.autodl.private_image_uuid" conflicts-with:"--image" applicable-when:"auth:session clone:false" ux-group:"environment"`
-    GPUSpec               *string `name:"gpu-spec" help:"cloud_flag_gpu_spec" config:"resources.autodl.gpu_spec_uuid" ux-group:"advanced"`
-    GPUSpecID             *int    `name:"gpu-spec-id" help:"cloud_flag_gpu_spec_id" config:"resources.autodl.gpu_spec_id" ux-group:"advanced"`
-    CUDAFrom              *int    `name:"cuda-from" help:"cloud_flag_cuda_from" config:"resources.autodl.cuda_from" ux-group:"advanced"`
-    ExpandSystemDisk      *int    `help:"cloud_flag_expand_system_disk" config:"resources.autodl.expand_system_disk_gb" ux-group:"environment"`
-    ExpandDataDisk        *int    `help:"cloud_flag_expand_data_disk" config:"resources.autodl.expand_data_disk_gb" ux-group:"environment"`
+    MaxStorageDailyPrice  *string  `help:"cloud_flag_storage_cap" config:"resources.max_storage_daily_price" value-type:"decimal" ux-group:"conditions"`
+    Profile               string   `help:"cloud_flag_profile" ux-group:"common"`
+    GPUVendor             *string  `name:"gpu-vendor" help:"cloud_flag_gpu_vendor" config:"resources.gpu_vendor" ux-group:"conditions"`
+    GPUModel              csvList  `name:"gpu-model" help:"cloud_flag_gpu_model" config:"resources.gpu_models" value-type:"csv" ux-group:"common"`
+    Pool                  csvList  `help:"cloud_flag_pool" config:"resources.pool" value-type:"csv" ux-group:"common"`
+    GPUCount              *int     `name:"gpu-count" help:"cloud_flag_gpu_count" builtin-default:"1" config:"resources.gpu_count" ux-group:"common"`
+    MinGPUMemory          *string  `name:"min-gpu-memory" help:"cloud_flag_min_gpu_memory" config:"resources.min_gpu_memory_gib" value-type:"gib" ux-group:"conditions"`
+    MinCPUs               *int     `name:"min-cpus" help:"cloud_flag_min_cpus" config:"resources.min_cpus" ux-group:"conditions"`
+    MinMemory             *string  `help:"cloud_flag_min_memory" config:"resources.min_memory_gib" value-type:"gib" ux-group:"conditions"`
+    MinDisk               *string  `help:"cloud_flag_min_disk" config:"resources.min_disk_gib" value-type:"gib" ux-group:"conditions"`
+    Region                csvList  `help:"cloud_flag_region" config:"resources.regions" value-type:"csv" ux-group:"common"`
+    MaxComputeHourlyPrice *string  `help:"cloud_flag_max_compute_hourly_price" config:"resources.max_compute_hourly_price" value-type:"decimal" ux-group:"common"`
+    Currency              *string  `help:"cloud_flag_currency" builtin-default:"CNY" config:"resources.currency" ux-group:"advanced"`
+    Wait                  *string  `help:"cloud_flag_wait" builtin-default:"0s" config:"resources.wait_timeout" value-type:"duration" ux-group:"advanced"`
+    PollInterval          *string  `help:"cloud_flag_poll_interval" builtin-default:"2s" config:"resources.poll_interval" value-type:"duration" ux-group:"advanced"`
+    Image                 *string  `help:"cloud_flag_image" config:"resources.autodl.image" exactly-one-of:"--image --private-image" applicable-when:"operation:acquire clone:false" ux-group:"environment"`
+    PrivateImage          *string  `help:"cloud_flag_private_image" config:"resources.autodl.private_image_uuid" conflicts-with:"--image" applicable-when:"auth:session clone:false" ux-group:"environment"`
+    GPUSpec               *string  `name:"gpu-spec" help:"cloud_flag_gpu_spec" config:"resources.autodl.gpu_spec_uuid" ux-group:"advanced"`
+    GPUSpecID             *int     `name:"gpu-spec-id" help:"cloud_flag_gpu_spec_id" config:"resources.autodl.gpu_spec_id" ux-group:"advanced"`
+    CUDAFrom              *int     `name:"cuda-from" help:"cloud_flag_cuda_from" config:"resources.autodl.cuda_from" ux-group:"advanced"`
+    ExpandSystemDisk      *int     `help:"cloud_flag_expand_system_disk" config:"resources.autodl.expand_system_disk_gb" ux-group:"environment"`
+    ExpandDataDisk        *int     `help:"cloud_flag_expand_data_disk" config:"resources.autodl.expand_data_disk_gb" ux-group:"environment"`
+    ColabVariant          *string  `name:"colab-variant" help:"cloud_flag_colab_variant" config:"resources.colab.variant" ux-group:"conditions"`
+    ColabHighMem          *bool    `name:"colab-high-mem" help:"cloud_flag_colab_high_mem" config:"resources.colab.high_mem" ux-group:"conditions"`
+    MinCCUBalance         *float64 `name:"min-ccu-balance" help:"cloud_flag_min_ccu_balance" config:"resources.colab.min_ccu_balance" ux-group:"common"`
 }
 
 type searchOptions struct {
@@ -420,19 +434,26 @@ type profileRemoveCommand struct {
 }
 
 type accountAddCommand struct {
-    Name       string `arg:"" help:"name_arg" value-type:"name"`
-    Auth       string `default:"session" help:"cloud_flag_auth"`
-    TokenEnv   string `help:"cloud_flag_token_env"`
-    AppVersion string `help:"cloud_flag_app_version"`
-    Replace    bool   `help:"cloud_flag_account_replace"`
-    Default    bool   `help:"cloud_flag_default"`
+    Name         string `arg:"" help:"name_arg" value-type:"name"`
+    Provider     string `default:"autodl" help:"cloud_flag_provider"`
+    Auth         string `default:"session" help:"cloud_flag_auth"`
+    TokenEnv     string `help:"cloud_flag_token_env"`
+    AppVersion   string `help:"cloud_flag_app_version"`
+    QuotaProject string `name:"quota-project" help:"cloud_flag_quota_project"`
+    Replace      bool   `help:"cloud_flag_account_replace"`
+    Default      bool   `help:"cloud_flag_default"`
 }
 
 type loginCommand struct {
     Name             string  `arg:"" help:"name_arg" value-type:"name"`
+    Provider         string  `default:"autodl" help:"cloud_flag_provider"`
     Username         string  `help:"cloud_flag_username"`
     CredentialStore  *string `help:"cloud_flag_credential_store" config:"cloud.credential_store"`
     PhoneArea        *string `help:"cloud_flag_phone_area"`
+    QuotaProject     string  `name:"quota-project" help:"cloud_flag_quota_project"`
+    OAuthClientFile  string  `name:"oauth-client-file" help:"cloud_flag_oauth_client_file" value-type:"path"`
+    FromColabCLI     bool    `name:"from-colab-cli" help:"cloud_flag_from_colab_cli"`
+    NoBrowser        bool    `name:"no-browser" help:"cloud_flag_no_browser"`
     PasswordStdin    bool    `help:"cloud_flag_password_stdin"`
     Prompt           bool    `help:"cloud_flag_prompt_password"`
     Verify           bool    `help:"cloud_flag_verify"`

@@ -70,6 +70,15 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         context.Account, context.Product, context.Target, context.Stage = r.Account, r.Plan.Product, r.Target, "validation"
     case client.LoginResult:
         context.Account = r.Account
+        if r.Product != "" {
+            context.Product = r.Product
+        }
+    case cloud.KeepAliveSummary:
+        setRef(r.Instance)
+        context.Stage = r.Reason
+        if r.ReleaseReceipt != nil {
+            receipt = r.ReleaseReceipt
+        }
     }
     if receipt != nil {
         if receipt.Operation == "acquire" {
@@ -161,7 +170,12 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         }
     }
     if context.Stage == "ready" && context.Target != "" {
-        action("select_machine", false, "machine", "use", context.Target)
+        if cloud.ProviderForProduct(context.Product) == "colab" {
+            action("inspect_credentials", false, "cloud", "credentials", context.Target)
+            action("keepalive", false, "cloud", "keepalive", context.Target, "--for", "30m")
+        } else {
+            action("select_machine", false, "machine", "use", context.Target)
+        }
     } else if receipt != nil && receipt.Operation == "resize" && receipt.ID != "" && (receipt.Status == "accepted" || receipt.Status == "uncertain" || receipt.Status == "intent") {
         action("reconcile_resize", false, "cloud", "reconcile", receipt.ID)
     } else if context.RequestID != "" && err != nil {
@@ -193,6 +207,13 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
                 action("clone_replace", true, withDeadline([]string{"cloud", "acquire", id, "--clone-from", id, "--replace"})...)
             }
         }
+    }
+    if f != nil && f.Code == "CLOUD_TOO_MANY_INSTANCES" && context.Account != "" {
+        args := []string{"cloud", "list", "--account", context.Account}
+        if context.Product != "" {
+            args = append(args, "--product", context.Product)
+        }
+        action("list_instances", false, args...)
     }
     if f != nil && f.Input != nil && f.Input.Argument == "--image" {
         args := []string{"cloud", "catalog", "image"}

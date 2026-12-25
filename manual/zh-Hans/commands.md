@@ -72,6 +72,7 @@
 | `loaf cloud stop` | `loaf cloud stop instance-id` | 立即关机、管理定时关机，或按已结束任务核验原实例后关机 |
 | `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | 查询普通实例数据盘报价或扩至指定总容量 |
 | `loaf cloud release` | `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
+| `loaf cloud keepalive` | `loaf cloud keepalive gpu --for 30m` | 为 Colab 运行时执行显式限时的前台保活循环 |
 | `loaf cloud search` | `loaf cloud search` | 只读查询一次库存并筛选排序 |
 | `loaf cloud acquire` | `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |
 | `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | 绑定已有实例并验证 SSH 身份认证 |

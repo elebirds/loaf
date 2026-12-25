@@ -130,11 +130,32 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         return complete(r.CloudAccounts())
     case "cloud account add":
         v := g.AccountCommands.Add
+        provider := v.Provider
+        if provider == "" {
+            provider = "autodl"
+        }
+        authMode := v.Auth
         product := "standard"
+        if provider == "colab" {
+            if authMode == "" || authMode == "session" {
+                authMode = "adc"
+            }
+            if v.QuotaProject != "" || authMode == "adc" {
+                product = "api"
+            } else {
+                product = "tun"
+            }
+        }
         if g.Product != nil {
             product = *g.Product
         }
-        account := cloud.Account{Provider: "autodl", DefaultProduct: product, Credential: cloud.CredentialRef{Mode: v.Auth, Env: v.TokenEnv}, AppVersion: v.AppVersion}
+        account := cloud.Account{
+            Provider:       provider,
+            DefaultProduct: product,
+            Credential:     cloud.CredentialRef{Mode: authMode, Env: v.TokenEnv},
+            AppVersion:     v.AppVersion,
+            QuotaProject:   v.QuotaProject,
+        }
         return complete(r.AddCloudAccount(ctx, client.CloudAccountInput{Name: v.Name, Account: account, Replace: v.Replace, Default: v.Default}))
     case "cloud account remove":
         return complete(r.RemoveCloudAccount(ctx, g.AccountCommands.Remove.Name))
@@ -151,7 +172,7 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
         }
         return complete(r.CloudInfo(ctx, client.CloudInstanceInput{Select: selectInput, ID: id}))
     case "cloud credentials":
-        return complete(r.CloudCredentials(ctx, client.CloudInstanceInput{Select: selectInput, ID: g.Credentials.ID, ShowPassword: g.Credentials.ShowPassword}))
+        return complete(r.CloudCredentials(ctx, client.CloudInstanceInput{Select: selectInput, ID: g.Credentials.ID, ShowPassword: g.Credentials.ShowPassword || g.Credentials.ShowToken}))
     case "cloud restart":
         v := g.Restart
         result, e := r.CloudRestart(ctx, client.CloudPowerInput{ID: v.ID, Select: selectInput, Yes: v.Yes, Wait: v.Wait, Policy: c.policy, MaxComputeHourlyPrice: v.MaxComputeHourlyPrice}, approval)
@@ -243,6 +264,25 @@ func (c *invocation) cloud(ctx context.Context, path string) (data any, err erro
             return result.Reference, err
         }
         return nil, err
+    case "cloud keepalive":
+        v := g.KeepAlive
+        id, e := cloudInstanceID(v.ID)
+        if e != nil {
+            return nil, e
+        }
+        if v.ReleaseOnExit && !v.Yes && c.ui && !c.options.Interactive {
+            return nil, fault.Invalid("--interactive", "invalid_value", "ui_terminal_required")
+        }
+        feedback := &cloudFeedback{call: c, mode: v.Progress}
+        return r.CloudKeepAlive(ctx, client.CloudKeepAliveInput{
+            Select:        selectInput,
+            ID:            id,
+            Duration:      v.For,
+            Interval:      v.Interval,
+            ReleaseOnExit: v.ReleaseOnExit,
+            Yes:           v.Yes,
+            Progress:      feedback.emit,
+        }, approval)
     case "cloud search", "cloud watch":
         v := g.Search.searchOptions
         if path == "cloud watch" {
@@ -354,6 +394,17 @@ func (c *invocation) approveCloud(ctx context.Context, approval client.CloudAppr
     if approval.RequestID != "" {
         lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_request"), approval.RequestID))
     }
+    if approval.AccountInfo != nil {
+        if approval.AccountInfo.SubscriptionTier != "" {
+            lines = append(lines, fmt.Sprintf("  %s: %s", l.Text("cloud_ui_label_tier"), approval.AccountInfo.SubscriptionTier))
+        }
+        if approval.AccountInfo.ComputeUnitsBalance != nil {
+            lines = append(lines, fmt.Sprintf("  %s: %.2f CCU", l.Text("cloud_ui_label_ccu"), *approval.AccountInfo.ComputeUnitsBalance))
+        }
+    }
+    if approval.ReleaseOnExit {
+        lines = append(lines, l.Text("cloud_ui_release_on_exit_notice", map[string]any{"Duration": approval.KeepAliveDuration.String()}))
+    }
     if approval.Plan != nil {
         lines = append(lines, cloudPlanSummaryLines(l, *approval.Plan, p.regionCatalog)...)
         if approval.Plan.Clone != nil {
@@ -402,7 +453,8 @@ func (c *invocation) cloudEvent(event cloud.Event) error {
 func (c *invocation) login(ctx context.Context) (any, error) {
     v, g := c.grammar.Cloud.Login, c.grammar.Cloud
     return c.loginRequest(ctx, client.LoginInput{
-        Name: v.Name, Username: v.Username, PhoneArea: v.PhoneArea,
+        Name: v.Name, Provider: v.Provider, Username: v.Username, PhoneArea: v.PhoneArea,
+        QuotaProject: v.QuotaProject, OAuthClientFile: v.OAuthClientFile, FromColabCLI: v.FromColabCLI, NoBrowser: v.NoBrowser,
         CredentialStore: v.CredentialStore, Product: g.Product,
         PasswordStdin: v.PasswordStdin, Prompt: v.Prompt, Verify: v.Verify,
         Remember: v.RememberPassword, Replace: v.Replace, Default: v.Default,
@@ -412,8 +464,12 @@ func (c *invocation) login(ctx context.Context) (any, error) {
 // loginRequest reads the inputs for an explicit login.
 func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (any, error) {
     p := c.output
-    prompts := client.LoginPrompts{}
-    if !c.policy.Batch && (c.interactiveInput() || in.Prompt || in.Verify) {
+    prompts := client.LoginPrompts{
+        NotifyURL: func(authURL string) {
+            fmt.Fprintf(c.output.err, "%s\n%s\n", p.locale.Text("cloud_oauth_open_url"), authURL)
+        },
+    }
+    if !c.policy.Batch && (c.interactiveInput() || in.Prompt || in.Verify || in.NoBrowser) {
         prompts.Username = func(ctx context.Context) (string, error) {
             value, err := c.input.PlainText(ctx, p.locale.Text("cloud_username_prompt"), 4096)
             return value, loginInputError(err, "cloud_username_required")
@@ -425,6 +481,11 @@ func (c *invocation) loginRequest(ctx context.Context, in client.LoginInput) (an
         prompts.Verification = func(ctx context.Context) ([]byte, error) {
             value, err := c.input.Secret(ctx, p.locale.Text("cloud_verification_prompt"), 4096)
             return value, loginInputError(err, "cloud_verification_required")
+        }
+        prompts.OAuthCode = func(ctx context.Context, authURL string) (string, error) {
+            fmt.Fprintf(c.output.err, "%s\n%s\n", p.locale.Text("cloud_oauth_open_url"), authURL)
+            value, err := c.input.PlainText(ctx, p.locale.Text("cloud_oauth_code_prompt"), 4096)
+            return value, loginInputError(err, "cloud_oauth_code_required")
         }
     }
     prompts.StdinPassword = func(ctx context.Context) ([]byte, error) {
@@ -452,6 +513,11 @@ func (f ResourceFlags) plan(product *string) (client.CloudPlanInput, error) {
             CUDAFrom:           f.CUDAFrom,
             ExpandSystemDiskGB: f.ExpandSystemDisk,
             ExpandDataDiskGB:   f.ExpandDataDisk,
+        },
+        Colab: cloud.ColabProfile{
+            Variant:       f.ColabVariant,
+            HighMem:       f.ColabHighMem,
+            MinCCUBalance: f.MinCCUBalance,
         },
     }
     profile.MaxStorageDailyPrice = f.MaxStorageDailyPrice

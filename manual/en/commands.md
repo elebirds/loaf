@@ -72,6 +72,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf cloud stop` | `loaf cloud stop instance-id` | Stop now, edit a shutdown schedule, or stop a finished run's original instance |
 | `loaf cloud resize` | `loaf cloud resize gpu --data-disk 200GB --quote` | Quote or expand a Standard instance's data disk to a total capacity |
 | `loaf cloud release` | `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
+| `loaf cloud keepalive` | `loaf cloud keepalive gpu --for 30m` | Run an explicit, time-bounded foreground keep-alive loop for a Colab runtime |
 | `loaf cloud search` | `loaf cloud search` | Read inventory once and filter/rank matching offers |
 | `loaf cloud acquire` | `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |
 | `loaf cloud bind` | `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and verify SSH authentication |

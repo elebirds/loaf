@@ -2928,3 +2928,141 @@ other = "已核实未生效"
 
 [cloud_status_failed]
 other = "失败"
+
+[cloud_account_restricted]
+other = "该账号的 Google Colab 运行时分配已被限制（可能触发反滥用风控）。请立即停止自动重试并在浏览器中检查 Colab 状态。"
+
+[cloud_quota_exceeded]
+other = "Colab 计算点数（CCU）余额不足或已达额度上限。"
+
+[cloud_too_many_instances]
+other = "已达到 Colab 并发运行实例上限。请先列出并释放闲置实例。"
+
+[cloud_precondition_failed]
+other = "当前账号无权申请该 Colab 硬件规格，或尚未在网页端接受 Colab 服务条款。"
+
+[cloud_quota_project_denied]
+other = "Colab v1beta API 需要已启用 colaboratory.googleapis.com 的 GCP 配额项目（--quota-project），或显式使用 --product tun 零配置直连。"
+
+[cloud_colab_poll_interval]
+other = "为避免触发风控封号，Colab 轮询间隔必须在 30s 到 10m 之间。"
+
+[cloud_colab_cpu_conflict]
+other = "--colab-variant cpu 不能与 --gpu-model 或 --pool 同时使用。"
+
+[cloud_colab_accelerator_required]
+other = "申请 Colab 实例需指定 --gpu-model、--pool 或 --colab-variant cpu。"
+
+[cloud_colab_ssh_unsupported]
+other = "Colab 目标当前仅支持云计算生命周期管理，暂未接入 SSH 与远程执行。"
+
+[cloud_keepalive_duration]
+other = "--for 必须大于 0 且不超过 12h。"
+
+[cloud_keepalive_interval]
+other = "--interval 必须在 2m 到 15m 之间。"
+
+[cloud_oauth_code_required]
+other = "--no-browser 模式下需要输入 OAuth 授权码。"
+
+[cloud_keepalive_short]
+other = "为 Colab 运行时执行显式限时的前台保活循环"
+
+[cloud_flag_keepalive_for]
+other = "前台保活的最长持续时间（上限 12h）"
+
+[cloud_flag_keepalive_interval]
+other = "保活心跳间隔（2m 到 15m，默认 4m）"
+
+[cloud_flag_keepalive_release]
+other = "保活结束或取消时自动释放实例（需要确认）"
+
+[cloud_flag_token]
+other = "明文显示短期 Runtime Proxy Token（Colab）"
+
+[cloud_flag_colab_variant]
+other = "Colab 硬件类别：gpu、tpu 或 cpu"
+
+[cloud_flag_colab_high_mem]
+other = "申请 Colab 高内存（High-RAM）规格"
+
+[cloud_flag_min_ccu_balance]
+other = "剩余计算点数低于该下限时拒绝抢卡（Colab）"
+
+[cloud_flag_provider]
+other = "云算力平台：autodl 或 colab"
+
+[cloud_flag_quota_project]
+other = "Colab v1beta API 使用的 GCP 配额项目 ID（X-Goog-User-Project）"
+
+[cloud_flag_oauth_client_file]
+other = "Google Desktop OAuth 客户端 JSON 文件路径"
+
+[cloud_flag_no_browser]
+other = "打印 OAuth 授权链接并手动粘贴回调链接或授权码"
+
+[cloud_oauth_open_url]
+other = "请在浏览器中打开以下链接完成 Google Colab 授权："
+
+[cloud_oauth_code_prompt]
+other = "请粘贴回调链接或授权码："
+
+[cloud_ui_product_api]
+other = "Colab v1beta API"
+
+[cloud_ui_product_tun]
+other = "Colab Tunnel"
+
+[cloud_ui_label_tier]
+other = "订阅档位"
+
+[cloud_ui_label_ccu]
+other = "剩余点数"
+
+[cloud_ui_label_shape]
+other = "内存规格"
+
+[cloud_ui_label_min_ccu]
+other = "最低点数保护"
+
+[cloud_ui_label_poll]
+other = "轮询间隔"
+
+[cloud_ui_stage_keepalive]
+other = "保活中"
+
+[cloud_ui_release_on_exit_notice]
+other = "保活退出时将永久释放该运行时（最长 {{.Duration}}）。"
+
+[cloud_colab_fast_reject_cooldown]
+other = "连续快速 503 拒绝，进入 5 分钟冷却以防触发风控"
+
+[cloud_colab_kernels]
+other = "内核 {{.Count}} 个（{{.Busy}} 忙碌，{{.Connections}} 连接）"
+
+[cloud_colab_kernel_last]
+other = "最近活动 {{.Value}}"
+
+[cloud_colab_billing_warning]
+other = "Colab 运行时活跃期间持续消耗计算点数，且不支持关机保盘，用完请及时释放。"
+
+[cloud_keepalive_done]
+other = "保活结束（{{.Reason}}）· 共 {{.Count}} 次心跳 · 耗时 {{.Elapsed}}"
+
+[cloud_keepalive_reason_expired]
+other = "已达时限"
+
+[cloud_keepalive_reason_canceled]
+other = "已取消"
+
+[cloud_keepalive_reason_reclaimed]
+other = "实例已被回收"
+
+[cloud_keepalive_reason_failed]
+other = "失败"
+
+[cloud_flag_from_colab_cli]
+other = "从本机已登录的 google-colab-cli 导入 OAuth 凭证到 Loaf 凭证库"
+
+[cloud_colab_operation_unsupported]
+other = "Google Colab 运行时不支持此操作。请改用 cloud acquire、info、keepalive 或 release。"

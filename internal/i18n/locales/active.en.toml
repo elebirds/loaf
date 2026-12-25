@@ -2928,3 +2928,141 @@ other = "Not applied"
 
 [cloud_status_failed]
 other = "Failed"
+
+[cloud_account_restricted]
+other = "Google Colab restricted runtime allocation for this account (possible anti-abuse flag). Stop automated retries immediately and check Colab in your browser."
+
+[cloud_quota_exceeded]
+other = "Compute unit balance or quota is insufficient for this Colab request."
+
+[cloud_too_many_instances]
+other = "Active Colab runtime limit reached. List and release an unused runtime first."
+
+[cloud_precondition_failed]
+other = "This Colab runtime specification is not eligible for the account, or Terms of Service have not been accepted in the browser."
+
+[cloud_quota_project_denied]
+other = "Colab v1beta API requires a GCP quota project with colaboratory.googleapis.com enabled (--quota-project), or use --product tun for zero-GCP access."
+
+[cloud_colab_poll_interval]
+other = "Colab polling interval must be between 30s and 10m to avoid anti-abuse restrictions."
+
+[cloud_colab_cpu_conflict]
+other = "--colab-variant cpu cannot combine with --gpu-model or --pool."
+
+[cloud_colab_accelerator_required]
+other = "Specify --gpu-model, --pool, or --colab-variant cpu for Colab acquisition."
+
+[cloud_colab_ssh_unsupported]
+other = "Colab targets currently support cloud lifecycle management only; SSH and remote execution are not enabled yet."
+
+[cloud_keepalive_duration]
+other = "--for must be greater than 0 and at most 12h."
+
+[cloud_keepalive_interval]
+other = "--interval must be between 2m and 15m."
+
+[cloud_oauth_code_required]
+other = "OAuth authorization code is required in --no-browser mode."
+
+[cloud_keepalive_short]
+other = "Run an explicit, time-bounded foreground keep-alive loop for a Colab runtime"
+
+[cloud_flag_keepalive_for]
+other = "Maximum foreground keep-alive duration (up to 12h)"
+
+[cloud_flag_keepalive_interval]
+other = "Interval between keep-alive cycles (2m to 15m, default 4m)"
+
+[cloud_flag_keepalive_release]
+other = "Release the runtime automatically when keep-alive ends or is canceled (requires confirmation)"
+
+[cloud_flag_token]
+other = "Reveal the short-lived runtime proxy token (Colab)"
+
+[cloud_flag_colab_variant]
+other = "Colab hardware variant: gpu, tpu, or cpu"
+
+[cloud_flag_colab_high_mem]
+other = "Request a Colab High-RAM runtime shape"
+
+[cloud_flag_min_ccu_balance]
+other = "Refuse Colab acquisition when remaining compute units fall below this floor"
+
+[cloud_flag_provider]
+other = "Cloud provider: autodl or colab"
+
+[cloud_flag_quota_project]
+other = "GCP quota project ID for Colab v1beta API (X-Goog-User-Project)"
+
+[cloud_flag_oauth_client_file]
+other = "Path to a Google Desktop OAuth client JSON file"
+
+[cloud_flag_no_browser]
+other = "Print the OAuth authorization URL and paste the callback URL or code manually"
+
+[cloud_oauth_open_url]
+other = "Open this URL in your browser to authorize Google Colab:"
+
+[cloud_oauth_code_prompt]
+other = "Paste the callback URL or authorization code:"
+
+[cloud_ui_product_api]
+other = "Colab v1beta API"
+
+[cloud_ui_product_tun]
+other = "Colab Tunnel"
+
+[cloud_ui_label_tier]
+other = "Tier"
+
+[cloud_ui_label_ccu]
+other = "Balance"
+
+[cloud_ui_label_shape]
+other = "Shape"
+
+[cloud_ui_label_min_ccu]
+other = "Min CCU"
+
+[cloud_ui_label_poll]
+other = "Poll interval"
+
+[cloud_ui_stage_keepalive]
+other = "Keep-alive"
+
+[cloud_ui_release_on_exit_notice]
+other = "The runtime will be permanently released when keep-alive exits (max {{.Duration}})."
+
+[cloud_colab_fast_reject_cooldown]
+other = "repeated fast 503 rejections; cooling down 5m to avoid anti-abuse flags"
+
+[cloud_colab_kernels]
+other = "kernels {{.Count}} ({{.Busy}} busy, {{.Connections}} conn)"
+
+[cloud_colab_kernel_last]
+other = "last activity {{.Value}}"
+
+[cloud_colab_billing_warning]
+other = "Colab runtimes consume Compute Units while active and have no stop/preserve-disk mode; release when finished."
+
+[cloud_keepalive_done]
+other = "Keep-alive finished ({{.Reason}}) · {{.Count}} pings · {{.Elapsed}}"
+
+[cloud_keepalive_reason_expired]
+other = "time limit reached"
+
+[cloud_keepalive_reason_canceled]
+other = "canceled"
+
+[cloud_keepalive_reason_reclaimed]
+other = "runtime reclaimed"
+
+[cloud_keepalive_reason_failed]
+other = "failed"
+
+[cloud_flag_from_colab_cli]
+other = "Import an existing google-colab-cli OAuth token into Loaf's credential store"
+
+[cloud_colab_operation_unsupported]
+other = "This operation is not supported for Google Colab runtimes. Use cloud acquire, info, keepalive, or release instead."

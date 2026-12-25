@@ -13,12 +13,14 @@ import (
     "github.com/elebirds/loaf/internal/cli"
     application "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
+    "github.com/elebirds/loaf/internal/colab"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/credentials"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
     sources "github.com/elebirds/loaf/internal/sync"
+    "github.com/zalando/go-keyring"
     "golang.org/x/term"
 )
 
@@ -62,20 +64,36 @@ func run() int {
     state := local.New(store.StateDir)
     defer state.Close()
     authentication := &cloud.Authentication{Keyring: credentials.Keyring{}, Files: credentials.File{Dir: filepath.Join(store.StateDir, "credentials")}}
-    factory := autodl.Factory{
+    autodlFactory := autodl.Factory{
         LookupEnv:   os.LookupEnv,
         ReadSession: authentication.Read,
         SaveSession: authentication.UpdateSession,
     }
-    authentication.Authenticate = factory.Login
-    cloudService := &cloud.Service{Open: factory.Open, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path), Store: state}}
+    colabFactory := colab.Factory{
+        LookupEnv: os.LookupEnv,
+        UserHome:  os.UserHomeDir,
+        ReadOAuth: authentication.ReadOAuth,
+        SaveOAuth: authentication.UpdateOAuth,
+        ReadColabCLI: func(context.Context) (string, error) {
+            return keyring.Get("google-colab-cli", "oauth_token")
+        },
+    }
+    openProvider := func(ctx context.Context, name string, a cloud.Account, product string) (cloud.Provider, error) {
+        if a.Provider == "colab" {
+            return colabFactory.Open(ctx, name, a, product)
+        }
+        return autodlFactory.Open(ctx, name, a, product)
+    }
+    authentication.Authenticate = autodlFactory.Login
+    authentication.AuthenticateOAuth = colabFactory.Login
+    cloudService := &cloud.Service{Open: openProvider, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path), Store: state}}
     connections := ssh.NewConnections()
     defer connections.Close()
     trace := &ssh.Trace{}
     {
         tools, toolErr := ssh.DiscoverTools()
         client := &ssh.Client{Binary: tools.SSH, RsyncBinary: tools.Rsync, Cygpath: tools.Cygpath, ToolError: toolErr, Connections: connections, Trace: trace}
-        client.Resolve = cloudConnection(factory.Open)
+        client.Resolve = cloudConnection(openProvider)
         for _, account := range settings.Cloud.Accounts {
             if account.Credential.Env != "" {
                 client.SensitiveEnv = append(client.SensitiveEnv, account.Credential.Env)

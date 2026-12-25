@@ -116,6 +116,10 @@ func runSSHProxy(alias string) int {
         fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: unknown machine %q\n", alias)
         return 1
     }
+    if target.Cloud != nil && target.Cloud.Ref.Provider == "colab" {
+        fmt.Fprintf(os.Stderr, "loaf __ssh-proxy: machine %q is a Colab runtime without SSH support\n", alias)
+        return 1
+    }
     authentication := &cloud.Authentication{Keyring: credentials.Keyring{}, Files: credentials.File{Dir: filepath.Join(store.StateDir, "credentials")}}
     factory := autodl.Factory{
         LookupEnv:   os.LookupEnv,

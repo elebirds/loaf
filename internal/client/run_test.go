@@ -79,6 +79,22 @@ func (r *privateExecutionRemote) Observe(_ context.Context, _ config.Target, _ s
     }, nil
 }
 
+func TestInvalidProjectEnvironmentFailsDuringPlanning(t *testing.T) {
+    c, _ := cloudRunFixture(t, &cloudProviderFixture{}, testRunRemote("succeeded", ""))
+    if err := os.WriteFile(filepath.Join(c.CWD, "loaf.toml"), []byte("[run.env]\nA-B='invalid'\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    feedback := RunFeedback{Progress: func(p Progress) { t.Fatal("started remote work", p) }}
+    for _, in := range []RunInput{{DryRun: true}, {Direct: new(true)}, {Queue: new(true)}} {
+        in.Args = []string{"true"}
+        result, err := c.Run(t.Context(), in, feedback)
+        var f *fault.Error
+        if !errors.As(err, &f) || f.Message != "run_env" || result.Run != nil || result.Preview != nil {
+            t.Fatal(result, err)
+        }
+    }
+}
+
 func TestRunEnvironmentIsPrivateAndOverridesProjectDefaults(t *testing.T) {
     remote := &privateExecutionRemote{remoteStub: testRunRemote("succeeded", "")}
     provider := &cloudProviderFixture{}

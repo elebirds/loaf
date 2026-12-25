@@ -11,44 +11,40 @@ import (
     "github.com/elebirds/loaf/internal/fault"
 )
 
-func TestPreviewAndSubmissionShareExecutionNormalization(t *testing.T) {
+func TestSubmitUsesResolvedExecution(t *testing.T) {
     for _, explicit := range []bool{false, true} {
         service, in, _, remote := executionFixture(t)
-        in.File.Run.Command = "printf configured"
-        in.File.Run.Setup = "printf setup"
-        in.File.Run.Env = map[string]string{"Z_LAST": "private", "A_FIRST": "also-private"}
-        in.File.Outputs.Paths = []string{"outputs/", "metrics", "outputs"}
+        file := config.ProjectFile{Shared: []string{"data/", ".venv", "data"}}
+        file.Run.Command = "printf configured"
+        file.Run.Setup = "printf setup"
+        file.Run.Env = map[string]string{"Z_LAST": "private", "A_FIRST": "also-private"}
+        file.Outputs.Paths = []string{"outputs/", "metrics", "outputs"}
+        args := []string{"python", "a b.py"}
         if !explicit {
-            in.Args = nil
+            args = nil
         }
-        spec, err := ResolveExecution(in.File, in.Args)
+        spec, err := ResolveExecution(file, args)
         if err != nil {
             t.Fatal(err)
         }
+        in.Execution = spec
+        file.Run.Env["Z_LAST"] = "changed"
+        file.Outputs.Paths[0] = "changed"
+        if explicit {
+            args[0] = "changed"
+        }
         submitted, err := service.Submit(context.Background(), in, nil)
-        if err != nil || !slices.Equal(remote.request.Args, spec.Args) || remote.request.Setup != spec.Setup || !maps.Equal(remote.request.Env, spec.Env) || !slices.Equal(submitted.Ref.Outputs, spec.Outputs) {
+        if err != nil || remote.request.Setup != spec.Setup || !maps.Equal(remote.request.Env, spec.Env) || remote.request.Env["Z_LAST"] != "private" ||
+            !slices.Equal(submitted.Ref.Outputs, []string{"outputs", "metrics"}) || !slices.Equal(remote.request.SharedDirs, []string{"data", ".venv"}) {
             t.Fatal(spec, submitted, remote.request, err)
         }
-        if !slices.Equal(spec.Outputs, []string{"outputs", "metrics"}) || !slices.Equal(spec.EnvironmentKeys(), []string{"A_FIRST", "Z_LAST"}) {
-            t.Fatal(spec)
+        want := []string{"/bin/sh", "-c", file.Run.Command}
+        if explicit {
+            want = []string{"python", "a b.py"}
         }
-        if !explicit && !slices.Equal(spec.Args, []string{"/bin/sh", "-c", in.File.Run.Command}) {
-            t.Fatal(spec.Args)
+        if !slices.Equal(remote.request.Args, want) || !slices.Equal(spec.EnvironmentKeys(), []string{"A_FIRST", "Z_LAST"}) {
+            t.Fatal(remote.request.Args, spec.EnvironmentKeys())
         }
-        in.File.Run.Env["Z_LAST"] = "changed"
-        in.File.Outputs.Paths[0] = "changed"
-        if spec.Env["Z_LAST"] != "private" || spec.Outputs[0] != "outputs" {
-            t.Fatal("resolved execution aliases input storage", spec)
-        }
-    }
-    service, in, _, _ := executionFixture(t)
-    in.File.Shared = []string{"data/", ".venv", "data"}
-    spec, err := ResolveExecution(in.File, in.Args)
-    if err != nil || !slices.Equal(spec.Outputs, []string{"outputs"}) || !slices.Equal(spec.SharedDirs, []string{"data", ".venv"}) {
-        t.Fatal(spec, err)
-    }
-    if _, err := service.Submit(context.Background(), in, nil); err != nil {
-        t.Fatal("existing Submit File/Args contract changed", err)
     }
 }
 

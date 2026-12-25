@@ -62,18 +62,16 @@ type Service struct {
     Observations ObservationStore
 }
 
-// SubmitInput freezes one project's explicit execution inputs.
+// SubmitInput carries the execution and metadata resolved during local planning.
 type SubmitInput struct {
     BeforeLaunch             func(context.Context, task.RunRef) error
     Claim                    func(context.Context, task.RunRef) (task.RunRef, error)
     Project                  config.Project
-    File                     config.ProjectFile
+    Execution                ExecutionSpec
     Target                   string
     Connection               config.Target
     RemoteDir                string
     Plan                     sources.Plan
-    Args                     []string
-    Env                      []string
     Batch                    bool
     Metadata                 task.RunMetadata
     JobKey                   string
@@ -251,16 +249,9 @@ func refTimestamp(ref task.RunRef) time.Time {
 // Submit never retries execution. Lost confirmation is resolved against the
 // same already-persisted ID, not by replaying a start request.
 func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(string)) (View, error) {
-    metadata, err := task.NormalizeRunMetadata(in.Metadata)
-    if err != nil {
-        return View{}, err
-    }
+    spec, metadata := in.Execution, in.Metadata
     if (metadata.Name != "" || len(metadata.Tags) > 0) && s.Metadata == nil {
         return View{}, fault.New("BAD_CONFIG", "run_metadata_unavailable", nil)
-    }
-    spec, err := ResolveExecution(in.File, in.Args, in.Env...)
-    if err != nil {
-        return View{}, err
     }
     req := wire.Request{
         FormatVersion:            wire.FormatVersion,

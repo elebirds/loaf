@@ -125,10 +125,12 @@ func TestCommandScopedCloudConnections(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            file := config.ProjectFile{}
-            file.Outputs.Paths = []string{"outputs"}
+            spec, err := execution.ResolveExecution(config.ProjectFile{}, []string{"/bin/sh", "experiment.sh"})
+            if err != nil {
+                t.Fatal(err)
+            }
             service := execution.Service{Index: store, Check: integrationPreflight{client}, Runner: prepare, Send: sender, Remote: client}
-            submitted, err := service.Submit(ctx, execution.SubmitInput{Project: project, File: file, Target: "cloud", Connection: target, RemoteDir: "~/projects/" + project.ID, Plan: plan, Args: []string{"/bin/sh", "experiment.sh"}, Batch: true}, nil)
+            submitted, err := service.Submit(ctx, execution.SubmitInput{Project: project, Execution: spec, Target: "cloud", Connection: target, RemoteDir: "~/projects/" + project.ID, Plan: plan, Batch: true}, nil)
             if err != nil || submitted.Submission != "submitted" {
                 t.Fatal(submitted, err)
             }

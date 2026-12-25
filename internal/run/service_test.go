@@ -87,14 +87,18 @@ func executionFixture(t *testing.T) (Service, SubmitInput, *localSender, *localR
     sender := &localSender{}
     remote := &localRemote{}
     service := Service{Index: store, Check: localCheck{}, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil }, Send: sender, Remote: remote}
-    input := SubmitInput{Project: project, Target: "lab", Connection: config.Target{Destination: "lab", RemoteBase: "~/projects"}, Plan: sources.Plan{Root: t.TempDir(), Policy: config.SyncPolicy{Mode: "mirror"}}, Args: []string{"python", "a b.py", "$(not-shell)"}, Batch: true}
+    spec, err := ResolveExecution(config.ProjectFile{}, []string{"python", "a b.py", "$(not-shell)"})
+    if err != nil {
+        t.Fatal(err)
+    }
+    input := SubmitInput{Project: project, Target: "lab", Connection: config.Target{Destination: "lab", RemoteBase: "~/projects"}, Plan: sources.Plan{Root: t.TempDir(), Policy: config.SyncPolicy{Mode: "mirror"}}, Execution: spec, Batch: true}
     return service, input, sender, remote
 }
 
 func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.T) {
     service, input, sender, remote := executionFixture(t)
     remote.lost = true
-    input.File.Run.Env = map[string]string{"PRIVATE_TOKEN": "not-public"}
+    input.Execution.Env = map[string]string{"PRIVATE_TOKEN": "not-public"}
     submitted, err := service.Submit(context.Background(), input, nil)
     if err != nil || remote.launches != 1 || remote.queries != 1 || submitted.ID != sender.input.RunID || remote.request.Args[1] != "a b.py" {
         t.Fatal(submitted, err, remote)
@@ -184,7 +188,7 @@ func TestConfirmedSubmissionRejectionDoesNotReplaceLatest(t *testing.T) {
     }
 }
 
-func TestPersistenceFailureCannotStartAndCommandValidationIsLocal(t *testing.T) {
+func TestPersistenceFailureCannotStart(t *testing.T) {
     for _, failAt := range []int{1, 2} {
         service, input, sender, remote := executionFixture(t)
         service.Index = failRunSave(service.Index, failAt)
@@ -204,11 +208,6 @@ func TestPersistenceFailureCannotStartAndCommandValidationIsLocal(t *testing.T) 
                 t.Fatal("failed intent save hid the prepared identity", result, saved, err)
             }
         }
-    }
-    service, input, sender, remote := executionFixture(t)
-    input.File.Run.Env = map[string]string{"A-B": "invalid"}
-    if _, err := service.Submit(context.Background(), input, nil); err == nil || sender.calls != 0 || remote.launches != 0 {
-        t.Fatal(err)
     }
 }
 

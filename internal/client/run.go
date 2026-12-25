@@ -273,13 +273,11 @@ func (c *Projects) submitDirect(ctx context.Context, p runPlan, in RunInput, emi
     }
     submit := execution.SubmitInput{
         Project:                  p.project,
-        File:                     p.file,
+        Execution:                p.execution,
         Target:                   p.target,
         Connection:               p.machine,
         RemoteDir:                p.remoteDir(),
         Plan:                     p.source,
-        Args:                     in.Args,
-        Env:                      in.Env,
         Metadata:                 p.metadata,
         Batch:                    in.Policy.Batch,
         JobKey:                   value(in.JobKey),

@@ -574,7 +574,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     if ref.Cleanup != nil || ref.Submission == "not_submitted" {
         return view(ref, nil), nil
     }
-    if !refresh && wait == 0 && tail == 0 {
+    if !refresh && tail == 0 {
         if cached, err := s.localView(ref); err == nil && wire.Terminal(cached.Status) {
             return cached, nil
         }

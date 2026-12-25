@@ -18,6 +18,7 @@ const maxObserveSlice = 5 * time.Minute
 type WaitOptions struct {
     Timeout time.Duration
     Batch   bool
+    Refresh bool
 }
 
 // Wait observes exactly one saved run. A deadline only ends observation.
@@ -33,7 +34,7 @@ func (s Service) Wait(ctx context.Context, ref task.RunRef, opts WaitOptions) (V
         wait = maxObserveSlice
     }
     for {
-        result, err := s.ObserveLifecycle(waiting, ref, wait, 0, opts.Batch)
+        result, err := s.ObserveCached(waiting, ref, wait, 0, opts.Batch, opts.Refresh)
         result.TimedOut = new(false)
         if waitComplete(result) {
             return result, err

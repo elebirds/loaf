@@ -51,6 +51,11 @@ type PullResult struct {
     Policy          config.PullPolicy `json:"policy"`
 }
 
+// Complete also covers a successful retried transfer without a change count.
+func (r PullResult) Complete() bool {
+    return len(r.DownloadedPaths) > 0 && len(r.MissingPaths) == 0
+}
+
 // OutputPaths normalizes optional trailing slashes and validates work-relative
 // subpaths. Metacharacters remain literal filename characters.
 func OutputPaths(paths []string) ([]string, error) {

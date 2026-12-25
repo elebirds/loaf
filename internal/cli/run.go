@@ -79,7 +79,7 @@ func printRunDetail(out io.Writer, v execution.View, l *i18n.Localizer, showDura
         }
     }
     if v.Pull != nil {
-        printPull(out, *v.Pull, l, true)
+        printPull(out, *v.Pull, l, v.Pull.Complete())
     }
     if v.Shutdown != nil {
         fmt.Fprintln(out, timerResult(l, *v.Shutdown))
@@ -136,6 +136,33 @@ func (p *presenter) runSyncFailure(v execution.View, failure *errorView) {
     }
 }
 
+// Resume observation or retrieval only. Never carry shutdown authority forward.
+func (p *presenter) resumeWait(v execution.View) ([]nextAction, error) {
+    w := p.wait
+    kind, argv := "wait_run", []string{"loaf", "wait", v.ID}
+    if v.Status == "succeeded" {
+        kind, argv = "pull", []string{"loaf", "pull", v.ID}
+    } else {
+        if w.Timeout != nil {
+            argv = append(argv, "--timeout", w.Timeout.String())
+        }
+        if w.Pull {
+            argv = append(argv, "--pull")
+        }
+    }
+    if w.Into != nil {
+        argv = append(argv, "--into="+*w.Into)
+    }
+    if p.json {
+        argv = append(argv, "--json")
+    }
+    action, err := newNextAction(kind, argv, false)
+    if err != nil {
+        return nil, err
+    }
+    return []nextAction{action}, nil
+}
+
 // runNextActions gives humans and Agents the same explicit-ID continuation.
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
@@ -163,7 +190,7 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
     } else if v.QueryError != "" || v.Status == "unknown" {
         kind = "query"
     } else if v.Status == "succeeded" {
-        if v.Pull != nil && len(v.Pull.MissingPaths) == 0 {
+        if v.Pull != nil && v.Pull.Complete() {
             return shutdown, nil
         }
         kind, argv = "pull", []string{"loaf", "pull", v.ID}

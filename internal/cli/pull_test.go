@@ -23,6 +23,7 @@ type fakePuller struct {
     policy      config.PullPolicy
     batch       bool
     missing     bool
+    offline     bool
 }
 
 func (p *fakePuller) Pull(_ context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, batch bool) (sources.PullResult, error) {
@@ -30,6 +31,9 @@ func (p *fakePuller) Pull(_ context.Context, ref task.RunRef, destination string
     p.ref, p.destination, p.paths, p.policy, p.batch = ref, destination, paths, policy, batch
     count := 1
     result := sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: paths, DownloadedPaths: paths, MissingPaths: []string{}, ChangedFiles: &count, Policy: policy}
+    if p.offline {
+        return sources.PullResult{RunID: ref.ID}, fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
     if p.missing {
         result.MissingPaths = []string{"checkpoints"}
         return result, fault.New("OUTPUT_MISSING", "pull_missing", nil)

@@ -104,7 +104,7 @@ func TestAcceptedSubmissionSurvivesObservationFailure(t *testing.T) {
                 if err := json.Unmarshal([]byte(out), &response); err != nil || response.OK || stderr != "" || response.Data.Status != "unknown" || response.Data.Submission != "submitted" || response.Error.Code != "SSH_FAILED" || response.Error.Stage != "observe" || response.Error.Detail == "" || response.Error.Hint == "" {
                     t.Fatal(out, stderr, err)
                 }
-                if len(response.NextActions) != 1 || strings.Join(response.NextActions[0].Command, " ") != "loaf status "+remote.req.RunID {
+                if len(response.NextActions) != 1 || strings.Join(response.NextActions[0].Command, " ") != "loaf wait "+remote.req.RunID+" --json" {
                     t.Fatal("observation failure must suggest querying the original Run ID", out)
                 }
             } else {
@@ -186,6 +186,43 @@ func TestWaitOneRunReturnsTaskAndWaitOutcome(t *testing.T) {
         } else if !*reply.Data.TimedOut || reply.Data.Pull != nil || !strings.Contains(out, `"code":"WAIT_TIMEOUT"`) {
             t.Fatal(out)
         }
+    }
+}
+
+func TestWaitContinuesWithOriginalOptionsAndKnownOutcome(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    o.Runs.Observations = o.State
+    id := refs[0].ID
+    args := []string{"wait", id, "--timeout", "30ms", "--pull", "--into=local results", "--json"}
+    check := func(want []string, status string) {
+        t.Helper()
+        code, out, _ := run(t, o, args...)
+        var reply struct {
+            Data    execution.View
+            Actions []nextAction `json:"next_actions"`
+        }
+        if code == 0 || json.Unmarshal([]byte(out), &reply) != nil || len(reply.Actions) != 1 ||
+            strings.Join(reply.Actions[0].Command, "|") != strings.Join(want, "|") || (status != "" && reply.Data.Status != status) {
+            t.Fatal(code, out)
+        }
+        assertPublicNextAction(t, reply.Actions[0])
+    }
+    check(append([]string{"loaf"}, args...), "")
+    remote.statuses[id] = "succeeded"
+    if code, out, _ := run(t, o, "wait", id, "--json"); code != 0 || !strings.Contains(out, "succeeded") {
+        t.Fatal(code, out)
+    }
+    calls := remote.calls
+    remote.failID = id
+    if code, out, _ := run(t, o, "wait", id, "--json"); code != 0 || !strings.Contains(out, "succeeded") {
+        t.Fatal(code, out)
+    }
+    for _, missing := range []bool{false, true} {
+        o.Puller = &fakePuller{missing: missing, offline: !missing}
+        check([]string{"loaf", "pull", id, "--into=local results", "--json"}, "succeeded")
+    }
+    if remote.calls != calls {
+        t.Fatal("terminal wait contacted the remote runner")
     }
 }
 

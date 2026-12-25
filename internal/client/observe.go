@@ -148,7 +148,7 @@ func (c *Projects) waitRun(ctx context.Context, ref task.RunRef, in WaitInput, j
         // Preflight verified this runner. Only the submitting process armed a fallback.
         service.Runner = nil
     }
-    run, err := service.Wait(ctx, ref, execution.WaitOptions{Timeout: value(in.Timeout), Batch: in.Policy.Batch})
+    run, err := service.Wait(ctx, ref, execution.WaitOptions{Timeout: value(in.Timeout), Batch: in.Policy.Batch, Refresh: justSubmitted || in.AutoStop})
     if err != nil {
         return run, err
     }

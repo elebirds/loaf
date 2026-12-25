@@ -131,6 +131,10 @@ func Execute(ctx context.Context, args []string, o Options) int {
         return 0
     }
     p.command = parsed.path
+    p.wait = model.Wait
+    if p.command == "run" {
+        p.wait.Pull = model.Run.Pull
+    }
     if parsed.path == "version" {
         info, _ := debug.ReadBuildInfo()
         return p.finish(versionData(info), nil)
@@ -169,6 +173,7 @@ type presenter struct {
     cloudDeclined  bool
     cloudContext   *cloudContext
     nextActions    []nextAction
+    wait           waitCommand
     outsideProject bool
     command        string
     json           bool
@@ -298,10 +303,10 @@ func (p *presenter) finish(data any, err error) int {
         }
     } else if isRun && p.command == "run" && view != nil && run.Reason == "NOT_SUBMITTED" {
         p.runSyncFailure(run, view)
-    } else if isRun && view != nil && view.Code == "WAIT_TIMEOUT" {
-        var next nextAction
-        next, actionErr = newNextAction("wait_run", []string{"loaf", "wait", run.ID}, false)
-        p.nextActions = []nextAction{next}
+    } else if isRun && view != nil && run.TimedOut != nil && run.CleanedAt == nil && !run.CleanupPending &&
+        (*run.TimedOut || run.QueryError != "" || view.Code == "OBSERVATION_CANCELED" ||
+            (p.wait.Pull && run.Status == "succeeded" && run.AutoStop == nil && run.StateError == "")) {
+        p.nextActions, actionErr = p.resumeWait(run)
     } else if isRun && (p.command == "run" || p.command == "status" || p.command == "wait") {
         p.nextActions, actionErr = runNextActions(run, p.outsideProject || p.command == "wait")
     }

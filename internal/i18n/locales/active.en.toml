@@ -549,13 +549,13 @@ other = "Another download is writing this destination. Wait for it to finish or 
 other = "local downloaded results"
 
 [pull_short]
-other = "Download selected outputs from a saved run."
+other = "Download outputs from one or more saved runs."
 
 [flag_pull_path]
 other = "Literal work-relative output path; repeat to override the saved selection."
 
 [flag_pull_to]
-other = "Exact local destination; relative paths use the current directory."
+other = "Exact destination for one run. Relative paths use the current directory."
 
 [flag_pull_checksum]
 other = "Compare same-size files by checksum instead of modification time (extra disk I/O)."
@@ -1452,13 +1452,13 @@ other = "Listed {{.Count}} entries; examined roots {{.Matched}}/{{.Total}}; dept
 other = "Listing is incomplete at the depth or entry bound; unvisited contents are unknown."
 
 [flag_pull_into]
-other = "Batch destination parent; each explicit task gets its own run-ID directory."
+other = "Override the download parent. Each run gets its own run-ID directory."
 
 [flag_pull_concurrency]
 other = "Batch download concurrency (1–4); interactive authentication stays serial."
 
 [pull_batch_flags]
-other = "Multiple IDs require --into, not --to; concurrency 1–4 is batch-only and must be 1 for interactive authentication."
+other = "Use --to only for one run. --into requires explicit IDs and a nonempty parent directory. Batch concurrency must be 1–4, or 1 for interactive authentication."
 
 [pull_batch_partial]
 other = "Some selected downloads failed or were not examined; completed destinations remain usable."

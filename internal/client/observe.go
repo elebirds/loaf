@@ -258,47 +258,21 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
 }
 
 func (c *Projects) pullWaitOutputs(ctx context.Context, project config.Project, file config.ProjectFile, in WaitInput, runs []execution.View) error {
-    ids := []string{}
-    indices := make(map[string]int, len(runs))
-    for i, v := range runs {
-        if v.Status == "succeeded" && v.QueryError == "" {
-            ids = append(ids, v.ID)
-            indices[v.ID] = i
+    var completed []*execution.View
+    for i := range runs {
+        if runs[i].Status == "succeeded" && runs[i].QueryError == "" {
+            completed = append(completed, &runs[i])
         }
     }
-    switch len(ids) {
-    case 0:
+    if len(completed) == 0 {
         return nil
-    case 1:
-        pulled, err := c.pullRunOutputs(ctx, ids[0], in.Into, in.Policy, nil)
-        runs[indices[ids[0]]].Pull = pulled
+    }
+    policy, err := config.ResolvePull(c.Settings.Pull, file.Pull)
+    if err != nil {
         return err
     }
-    into := in.Into
-    if into == nil {
-        policy, err := config.ResolvePull(c.Settings.Pull, file.Pull)
-        if err != nil {
-            return err
-        }
-        base, err := config.PullBase(project.Root, policy)
-        if err != nil {
-            return err
-        }
-        into = &base
-    }
-    input := PullInput{IDs: ids, Into: into, Policy: in.Policy}
-    if in.Policy.Batch {
-        input.Concurrency = new(min(4, len(ids)))
-    }
-    pulled, err := c.Pull(ctx, input, nil)
-    if pulled.Batch != nil && pulled.Batch.Completed+pulled.Batch.Failed > 0 {
-        for _, row := range pulled.Batch.Runs {
-            if i, ok := indices[row.Result.RunID]; ok {
-                runs[i].Pull = &row.Result
-            }
-        }
-    }
-    return err
+    input := PullInput{Into: in.Into, Policy: in.Policy}
+    return c.pullCompleted(ctx, project, policy, input, nil, completed...)
 }
 
 // LogsInput describes bounded log reading or streaming follow.

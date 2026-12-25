@@ -86,7 +86,7 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
         puller.missing = false
     }
     before := puller.calls
-    for _, args := range [][]string{{"pull", "one", "two"}, {"pull", "--target", "lab"}, {"pull", "--checksum=bad"}, {"pull", "--to="}, {"pull", "--path", ".."}, {"pull", "--path", "."}, {"pull", "--path="}} {
+    for _, args := range [][]string{{"pull", "one", "two", "--to", "shared"}, {"pull", "--target", "lab"}, {"pull", "--checksum=bad"}, {"pull", "--to="}, {"pull", "--path", ".."}, {"pull", "--path", "."}, {"pull", "--path="}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) || puller.calls != before {
             t.Fatal(args, code, out, stderr)

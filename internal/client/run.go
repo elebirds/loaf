@@ -336,18 +336,17 @@ func (c *Projects) observeSubmitted(ctx context.Context, result RunResult, p run
     if err != nil {
         return result, err
     }
-    return c.finalizeRun(ctx, result, in, feedback.Progress)
+    return c.finalizeRun(ctx, result, p, in, feedback.Progress)
 }
 
-func (c *Projects) finalizeRun(ctx context.Context, result RunResult, in RunInput, emit ProgressFunc) (RunResult, error) {
+func (c *Projects) finalizeRun(ctx context.Context, result RunResult, p runPlan, in RunInput, emit ProgressFunc) (RunResult, error) {
     run := result.Run
     if run == nil {
         return result, nil
     }
     if in.Pull && run.Status == "succeeded" {
-        pulled, err := c.pullRunOutputs(ctx, run.ID, in.Into, in.Policy, emit)
-        run.Pull = pulled
-        if err != nil {
+        input := PullInput{Into: in.Into, Policy: in.Policy}
+        if err := c.pullCompleted(ctx, p.project, p.pull, input, emit, run); err != nil {
             if in.AutoStop {
                 _ = c.Runs.CancelAutoStop(ctx, run.Ref, in.Policy.Batch)
             }

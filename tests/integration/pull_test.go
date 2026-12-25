@@ -386,7 +386,7 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     f := newFixture(t)
     project := stopProject(t, f)
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs']\n[pull]\nchecksum=true\n")
-    first := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
+    first := runCLI(t, project, "run", "--tag", "comparison", "--job-key", "comparison/first", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf first >'outputs/模型 [1]*?,.txt'; printf first >outputs/中文; printf deep >outputs/nested/deeper/file; ln -s '模型 [1]*?,.txt' outputs/latest`)
     sourceFile(t, project, "loaf.toml", "[outputs]\npaths=['outputs','extra']\n[pull]\nchecksum=true\n")
     second := runCLI(t, project, "run", "--tag", "comparison", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs/nested/deeper; printf second >outputs/中文; printf deep >outputs/nested/deeper/file; printf extra >extra`)
 
@@ -396,6 +396,10 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     }
     if code != 0 || json.Unmarshal(out, &waited) != nil || waited.Data.Completed != 2 || waited.Data.Selected != 2 || waited.Data.Examined != 2 {
         t.Fatalf("wait for tagged runs: exit=%d %s", code, out)
+    }
+    byKey := runCLI(t, project, "status", "--job-key", "comparison/first", "--refresh", "--json")
+    if byKey.ID != first.ID || byKey.Status != "succeeded" {
+        t.Fatal("job key selected the wrong run", byKey)
     }
     for _, view := range []execution.View{first, second} {
         saved := runCLI(t, project, "inspect", view.ID, "--json")
@@ -438,19 +442,27 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
     if code, out := cli(t, project, "machine", "use", "other", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    destination := filepath.Join(project, "comparison")
-    code, out = cli(t, project, "pull", first.ID, second.ID, "--into", destination, "--concurrency", "2", "--json")
-    if code != 0 || !strings.Contains(string(out), `"completed":2`) {
-        t.Fatalf("batch download: exit=%d %s", code, out)
-    }
-    for _, row := range []struct{ id, text string }{{first.ID, "first"}, {second.ID, "second"}} {
-        data, err := os.ReadFile(filepath.Join(destination, row.id, "outputs/中文"))
-        if err != nil || string(data) != row.text {
-            t.Fatal(string(data), err)
+    for _, test := range []struct {
+        parent string
+        flags  []string
+    }{
+        {"loaf-results", nil},
+        {"comparison", []string{"--into", "comparison", "--concurrency", "2"}},
+    } {
+        destination := filepath.Join(project, test.parent)
+        code, out = cli(t, project, append([]string{"pull", first.ID, second.ID, "--json"}, test.flags...)...)
+        if code != 0 || !strings.Contains(string(out), `"completed":2`) {
+            t.Fatalf("batch download: exit=%d %s", code, out)
         }
-    }
-    if data, err := os.ReadFile(filepath.Join(destination, second.ID, "extra")); err != nil || string(data) != "extra" {
-        t.Fatalf("batch did not use the second run's configured outputs: %q (%v)", data, err)
+        for _, row := range []struct{ id, text string }{{first.ID, "first"}, {second.ID, "second"}} {
+            data, err := os.ReadFile(filepath.Join(destination, row.id, "outputs/中文"))
+            if err != nil || string(data) != row.text {
+                t.Fatal(string(data), err)
+            }
+        }
+        if data, err := os.ReadFile(filepath.Join(destination, second.ID, "extra")); err != nil || string(data) != "extra" {
+            t.Fatalf("batch did not use the second run's configured outputs: %q (%v)", data, err)
+        }
     }
     f.shell(`rm "$1/runs/$2/work/extra"`, second.RemoteDir, second.ID)
     if code, listing, out := outputs(second.ID, "--depth=1"); code != 1 || !listing.Truncated || listing.DepthLimited == 0 ||

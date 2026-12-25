@@ -6,6 +6,7 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    execution "github.com/elebirds/loaf/internal/run"
     sources "github.com/elebirds/loaf/internal/sync"
     "github.com/elebirds/loaf/internal/task"
 )
@@ -23,29 +24,39 @@ type pullPlan struct {
     concurrency int
 }
 
-// pullRunOutputs shares Pull's destination validation and --into resolution
-// without changing the single-run result or error embedded in run and wait.
-func (c *Projects) pullRunOutputs(ctx context.Context, id string, into *string, policy CallPolicy, emit ProgressFunc) (*sources.PullResult, error) {
-    result, err := c.Pull(ctx, PullInput{IDs: []string{id}, Into: into, Policy: policy}, emit)
-    if result.Batch != nil && result.Batch.Completed+result.Batch.Failed == 1 {
-        row := result.Batch.Runs[0]
-        return &row.Result, row.Error
+// pullCompleted keeps the caller's project and preferences. Recheck saved
+// locators (including cleanup) and filesystem boundaries just before transfer.
+func (c *Projects) pullCompleted(ctx context.Context, project config.Project, policy config.PullPolicy, in PullInput, emit ProgressFunc, runs ...*execution.View) error {
+    for _, run := range runs {
+        in.IDs = append(in.IDs, run.ID)
     }
-    return result.Single, err
+    if len(runs) > 1 && in.Policy.Batch {
+        in.Concurrency = new(min(4, len(runs)))
+    }
+    plan, err := c.planDownloads(project, policy, in)
+    if err != nil {
+        return err
+    }
+    result, err := c.executePull(ctx, plan, in.Policy.Batch, emit)
+    if result.Single != nil {
+        runs[0].Pull = result.Single
+    } else if result.Batch.Completed+result.Batch.Failed > 0 {
+        // Batch rows retain selection order even when transfers finish out of order.
+        for i := range result.Batch.Runs {
+            row := &result.Batch.Runs[i]
+            if f, ok := row.Error.(*fault.Error); ok && f.Code == "NOT_EXAMINED" {
+                continue
+            }
+            runs[i].Pull = &row.Result
+        }
+        if len(runs) == 1 {
+            return result.Batch.Runs[0].Error
+        }
+    }
+    return err
 }
 
-// planPull resolves every saved locator, path and destination before transfer.
 func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error) {
-    multi, concurrency := len(in.IDs) > 1 || in.Into != nil, 1
-    if in.Concurrency != nil {
-        concurrency = *in.Concurrency
-    }
-    if (multi && (value(in.Into) == "" || len(in.IDs) == 0 || in.To != nil)) || (!multi && in.Concurrency != nil) || concurrency < 1 || concurrency > 4 || (concurrency > 1 && !in.Policy.Batch) {
-        return pullPlan{}, fault.Invalid("--into/--to/--concurrency", "conflicting_arguments", "pull_batch_flags")
-    }
-    if c.Runs == nil || c.Puller == nil {
-        return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
     project, file, err := c.boundProject(ctx)
     if err != nil {
         return pullPlan{}, err
@@ -54,16 +65,26 @@ func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error)
     if err != nil {
         return pullPlan{}, err
     }
-    var parent string
-    if !multi && in.To == nil {
-        parent, err = config.PullBase(project.Root, policy)
-        if err != nil {
-            return pullPlan{}, err
-        }
+    return c.planDownloads(project, policy, in)
+}
+
+// planDownloads validates every selection and destination before writing files.
+func (c *Projects) planDownloads(project config.Project, policy config.PullPolicy, in PullInput) (pullPlan, error) {
+    multi, concurrency := len(in.IDs) > 1 || in.Into != nil, 1
+    if in.Concurrency != nil {
+        concurrency = *in.Concurrency
+    }
+    if (multi && (len(in.IDs) == 0 || in.To != nil)) || (in.Into != nil && *in.Into == "") ||
+        (!multi && in.Concurrency != nil) || concurrency < 1 || concurrency > 4 || (concurrency > 1 && !in.Policy.Batch) {
+        return pullPlan{}, fault.Invalid("--into/--to/--concurrency", "conflicting_arguments", "pull_batch_flags")
+    }
+    if c.Runs == nil || c.Puller == nil {
+        return pullPlan{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     if in.To != nil && *in.To == "" {
         return pullPlan{}, fault.New("BAD_CONFIG", "pull_destination", nil)
     }
+    var err error
     var refs []task.RunRef
     if multi {
         refs, err = c.Runs.SelectAttempts(project.ID, in.IDs)
@@ -80,9 +101,10 @@ func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error)
         return pullPlan{}, err
     }
     result := pullPlan{policy: policy, concurrency: concurrency, selections: make([]pullSelection, 0, len(refs))}
+    var parent string
     if multi {
         result.batch = &PullBatch{}
-        parent, err = sources.Destination(project.Root, c.CWD, *in.Into, "", policy)
+        parent, err = sources.Destination(project.Root, c.CWD, value(in.Into), "", policy)
         if err != nil {
             return result, err
         }

@@ -241,13 +241,17 @@ func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (P
     if err != nil {
         return PullResult{Batch: plan.batch}, err
     }
+    return c.executePull(ctx, plan, in.Policy.Batch, emit)
+}
+
+func (c *Projects) executePull(ctx context.Context, plan pullPlan, batch bool, emit ProgressFunc) (PullResult, error) {
     if plan.batch != nil {
-        err := c.batchPull(ctx, plan, in.Policy.Batch, emit)
+        err := c.batchPull(ctx, plan, batch, emit)
         return PullResult{Batch: plan.batch}, err
     }
     selected := plan.selections[0]
     progress(emit, Progress{Stage: "pull", Target: selected.ref.Target, RunID: selected.ref.ID})
-    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, plan.policy, in.Policy.Batch)
+    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, plan.policy, batch)
     return PullResult{Single: &pulled}, err
 }
 

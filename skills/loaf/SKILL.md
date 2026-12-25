@@ -6,7 +6,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 # Loaf execution
 
 - Use `--json`, not `-i`. Keep Loaf flags before `--`; everything after it is literal workload argv. Discover options with `loaf help COMMAND --json`.
-- For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. Standalone `pull ID` uses `data.destination`, and `pull ID --into DIR` uses `data.runs[].result.destination`.
+- For `run` and `status ID`, check `data.status` and `data.exit_code` even on `ok: true`. Read failure context from `data.log.text` or `data.log_tail`. A successful `run --wait … --pull` reports `data.pull.destination`. Standalone `pull ID` uses `data.destination`. Both `pull ID1 ID2` and `pull ID --into DIR` use `data.runs[].result.destination`.
 - On `JOB_KEY_EXISTS`, use `error.existing_run_id`. For exit 3 or `submission: "uncertain"`, check the original run with `loaf status ID --json`. If you only have the key, use `loaf status --job-key KEY --json` in the same project. Add `--local` for saved facts only. Do not resubmit.
 
 ## Submit and retrieve work
@@ -16,7 +16,7 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 - `--max-runtime` limits one workload. With separate authorization, `--auto-stop` asks for shutdown on eligible completion. On dedicated Standard pay-as-you-go targets `run --direct --shutdown-after 6h` sets a provider deadline before launch that can interrupt other jobs and pulls. A confirmed timer may remain even if launch fails. Check `cloud info`. On shared machines prefer one authorized queue idle timer. If foreground auto-stop reports `skipped`, keep the run and pull results and leave the instance alone. See [shutdown options](../../manual/en/async.md).
 - Shared data: declare top-level names in `shared_dirs` in `loaf.toml`, outside `outputs.paths`. Use `loaf upload <local> <shared-dir> --json` (or preview with `--dry-run`). The upload merges without deleting siblings; finish it before starting readers.
 - Enable FIFO with `loaf queue enable --target lab --slots 2 --gpus 0,1 --json`. Enabling leaves the local alias unchanged. Use the suggested `machine set lab --run-mode queue` only when the user wants queueing by default for all projects using that alias. Submit with `run --queue --tag sweep --job-key KEY` using a distinct key per job. Check positions with `queue list --target lab --json`.
-- Wait in the submitting project: `loaf wait --tag sweep --fail-fast --pull --json`. `failed_fast: true` ends observation, not sibling runs. `--into DIR` downloads to `DIR/<run-id>` on `pull`, `run --pull` and `wait --pull`.
+- Wait in the submitting project: `loaf wait --tag sweep --fail-fast --pull --json`. `failed_fast: true` ends observation, not sibling runs. Use `loaf pull ID1 ID2 --json` to download several runs to separate directories. On `pull`, `run --pull` and `wait --pull`, `--into DIR` overrides the parent and keeps the ID subdirectories.
 
 ## Share one GPU across sessions
 

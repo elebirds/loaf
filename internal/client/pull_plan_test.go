@@ -84,6 +84,7 @@ func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
         input PullInput
     }{
         {"exact relative", PullInput{IDs: []string{refs[0].ID}, To: new("../export"), Paths: []string{"outputs/中文 space,comma[1]*?"}, Checksum: new(false)}},
+        {"batch defaults", PullInput{IDs: []string{refs[0].ID, refs[1].ID}}},
         {"batch isolation", PullInput{IDs: []string{refs[0].ID, refs[1].ID}, Into: new("../comparison")}},
         {"single batch", PullInput{IDs: []string{refs[0].ID}, Into: new("../comparison")}},
     } {
@@ -101,7 +102,10 @@ func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
                 if row.destination != puller.destinations[start+i] || puller.refs[start+i].Connection.Destination != "original" {
                     t.Fatal(row, puller)
                 }
-                if test.input.Into != nil && filepath.Base(row.destination) != row.ref.ID {
+                if test.input.To == nil && filepath.Base(row.destination) != row.ref.ID {
+                    t.Fatal(row)
+                }
+                if test.input.Into == nil && test.input.To == nil && filepath.Base(filepath.Dir(row.destination)) != "project-results" {
                     t.Fatal(row)
                 }
             }
@@ -109,6 +113,46 @@ func TestPullPlanMatchesEffectivePolicyAndExactDestinations(t *testing.T) {
                 t.Fatal(plan.selections[0].paths)
             }
         })
+    }
+}
+
+func TestAutomaticPullKeepsCallingProjectsSettings(t *testing.T) {
+    remote := testRunRemote("succeeded", "")
+    c, _ := cloudRunFixture(t, &cloudProviderFixture{}, &remote)
+    c.Puller = &recordingPuller{}
+    root, err := filepath.EvalSymlinks(c.CWD)
+    if err != nil {
+        t.Fatal(err)
+    }
+    setBase := func(base string) {
+        t.Helper()
+        if err := os.WriteFile(filepath.Join(root, "loaf.toml"), []byte("[pull]\nbase_dir='"+base+"'\n"), 0600); err != nil {
+            t.Fatal(err)
+        }
+    }
+    setBase("first")
+    observe := remote.observe
+    remote.observe = func(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.Observation, error) {
+        setBase("second")
+        return observe(ctx, target, runner, req, batch)
+    }
+    result, err := c.Run(t.Context(), RunInput{Target: new("gpu"), Args: []string{"true"}, Wait: new("1m"), Pull: true}, RunFeedback{})
+    if err != nil || result.Run == nil || result.Run.Pull == nil {
+        t.Fatal(result, err)
+    }
+    id := result.Run.ID
+    if result.Run.Pull.Destination != filepath.Join(root, "first", id) {
+        t.Errorf("run changed its download directory: %s", result.Run.Pull.Destination)
+    }
+    waited, err := c.Wait(t.Context(), WaitInput{IDs: []string{id}, Timeout: time.Second, Pull: true}, func(execution.View) {
+        setBase("third")
+    })
+    if err != nil || waited.Completed != 1 || waited.Runs[0].Pull == nil || waited.Runs[0].Pull.Destination != filepath.Join(root, "second", id) {
+        t.Errorf("wait changed its download directory: %+v %v", waited, err)
+    }
+    pulled, err := c.Pull(t.Context(), PullInput{IDs: []string{id}}, nil)
+    if err != nil || pulled.Single == nil || pulled.Single.Destination != filepath.Join(root, "third", id) {
+        t.Fatalf("fresh pull ignored current settings: %+v %v", pulled, err)
     }
 }
 
@@ -234,7 +278,8 @@ func TestPullPlanPreservesExplicitDestinationOverride(t *testing.T) {
 func TestPullPlanRejectsInvalidInputsWithoutTransfer(t *testing.T) {
     c, refs, puller := pullPlanFixture(t)
     for _, in := range []PullInput{
-        {IDs: []string{refs[0].ID, refs[1].ID}},
+        {IDs: []string{refs[0].ID, refs[1].ID}, To: new("shared")},
+        {IDs: []string{refs[0].ID, refs[1].ID}, Into: new("")},
         {IDs: []string{refs[0].ID}, To: new("")},
         {IDs: []string{refs[0].ID}, Paths: []string{"../escape"}},
         {IDs: []string{refs[0].ID}, Paths: []string{}},

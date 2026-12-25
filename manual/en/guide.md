@@ -274,15 +274,18 @@ each run's outcome separately. For each selected run:
 loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --to ./export
+loaf pull r_A r_B --json
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
 - Default outputs are `outputs/` or the `[outputs] paths` frozen at submission.
-  Downloads use the project’s `loaf-results` directory (or `[pull] base_dir`).
-  `--into <dir>` always writes to `<dir>/<run-id>`, even for one run, and
-  means the same thing on `pull`, `run --pull` and `wait --pull`. Multiple
-  explicit IDs on `pull` require `--into`; `--to` writes directly to the
-  given directory for a single run.
+  One or more runs go to `loaf-results/<run-id>` under the project by default.
+  Configure `[pull] base_dir` or use `--into DIR` to change the parent on
+  `pull`, `run --pull` and `wait --pull`. Only `pull ID --to DIR` writes
+  directly into `DIR` without adding the ID.
+- Each command reads its download preferences once. Editing `loaf.toml`
+  during a wait affects the next command. Loaf checks destination safety
+  immediately before transfer.
 - **Symlinks in outputs:** Both `outputs` and `pull` allow symlinks—including
   absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside

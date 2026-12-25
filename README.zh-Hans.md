@@ -110,7 +110,8 @@ loaf cloud stop gpu --extend 1h -i
 loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
-等待到期后，用 `loaf wait RUN_ID --pull --json` 继续等待。若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
+等待到期后，用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`，产物按 ID 分目录。
+若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 失败或 `lost` 的任务会在 `data.log_tail` 内联最多 60 行日志。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。
 

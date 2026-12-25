@@ -103,7 +103,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
 | `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
 | `pull` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
-| `pull ID --into DIR`, batch `pull` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts; each destination is `DIR/<run-id>` |
+| `pull ID --into DIR`, `pull ID1 ID2 …` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the configured parent or `--into DIR` |
 | `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. Batch uses `checks[]` and counts. |
 | `wait` | `runs[]` (each with available failure `log_tail` or a confirmed `pull`), `selected`/`examined`/`unexamined`/`completed`/`pending`/`interrupted`/`query_errors`/`state_errors`/`timed_out`, `failed_fast: true` if a confirmed failure ended the wait, and optional `auto_stops[]` (same fields as `View.auto_stop`) |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |

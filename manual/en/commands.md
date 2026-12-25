@@ -26,7 +26,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf stop` | `loaf stop` | Stop the latest run, specific run IDs, or runs matching all given tags. |
 | `loaf outputs` | `loaf outputs` | List a task's output files. |
 | `loaf wait` | `loaf wait --tag experiment` | Wait for selected tasks to finish. |
-| `loaf pull` | `loaf pull` | Download selected outputs from a saved run. |
+| `loaf pull` | `loaf pull` | Download outputs from one or more saved runs. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync` | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
 | `loaf upload` | `loaf upload ./weights checkpoints` | Upload a local file or directory contents to a declared shared directory. |
@@ -123,7 +123,7 @@ loaf status ID
 loaf logs ID -f
 loaf stop ID1 ID2
 loaf wait ID1 ID2 --fail-fast
-loaf pull ID1 ID2 --into ./comparison
+loaf pull ID1 ID2
 loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b
 loaf cloud search --show-rejected --json

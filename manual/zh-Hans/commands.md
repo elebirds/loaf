@@ -26,7 +26,7 @@
 | `loaf stop` | `loaf stop` | 停止最近的任务、指定 ID 的任务，或匹配全部给定标签的任务。 |
 | `loaf outputs` | `loaf outputs` | 查看任务的输出文件。 |
 | `loaf wait` | `loaf wait --tag experiment` | 等待选定任务完成。 |
-| `loaf pull` | `loaf pull` | 下载已保存任务的选定输出。 |
+| `loaf pull` | `loaf pull` | 下载一个或多个任务的输出。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync` | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
 | `loaf upload` | `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
@@ -123,7 +123,7 @@ loaf status ID
 loaf logs ID -f
 loaf stop ID1 ID2
 loaf wait ID1 ID2 --fail-fast
-loaf pull ID1 ID2 --into ./comparison
+loaf pull ID1 ID2
 loaf upload ./weights checkpoints --dry-run
 loaf check --targets a,b
 loaf cloud search --show-rejected --json

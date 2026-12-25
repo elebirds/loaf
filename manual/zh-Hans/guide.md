@@ -170,10 +170,12 @@ loaf stop --tag sweep --json
 loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --to ./export
+loaf pull r_A r_B --json
 loaf pull r_A r_B --into ./comparison --concurrency 2 --json
 ```
 
-- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`，以项目下的 `loaf-results`（或 `[pull] base_dir`）为下载根目录。`pull`、`run --pull`、`wait --pull` 的 `--into <目录>` 都写入 `<目录>/<run-id>`，单个任务也一样。`pull` 指定多个 ID 必须传 `--into`；单任务用 `--to` 时直接写入该目录。
+- 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。用 `[pull] base_dir` 或 `--into DIR` 更改下载根目录，适用于 `pull`、`run --pull` 和 `wait --pull`。单任务用 `pull ID --to DIR` 时直接写入 `DIR`，不追加任务 ID。
+- 每条命令只读一次下载偏好。等待期间修改 `loaf.toml`，下次调用才生效。下载前仍会检查目标路径安全性。
 - **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
 - 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径返回 `OUTPUT_MISSING`（退出码 1），同时保留已下载成功的路径。
 

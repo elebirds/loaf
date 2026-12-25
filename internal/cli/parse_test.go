@@ -183,7 +183,7 @@ func TestLocalArgumentErrorsNeverPromptOrWriteState(t *testing.T) {
     tests := [][]string{
         {"machine", "add", "fixture"}, {"machine", "add"}, {"machine", "use"}, {"machine", "show"}, {"machine", "remove"},
         {"cloud", "acquire"}, {"run"}, {"sync"}, {"exec", "--"}, {"run", "--wait=PRIVATE", "--", "program"},
-        {"status", "--limit=0"}, {"logs", "--tail=-1"}, {"pull", "r_one", "r_two"}, {"clean"}, {"queue", "enable", "--slots=bad"},
+        {"status", "--limit=0"}, {"logs", "--tail=-1"}, {"pull", "r_one", "r_two", "--to", "shared"}, {"clean"}, {"queue", "enable", "--slots=bad"},
     }
     for _, input := range tests {
         for _, language := range []string{"en", "zh-Hans"} {

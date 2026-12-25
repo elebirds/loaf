@@ -20,6 +20,7 @@ files = ["**/internal/remote/**", "!$test"]
 "github.com/elebirds/loaf/internal/sync" = "Keep client-side source selection and transport out of the runner."
 "github.com/elebirds/loaf/internal/cloud" = "Cloud resource management belongs to the local client."
 "github.com/elebirds/loaf/internal/autodl" = "Cloud APIs belong to the local client."
+"github.com/elebirds/loaf/internal/colab" = "Cloud APIs belong to the local client."
 "github.com/elebirds/loaf/internal/credentials" = "The runner must not access local credentials."
 "github.com/elebirds/loaf/internal/bundle" = "The runner is embedded by the client, not vice versa."
 "github.com/elebirds/loaf/internal/i18n" = "Return stable codes and values; localize in the CLI."
@@ -34,11 +35,12 @@ files = ["**/internal/cli/**", "!$test"]
 "modernc.org/sqlite" = "Keep SQLite behind the state stores."
 "github.com/elebirds/loaf/internal/state" = "Compose state stores at the entry point, not inside the CLI."
 "github.com/elebirds/loaf/internal/autodl" = "Invoke Resources instead of platform APIs."
+"github.com/elebirds/loaf/internal/colab" = "Invoke Resources instead of platform APIs."
 "net/http$" = "Keep platform requests in their adapters."
 
 [infrastructure]
 listMode = "Lax"
-files = ["**/internal/{ssh,autodl,credentials,state}/**", "!$test"]
+files = ["**/internal/{ssh,autodl,colab,credentials,state}/**", "!$test"]
 [infrastructure.deny]
 "github.com/elebirds/loaf/internal/client" = "Infrastructure must not call back into application workflows."
 "github.com/elebirds/loaf/internal/cli" = "Infrastructure must not depend on input or rendering."

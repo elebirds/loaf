@@ -11,6 +11,7 @@ import (
     "path/filepath"
     "regexp"
     "sort"
+    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/fault"
@@ -41,6 +42,7 @@ type Receipt struct {
     Deadline           time.Time       `json:"deadline"`
     Attempts           int             `json:"attempts"`
     Status             string          `json:"status"`
+    OperationID        string          `json:"operation_id,omitempty"`
     Instance           *Ref            `json:"instance,omitempty"`
     Offer              *Offer          `json:"offer,omitempty"`
 }
@@ -96,7 +98,10 @@ func (r Receipt) validate() error {
         }
         product = r.Instance.Product
     }
-    if !ValidProduct(product) || r.Instance != nil && (r.Instance.ID == "" || r.Instance.Account != r.Account || r.Instance.Product != product || r.Instance.Provider != r.Settings.Provider) {
+    if !ValidProductFor(r.Settings.Provider, product) || r.Instance != nil && (r.Instance.ID == "" || r.Instance.Account != r.Account || r.Instance.Product != product || r.Instance.Provider != r.Settings.Provider) {
+        return invalid()
+    }
+    if len(r.OperationID) > 256 || strings.ContainsAny(r.OperationID, "\r\n\x00") {
         return invalid()
     }
     if r.Operation == "schedule" && (r.Shutdown == nil || (r.Shutdown.At == nil) != r.Shutdown.Cancel) || r.Operation == "restart" && r.Restart == nil {

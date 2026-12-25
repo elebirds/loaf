@@ -2,6 +2,7 @@ package cloud
 
 import (
     "strings"
+    "time"
 
     "github.com/elebirds/loaf/internal/fault"
 )
@@ -9,19 +10,70 @@ import (
 // ValidateAcquisition checks locally decidable creation conditions before consent.
 // Live stock, price and clone source checks remain with their owning adapters.
 func ValidateAcquisition(p Plan, mode string) error {
-    if mode != "session" && mode != "developer" {
+    switch ProviderForProduct(p.Product) {
+    case "colab":
+        return validateColabAcquisition(p, mode)
+    case "autodl":
+        if mode != "session" && mode != "developer" {
+            return invalid()
+        }
+        if mode == "developer" && p.Product == "standard" {
+            return Failure(&APIError{Code: "UNSUPPORTED_AUTH_PRODUCT"})
+        }
+        if err := validateAcquisitionPlan(p, mode, p.Clone == nil); err != nil {
+            return err
+        }
+        if p.Clone != nil {
+            return validateClone(p, p.Clone.Instance.Account)
+        }
+        return validateCreate(p, mode)
+    default:
         return invalid()
     }
-    if mode == "developer" && p.Product == "standard" {
-        return Failure(&APIError{Code: "UNSUPPORTED_AUTH_PRODUCT"})
+}
+
+func validateColabAcquisition(p Plan, mode string) error {
+    if mode != "oauth2" && mode != "adc" {
+        return invalid()
     }
-    if err := validateAcquisitionPlan(p, mode, p.Clone == nil); err != nil {
+    if p.Clone != nil || p.OfferID != "" || p.DataDiskGB != 0 || p.Shutdown != nil {
+        return Failure(&APIError{Code: "UNSUPPORTED_CAPABILITY"})
+    }
+    if p.AutoDL != (ImageOptions{}) {
+        return Failure(&APIError{Code: "UNSUPPORTED_CAPABILITY"})
+    }
+    r := p.Requirements
+    if len(r.Regions) > 0 || r.GPUVendor != "" || r.GPUCount != 1 || r.MinGPUMemoryGiB > 0 || r.MinCPUs > 0 || r.MinMemoryGiB > 0 || r.MinDiskGiB > 0 || r.MaxComputeHourlyPrice != nil || r.MaxStorageDailyPrice != nil {
+        return Failure(&APIError{Code: "UNSUPPORTED_CAPABILITY"})
+    }
+    if !ValidColabVariant(p.Colab.Variant) {
+        return invalid()
+    }
+    if p.Colab.MinCCUBalance != nil && !validCCU(*p.Colab.MinCCUBalance) {
+        return invalid()
+    }
+    if err := validatePoolTiers(r.Pool); err != nil {
         return err
     }
-    if p.Clone != nil {
-        return validateClone(p, p.Clone.Instance.Account)
+    for _, tier := range r.Pool {
+        if tier.MaxComputeHourlyPrice != nil {
+            return Failure(&APIError{Code: "UNSUPPORTED_CAPABILITY"})
+        }
     }
-    return validateCreate(p, mode)
+    poll, err := time.ParseDuration(p.PollInterval)
+    if err != nil || poll < 30*time.Second || poll > 10*time.Minute {
+        return fault.Invalid("--poll-interval", "invalid_value", "cloud_colab_poll_interval")
+    }
+    if p.Colab.Variant == "cpu" {
+        if len(r.GPUModels) > 0 || len(r.Pool) > 0 {
+            return fault.Invalid("--colab-variant", "conflicting_arguments", "cloud_colab_cpu_conflict")
+        }
+        return nil
+    }
+    if len(r.GPUModels) == 0 && len(r.Pool) == 0 {
+        return fault.Invalid("--gpu-model", "missing_argument", "cloud_colab_accelerator_required")
+    }
+    return nil
 }
 
 // ValidateAcquisitionWindow checks selection and budget conditions even when a

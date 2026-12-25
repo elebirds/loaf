@@ -19,6 +19,16 @@ func ProfileFromPlan(p Plan) Profile {
         out.Product = profilePointer(p.Product)
     }
     out.AutoDL = AutoDLProfile{Image: profilePointer(p.AutoDL.Image), PrivateImageUUID: profilePointer(p.AutoDL.PrivateImageUUID), GPUSpecID: profilePointer(p.AutoDL.GPUSpecID), GPUSpecUUID: profilePointer(p.AutoDL.GPUSpecUUID), CUDAFrom: profilePointer(p.AutoDL.CUDAFrom), ExpandSystemDiskGB: profilePointer(p.AutoDL.ExpandSystemDiskGB), ExpandDataDiskGB: profilePointer(p.AutoDL.ExpandDataDiskGB)}
+    if p.Colab.Variant != "" {
+        out.Colab.Variant = profilePointer(p.Colab.Variant)
+    }
+    if p.Colab.HighMem {
+        out.Colab.HighMem = profilePointer(true)
+    }
+    if p.Colab.MinCCUBalance != nil {
+        v := *p.Colab.MinCCUBalance
+        out.Colab.MinCCUBalance = &v
+    }
     out.MaxComputeHourlyPrice, out.MaxStorageDailyPrice = profilePointer(""), profilePointer("")
     if r.MaxComputeHourlyPrice != nil {
         out.MaxComputeHourlyPrice = profilePointer(r.MaxComputeHourlyPrice.Amount)

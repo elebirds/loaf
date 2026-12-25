@@ -24,7 +24,7 @@ func (s *Store) UseCloudAccount(ctx context.Context, name string, product *strin
             return fault.New("BAD_CONFIG", "cloud_account_unknown", nil)
         }
         if product != nil {
-            if !cloud.ValidProduct(*product) {
+            if !cloud.ValidProductFor(a.Provider, *product) {
                 return fault.New("BAD_CONFIG", "cloud_config", nil)
             }
             a.DefaultProduct = *product
@@ -91,7 +91,7 @@ func (s *Store) RemoveCloudProfile(ctx context.Context, name string) error {
 
 // ValidCloudBinding checks a locator independently of mutable account settings.
 func ValidCloudBinding(b cloud.Binding) bool {
-    return b.Settings.Validate() == nil && ValidName(b.Ref.Account) && instanceID.MatchString(b.Ref.ID) && b.Ref.Provider == b.Settings.Provider && cloud.ValidProduct(b.Ref.Product)
+    return b.Settings.Validate() == nil && ValidName(b.Ref.Account) && instanceID.MatchString(b.Ref.ID) && b.Ref.Provider == b.Settings.Provider && cloud.ValidProductFor(b.Ref.Provider, b.Ref.Product)
 }
 
 func validateCloud(c cloud.Settings, profiles map[string]cloud.Profile) error {

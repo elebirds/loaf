@@ -46,12 +46,38 @@ type Session struct {
     Pro       *bool    `json:"pro,omitempty"`
 }
 
-// Authentication composes one authenticator and two explicit secret stores. Account
-// persistence remains the caller's concrete config store, not a Repository.
+// OAuthToken holds transient OAuth2 credentials for providers such as Colab.
+// It is never serialized to TOML or public JSON output.
+type OAuthToken struct {
+    Provider     string    `json:"provider"`
+    Identity     Identity  `json:"identity"`
+    ClientID     string    `json:"-"`
+    ClientSecret string    `json:"-"`
+    AccessToken  string    `json:"-"`
+    RefreshToken string    `json:"-"`
+    ExpiresAt    time.Time `json:"expires_at,omitempty"`
+    Scopes       []string  `json:"scopes,omitempty"`
+}
+
+// OAuthLoginInput carries explicit non-secret options for an OAuth2 login.
+type OAuthLoginInput struct {
+    Provider        string
+    Product         string
+    QuotaProject    string
+    OAuthClientFile string
+    FromColabCLI    bool
+    NoBrowser       bool
+    PromptCode      func(context.Context, string) (string, error)
+    NotifyURL       func(string)
+}
+
+// Authentication composes provider authenticators and two explicit secret stores.
+// Account persistence remains the caller's concrete config store, not a Repository.
 type Authentication struct {
-    Authenticate func(context.Context, LoginInput) (Session, error)
-    Keyring      SecretStore
-    Files        SecretStore
+    Authenticate      func(context.Context, LoginInput) (Session, error)
+    AuthenticateOAuth func(context.Context, OAuthLoginInput) (OAuthToken, error)
+    Keyring           SecretStore
+    Files             SecretStore
 }
 
 // LoginOptions selects persistence without changing the authentication protocol.
@@ -126,6 +152,18 @@ type sessionRecord struct {
     Digest    string   `json:"password_sha1,omitempty"`
     Standard  bool     `json:"standard"`
     Pro       *bool    `json:"pro,omitempty"`
+}
+
+type oauthRecord struct {
+    Version      int       `json:"format_version"`
+    Provider     string    `json:"provider"`
+    Identity     Identity  `json:"identity"`
+    ClientID     string    `json:"client_id"`
+    ClientSecret string    `json:"client_secret,omitempty"`
+    AccessToken  string    `json:"access_token"`
+    RefreshToken string    `json:"refresh_token"`
+    ExpiresAt    time.Time `json:"expires_at,omitempty"`
+    Scopes       []string  `json:"scopes,omitempty"`
 }
 
 // NewCredentialKey returns an opaque private-vault key, not an account alias.
@@ -273,4 +311,163 @@ func (a *Authentication) Forget(ctx context.Context, ref CredentialRef) error {
         return nil
     }
     return credentialError(err)
+}
+
+func validOAuthRecord(r oauthRecord, ref CredentialRef) bool {
+    if r.Version != 2 || !ValidProvider(r.Provider) || r.Identity != ref.Identity {
+        return false
+    }
+    if r.ClientID == "" || r.AccessToken == "" || r.RefreshToken == "" {
+        return false
+    }
+    for _, s := range []string{r.ClientID, r.ClientSecret, r.AccessToken, r.RefreshToken} {
+        if strings.ContainsAny(s, "\r\n\x00") {
+            return false
+        }
+    }
+    return true
+}
+
+// ReadOAuth loads a saved OAuth2 credential record without mutating the vault.
+func (a *Authentication) ReadOAuth(ctx context.Context, ref CredentialRef) (OAuthToken, error) {
+    var out OAuthToken
+    if ref.Mode != "oauth2" || ref.Validate() != nil || ref.Key == "" {
+        return out, &APIError{Code: "CREDENTIAL_STORE_UNAVAILABLE"}
+    }
+    store, err := a.store(ref.Store)
+    if err != nil {
+        return out, err
+    }
+    data, err := store.Get(ctx, ref.Key)
+    if err != nil {
+        return out, credentialError(err)
+    }
+    var r oauthRecord
+    d := json.NewDecoder(bytes.NewBufferString(data))
+    d.DisallowUnknownFields()
+    if len(data) > 16*1024 || d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF || !validOAuthRecord(r, ref) {
+        return out, &APIError{Code: "INVALID_CREDENTIAL_RECORD"}
+    }
+    return OAuthToken{
+        Provider:     r.Provider,
+        Identity:     r.Identity,
+        ClientID:     r.ClientID,
+        ClientSecret: r.ClientSecret,
+        AccessToken:  r.AccessToken,
+        RefreshToken: r.RefreshToken,
+        ExpiresAt:    r.ExpiresAt,
+        Scopes:       append([]string{}, r.Scopes...),
+    }, nil
+}
+
+// UpdateOAuth persists a refreshed OAuth2 access token for an existing saved record
+// without changing its key, store, provider, or principal identity.
+func (a *Authentication) UpdateOAuth(ctx context.Context, account Account, tok OAuthToken) error {
+    if account.Credential.Mode != "oauth2" || account.Credential.Key == "" || account.Credential.Identity != tok.Identity || account.Provider != tok.Provider {
+        return &APIError{Code: "INVALID_CREDENTIAL_RECORD"}
+    }
+    _, err := a.SaveOAuth(ctx, tok, &account, account.Credential.Store, account.DefaultProduct, account.QuotaProject)
+    return err
+}
+
+// SaveOAuth stores a verified OAuth2 credential in the selected secret store.
+func (a *Authentication) SaveOAuth(ctx context.Context, tok OAuthToken, previous *Account, source, defaultProduct, quotaProject string) (Account, error) {
+    out := Account{Provider: tok.Provider, DefaultProduct: defaultProduct, QuotaProject: quotaProject}
+    if previous != nil {
+        out = *previous
+        out.Provider = tok.Provider
+        if defaultProduct != "" {
+            out.DefaultProduct = defaultProduct
+        }
+        if quotaProject != "" {
+            out.QuotaProject = quotaProject
+        }
+    }
+    store, err := a.store(source)
+    if err != nil {
+        return Account{}, err
+    }
+    key := ""
+    if previous != nil && previous.Provider == tok.Provider && previous.Credential.Mode == "oauth2" && previous.Credential.Identity == tok.Identity && previous.Credential.Store == source {
+        key = previous.Credential.Key
+        if key != "" {
+            if _, err := a.ReadOAuth(ctx, previous.Credential); err != nil {
+                var api *APIError
+                if !errors.As(err, &api) || api.Code != "AUTH_REQUIRED" {
+                    return Account{}, err
+                }
+            }
+        }
+    }
+    if key == "" {
+        var err error
+        key, err = NewCredentialKey()
+        if err != nil {
+            return Account{}, err
+        }
+    }
+    out.Credential = CredentialRef{Mode: "oauth2", Key: key, Store: source, Identity: tok.Identity}
+    r := oauthRecord{
+        Version:      2,
+        Provider:     tok.Provider,
+        Identity:     tok.Identity,
+        ClientID:     tok.ClientID,
+        ClientSecret: tok.ClientSecret,
+        AccessToken:  tok.AccessToken,
+        RefreshToken: tok.RefreshToken,
+        ExpiresAt:    tok.ExpiresAt.UTC(),
+        Scopes:       append([]string{}, tok.Scopes...),
+    }
+    if out.Validate() != nil || !validOAuthRecord(r, out.Credential) {
+        return Account{}, &APIError{Code: "INVALID_CREDENTIAL_RECORD"}
+    }
+    data, err := json.Marshal(r)
+    if err != nil {
+        return Account{}, err
+    }
+    if err := store.Set(ctx, key, string(data)); err != nil {
+        return Account{}, credentialError(err)
+    }
+    return out, nil
+}
+
+// SignInOAuth authenticates via OAuth2, persists secrets in the chosen store,
+// and publishes the public account reference atomically.
+func (a *Authentication) SignInOAuth(ctx context.Context, in OAuthLoginInput, previous *Account, options LoginOptions, persist func(Account) error) (Account, OAuthToken, error) {
+    if a.AuthenticateOAuth == nil || !ValidCredentialStore(options.Store) {
+        return Account{}, OAuthToken{}, &APIError{Code: "CREDENTIAL_STORE_UNAVAILABLE"}
+    }
+    if _, err := a.store(options.Store); err != nil {
+        return Account{}, OAuthToken{}, err
+    }
+    tok, err := a.AuthenticateOAuth(ctx, in)
+    if err != nil {
+        return Account{}, OAuthToken{}, loginFailure(err, "oauth2", "AUTHENTICATION_FAILED")
+    }
+    if previous != nil && (previous.Provider != tok.Provider || previous.Credential.Identity != tok.Identity) && !options.Replace {
+        return Account{}, OAuthToken{}, &APIError{Code: "IDENTITY_MISMATCH"}
+    }
+    defaultProduct := in.Product
+    if defaultProduct == "" {
+        if previous != nil && previous.Provider == tok.Provider && ValidProductFor(tok.Provider, previous.DefaultProduct) {
+            defaultProduct = previous.DefaultProduct
+        } else if in.QuotaProject != "" {
+            defaultProduct = "api"
+        } else {
+            defaultProduct = "tun"
+        }
+    }
+    account, err := a.SaveOAuth(ctx, tok, previous, options.Store, defaultProduct, in.QuotaProject)
+    if err != nil {
+        return Account{}, OAuthToken{}, loginFailure(err, "storage", "CREDENTIAL_STORE_UNAVAILABLE")
+    }
+    if err := persist(account); err != nil {
+        if previous == nil || previous.Credential.Key != account.Credential.Key || previous.Credential.Store != account.Credential.Store {
+            cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+            _ = a.Forget(cleanup, account.Credential)
+            cancel()
+        }
+        return Account{}, OAuthToken{}, loginFailure(err, "settings", "ACCOUNT_SAVE_FAILED")
+    }
+    return account, tok, nil
 }

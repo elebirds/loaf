@@ -37,6 +37,7 @@ type Account struct {
     DefaultProduct string        `toml:"default_product" json:"default_product"`
     Credential     CredentialRef `toml:"credential" json:"credential"`
     AppVersion     string        `toml:"app_version,omitempty" json:"app_version,omitempty"`
+    QuotaProject   string        `toml:"quota_project,omitempty" json:"quota_project,omitempty"`
 }
 
 // OpenProvider composes a product adapter using the saved account's credential.
@@ -60,36 +61,83 @@ type Binding struct {
 
 // Instance is a public, deliberately allowlisted observation.
 type Instance struct {
-    Aliases                  []string   `json:"aliases,omitempty"`
-    Ref                      Ref        `json:"instance"`
-    Name                     string     `json:"name,omitempty"`
-    Status                   string     `json:"status"`
-    NativeStatus             string     `json:"native_status"`
-    Region                   string     `json:"region,omitempty"`
-    GPUModel                 string     `json:"gpu_model,omitempty"`
-    GPUCount                 int        `json:"gpu_count,omitempty"`
-    HourlyPrice              *Money     `json:"hourly_price,omitempty"`
-    PayMode                  string     `json:"pay_mode,omitempty"`
-    IdleGPUs                 *int       `json:"idle_gpus,omitempty"`
-    TotalGPUs                *int       `json:"total_gpus,omitempty"`
-    StartMode                string     `json:"start_mode,omitempty"`
-    PaidDataDiskGB           *int       `json:"paid_data_disk_gb,omitempty"`
-    DataDiskGB               *int       `json:"data_disk_gb,omitempty"`
-    ExpandableGB             *int       `json:"expandable_data_disk_gb,omitempty"`
-    StorageDailyPrice        *Money     `json:"storage_daily_price,omitempty"`
-    ShutdownKnown            bool       `json:"shutdown_known,omitempty"`
-    ShutdownAt               *time.Time `json:"shutdown_at,omitempty"`
-    ShutdownRemainingSeconds *int64     `json:"shutdown_remaining_seconds,omitempty"`
-    EstimatedComputeCost     *Money     `json:"estimated_compute_cost,omitempty"`
-    StartedAt                *time.Time `json:"started_at,omitempty"`
-    ReleaseAt                *time.Time `json:"release_at,omitempty"`
-    ReleaseSoon              bool       `json:"release_soon,omitempty"`
-    RetiringSoon             bool       `json:"retiring_soon,omitempty"`
-    ReleaseEstimated         bool       `json:"release_estimated,omitempty"`
-    RentDeadline             *time.Time `json:"rent_deadline,omitempty"`
-    NoGPU                    bool       `json:"no_gpu,omitempty"`
-    CloneDataStatus          string     `json:"clone_data_status,omitempty"`
-    ObservedAt               time.Time  `json:"observed_at"`
+    Aliases                  []string       `json:"aliases,omitempty"`
+    Ref                      Ref            `json:"instance"`
+    Name                     string         `json:"name,omitempty"`
+    Status                   string         `json:"status"`
+    NativeStatus             string         `json:"native_status"`
+    Region                   string         `json:"region,omitempty"`
+    GPUModel                 string         `json:"gpu_model,omitempty"`
+    GPUCount                 int            `json:"gpu_count,omitempty"`
+    HourlyPrice              *Money         `json:"hourly_price,omitempty"`
+    PayMode                  string         `json:"pay_mode,omitempty"`
+    IdleGPUs                 *int           `json:"idle_gpus,omitempty"`
+    TotalGPUs                *int           `json:"total_gpus,omitempty"`
+    StartMode                string         `json:"start_mode,omitempty"`
+    PaidDataDiskGB           *int           `json:"paid_data_disk_gb,omitempty"`
+    DataDiskGB               *int           `json:"data_disk_gb,omitempty"`
+    ExpandableGB             *int           `json:"expandable_data_disk_gb,omitempty"`
+    StorageDailyPrice        *Money         `json:"storage_daily_price,omitempty"`
+    ShutdownKnown            bool           `json:"shutdown_known,omitempty"`
+    ShutdownAt               *time.Time     `json:"shutdown_at,omitempty"`
+    ShutdownRemainingSeconds *int64         `json:"shutdown_remaining_seconds,omitempty"`
+    EstimatedComputeCost     *Money         `json:"estimated_compute_cost,omitempty"`
+    StartedAt                *time.Time     `json:"started_at,omitempty"`
+    ReleaseAt                *time.Time     `json:"release_at,omitempty"`
+    ReleaseSoon              bool           `json:"release_soon,omitempty"`
+    RetiringSoon             bool           `json:"retiring_soon,omitempty"`
+    ReleaseEstimated         bool           `json:"release_estimated,omitempty"`
+    RentDeadline             *time.Time     `json:"rent_deadline,omitempty"`
+    NoGPU                    bool           `json:"no_gpu,omitempty"`
+    CloneDataStatus          string         `json:"clone_data_status,omitempty"`
+    AcceleratorVariant       string         `json:"accelerator_variant,omitempty"`
+    MachineShape             string         `json:"machine_shape,omitempty"`
+    ProxyURL                 string         `json:"proxy_url,omitempty"`
+    ProxyExpiresAt           *time.Time     `json:"proxy_expires_at,omitempty"`
+    Kernels                  *KernelSummary `json:"kernels,omitempty"`
+    ObservedAt               time.Time      `json:"observed_at"`
+}
+
+// ProxyConnection holds transient HTTPS proxy material for non-SSH runtimes.
+// JSON serialization redacts the token; only explicit credentials reveal may show it.
+type ProxyConnection struct {
+    URL       string     `json:"url"`
+    Token     string     `json:"-"`
+    ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// KernelSummary reports read-only Jupyter kernel activity on a managed runtime.
+type KernelSummary struct {
+    Count        int        `json:"count"`
+    BusyCount    int        `json:"busy_count"`
+    Connections  int        `json:"connections"`
+    LastActivity *time.Time `json:"last_activity,omitempty"`
+}
+
+// KeepAliveResult summarizes one explicit foreground keep-alive cycle.
+type KeepAliveResult struct {
+    TokenRefreshed bool           `json:"token_refreshed,omitempty"`
+    TunnelPinged   bool           `json:"tunnel_pinged,omitempty"`
+    Kernels        *KernelSummary `json:"kernels,omitempty"`
+    ObservedAt     time.Time      `json:"observed_at"`
+}
+
+// AccountInfo summarizes read-only subscription and balance metadata.
+type AccountInfo struct {
+    Provider              string   `json:"provider"`
+    SubscriptionTier      string   `json:"subscription_tier,omitempty"`
+    ComputeUnitsBalance   *float64 `json:"compute_units_balance,omitempty"`
+    ConsumptionRateHourly *float64 `json:"consumption_rate_hourly,omitempty"`
+    ActiveAssignments     *int     `json:"active_assignments,omitempty"`
+    EligibleModels        []string `json:"eligible_models,omitempty"`
+    IneligibleModels      []string `json:"ineligible_models,omitempty"`
+}
+
+// OperationStatus reports the state of a provider long-running operation.
+type OperationStatus struct {
+    Done     bool
+    Instance *Ref
+    Err      error
 }
 
 // Connection holds transient authentication material. JSON serialization always
@@ -146,6 +194,41 @@ type Releaser interface {
 type Cloner interface {
     CloneSource(context.Context, Ref) (CloneSource, error)
     Clone(context.Context, Plan, *Offer) (Ref, error)
+}
+
+// RuntimeProxy is optional for non-SSH runtimes accessed via an HTTPS proxy.
+type RuntimeProxy interface {
+    Proxy(context.Context, Ref) (ProxyConnection, error)
+}
+
+// KeepAliveProvider is optional for runtimes supporting explicit foreground keep-alive.
+type KeepAliveProvider interface {
+    KeepAlive(context.Context, Ref) (KeepAliveResult, error)
+}
+
+// AccountInspector is optional for read-only subscription and balance queries.
+type AccountInspector interface {
+    AccountInfo(context.Context) (AccountInfo, error)
+}
+
+// PollingPolicy lets a provider enforce safe minimum/default polling intervals
+// and backoff ceilings for mutation-based allocation.
+type PollingPolicy interface {
+    MinPollInterval() time.Duration
+    DefaultPollInterval() time.Duration
+    MaxPollBackoff() time.Duration
+}
+
+// DirectCreator is optional for providers without a live Inventory catalog that
+// allocate directly from Plan requirements and may report an async operation ID.
+type DirectCreator interface {
+    CreateDirect(ctx context.Context, plan Plan, requestID string, onOperation func(string) error) (Ref, error)
+}
+
+// OperationReconciler is optional for providers with asynchronous creation
+// operations so interrupted requests can reconcile deterministically.
+type OperationReconciler interface {
+    CheckOperation(context.Context, string) (OperationStatus, error)
 }
 
 // CloneSource freezes public source identity and image constraints, not private
@@ -268,6 +351,16 @@ func Failure(err error) error {
             code, message = api.Code, "cloud_clone_source_changed"
         case "CLONE_SOURCE_INVALID":
             code, message = api.Code, "cloud_clone_source_invalid"
+        case "ACCOUNT_RESTRICTED":
+            code, message = "CLOUD_ACCOUNT_RESTRICTED", "cloud_account_restricted"
+        case "QUOTA_EXCEEDED":
+            code, message = "CLOUD_QUOTA_EXCEEDED", "cloud_quota_exceeded"
+        case "TOO_MANY_INSTANCES":
+            code, message = "CLOUD_TOO_MANY_INSTANCES", "cloud_too_many_instances"
+        case "PRECONDITION_FAILED":
+            code, message = "CLOUD_PRECONDITION_FAILED", "cloud_precondition_failed"
+        case "QUOTA_PROJECT_DENIED":
+            code, message = "CLOUD_QUOTA_PROJECT_DENIED", "cloud_quota_project_denied"
         }
     }
     if hasAPI && api.AuthStage != "" && code == "CLOUD_FAILED" {

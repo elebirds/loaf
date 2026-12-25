@@ -11,24 +11,26 @@ import (
 
 // Event is human progress or a machine-readable monitoring change.
 type Event struct {
-    IdleGPUs      *int          `json:"idle_gpus,omitempty"`
-    RequiredGPUs  int           `json:"required_gpus,omitempty"`
-    ProbeAttempts int           `json:"probe_attempts,omitempty"`
-    FailureKind   string        `json:"failure_kind,omitempty"`
-    FailureReason string        `json:"failure_reason,omitempty"`
-    Plan          *Plan         `json:"plan,omitempty"`
-    Account       string        `json:"account,omitempty"`
-    Target        string        `json:"target,omitempty"`
-    PollCount     int           `json:"poll_count,omitempty"`
-    Attempts      int           `json:"allocation_attempts,omitempty"`
-    ElapsedMS     int64         `json:"elapsed_ms,omitempty"`
-    Code          string        `json:"code,omitempty"`
-    Type          string        `json:"type"`
-    At            time.Time     `json:"at"`
-    Observation   *SearchResult `json:"observation,omitempty"`
-    RequestID     string        `json:"request_id,omitempty"`
-    Instance      *Ref          `json:"instance,omitempty"`
-    NextCheckAt   *time.Time    `json:"next_check_at,omitempty"`
+    IdleGPUs      *int             `json:"idle_gpus,omitempty"`
+    RequiredGPUs  int              `json:"required_gpus,omitempty"`
+    ProbeAttempts int              `json:"probe_attempts,omitempty"`
+    FailureKind   string           `json:"failure_kind,omitempty"`
+    FailureReason string           `json:"failure_reason,omitempty"`
+    Plan          *Plan            `json:"plan,omitempty"`
+    Account       string           `json:"account,omitempty"`
+    Target        string           `json:"target,omitempty"`
+    PollCount     int              `json:"poll_count,omitempty"`
+    Attempts      int              `json:"allocation_attempts,omitempty"`
+    ElapsedMS     int64            `json:"elapsed_ms,omitempty"`
+    Code          string           `json:"code,omitempty"`
+    Type          string           `json:"type"`
+    At            time.Time        `json:"at"`
+    Observation   *SearchResult    `json:"observation,omitempty"`
+    RequestID     string           `json:"request_id,omitempty"`
+    Instance      *Ref             `json:"instance,omitempty"`
+    GPUModel      string           `json:"gpu_model,omitempty"`
+    KeepAlive     *KeepAliveResult `json:"keepalive,omitempty"`
+    NextCheckAt   *time.Time       `json:"next_check_at,omitempty"`
 }
 
 // Service owns bounded policy and write-ahead intent, not HTTP or SSH execution.
@@ -158,7 +160,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             return Receipt{}, err
         }
     }
-    if !ValidProduct(in.Plan.Product) {
+    if !ValidProductFor(in.Settings.Provider, in.Plan.Product) {
         return Receipt{}, invalid()
     }
     if err := validatePoolTiers(in.Plan.Requirements.Pool); err != nil {
@@ -191,12 +193,13 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
         }
         inventory, hasInventory := p.(Inventory)
+        direct, isDirect := p.(DirectCreator)
         clone, canClone := p.(Cloner)
         if in.Plan.Clone != nil && (!canClone || !hasInventory) {
             return fault.New("UNSUPPORTED_CAPABILITY", "cloud_clone_unsupported", nil)
         }
         r := in.Plan.Requirements
-        if !hasInventory {
+        if !hasInventory && !isDirect {
             if len(r.Pool) > 0 {
                 return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
             }
@@ -212,13 +215,29 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
             }
         }
-        if in.Plan.Clone == nil {
+        if isDirect {
+            if err := ValidateAcquisition(in.Plan, in.Settings.Credential.Mode); err != nil {
+                return err
+            }
+        } else if in.Plan.Clone == nil {
             if err := validateCreate(in.Plan, in.Settings.Credential.Mode); err != nil {
                 return err
             }
         }
         wait, _ := time.ParseDuration(in.Plan.WaitTimeout)
         interval, _ := time.ParseDuration(in.Plan.PollInterval)
+        maxBackoff := 5 * time.Minute
+        if policy, ok := p.(PollingPolicy); ok {
+            if interval == 0 {
+                interval = policy.DefaultPollInterval()
+            }
+            if interval < policy.MinPollInterval() {
+                return fault.Invalid("--poll-interval", "invalid_value", "cloud_colab_poll_interval")
+            }
+            if capBackoff := policy.MaxPollBackoff(); capBackoff > 0 {
+                maxBackoff = capBackoff
+            }
+        }
         now := time.Now().UTC()
         deadline := now.Add(wait)
         if in.Plan.Continuous {
@@ -244,10 +263,12 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         }
         defer cancel()
         failures := 0
+        fastRejects := 0
         progressKey := ""
         lastProgress := time.Time{}
         polls := 0
         scan := inventoryScan{provider: inventory, offset: in.Plan.InventoryOffset}
+        directCandidates := directCandidatePlans(in.Plan)
         for {
             if err := in.Plan.Shutdown.Validate(in.Plan.Product, false); err != nil {
                 return err
@@ -323,6 +344,107 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     if err := in.Plan.Shutdown.Validate(in.Plan.Product, false); err != nil {
                         return err
                     }
+                    if isDirect {
+                        if in.Plan.Colab.MinCCUBalance != nil {
+                            inspector, ok := p.(AccountInspector)
+                            if !ok {
+                                return &APIError{Code: "UNSUPPORTED_CAPABILITY", BeforeMutation: true}
+                            }
+                            info, infoErr := inspector.AccountInfo(window)
+                            if infoErr != nil {
+                                return infoErr
+                            }
+                            if info.ComputeUnitsBalance == nil {
+                                return &APIError{Code: "PRICE_UNVERIFIABLE", BeforeMutation: true}
+                            }
+                            if *info.ComputeUnitsBalance < *in.Plan.Colab.MinCCUBalance {
+                                return &APIError{Code: "QUOTA_EXCEEDED", BeforeMutation: true}
+                            }
+                        }
+                        var lastNoStock error
+                        for idx, cand := range directCandidates {
+                            if err := window.Err(); err != nil {
+                                return err
+                            }
+                            if idx > 0 {
+                                // Polite spacing between fallback tiers to avoid bursty assign traffic.
+                                if err := s.pause(window, 3*time.Second); err != nil {
+                                    return err
+                                }
+                            }
+                            model := candidateModel(cand)
+                            result.Attempts++
+                            result.Status = "intent"
+                            result.OperationID = ""
+                            result.Offer = selected
+                            if err := s.Receipts.Save(result); err != nil {
+                                return err
+                            }
+                            if err := emitEvent(emit, Event{Type: "creating", RequestID: result.ID, GPUModel: model, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds()}); err != nil {
+                                result.Status = "not_created"
+                                if saveErr := s.Receipts.Save(result); saveErr != nil {
+                                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                                }
+                                return err
+                            }
+                            attemptStart := time.Now()
+                            saveOp := func(opID string) error {
+                                if opID == "" {
+                                    return nil
+                                }
+                                result.OperationID = opID
+                                return s.Receipts.Save(result)
+                            }
+                            ref, err := direct.CreateDirect(window, cand, result.ID, saveOp)
+                            if err == nil {
+                                result.Instance = &ref
+                                result.Status = "created"
+                                if saveErr := s.Receipts.Save(result); saveErr != nil {
+                                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", saveErr)
+                                }
+                                return nil
+                            }
+                            var api *APIError
+                            if errors.As(err, &api) && !api.Unconfirmed {
+                                result.Status = "rejected"
+                                if api.NoStock {
+                                    result.Status = "no_stock"
+                                }
+                                if saveErr := s.Receipts.Save(result); saveErr != nil {
+                                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                                }
+                                if !api.NoStock {
+                                    return err
+                                }
+                                lastNoStock = err
+                                if time.Since(attemptStart) < 2*time.Second {
+                                    fastRejects++
+                                    if fastRejects >= 3 {
+                                        // Guard against rapid-503 ban loops by forcing a cooldown.
+                                        cooled := *api
+                                        cooled.Code = "FAST_REJECT_COOLDOWN"
+                                        cooled.RetryAfter = max(cooled.RetryAfter, 5*time.Minute)
+                                        readErr = &cooled
+                                        failures++
+                                        return nil
+                                    }
+                                } else {
+                                    fastRejects = 0
+                                }
+                                continue
+                            }
+                            result.Status = "uncertain"
+                            if saveErr := s.Receipts.Save(result); saveErr != nil {
+                                return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", errors.Join(err, saveErr))
+                            }
+                            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", err)
+                        }
+                        if lastNoStock != nil {
+                            failures++
+                            readErr = lastNoStock
+                        }
+                        return nil
+                    }
                     result.Attempts++
                     result.Status = "intent"
                     result.Offer = selected
@@ -388,16 +510,23 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 }
             }
             if wait == 0 && !in.Plan.Continuous {
+                if isDirect && readErr != nil {
+                    return readErr
+                }
                 return fault.New("NO_MATCH", "cloud_no_match", nil)
             }
-            delay := pollDelay(interval, failures, readErr, in.Plan.Continuous)
+            delay := pollDelayCapped(interval, failures, readErr, in.Plan.Continuous, maxBackoff)
             next := time.Now().Add(delay).UTC()
             code := ""
             if readErr != nil {
                 code = "CLOUD_READ_RETRY"
                 var api *APIError
-                if errors.As(readErr, &api) && api.NoStock {
-                    code = "NO_STOCK"
+                if errors.As(readErr, &api) {
+                    if api.Code == "FAST_REJECT_COOLDOWN" {
+                        code = "FAST_REJECT_COOLDOWN"
+                    } else if api.NoStock {
+                        code = "NO_STOCK"
+                    }
                 }
             }
             if err := emitEvent(emit, Event{Type: "poll", RequestID: result.ID, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds(), NextCheckAt: &next, Code: code}); err != nil {
@@ -543,6 +672,40 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
             if r.Operation == "acquire" && !created && instance != "" {
                 ref = &Ref{Provider: r.Settings.Provider, Product: r.Plan.Product, Account: r.Account, ID: instance}
             }
+            if ref == nil && r.Operation == "acquire" && !created && r.OperationID != "" {
+                p, err := s.Open(ctx, r.Account, r.Settings, r.Plan.Product)
+                if err != nil {
+                    return err
+                }
+                reconciler, ok := p.(OperationReconciler)
+                if !ok {
+                    return invalid()
+                }
+                status, err := reconciler.CheckOperation(ctx, r.OperationID)
+                if err != nil {
+                    return err
+                }
+                if !status.Done {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+                if status.Err != nil {
+                    var api *APIError
+                    if errors.As(status.Err, &api) && !api.Unconfirmed {
+                        r.Status = "rejected"
+                        if api.NoStock {
+                            r.Status = "no_stock"
+                        }
+                        return s.Receipts.Save(r)
+                    }
+                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", status.Err)
+                }
+                if status.Instance == nil {
+                    return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
+                }
+                r.Instance = status.Instance
+                r.Status = "created"
+                return s.Receipts.Save(r)
+            }
             if ref == nil {
                 return invalid()
             }
@@ -645,15 +808,47 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
     return r, Failure(err)
 }
 
+func directCandidatePlans(base Plan) []Plan {
+    models := base.QueryGPUModels()
+    if len(models) == 0 {
+        return []Plan{base}
+    }
+    out := make([]Plan, 0, len(models))
+    for _, model := range models {
+        p := base
+        p.Requirements.GPUModels = []string{model}
+        p.Requirements.Pool = nil
+        out = append(out, p)
+    }
+    return out
+}
+
+func candidateModel(p Plan) string {
+    if len(p.Requirements.GPUModels) > 0 {
+        return p.Requirements.GPUModels[0]
+    }
+    if p.Colab.Variant == "cpu" {
+        return "CPU"
+    }
+    return ""
+}
+
 func backoff(base time.Duration, failures int, err error) time.Duration {
-    return pollDelay(base, failures, err, false)
+    return pollDelayCapped(base, failures, err, false, 5*time.Minute)
 }
 
 func pollDelay(base time.Duration, failures int, err error, continuous bool) time.Duration {
+    return pollDelayCapped(base, failures, err, continuous, 5*time.Minute)
+}
+
+func pollDelayCapped(base time.Duration, failures int, err error, continuous bool, ceiling time.Duration) time.Duration {
     if base <= 0 {
         base = 2 * time.Second
     }
-    d := min(base*time.Duration(1<<min(failures, 5)), max(base, 5*time.Minute))
+    if ceiling <= 0 {
+        ceiling = 5 * time.Minute
+    }
+    d := min(base*time.Duration(1<<min(failures, 5)), max(base, ceiling))
     if continuous {
         // ±25% symmetric jitter prevents lockstep polling during continuous sniping.
         span := max(int64(1), int64(d/4))

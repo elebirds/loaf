@@ -20,8 +20,9 @@ type Settings struct {
 
 // Ceiling is independent of convenience defaults and applies last.
 type Ceiling struct {
-    MaxComputeHourlyPrice string `toml:"max_compute_hourly_price,omitempty"`
-    Currency              string `toml:"currency,omitempty"`
+    MaxComputeHourlyPrice string   `toml:"max_compute_hourly_price,omitempty"`
+    Currency              string   `toml:"currency,omitempty"`
+    MinCCUBalance         *float64 `toml:"min_ccu_balance,omitempty"`
 }
 
 // PoolTier is one ordered GPU/price tier in a priority acquisition pool.
@@ -49,6 +50,21 @@ type Profile struct {
     WaitTimeout           *string       `toml:"wait_timeout,omitempty"`
     PollInterval          *string       `toml:"poll_interval,omitempty"`
     AutoDL                AutoDLProfile `toml:"autodl,omitempty"`
+    Colab                 ColabProfile  `toml:"colab,omitempty"`
+}
+
+// ColabProfile keeps explicit Google Colab runtime preferences in profiles.
+type ColabProfile struct {
+    Variant       *string  `toml:"variant,omitempty"`
+    HighMem       *bool    `toml:"high_mem,omitempty"`
+    MinCCUBalance *float64 `toml:"min_ccu_balance,omitempty"`
+}
+
+// ColabOptions are frozen Colab runtime preferences in a Plan.
+type ColabOptions struct {
+    Variant       string   `json:"variant,omitempty"`
+    HighMem       bool     `json:"high_mem,omitempty"`
+    MinCCUBalance *float64 `json:"min_ccu_balance,omitempty"`
 }
 
 // AutoDLProfile keeps actual platform image inputs explicit, without a DSL.
@@ -109,6 +125,7 @@ type Plan struct {
     Product         string        `json:"product"`
     Requirements    Requirements  `json:"requirements"`
     AutoDL          ImageOptions  `json:"autodl"`
+    Colab           ColabOptions  `json:"colab,omitempty"`
     WaitTimeout     string        `json:"wait_timeout"`
     PollInterval    string        `json:"poll_interval"`
     Clone           *CloneSource  `json:"clone,omitempty"`
@@ -208,48 +225,122 @@ func invalid() error { return fault.New("BAD_CONFIG", "cloud_config", nil) }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var platformID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+var quotaProjectID = regexp.MustCompile(`^[a-z][a-z0-9.:-]{3,62}$`)
 
-// ValidProduct is deliberately limited to the two implemented products.
-func ValidProduct(product string) bool { return product == "standard" || product == "pro" }
+// ValidProvider reports whether provider is implemented.
+func ValidProvider(provider string) bool { return provider == "autodl" || provider == "colab" }
+
+// ValidProductFor reports whether product belongs to provider.
+func ValidProductFor(provider, product string) bool {
+    switch provider {
+    case "autodl":
+        return product == "standard" || product == "pro"
+    case "colab":
+        return product == "api" || product == "tun"
+    default:
+        return false
+    }
+}
+
+// ProviderForProduct returns the owning provider for a valid product name.
+func ProviderForProduct(product string) string {
+    if ValidProductFor("autodl", product) {
+        return "autodl"
+    }
+    if ValidProductFor("colab", product) {
+        return "colab"
+    }
+    return ""
+}
+
+// ValidProduct reports whether product belongs to any implemented provider.
+func ValidProduct(product string) bool { return ProviderForProduct(product) != "" }
+
+// ValidColabVariant reports whether a Colab hardware variant is supported.
+func ValidColabVariant(variant string) bool {
+    switch strings.ToLower(variant) {
+    case "", "gpu", "tpu", "cpu":
+        return true
+    default:
+        return false
+    }
+}
 
 // ValidCredentialStore limits selection to the two shipped storage methods.
 func ValidCredentialStore(store string) bool { return store == "keyring" || store == "file" }
 
 // Validate keeps authentication mode, principal and secret location separate.
 func (r CredentialRef) Validate() error {
-    if r.Mode != "session" && r.Mode != "developer" || (r.Env == "") == (r.Key == "") {
-        return invalid()
-    }
-    if r.Env != "" && !envName.MatchString(r.Env) || r.Key != "" && !platformID.MatchString(r.Key) {
-        return invalid()
-    }
-    if r.Env != "" && r.Store != "" || r.Key != "" && !ValidCredentialStore(r.Store) {
-        return invalid()
-    }
-    identity := r.Identity
-    if identity != (Identity{}) {
-        if identity.Kind != "main" && identity.Kind != "sub" || !platformID.MatchString(identity.ID) || identity.Username == "" || len(identity.Username) > 512 || strings.ContainsAny(identity.Username, "\x00\r\n") {
+    switch r.Mode {
+    case "session", "developer":
+        if (r.Env == "") == (r.Key == "") {
             return invalid()
         }
-    }
-    if r.Mode == "developer" && identity != (Identity{}) || r.Key != "" && (r.Mode != "session" || identity == (Identity{})) {
+        if r.Env != "" && !envName.MatchString(r.Env) || r.Key != "" && !platformID.MatchString(r.Key) {
+            return invalid()
+        }
+        if r.Env != "" && r.Store != "" || r.Key != "" && !ValidCredentialStore(r.Store) {
+            return invalid()
+        }
+        identity := r.Identity
+        if identity != (Identity{}) {
+            if identity.Kind != "main" && identity.Kind != "sub" || !platformID.MatchString(identity.ID) || identity.Username == "" || len(identity.Username) > 512 || strings.ContainsAny(identity.Username, "\x00\r\n") {
+                return invalid()
+            }
+        }
+        if r.Mode == "developer" && identity != (Identity{}) || r.Key != "" && (r.Mode != "session" || identity == (Identity{})) {
+            return invalid()
+        }
+        return nil
+    case "oauth2":
+        if r.Env != "" || r.Key == "" || !platformID.MatchString(r.Key) || !ValidCredentialStore(r.Store) {
+            return invalid()
+        }
+        identity := r.Identity
+        if identity.Kind != "google" || !platformID.MatchString(identity.ID) || identity.Username == "" || len(identity.Username) > 512 || strings.ContainsAny(identity.Username, "\x00\r\n") {
+            return invalid()
+        }
+        return nil
+    case "adc":
+        if r.Env != "" || r.Key != "" || r.Store != "" || r.Identity != (Identity{}) {
+            return invalid()
+        }
+        return nil
+    default:
         return invalid()
     }
-    return nil
 }
 
 // Validate rejects unrecognized credential declarations.
 func (a Account) Validate() error {
-    if a.Provider != "autodl" || !ValidProduct(a.DefaultProduct) || a.Credential.Validate() != nil || strings.ContainsAny(a.AppVersion, "\r\n\x00") {
+    if !ValidProvider(a.Provider) || !ValidProductFor(a.Provider, a.DefaultProduct) || a.Credential.Validate() != nil || strings.ContainsAny(a.AppVersion, "\r\n\x00") || strings.ContainsAny(a.QuotaProject, "\r\n\x00") {
         return invalid()
     }
+    switch a.Provider {
+    case "autodl":
+        if a.Credential.Mode != "session" && a.Credential.Mode != "developer" || a.QuotaProject != "" {
+            return invalid()
+        }
+    case "colab":
+        if a.Credential.Mode != "oauth2" && a.Credential.Mode != "adc" || a.AppVersion != "" {
+            return invalid()
+        }
+        if a.QuotaProject != "" && !quotaProjectID.MatchString(a.QuotaProject) {
+            return invalid()
+        }
+    }
     return nil
+}
+
+func validCCU(v float64) bool {
+    return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1e9
 }
 
 // Resolve overlays each scalar independently and replaces entire allowlists.
 func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     r := Requirements{GPUCount: 1}
     p := Plan{WaitTimeout: "0s", PollInterval: "2s"}
+    pollExplicit := false
     price, currency := "", "CNY"
     var rawPool []string
     for _, v := range layers {
@@ -320,6 +411,23 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         }
         if v.PollInterval != nil {
             p.PollInterval = *v.PollInterval
+            pollExplicit = true
+        }
+        if v.Colab.Variant != nil {
+            if !ValidColabVariant(*v.Colab.Variant) {
+                return p, invalid()
+            }
+            p.Colab.Variant = strings.ToLower(*v.Colab.Variant)
+        }
+        if v.Colab.HighMem != nil {
+            p.Colab.HighMem = *v.Colab.HighMem
+        }
+        if v.Colab.MinCCUBalance != nil {
+            if !validCCU(*v.Colab.MinCCUBalance) {
+                return p, invalid()
+            }
+            val := *v.Colab.MinCCUBalance
+            p.Colab.MinCCUBalance = &val
         }
         if v.AutoDL.Image != nil {
             p.AutoDL.Image = *v.AutoDL.Image
@@ -373,6 +481,15 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         }
         r.MaxComputeHourlyPrice = &m
     }
+    if safety.MinCCUBalance != nil {
+        if !validCCU(*safety.MinCCUBalance) {
+            return p, invalid()
+        }
+        if p.Colab.MinCCUBalance == nil || *safety.MinCCUBalance > *p.Colab.MinCCUBalance {
+            floor := *safety.MinCCUBalance
+            p.Colab.MinCCUBalance = &floor
+        }
+    }
     if safety.MaxComputeHourlyPrice != "" {
         if safety.Currency != "CNY" {
             return p, invalid()
@@ -381,17 +498,22 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
         if err != nil {
             return p, err
         }
-        if r.MaxComputeHourlyPrice == nil || Less(m, *r.MaxComputeHourlyPrice) {
-            r.MaxComputeHourlyPrice = &m
-        }
-        for i := range r.Pool {
-            if r.Pool[i].MaxComputeHourlyPrice == nil || Less(m, *r.Pool[i].MaxComputeHourlyPrice) {
-                capped := m
-                r.Pool[i].MaxComputeHourlyPrice = &capped
+        if ProviderForProduct(p.Product) != "colab" {
+            if r.MaxComputeHourlyPrice == nil || Less(m, *r.MaxComputeHourlyPrice) {
+                r.MaxComputeHourlyPrice = &m
+            }
+            for i := range r.Pool {
+                if r.Pool[i].MaxComputeHourlyPrice == nil || Less(m, *r.Pool[i].MaxComputeHourlyPrice) {
+                    capped := m
+                    r.Pool[i].MaxComputeHourlyPrice = &capped
+                }
             }
         }
     } else if safety.Currency != "" {
         return p, invalid()
+    }
+    if ProviderForProduct(p.Product) == "colab" && !pollExplicit {
+        p.PollInterval = "60s"
     }
     wait, err := time.ParseDuration(p.WaitTimeout)
     if err != nil || wait < 0 || wait > 24*time.Hour {
@@ -400,6 +522,9 @@ func Resolve(safety Ceiling, layers ...Profile) (Plan, error) {
     poll, err := time.ParseDuration(p.PollInterval)
     if err != nil || poll < time.Second || poll > 10*time.Minute {
         return p, invalid()
+    }
+    if ProviderForProduct(p.Product) == "colab" && poll < 30*time.Second {
+        return p, fault.Invalid("--poll-interval", "invalid_value", "cloud_colab_poll_interval")
     }
     p.Requirements = r
     return p, nil

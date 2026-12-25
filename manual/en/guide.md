@@ -102,9 +102,9 @@ Key flags on `loaf run`:
   environment.
 - `--queue` / `--direct`: submit through the machine's FIFO GPU queue or force
   direct execution (overriding `loaf machine set <alias> --run-mode`).
-- `--wait <duration>` + `--pull [--into <dir>]`: wait up to the observation
-  budget (0s–24h) and automatically download outputs if the task finishes with
-  `succeeded`, returning `data.pull` in the same JSON envelope.
+- `run --pull` downloads outputs on success and returns `data.pull`. Set a
+  positive wait of up to 24 hours with `--wait` or `[run] wait`. The same
+  check applies to `--dry-run`. On `run` and `wait`, use `--into DIR` with `--pull`.
 - `--max-runtime <duration>`: cap remote execution for a direct or queued run
   (default `0s`, unlimited; maximum `168h`). Unlike `--wait`, this stops the
   workload: the Supervisor reports `status: "stopped"` and

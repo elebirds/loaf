@@ -165,22 +165,18 @@ func validOutputSelection(paths []string, selected wire.OutputSelection) bool {
 }
 
 // DownloadParent resolves a command override from cwd or a configured base from the project.
-func DownloadParent(project, cwd string, into *string, policy config.PullPolicy) (string, error) {
-    if into == nil {
+func DownloadParent(project, cwd, into string, policy config.PullPolicy) (string, error) {
+    if into == "" {
         base, err := config.PullBase(project, policy)
         if err != nil {
             return "", err
         }
         return Destination(project, base)
     }
-    if *into == "" {
-        return "", fault.Invalid("--into", "invalid_value", "pull_destination")
+    if !filepath.IsAbs(into) {
+        into = filepath.Join(cwd, into)
     }
-    parent := *into
-    if !filepath.IsAbs(parent) {
-        parent = filepath.Join(cwd, parent)
-    }
-    return Destination(project, parent)
+    return Destination(project, into)
 }
 
 // Destination canonicalizes outer parents without following a link at the destination itself.

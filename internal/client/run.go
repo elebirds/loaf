@@ -172,7 +172,10 @@ func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     }
     // Rounding a positive submillisecond duration down would disable the limit.
     p.maxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
-    if in.Pull && p.wait == 0 && !in.DryRun {
+    if err := validatePullDirectory(in.Pull, in.Into); err != nil {
+        return p, err
+    }
+    if in.Pull && p.wait == 0 {
         return p, fault.Invalid("--pull", "conflicting_arguments", "run_pull_requires_wait")
     }
     p.tail, err = config.ResolveTail(c.Settings.Logs, p.file.Logs)

@@ -100,6 +100,35 @@ func TestPublicPullSelectionPreferencesAndBothLanguages(t *testing.T) {
     }
 }
 
+func TestAutoPullFlagsFailBeforeSubmittingOrWaiting(t *testing.T) {
+    o, remote := runFixture(t)
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\nwait='1m'\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    for _, args := range [][]string{
+        {"--pull", "--wait=0s", "--", "true"},
+        {"--into", "results", "--", "true"},
+        {"--pull", "--into=", "--", "true"},
+    } {
+        for _, prefix := range [][]string{{"run", "--json"}, {"run", "--json", "--dry-run"}} {
+            command := append(prefix, args...)
+            code, out, stderr := run(t, o, command...)
+            if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) || remote.req.Action != "" {
+                t.Fatal(command, code, out, stderr)
+            }
+        }
+    }
+    for _, flags := range [][]string{{"--into", "results"}, {"--pull", "--into="}} {
+        code, out, stderr := run(t, o, append([]string{"--json", "wait", "unsubmitted"}, flags...)...)
+        if code != 2 || stderr != "" || !strings.Contains(out, `"argument":"--into"`) {
+            t.Fatal(flags, code, out, stderr)
+        }
+    }
+    if code, out, stderr := run(t, o, "run", "--dry-run", "--pull", "--into", "results", "--json", "--", "true"); code != 0 || stderr != "" || !strings.Contains(out, `"wait_millis":60000`) || remote.req.Action != "" {
+        t.Fatal(code, out, stderr)
+    }
+}
+
 func TestPullStringArgumentsDoNotBecomeGlobalOptions(t *testing.T) {
     for _, args := range [][]string{{"pull", "--path", "--json"}, {"pull", "--into", "--lang=fr"}} {
         parser, err := newParser(&grammar{})

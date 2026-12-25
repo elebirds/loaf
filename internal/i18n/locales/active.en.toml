@@ -1448,6 +1448,15 @@ other = "Listing is incomplete at the depth or entry bound; unvisited contents a
 [flag_pull_into]
 other = "Download to DIR/<run-id>. Relative paths start in the current directory."
 
+[flag_auto_pull_into]
+other = "With --pull, download to DIR/<run-id> relative to the current directory."
+
+[auto_pull_into]
+other = "Use --pull to download outputs with --into."
+
+[pull_into_invalid]
+other = "Give --into a nonempty directory path without line breaks or NUL."
+
 [flag_pull_concurrency]
 other = "Batch download concurrency (1–4); interactive authentication stays serial."
 
@@ -2540,7 +2549,7 @@ other = "Maximum queue requests to list."
 [flag_run_direct]
 other = "Run directly without using the target queue."
 [flag_run_pull]
-other = "Automatically pull configured outputs if the waited run succeeds."
+other = "Download outputs on success. Requires a positive wait duration."
 [flag_run_queue]
 other = "Submit this run to the target's FIFO queue."
 [flag_ssh_config_write]

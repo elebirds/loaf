@@ -114,7 +114,7 @@ type runCommand struct {
     Wait          *string        `help:"flag_wait" builtin-default:"0s" value-type:"duration" config:"run.wait" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull          bool           `help:"flag_run_pull" ux-group:"common"`
-    Into          *string        `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
+    Into          *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" config:"sync.checksum" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" config:"sync.allow_large" ux-group:"advanced"`
     AutoStop      bool           `help:"flag_auto_stop" conflicts-with:"--queue" ux-group:"advanced"`
@@ -161,7 +161,7 @@ type waitCommand struct {
     Timeout  time.Duration `default:"30m" help:"flag_wait_timeout" value-type:"duration" ux-group:"advanced"`
     FailFast bool          `name:"fail-fast" help:"flag_wait_fail_fast" ux-group:"common"`
     Pull     bool          `help:"flag_wait_pull" ux-group:"common"`
-    Into     *string       `help:"flag_pull_into" value-type:"path" ux-group:"advanced"`
+    Into     *string       `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     AutoStop bool          `help:"flag_wait_auto_stop" ux-group:"advanced"`
     Webhook  *string       `help:"flag_wait_webhook" ux-group:"advanced"`
 }

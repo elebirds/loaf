@@ -3,6 +3,7 @@ package client
 import (
     "context"
     "path/filepath"
+    "strings"
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
@@ -21,6 +22,19 @@ type pullPlan struct {
     policy      config.PullPolicy
     selections  []pullSelection
     concurrency int
+}
+
+func validatePullDirectory(pull bool, into *string) error {
+    if into == nil {
+        return nil
+    }
+    if !pull {
+        return fault.Invalid("--into", "conflicting_arguments", "auto_pull_into")
+    }
+    if *into == "" || strings.ContainsAny(*into, "\x00\r\n") {
+        return fault.Invalid("--into", "invalid_value", "pull_into_invalid")
+    }
+    return nil
 }
 
 // pullCompleted keeps the caller's project and preferences. Recheck saved
@@ -53,6 +67,9 @@ func (c *Projects) pullCompleted(ctx context.Context, project config.Project, po
 }
 
 func (c *Projects) planPull(ctx context.Context, in PullInput) (pullPlan, error) {
+    if err := validatePullDirectory(true, in.Into); err != nil {
+        return pullPlan{}, err
+    }
     project, file, err := c.boundProject(ctx)
     if err != nil {
         return pullPlan{}, err
@@ -88,7 +105,7 @@ func (c *Projects) planDownloads(project config.Project, policy config.PullPolic
     if err != nil {
         return pullPlan{}, err
     }
-    parent, err := sources.DownloadParent(project.Root, c.CWD, in.Into, policy)
+    parent, err := sources.DownloadParent(project.Root, c.CWD, value(in.Into), policy)
     if err != nil {
         return pullPlan{}, err
     }

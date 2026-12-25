@@ -1448,6 +1448,15 @@ other = "列表达到深度或条目上限，未访问部分的内容未知。"
 [flag_pull_into]
 other = "下载到 DIR/<任务 ID>。相对路径以当前目录为基准。"
 
+[flag_auto_pull_into]
+other = "配合 --pull 下载到 DIR/<任务 ID>。相对路径以当前目录为基准。"
+
+[auto_pull_into]
+other = "使用 --into 指定下载目录时，请同时指定 --pull。"
+
+[pull_into_invalid]
+other = "--into 需要非空目录路径，不能包含换行或 NUL。"
+
 [flag_pull_concurrency]
 other = "批量下载并发度（1–4）；交互认证保持串行。"
 
@@ -2540,7 +2549,7 @@ other = "最多列出的队列请求数。"
 [flag_run_direct]
 other = "直接启动任务，不走目标机器队列。"
 [flag_run_pull]
-other = "等待任务成功后自动拉取已配置的输出文件。"
+other = "任务成功后自动下载输出，等待时长须大于 0s。"
 [flag_run_queue]
 other = "将本次任务提交到目标机器的 FIFO 队列。"
 [flag_ssh_config_write]

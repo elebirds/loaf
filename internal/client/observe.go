@@ -151,6 +151,9 @@ type WaitInput struct {
 
 // Wait observes a frozen set, then applies the requested pull, cloud stop, and notification.
 func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(execution.View)) (execution.WaitResult, error) {
+    if err := validatePullDirectory(in.Pull, in.Into); err != nil {
+        return execution.WaitResult{}, err
+    }
     if in.Timeout <= 0 || in.Timeout > 24*time.Hour {
         return execution.WaitResult{}, fault.Invalid("--timeout", "out_of_range", "wait_timeout")
     }

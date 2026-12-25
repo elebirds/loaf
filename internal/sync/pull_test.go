@@ -169,7 +169,7 @@ func TestOutputPathsAreLiteralAndValidated(t *testing.T) {
 func TestLocalDownloadBoundariesAndDirectoryLock(t *testing.T) {
     project := canonicalTemp(t)
     policy := config.PullPolicy{BaseDir: "collected"}
-    parent, err := DownloadParent(project, filepath.Join(project, "src"), nil, policy)
+    parent, err := DownloadParent(project, filepath.Join(project, "src"), "", policy)
     if err != nil {
         t.Fatal(err)
     }
@@ -177,12 +177,12 @@ func TestLocalDownloadBoundariesAndDirectoryLock(t *testing.T) {
     if err != nil || destination != filepath.Join(project, "collected", "run") {
         t.Fatal(destination, err)
     }
-    override, err := DownloadParent(project, filepath.Join(project, "src"), new("../export"), policy)
+    override, err := DownloadParent(project, filepath.Join(project, "src"), "../export", policy)
     if err != nil || override != filepath.Join(project, "export") {
         t.Fatal(override, err)
     }
     for _, dir := range []string{"/", project, filepath.Dir(project)} {
-        if _, err := DownloadParent(project, project, &dir, policy); err == nil {
+        if _, err := DownloadParent(project, project, dir, policy); err == nil {
             t.Fatal("accepted dangerous destination", dir)
         }
     }

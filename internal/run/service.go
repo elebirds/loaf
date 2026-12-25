@@ -30,11 +30,6 @@ type RunIndex interface {
     Runs(string) ([]task.RunRef, error)
 }
 
-// MetadataStore persists run tags.
-type MetadataStore interface {
-    SaveRunMetadata(context.Context, string, string, task.RunMetadata) error
-}
-
 // Remote is the SSH control and observation boundary, independent of rendering.
 type Remote interface {
     Control(context.Context, config.Target, string, wire.Request, bool) (*wire.RunRecord, error)
@@ -58,7 +53,6 @@ type Service struct {
     Send         sources.Sender
     Remote       Remote
     Queue        QueueObserver
-    Metadata     MetadataStore
     Observations ObservationStore
 }
 
@@ -73,7 +67,6 @@ type Admission interface {
 type SubmitInput struct {
     Admission                Admission
     BeforeLaunch             func(context.Context, task.RunRef) error
-    Claim                    func(context.Context, task.RunRef) (task.RunRef, error)
     Project                  config.Project
     Execution                ExecutionSpec
     Target                   string
@@ -81,7 +74,7 @@ type SubmitInput struct {
     RemoteDir                string
     Plan                     sources.Plan
     Batch                    bool
-    Metadata                 task.RunMetadata
+    Tags                     []string
     JobKey                   string
     MaxRuntimeMillis         int64
     AutoStop                 bool
@@ -112,7 +105,6 @@ type View struct {
     RemoteDir        string                `json:"remote_dir"`
     Status           string                `json:"status"`
     Submission       string                `json:"submission,omitempty"`
-    QueueRequestID   string                `json:"queue_request_id,omitempty"`
     Queue            *queue.Request        `json:"queue,omitempty"`
     Phase            string                `json:"phase,omitempty"`
     CreatedAt        time.Time             `json:"created_at"`
@@ -147,7 +139,7 @@ func (v View) QueueCanceled() bool {
     if v.Queue != nil {
         return v.Queue.State == "canceled" && v.Queue.AttemptedAt == nil
     }
-    return v.QueueRequestID != "" && v.Status == "stopped" && v.Reason == "QUEUE_CANCELED"
+    return v.Status == "stopped" && v.Reason == "QUEUE_CANCELED"
 }
 
 func (v *View) updateDuration() {
@@ -174,17 +166,16 @@ func SavedView(ref task.RunRef) View { return view(ref, nil) }
 
 func view(ref task.RunRef, r *wire.RunRecord) View {
     v := View{
-        ID:             ref.ID,
-        Version:        ref.Version,
-        JobKey:         ref.JobKey,
-        Tags:           ref.Tags,
-        Target:         ref.Target,
-        RemoteDir:      ref.RemoteDir,
-        CreatedAt:      ref.CreatedAt,
-        Status:         "unknown",
-        Submission:     ref.Submission,
-        QueueRequestID: ref.QueueRequestID,
-        Ref:            ref,
+        ID:         ref.ID,
+        Version:    ref.Version,
+        JobKey:     ref.JobKey,
+        Tags:       ref.Tags,
+        Target:     ref.Target,
+        RemoteDir:  ref.RemoteDir,
+        CreatedAt:  ref.CreatedAt,
+        Status:     "unknown",
+        Submission: ref.Submission,
+        Ref:        ref,
     }
     if ref.Submission == "queued" {
         v.Status = "queued"
@@ -259,10 +250,7 @@ func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan
 // Submit never retries execution. Lost confirmation is resolved against the
 // same already-persisted ID, not by replaying a start request.
 func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(string)) (View, error) {
-    spec, metadata := in.Execution, in.Metadata
-    if len(metadata.Tags) > 0 && s.Metadata == nil {
-        return View{}, fault.New("BAD_CONFIG", "run_metadata_unavailable", nil)
-    }
+    spec := in.Execution
     req := wire.Request{
         FormatVersion:            wire.FormatVersion,
         Version:                  wire.Version,
@@ -290,12 +278,12 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if err != nil {
         return View{}, err
     }
-    var id [24]byte
+    var id [12]byte
     if _, err := rand.Read(id[:]); err != nil {
         return View{}, err
     }
     ref := task.RunRef{
-        ID:         "r_" + hex.EncodeToString(id[:12]),
+        ID:         "r_" + hex.EncodeToString(id[:]),
         ProjectID:  in.Project.ID,
         Target:     in.Target,
         Connection: in.Connection,
@@ -303,11 +291,11 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         Runner:     runner,
         Version:    wire.Version,
         JobKey:     in.JobKey,
+        Tags:       in.Tags,
         Outputs:    spec.Outputs,
         CreatedAt:  time.Now().UTC(),
         Submission: "preparing",
     }
-    ref.Tags = metadata.Tags
     if in.Admission != nil && !report.QueueAbsent {
         ref.QueueTargetID, err = in.Admission.QueueTarget(ctx, ref, in.Batch)
         if err != nil {
@@ -320,31 +308,20 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             if in.BeforeLaunch != nil {
                 return View{}, fault.Invalid("shutdown", "conflicting_arguments", "run_timer_direct")
             }
-            ref.QueueRequestID = "q_" + hex.EncodeToString(id[12:])
         }
     }
-    if in.Claim != nil {
-        claimed, err := in.Claim(ctx, ref)
-        if err != nil {
-            if claimed.ID != "" {
-                return view(claimed, nil), err
+    if err := s.Index.SaveRun(ctx, ref); err != nil {
+        var f *fault.Error
+        if errors.As(err, &f) && f.Code == "JOB_KEY_EXISTS" {
+            // Another submitter won the key between planning and the insert.
+            id, _ := f.Params["RunID"].(string)
+            if existing, lookupErr := s.Index.Run(ref.ProjectID, id); lookupErr == nil {
+                return SavedView(existing), err
             }
-            return View{}, err
         }
-        if claimed.ID != "" {
-            ref = claimed
-        }
-    } else if err := s.Index.SaveRun(ctx, ref); err != nil {
         return View{}, err
     }
-    if len(metadata.Tags) > 0 {
-        if err := s.Metadata.SaveRunMetadata(ctx, ref.ProjectID, ref.ID, metadata); err != nil {
-            result := view(ref, nil)
-            err = recordStateError(&result, err)
-            return result, err
-        }
-    }
-    if ref.QueueRequestID != "" {
+    if ref.QueueTargetID != "" {
         if err := in.Admission.PrepareQueued(ctx, ref, in); err != nil {
             return SavedView(ref), err
         }
@@ -354,7 +331,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     if err != nil {
         return prepared, err
     }
-    if ref.QueueRequestID != "" {
+    if ref.QueueTargetID != "" {
         return in.Admission.Enqueue(ctx, ref, in.Batch)
     }
     if in.BeforeLaunch != nil {
@@ -436,15 +413,15 @@ func matching(ref task.RunRef, r *wire.RunRecord) bool {
     if r == nil || r.FormatVersion != wire.FormatVersion || r.Request.Version != ref.Version || r.Request.RunID != ref.ID || r.Request.ProjectID != ref.ProjectID || r.Request.Root != ref.RemoteDir {
         return false
     }
-    return ref.QueueRequestID == "" || ref.QueueRequestID == r.Request.QueueRequestID || r.Request.QueueRequestID == "" && r.SupervisorPID == 0 && !wire.Terminal(r.Status) && (r.Phase == "copying" || r.Phase == "prepared")
+    return ref.QueueTargetID == r.Request.QueueTargetID || r.Request.QueueTargetID == "" && r.SupervisorPID == 0 && !wire.Terminal(r.Status) && (r.Phase == "copying" || r.Phase == "prepared")
 }
 
 func accepted(ref task.RunRef, r *wire.RunRecord) bool {
-    return matching(ref, r) && (ref.QueueRequestID == "" || ref.QueueRequestID == r.Request.QueueRequestID) && (r.SupervisorPID > 0 || wire.Terminal(r.Status) && r.Phase != "copying")
+    return matching(ref, r) && ref.QueueTargetID == r.Request.QueueTargetID && (r.SupervisorPID > 0 || wire.Terminal(r.Status) && r.Phase != "copying")
 }
 
 func queueAttemptAccepted(ref task.RunRef, r *wire.RunRecord) bool {
-    return ref.QueueRequestID != "" && accepted(ref, r) && r.Request.AttemptedAt != nil && !r.Request.AttemptedAt.IsZero()
+    return ref.QueueTargetID != "" && accepted(ref, r) && r.Request.AttemptedAt != nil && !r.Request.AttemptedAt.IsZero()
 }
 
 func (s Service) confirmObservation(ctx context.Context, v *View, r *wire.RunRecord) error {
@@ -632,7 +609,7 @@ func dispatchReady(admission *queue.Request) bool {
 // A durable queue rejection is a terminal outcome even if dispatch failed
 // before it could create the Run record. Other query failures stay pending.
 func (s Service) missingQueuedRun(ctx context.Context, ref task.RunRef, admission *queue.Request, err error, batch bool) (View, bool) {
-    if ctx.Err() != nil || errorCode(err) != "RUN_NOT_FOUND" || ref.QueueRequestID == "" || s.Queue == nil {
+    if ctx.Err() != nil || errorCode(err) != "RUN_NOT_FOUND" || ref.QueueTargetID == "" || s.Queue == nil {
         return View{}, false
     }
     if admission == nil || admission.State != "completed" {
@@ -687,7 +664,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
     ref = prepared
     remainingWait := wait
     var admission *queue.Request
-    if lifecycle && ref.QueueRequestID != "" && ref.Submission != "submitted" {
+    if lifecycle && ref.QueueTargetID != "" && ref.Submission != "submitted" {
         deadline := time.Time{}
         if wait > 0 {
             deadline = time.Now().Add(wait)
@@ -840,7 +817,7 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, tail int, batch bo
         return err
     }
     var admission *queue.Request
-    if s.Queue != nil && ref.QueueRequestID != "" && ref.Submission != "submitted" {
+    if s.Queue != nil && ref.QueueTargetID != "" && ref.Submission != "submitted" {
         last, err = s.awaitDispatch(ctx, ref, time.Time{}, true, batch)
         last.Ref = bound
         if last.QueryError != "" {

@@ -25,7 +25,7 @@ func TestHumanRenderingHandlesNewAndUnknownEnumsWithoutPanic(t *testing.T) {
             view := execution.View{
                 ID: "r_enum", Target: "lab", Status: "stopped", Submission: "submitted",
                 Phase: "future_phase", Reason: reason,
-                Queue: &queue.Request{ID: "q_1", RunID: "r_enum", State: "future_queue_state"},
+                Queue: &queue.Request{RunID: "r_enum", State: "future_queue_state"},
             }
             out := &bytes.Buffer{}
             printRun(out, view, l)
@@ -45,7 +45,7 @@ func TestHumanRenderingHandlesNewAndUnknownEnumsWithoutPanic(t *testing.T) {
         qOut := &bytes.Buffer{}
         printRun(qOut, execution.View{
             ID: "r_q", Target: "lab", Status: "unknown",
-            Queue: &queue.Request{ID: "q_2", RunID: "r_q", State: "future_queue_state"},
+            Queue: &queue.Request{RunID: "r_q", State: "future_queue_state"},
         }, l)
         if !strings.Contains(qOut.String(), "future_queue_state") {
             t.Fatalf("%s unknown queue state fallback missing: %q", lang, qOut.String())

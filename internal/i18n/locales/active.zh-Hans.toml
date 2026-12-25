@@ -1285,12 +1285,6 @@ other = "队列操作"
 [run_metadata_invalid]
 other = "最多使用 16 个非空标签，每个标签限 64 个可打印字符。"
 
-[run_metadata_immutable]
-other = "不能替换已保存的任务名称和标签。"
-
-[run_metadata_unavailable]
-other = "任务名称和标签存储不可用。"
-
 [flag_run_tag]
 other = "任务标签，可重复传入字面值；筛选时要求全部匹配。"
 
@@ -1770,9 +1764,6 @@ other = "当前项目没有保存该任务键对应的 Run。"
 
 [ps_selection]
 other = "请提供一个 Run ID 或 --job-key。"
-
-[inspect_queue_request]
-other = "已保存的队列请求：{{.ID}}"
 
 [outputs_work_dir]
 other = "原绑定机器上的工作目录：{{.Path}}"

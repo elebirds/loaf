@@ -17,7 +17,7 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     if err := AvailabilityError(ref); err != nil {
         return result, err
     }
-    if ref.QueueRequestID != "" && ref.Submission != "submitted" && s.Queue != nil {
+    if ref.QueueTargetID != "" && ref.Submission != "submitted" && s.Queue != nil {
         canceled, err := s.Queue.CancelQueuedRun(ctx, ref, batch)
         if err == nil && canceled != nil && canceled.State == "canceled" {
             result.Queue = canceled

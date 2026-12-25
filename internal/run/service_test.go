@@ -244,9 +244,8 @@ func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T
     store := service.Index.(*local.Store)
     input.WebhookURL = "http://10.0.0.5/hook"
     input.WebhookAllowInsecureHTTP = true
-    input.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
-        return store.ClaimJob(ctx, "train-exp-42", ref)
-    }
+    input.JobKey = "train-exp-42"
+    input.Tags = []string{"seed1"}
     submitted, err := service.Submit(context.Background(), input, nil)
     if err != nil {
         t.Fatal(err)
@@ -260,6 +259,10 @@ func TestSubmitWithJobKeyPreservesJobKeyAndWebhookAllowInsecureHTTP(t *testing.T
     saved, err := store.Run(input.Project.ID, submitted.ID)
     if err != nil || saved.JobKey != "train-exp-42" || saved.Submission != "submitted" {
         t.Fatalf("persisted RunRef lost JobKey: %+v err=%v", saved, err)
+    }
+    duplicate, err := service.Submit(t.Context(), input, nil)
+    if errorCode(err) != "JOB_KEY_EXISTS" || duplicate.ID != saved.ID || len(duplicate.Tags) != 1 || remote.launches != 1 {
+        t.Fatal(duplicate, err, remote.launches)
     }
 }
 
@@ -279,23 +282,23 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
     store := service.Index.(*local.Store)
     now := time.Now().UTC()
     ref := task.RunRef{
-        ID:             "r_000000000000000000000099",
-        ProjectID:      input.Project.ID,
-        Target:         input.Target,
-        Connection:     input.Connection,
-        RemoteDir:      "/remote/project",
-        Runner:         "/remote/runner",
-        Version:        wire.Version,
-        QueueRequestID: "q_000000000000000000000099", QueueTargetID: "queue-target",
-        CreatedAt:  now,
-        Submission: "queued",
+        ID:            "r_000000000000000000000099",
+        ProjectID:     input.Project.ID,
+        Target:        input.Target,
+        Connection:    input.Connection,
+        RemoteDir:     "/remote/project",
+        Runner:        "/remote/runner",
+        Version:       wire.Version,
+        QueueTargetID: "queue-target",
+        CreatedAt:     now,
+        Submission:    "queued",
     }
     if err := store.SaveRun(context.Background(), ref); err != nil {
         t.Fatal(err)
     }
     attempted := now.Add(time.Second)
     req := request(ref, 0, 100)
-    req.QueueRequestID = ref.QueueRequestID
+    req.QueueTargetID = ref.QueueTargetID
     req.AttemptedAt = &attempted
     service.Remote = remoteStub{follow: followEvents([]wire.LogEvent{{
         Type:   "chunk",

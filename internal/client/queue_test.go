@@ -92,7 +92,7 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
                 return result, err
             }
         }
-        e, eErr := r.store.Admit(ctx, c.ID)
+        e, eErr := r.store.Admit(ctx, req.RunID)
         result.Request = &e.Request
         err = eErr
         if r.loseEnqueue {
@@ -100,20 +100,14 @@ func (r *queueRemote) QueueControl(ctx context.Context, target config.Target, _ 
             return result, errors.New("confirmation lost")
         }
     case "show":
-        e, eErr := r.store.Entry(ctx, c.ID)
+        e, eErr := r.store.Run(ctx, req.RunID)
         result.Request = &e.Request
         err = eErr
         if r.onShow != nil {
             r.onShow()
         }
     case "cancel":
-        var e queuestate.Entry
-        var eErr error
-        if c.Request != nil {
-            e, eErr = r.store.CancelUnprepared(ctx, *c.Request, queue.Execution{Version: wire.Version, Root: req.Root})
-        } else {
-            e, eErr = r.store.Cancel(ctx, c.ID)
-        }
+        e, eErr := r.store.CancelUnprepared(ctx, *c.Request, queue.Execution{Version: wire.Version, Root: req.Root})
         result.Request = &e.Request
         err = eErr
     case "list":
@@ -162,7 +156,7 @@ func TestQueuedEnvOverridesArePrivateAndQueueReadsUseFrozenBinding(t *testing.T)
         if err != nil || got.Run == nil {
             t.Fatalf("queued run: %+v %v", got, err)
         }
-        stored, err := remote.store.Entry(t.Context(), got.Run.QueueRequestID)
+        stored, err := remote.store.Run(t.Context(), got.Run.ID)
         if err != nil || !maps.Equal(stored.Execution.Env, map[string]string{"TOKEN": "private-final", "VALUE": "contains=equals", "EMPTY": ""}) {
             t.Fatal("queue did not freeze the effective private execution environment", err)
         }
@@ -210,7 +204,7 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
     order := []string{}
     transfer := &queueTransfer{order: &order, snapshots: map[string][]byte{}}
     checker := &queueCheck{}
-    runs := &execution.Service{Index: state, Metadata: state, Observations: state, Check: checker, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }, Send: transfer}
+    runs := &execution.Service{Index: state, Observations: state, Check: checker, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }, Send: transfer}
     project := &Projects{Config: config.New(t.TempDir(), "", ""), State: state, Settings: settings, Runs: runs, CWD: root}
     store, err := queuestate.Open(context.Background(), filepath.Join(t.TempDir(), "queue", "state.sqlite3"), queuestate.Identity{Host: "fixture"}, true)
     if err != nil {
@@ -226,7 +220,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     ctx := context.Background()
     remote.onEnqueue = func(req wire.Request) error {
         ref, err := q.Projects.State.Run(req.ProjectID, req.RunID)
-        if err != nil || ref.Submission != "uncertain" || ref.AttemptedAt != nil || ref.QueueRequestID != req.Queue.ID {
+        if err != nil || ref.Submission != "uncertain" || ref.AttemptedAt != nil || ref.ID != req.RunID {
             t.Fatalf("admission crossed SSH before the uncertain locator was saved: %+v %v", ref, err)
         }
         return nil
@@ -249,7 +243,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     if err != nil || saved.Submission != "queued" || saved.AttemptedAt != nil {
         t.Fatalf("queued Run state unexpected: %+v %v", saved, err)
     }
-    if saved.QueueRequestID != result.Run.Queue.ID {
+    if saved.ID != result.Run.Queue.RunID {
         t.Fatal("Run locator lost its frozen queue identity")
     }
     prepared, err := remote.store.Run(ctx, saved.ID)
@@ -316,7 +310,7 @@ func TestQueueListPreservesBoundedCoverage(t *testing.T) {
         t.Fatal(err)
     }
     result, err := q.List(ctx, QueueListInput{Limit: 1})
-    if err != nil || !result.HasMore || len(result.Requests) != 1 || result.Requests[0].ID != second.Run.Queue.ID {
+    if err != nil || !result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != second.Run.Queue.RunID {
         t.Fatalf("list lost live work or coverage: %+v %v", result, err)
     }
 }
@@ -327,7 +321,7 @@ func TestQueueLostAdmissionConfirmationRecoversOriginalBinding(t *testing.T) {
     remote.loseEnqueue = true
     result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"sweep"}}, RunFeedback{})
     var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || failure.Hint != "submission_query" || result.Run == nil || result.Run.Reason == "NOT_SUBMITTED" || result.Run.QueueRequestID == "" || result.Run.Submission != "uncertain" {
+    if !errors.As(err, &failure) || failure.Code != "QUEUE_ENQUEUE_UNCONFIRMED" || failure.Hint != "submission_query" || result.Run == nil || result.Run.Reason == "NOT_SUBMITTED" || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "uncertain" {
         t.Fatalf("lost identity: %+v %v", result, err)
     }
     ref := result.Run.Ref
@@ -365,7 +359,7 @@ func TestQueueInterruptedSyncKeepsPreparingRequestHiddenButCancelable(t *testing
     transfer.err = context.Canceled
     transfer.onSync = cancel
     result, err := q.Projects.Run(ctx, RunInput{Tags: []string{"interrupted"}}, RunFeedback{})
-    if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.QueueRequestID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
+    if !errors.Is(err, context.Canceled) || fault.Stage(err) != "sync" || result.Run == nil || result.Run.Ref.QueueTargetID == "" || result.Run.Submission != "preparing" || result.Run.Reason != "NOT_SUBMITTED" {
         t.Fatalf("missing prepare identity: %+v %v", result, err)
     }
     if slices.Contains(*remote.order, "enqueue") {
@@ -457,7 +451,7 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            e, err := remote.store.Entry(ctx, result.Run.Queue.ID)
+            e, err := remote.store.Run(ctx, result.Run.Queue.RunID)
             if err != nil {
                 t.Fatal(err)
             }
@@ -467,14 +461,14 @@ func TestQueueRunCanBeObservedDirectlyWithoutQueueShow(t *testing.T) {
                 if err != nil || len(selected) != 1 {
                     t.Fatal(err)
                 }
-                e, err = remote.store.MarkAttempted(ctx, result.Run.Queue.ID)
+                e, err = remote.store.MarkAttempted(ctx, result.Run.Queue.RunID)
                 if err != nil {
                     t.Fatal(err)
                 }
-                if _, err = remote.store.Confirm(ctx, result.Run.Queue.ID, false); err != nil {
+                if _, err = remote.store.Confirm(ctx, result.Run.Queue.RunID, false); err != nil {
                     t.Fatal(err)
                 }
-                record.Request.QueueRequestID = e.Request.ID
+                record.Request.QueueTargetID = e.Request.TargetID
                 record.Request.AttemptedAt = e.Request.AttemptedAt
                 record.Request.Args = e.Execution.Args
                 record.Request.Env = e.Execution.Env
@@ -520,7 +514,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
         remote.onShow = func() {
             entries, _, _ := remote.store.List(ctx, 10)
             if len(entries) > 0 {
-                _, _ = remote.store.Cancel(ctx, entries[0].Request.ID)
+                _, _ = remote.store.Cancel(ctx, entries[0].Request.RunID)
             }
         }
         // First show returns queued, onShow cancels it, next show sees canceled!
@@ -561,7 +555,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
             if err != nil {
                 return err
             }
-            req.QueueRequestID, req.AttemptedAt = entry.Request.ID, entry.Request.AttemptedAt
+            req.QueueTargetID, req.AttemptedAt = entry.Request.TargetID, entry.Request.AttemptedAt
             return emit(wire.LogEvent{Type: "end", Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "succeeded"}})
         }}
         remote.onShow = func() {
@@ -572,7 +566,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
                 if err != nil || len(entries) != 1 {
                     t.Fatal(entries, err)
                 }
-                if _, err := remote.store.MarkAttempted(ctx, entries[0].Request.ID); err != nil {
+                if _, err := remote.store.MarkAttempted(ctx, entries[0].Request.RunID); err != nil {
                     t.Fatal(err)
                 }
             case 2:
@@ -580,7 +574,7 @@ func TestRunQueuedWithLogFeedbackMatchesObserveLifecycleContracts(t *testing.T) 
                 if err != nil || len(entries) != 1 {
                     t.Fatal(entries, err)
                 }
-                if _, err := remote.store.Unconfirmed(ctx, entries[0].Request.ID, "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
+                if _, err := remote.store.Unconfirmed(ctx, entries[0].Request.RunID, "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
                     t.Fatal(err)
                 }
             }
@@ -622,7 +616,7 @@ func TestQueuedLogsFollowWaitsForDispatchOrCancellation(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            id := result.Run.QueueRequestID
+            id := result.Run.ID
             shows, follows, ends := 0, 0, 0
             remote.onShow = func() {
                 shows++

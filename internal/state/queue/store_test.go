@@ -28,7 +28,7 @@ func newStore(t *testing.T) *Store {
 func prepare(t *testing.T, s *Store, id, project string) Entry {
     t.Helper()
     now := time.Now().UTC()
-    e, err := s.Prepare(context.Background(), queue.Request{FormatVersion: 1, ID: id, ProjectID: project, RunID: "r_" + id, TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
+    e, err := s.Prepare(context.Background(), queue.Request{FormatVersion: 1, ProjectID: project, RunID: id, TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/remote/" + project, Args: []string{"python3", "train.py"}, Env: map[string]string{"SECRET": "private"}, Outputs: []string{"outputs"}})
     if err != nil {
         t.Fatal(err)
     }
@@ -38,35 +38,35 @@ func prepare(t *testing.T, s *Store, id, project string) Entry {
 func TestAdmissionFIFOSharedCapacityAndDurableEvents(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "q_1", "project_1")
-    prepare(t, s, "q_2", "project_2")
-    if _, err := s.Admit(ctx, "q_2"); err != nil {
+    prepare(t, s, "r_1", "project_1")
+    prepare(t, s, "r_2", "project_2")
+    if _, err := s.Admit(ctx, "r_2"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Admit(ctx, "q_1"); err != nil {
+    if _, err := s.Admit(ctx, "r_1"); err != nil {
         t.Fatal(err)
     }
     selected, err := s.Reserve(ctx)
-    if err != nil || len(selected) != 1 || selected[0].Request.ID != "q_2" {
+    if err != nil || len(selected) != 1 || selected[0].Request.RunID != "r_2" {
         t.Fatalf("selected=%v error=%v", selected, err)
     }
     if again, err := s.Reserve(ctx); err != nil || len(again) != 0 {
         t.Fatalf("oversubscribed: %v %v", again, err)
     }
-    if _, err := s.MarkAttempted(ctx, "q_2"); err != nil {
+    if _, err := s.MarkAttempted(ctx, "r_2"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Unconfirmed(ctx, "q_2", "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
+    if _, err := s.Unconfirmed(ctx, "r_2", "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Unconfirmed(ctx, "q_2", "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
+    if _, err := s.Unconfirmed(ctx, "r_2", "QUEUE_DISPATCH_UNCONFIRMED"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Confirm(ctx, "q_2", true); err != nil {
+    if _, err := s.Confirm(ctx, "r_2", true); err != nil {
         t.Fatal(err)
     }
     selected, err = s.Reserve(ctx)
-    if err != nil || len(selected) != 1 || selected[0].Request.ID != "q_1" {
+    if err != nil || len(selected) != 1 || selected[0].Request.RunID != "r_1" {
         t.Fatalf("did not advance FIFO: %v %v", selected, err)
     }
 }
@@ -77,26 +77,26 @@ func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
     if _, err := s.ConfigureOptions(ctx, 2, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
-    for _, id := range []string{"q_z_oldest", "q_gap", "q_a_next", "q_tail"} {
+    for _, id := range []string{"r_z_oldest", "r_gap", "r_a_next", "r_tail"} {
         prepare(t, s, id, "project")
         if _, err := s.Admit(ctx, id); err != nil {
             t.Fatal(err)
         }
     }
-    if _, err := s.Cancel(ctx, "q_gap"); err != nil {
+    if _, err := s.Cancel(ctx, "r_gap"); err != nil {
         t.Fatal(err)
     }
     // The next batch's execution input must not be decoded in this transaction.
-    if _, err := s.database.ExecContext(ctx, "UPDATE queue_requests SET execution=? WHERE id=?", []byte("not-json"), "q_tail"); err != nil {
+    if _, err := s.database.ExecContext(ctx, "UPDATE queue_requests SET execution=? WHERE run_id=?", []byte("not-json"), "r_tail"); err != nil {
         t.Fatal(err)
     }
     selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 2 {
         t.Fatalf("selected=%v, err=%v", selected, err)
     }
-    for i, id := range []string{"q_z_oldest", "q_a_next"} {
+    for i, id := range []string{"r_z_oldest", "r_a_next"} {
         r := selected[i].Request
-        if r.ID != id || r.Sequence != uint64(1+2*i) || r.State != "dispatching" || r.SlotIndex == nil || *r.SlotIndex != i {
+        if r.RunID != id || r.Sequence != uint64(1+2*i) || r.State != "dispatching" || r.SlotIndex == nil || *r.SlotIndex != i {
             t.Fatalf("reservation %d: %+v", i, r)
         }
     }
@@ -109,14 +109,14 @@ func TestReserveReadsOnlyOldestAvailableRequests(t *testing.T) {
 func TestCanceledRequestRetainsNoStartAndPrivateFrozenInput(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepared := prepare(t, s, "q_cancel", "project_1")
-    if _, err := s.Cancel(ctx, "q_cancel"); err != nil {
+    prepared := prepare(t, s, "r_cancel", "project_1")
+    if _, err := s.Cancel(ctx, "r_cancel"); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.Admit(ctx, "q_cancel"); err == nil {
+    if _, err := s.Admit(ctx, "r_cancel"); err == nil {
         t.Fatal("canceled request readmitted")
     }
-    if _, err := s.MarkAttempted(ctx, "q_cancel"); err == nil {
+    if _, err := s.MarkAttempted(ctx, "r_cancel"); err == nil {
         t.Fatal("canceled request attempted")
     }
     existing, err := s.Prepare(ctx, prepared.Request, prepared.Execution)
@@ -153,10 +153,10 @@ func TestIdentityRefusesCloneAndSupportsAutoRebindAndGPUSlots(t *testing.T) {
     if _, err := s.ConfigureOptions(ctx, 2, gpus, 2, nil); err != nil {
         t.Fatal(err)
     }
-    prepare(t, s, "q_gpu1", "project_1")
-    prepare(t, s, "q_gpu2", "project_1")
-    _, _ = s.Admit(ctx, "q_gpu1")
-    _, _ = s.Admit(ctx, "q_gpu2")
+    prepare(t, s, "r_gpu1", "project_1")
+    prepare(t, s, "r_gpu2", "project_1")
+    _, _ = s.Admit(ctx, "r_gpu1")
+    _, _ = s.Admit(ctx, "r_gpu2")
     selected, err := s.Reserve(ctx)
     if err != nil || len(selected) != 2 {
         t.Fatalf("selected=%v err=%v", selected, err)
@@ -211,9 +211,9 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
         t.Run(state, func(t *testing.T) {
             ctx := t.Context()
             s := newStore(t)
-            r := prepare(t, s, "q_donor", "project").Request
+            r := prepare(t, s, "r_donor", "project").Request
             if state != "preparing" {
-                if _, err := s.Admit(ctx, r.ID); err != nil {
+                if _, err := s.Admit(ctx, r.RunID); err != nil {
                     t.Fatal(err)
                 }
             }
@@ -223,14 +223,14 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 }
             }
             if state == "submitted" || state == "unconfirmed" {
-                if _, err := s.MarkAttempted(ctx, r.ID); err != nil {
+                if _, err := s.MarkAttempted(ctx, r.RunID); err != nil {
                     t.Fatal(err)
                 }
                 var err error
                 if state == "submitted" {
-                    _, err = s.Confirm(ctx, r.ID, false)
+                    _, err = s.Confirm(ctx, r.RunID, false)
                 } else {
-                    _, err = s.Unconfirmed(ctx, r.ID, "QUEUE_DISPATCH_UNCONFIRMED")
+                    _, err = s.Unconfirmed(ctx, r.RunID, "QUEUE_DISPATCH_UNCONFIRMED")
                 }
                 if err != nil {
                     t.Fatal(err)
@@ -257,7 +257,7 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 t.Fatalf("refused rebind still changed owner: %v", err)
             }
             defer donor.Close()
-            retained, err := donor.Entry(ctx, r.ID)
+            retained, err := donor.Run(ctx, r.RunID)
             if err != nil || retained.Request.State != state {
                 t.Fatalf("donor work changed: %+v %v", retained.Request, err)
             }
@@ -274,7 +274,7 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
             if state == "preparing" || state == "queued" {
                 want = "canceled"
             }
-            closed, err := reset.Entry(ctx, r.ID)
+            closed, err := reset.Run(ctx, r.RunID)
             if err != nil || closed.Request.State != want || closed.Request.ReasonCode != "HOST_REBOUND" ||
                 closed.Request.SlotIndex != nil || len(closed.Request.GPUIDs) != 0 || !closed.Request.UpdatedAt.After(retained.Request.UpdatedAt) {
                 t.Fatalf("reset left donor work unsettled: %+v %v", closed.Request, err)
@@ -304,8 +304,8 @@ func TestReserveBalancesOversubscribedGPUAssignments(t *testing.T) {
                 t.Fatal(err)
             }
             for i := range tc.want {
-                r := prepare(t, s, fmt.Sprintf("q_gpu_%d", i), "project").Request
-                if _, err := s.Admit(ctx, r.ID); err != nil {
+                r := prepare(t, s, fmt.Sprintf("r_gpu_%d", i), "project").Request
+                if _, err := s.Admit(ctx, r.RunID); err != nil {
                     t.Fatal(err)
                 }
             }
@@ -351,24 +351,24 @@ func TestConfigureOptionsRejectsOversubscribedMultiGPUSlots(t *testing.T) {
 func TestTerminalConfirmAfterSupervisorCompletionIsIdempotent(t *testing.T) {
     ctx := t.Context()
     s := newStore(t)
-    r := prepare(t, s, "q_fast", "project").Request
-    if _, err := s.Admit(ctx, r.ID); err != nil {
+    r := prepare(t, s, "r_fast", "project").Request
+    if _, err := s.Admit(ctx, r.RunID); err != nil {
         t.Fatal(err)
     }
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.MarkAttempted(ctx, r.ID); err != nil {
+    if _, err := s.MarkAttempted(ctx, r.RunID); err != nil {
         t.Fatal(err)
     }
     if err := s.CompleteByRunID(ctx, r.RunID, "SUPERVISOR_LOST"); err != nil {
         t.Fatal(err)
     }
-    before, err := s.Entry(ctx, r.ID)
+    before, err := s.Run(ctx, r.RunID)
     if err != nil {
         t.Fatal(err)
     }
-    after, err := s.Confirm(ctx, r.ID, true)
+    after, err := s.Confirm(ctx, r.RunID, true)
     if err != nil || after.Request.State != "completed" || after.Request.ReasonCode != before.Request.ReasonCode ||
         !after.Request.UpdatedAt.Equal(before.Request.UpdatedAt) || after.Request.SlotIndex != nil {
         t.Fatalf("Coordinator confirmation rewrote Supervisor completion: %+v %v", after.Request, err)
@@ -380,12 +380,12 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
         t.Run(transition, func(t *testing.T) {
             s := newStore(t)
             ctx := t.Context()
-            q := queue.Request{FormatVersion: queue.Version, ID: "q_scrub", ProjectID: "project", RunID: "r_scrub", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
+            q := queue.Request{FormatVersion: queue.Version, ProjectID: "project", RunID: "r_scrub", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
             spec := queue.Execution{Version: "test", Root: "/project", Args: []string{"train"}, WebhookURL: "https://example.invalid", WebhookBearer: "private-token"}
             if _, err := s.Prepare(ctx, q, spec); err != nil {
                 t.Fatal(err)
             }
-            if _, err := s.Admit(ctx, q.ID); err != nil {
+            if _, err := s.Admit(ctx, q.RunID); err != nil {
                 t.Fatal(err)
             }
             terminal := "completed"
@@ -395,7 +395,7 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
                 if _, err := s.Reserve(ctx); err != nil {
                     t.Fatal(err)
                 }
-                e, err := s.MarkAttempted(ctx, q.ID)
+                e, err := s.MarkAttempted(ctx, q.RunID)
                 if err != nil || e.Execution.WebhookBearer != spec.WebhookBearer {
                     t.Fatalf("bearer was lost before dispatch: %v", err)
                 }
@@ -403,13 +403,13 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
             var err error
             switch transition {
             case "confirm":
-                _, err = s.Confirm(ctx, q.ID, true)
+                _, err = s.Confirm(ctx, q.RunID, true)
             case "fail":
-                _, err = s.Fail(ctx, q.ID, "RUN_NOT_FOUND")
+                _, err = s.Fail(ctx, q.RunID, "RUN_NOT_FOUND")
             case "complete", "clean_unstarted":
                 err = s.CompleteByRunID(ctx, q.RunID, "RUN_CLEANED")
             case "cancel":
-                _, err = s.Cancel(ctx, q.ID)
+                _, err = s.Cancel(ctx, q.RunID)
             case "rebind":
                 _, err = s.Reset(ctx, Identity{Host: "clone"})
             }
@@ -422,7 +422,7 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
                 t.Fatalf("terminal state did not preserve scrubbed execution: %+v %v", saved, err)
             }
             var removed bool
-            if err := s.database.QueryRowContext(ctx, "SELECT json_type(execution,'$.webhook_bearer') IS NULL FROM queue_requests WHERE id=?", q.ID).Scan(&removed); err != nil || !removed {
+            if err := s.database.QueryRowContext(ctx, "SELECT json_type(execution,'$.webhook_bearer') IS NULL FROM queue_requests WHERE run_id=?", q.RunID).Scan(&removed); err != nil || !removed {
                 t.Fatalf("bearer field remains in SQLite: %v", err)
             }
         })
@@ -432,17 +432,17 @@ func TestTerminalTransitionsScrubOnlyWebhookBearer(t *testing.T) {
 func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "q_fail", "project_1")
-    if _, err := s.Admit(ctx, "q_fail"); err != nil {
+    prepare(t, s, "r_fail", "project_1")
+    if _, err := s.Admit(ctx, "r_fail"); err != nil {
         t.Fatal(err)
     }
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
-    if _, err := s.MarkAttempted(ctx, "q_fail"); err != nil {
+    if _, err := s.MarkAttempted(ctx, "r_fail"); err != nil {
         t.Fatal(err)
     }
-    failed, err := s.Fail(ctx, "q_fail", "RUN_CLEANED")
+    failed, err := s.Fail(ctx, "r_fail", "RUN_CLEANED")
     if err != nil || failed.Request.State != "completed" || failed.Request.ReasonCode != "RUN_CLEANED" || failed.Request.SlotIndex != nil {
         t.Fatalf("Fail did not release slot: %+v err=%v", failed, err)
     }
@@ -469,8 +469,8 @@ func TestCorruptGPUsJSONAndPermanentFailReleaseSlot(t *testing.T) {
 func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
-    prepare(t, s, "q_race", "project_1")
-    s.Admit(ctx, "q_race")
+    prepare(t, s, "r_race", "project_1")
+    s.Admit(ctx, "r_race")
     other, err := Open(ctx, s.Path, Identity{Host: "host-user-1"}, true)
     if err != nil {
         t.Fatal(err)
@@ -479,11 +479,11 @@ func TestCancelAndReservationHaveOneWinner(t *testing.T) {
     start := make(chan struct{})
     var wg sync.WaitGroup
     wg.Add(2)
-    go func() { defer wg.Done(); <-start; s.Cancel(ctx, "q_race") }()
+    go func() { defer wg.Done(); <-start; s.Cancel(ctx, "r_race") }()
     go func() { defer wg.Done(); <-start; other.Reserve(ctx) }()
     close(start)
     wg.Wait()
-    e, err := s.Entry(ctx, "q_race")
+    e, err := s.Run(ctx, "r_race")
     if err != nil {
         t.Fatal(err)
     }
@@ -491,7 +491,7 @@ func TestCancelAndReservationHaveOneWinner(t *testing.T) {
         t.Fatalf("invalid race state: %s", e.Request.State)
     }
     if e.Request.State == "canceled" {
-        if _, err := s.MarkAttempted(ctx, "q_race"); err == nil {
+        if _, err := s.MarkAttempted(ctx, "r_race"); err == nil {
             t.Fatal("canceled race winner launched")
         }
     }
@@ -526,7 +526,7 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
     for i := 0; i < 25; i++ {
-        id := fmt.Sprintf("q_history_%02d", i)
+        id := fmt.Sprintf("r_history_%02d", i)
         prepare(t, s, id, "project")
         if _, err := s.Admit(ctx, id); err != nil {
             t.Fatal(err)
@@ -535,45 +535,45 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
             t.Fatal(err)
         }
     }
-    prepare(t, s, "q_active", "project")
-    if _, err := s.Admit(ctx, "q_active"); err != nil {
+    prepare(t, s, "r_active", "project")
+    if _, err := s.Admit(ctx, "r_active"); err != nil {
         t.Fatal(err)
     }
     if _, err := s.Reserve(ctx); err != nil {
         t.Fatal(err)
     }
-    for _, id := range []string{"q_second", "q_first"} {
+    for _, id := range []string{"r_second", "r_first"} {
         prepare(t, s, id, "project")
         if _, err := s.Admit(ctx, id); err != nil {
             t.Fatal(err)
         }
     }
-    prepare(t, s, "q_preparing", "project")
+    prepare(t, s, "r_preparing", "project")
     entries, more, err := s.List(ctx, 4)
     if err != nil || !more {
         t.Fatalf("coverage: more=%v error=%v", more, err)
     }
     ids := []string{}
     for _, e := range entries {
-        ids = append(ids, e.Request.ID)
+        ids = append(ids, e.Request.RunID)
         if e.Request.State != "queued" && (e.Request.Position != nil || e.Request.Ahead != nil) {
             t.Fatalf("non-queued state received a rank: %+v", e.Request)
         }
     }
-    if !slices.Equal(ids, []string{"q_active", "q_second", "q_first", "q_preparing"}) {
+    if !slices.Equal(ids, []string{"r_active", "r_second", "r_first", "r_preparing"}) {
         t.Fatalf("current work buried or FIFO order lost: %v", ids)
     }
     checkRank := func(e Entry, want int, err error) {
         t.Helper()
         if err != nil || e.Request.Position == nil || *e.Request.Position != want || e.Request.Ahead == nil || *e.Request.Ahead != want-1 {
-            t.Fatalf("rank for %s: %+v %v, want position %d", e.Request.ID, e.Request, err, want)
+            t.Fatalf("rank for %s: %+v %v, want position %d", e.Request.RunID, e.Request, err, want)
         }
     }
     checkRank(entries[1], 1, nil)
     checkRank(entries[2], 2, nil)
-    selected, err := s.Entry(ctx, "q_first")
+    selected, err := s.Run(ctx, "r_first")
     checkRank(selected, 2, err)
-    selected, err = s.Run(ctx, "r_q_first")
+    selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 2, err)
     entries, more, err = s.List(ctx, 29)
     if err != nil || more || len(entries) != 29 {
@@ -582,13 +582,13 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     if _, _, err = s.List(ctx, 0); err == nil {
         t.Fatal("unbounded list accepted")
     }
-    if _, err := s.Cancel(ctx, "q_second"); err != nil {
+    if _, err := s.Cancel(ctx, "r_second"); err != nil {
         t.Fatal(err)
     }
-    selected, err = s.Entry(ctx, "q_first")
+    selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 1, err)
     var persisted bool
-    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL OR json_type(public,'$.ahead') IS NOT NULL FROM queue_requests WHERE id='q_first'").Scan(&persisted); err != nil || persisted {
+    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL OR json_type(public,'$.ahead') IS NOT NULL FROM queue_requests WHERE run_id='r_first'").Scan(&persisted); err != nil || persisted {
         t.Fatalf("derived rank was persisted: %v", err)
     }
 }
@@ -596,21 +596,21 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
 func TestCancelBeforePrepareRetainsNoStartIdentity(t *testing.T) {
     s := newStore(t)
     ctx := context.Background()
-    r := queue.Request{FormatVersion: 1, ID: "q_never_prepared", RunID: "r_never_prepared", ProjectID: "project", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
+    r := queue.Request{FormatVersion: 1, RunID: "r_never_prepared", ProjectID: "project", TargetID: s.TargetID, CreatedAt: time.Now().UTC()}
     e := queue.Execution{Version: "test", Root: "/private/project"}
     canceled, err := s.CancelUnprepared(ctx, r, e)
     if err != nil || canceled.Request.State != "canceled" {
         t.Fatal(canceled, err)
     }
     again, err := s.CancelUnprepared(ctx, r, e)
-    if err != nil || again.Request.ID != r.ID {
+    if err != nil || again.Request.RunID != r.RunID {
         t.Fatal(again, err)
     }
     delayed, err := s.Prepare(ctx, r, e)
     if err != nil || delayed.Request.State != "canceled" {
         t.Fatal("delayed prepare lost cancellation", delayed, err)
     }
-    if _, err = s.Admit(ctx, r.ID); err == nil {
+    if _, err = s.Admit(ctx, r.RunID); err == nil {
         t.Fatal("canceled input admitted")
     }
 }

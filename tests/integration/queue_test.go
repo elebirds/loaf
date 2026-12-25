@@ -96,7 +96,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     queueCLI(t, home, "pause")
     second := submit(b, "second")
     direct := runCLI(t, home, "run", "--direct", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
-    if direct.QueueRequestID != "" || direct.Status != "succeeded" {
+    if direct.Queue != nil || direct.Status != "succeeded" {
         t.Fatal(direct)
     }
     if s := queueCLI(t, home, "list").Status; !s.Paused || s.Queued != 1 || s.Reserved != 1 {
@@ -171,7 +171,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatal(s)
     }
     after := runCLI(t, home, "run", "--wait", "--timeout", "10s", "--json", "--", "/bin/true")
-    if after.QueueRequestID != "" || after.Status != "succeeded" {
+    if after.Queue != nil || after.Status != "succeeded" {
         t.Fatal(after)
     }
 
@@ -208,7 +208,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         }
         args := []string{"run", "--tag", tags[i%2], "--json"}
         runs[i] = runCLI(t, projects[i%2], append(args, "--", "/bin/sh", "-c", program, "_", strconv.Itoa(i), gate)...)
-        if runs[i].QueueRequestID == "" {
+        if runs[i].Queue == nil || runs[i].Queue.RunID != runs[i].ID {
             t.Fatalf("job %d lacks queue identity: %+v", i, runs[i])
         }
     }
@@ -233,9 +233,9 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     }
     for i, run := range runs[2:] {
         request := pending[run.ID]
-        if request.ID != run.QueueRequestID || request.Position == nil || *request.Position != i+1 ||
+        if request.RunID != run.ID || request.Position == nil || *request.Position != i+1 ||
             request.Ahead == nil || *request.Ahead != i {
-            t.Fatalf("queued request %s: want position=%d ahead=%d, got %+v", run.QueueRequestID, i+1, i, request)
+            t.Fatalf("queued request %s: want position=%d ahead=%d, got %+v", run.ID, i+1, i, request)
         }
     }
     logs := runCLI(t, projA, "logs", runs[2].ID, "--json")
@@ -246,7 +246,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
 
     canceledRun := runCLI(t, projA, "run", "--json", "--", "/bin/sh", "-c", `touch "$HOME/canceled-run-started"`)
     canceled := runCLI(t, projA, "stop", canceledRun.ID, "--json")
-    if canceledRun.QueueRequestID == "" || canceled.Status != "stopped" || canceled.Reason != "QUEUE_CANCELED" {
+    if canceledRun.Queue == nil || canceled.Status != "stopped" || canceled.Reason != "QUEUE_CANCELED" {
         t.Fatalf("stop did not cancel the pending admission: %+v", canceled)
     }
     clean := func(id string) {

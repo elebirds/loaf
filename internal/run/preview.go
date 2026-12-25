@@ -4,7 +4,6 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     sources "github.com/elebirds/loaf/internal/sync"
-    "github.com/elebirds/loaf/internal/task"
 )
 
 // RunPreview explains a local plan, not a submission or frozen source snapshot.
@@ -28,7 +27,7 @@ type RunPreview struct {
     Outputs           []string            `json:"outputs"`
     Pull              *config.PullPolicy  `json:"pull,omitempty"`
     Source            sources.Plan        `json:"source"`
-    Metadata          task.RunMetadata    `json:"metadata"`
+    Tags              []string            `json:"tags,omitempty"`
     JobKey            string              `json:"job_key,omitempty"`
     AutoStop          bool                `json:"auto_stop,omitempty"`
     Webhook           string              `json:"webhook,omitempty"`

@@ -418,7 +418,7 @@ func TestProjectMismatchRecovery(t *testing.T) {
                 t.Fatalf("a new query cannot attest to an earlier launch: %d %s", code, observed)
             }
         } else {
-            if reply.Data.QueueRequestID == "" || len(reply.Actions) != 1 || !reply.Actions[0].RequiresConfirmation ||
+            if len(reply.Actions) != 1 || !reply.Actions[0].RequiresConfirmation ||
                 strings.Join(reply.Actions[0].Command, " ") != "loaf stop "+id || !strings.Contains(reply.Error.Message, "no enqueue request") {
                 t.Fatal(string(out))
             }

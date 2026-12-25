@@ -259,7 +259,7 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                 return info.Path, err
             }
             sender := ssh.Rsync{Client: f.client, Binary: f.client.RsyncBinary}
-            runs := &execution.Service{Index: state, Metadata: state, Observations: state, Check: integrationPreflight{f.client}, Runner: prepare, Send: sender, Remote: f.client}
+            runs := &execution.Service{Index: state, Observations: state, Check: integrationPreflight{f.client}, Runner: prepare, Send: sender, Remote: f.client}
             dependencies := application.Dependencies{Config: store, State: state, Auth: auth, Cloud: &cloud.Service{Open: factory.Open, Receipts: cloud.Receipts{Dir: filepath.Dir(state.Path)}}, Runs: runs, Checker: f.client, Runner: bootstrap, Operations: f.client, Puller: sources.PullService{Remote: f.client, Runner: prepare, Receive: sender}, CWD: project}
             o := commands.Options{Env: map[string]string{"LANG": "C"}, In: strings.NewReader("")}
             execute := func(args []string) int {

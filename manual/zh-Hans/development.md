@@ -41,9 +41,9 @@ loaf-runner: 短生命周期控制请求 ← SSH / rsync（ControlMaster + Runne
 客户端在同步前先以 `preparing` 保存 Run ID 与冻结绑定；源码写入 `cache/` 并在项目锁内生成独立 CoW 工作副本（`runs/<id>/work`），在 `copyWork` 前提交 `sync_state` 完成状态。发出启动或入队请求前保存 `uncertain`，确认后分别记为 `submitted` 或 `queued`。未启动的准备记录不进入历史和等待列表；丢失响应时查询原 ID，不重放请求。
 
 v1.0 SQLite 布局：
-- **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 6**，5 张表（`meta`、`projects`、`runs`、`job_keys`、`cloud_requests`），单次 CLI 生命周期复用连接池。
+- **本地数据库**（`stable-v1/state.db` 或 `state-v4/state.db`）：**schema 7**，4 张表（`meta`、`projects`、`runs`、`cloud_requests`），单次 CLI 生命周期复用连接池。
 - **远端项目数据库**（`.loaf-control-v3/state.sqlite3`）：**schema 5**，3 张表（`ownership`、`sync_state`、`runs`）。
-- **远端机器队列库**（`~/.local/share/loaf` 下）：正式 `1.x` 用 `queue-stable-v1/state.sqlite3`，开发版与 RC 用 `queue-v2/state.sqlite3`。**schema 4**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
+- **远端机器队列库**（`~/.local/share/loaf` 下）：正式 `1.x` 用 `queue-stable-v1/state.sqlite3`，开发版与 RC 用 `queue-v2/state.sqlite3`。**schema 5**，2 张表（`queue_owner`、`queue_requests`），启用 `FileControlPersistWAL`。
 
 SQL 事务只覆盖短元信息更新，绝不跨越 SSH、HTTP、文件拷贝或进程生命周期。`internal/state/queue.Store.Reserve` 在一次 SQLite 事务内计算空位、按 FIFO 取出待派发请求（`ORDER BY sequence, id LIMIT ?`）、分配 GPU 槽位并保存占位；Coordinator 在提交后才启动任务。
 

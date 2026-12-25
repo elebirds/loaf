@@ -277,9 +277,6 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
 func TestWaitRemovedFlags(t *testing.T) {
     o, remote, refs := psFixture(t)
     ref := refs[2]
-    if err := o.State.SaveRunMetadata(t.Context(), ref.ProjectID, ref.ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
-        t.Fatal(err)
-    }
     for _, args := range [][]string{{"wait", "--tag", "sweep"}, {"wait", ref.ID, "--fail-fast"}, {"wait", ref.ID, "--timeout=0s"}, {"status", ref.ID, "--wait", "1s"}, {"wait", ref.ID, "--webhook", "https://example.invalid/hook"}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || remote.calls != 0 || !strings.Contains(out, `"code":"BAD_CONFIG"`) {

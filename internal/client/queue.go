@@ -106,11 +106,7 @@ func (q *Queues) call(ctx context.Context, ref task.RunRef, command queue.Comman
     bounded, cancel := context.WithTimeout(ctx, 25*time.Second)
     defer cancel()
     result, err := q.Remote.QueueControl(bounded, ref.Connection, ref.Runner, request, batch)
-    expected := command.ID
-    if command.Request != nil {
-        expected = command.Request.ID
-    }
-    if result.Request != nil && (expected != "" && result.Request.ID != expected || ref.ID != "" && result.Request.RunID != ref.ID || command.TargetID != "" && result.Request.TargetID != command.TargetID) {
+    if result.Request != nil && (ref.ProjectID != "" && result.Request.ProjectID != ref.ProjectID || ref.ID != "" && result.Request.RunID != ref.ID || command.TargetID != "" && result.Request.TargetID != command.TargetID) {
         return queue.Result{}, queueFailure("QUEUE_RESPONSE_MISMATCH", err)
     }
     if result.Status != nil && command.TargetID != "" && result.Status.TargetID != command.TargetID {
@@ -272,7 +268,7 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (exec
         return saved, err
     }
     saved = execution.SavedView(ref)
-    admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID}, batch)
+    admitted, err := q.call(ctx, ref, queue.Command{Action: "enqueue", TargetID: ref.QueueTargetID}, batch)
     saved.Queue = admitted.Request
     if err != nil {
         var rejected *fault.Error
@@ -302,7 +298,6 @@ func (q *Queues) Enqueue(ctx context.Context, ref task.RunRef, batch bool) (exec
 func queueRequest(ref task.RunRef) queue.Request {
     return queue.Request{
         FormatVersion: queue.Version,
-        ID:            ref.QueueRequestID,
         RunID:         ref.ID,
         ProjectID:     ref.ProjectID,
         TargetID:      ref.QueueTargetID,
@@ -316,10 +311,10 @@ func queueRequest(ref task.RunRef) queue.Request {
 // ObserveQueue uses the already prepared control helper and the saved queue
 // identity. It does not recheck today's machine alias or wake the Coordinator.
 func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
+    if ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    result, err := q.call(ctx, ref, queue.Command{Action: "show", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID}, batch)
+    result, err := q.call(ctx, ref, queue.Command{Action: "show", TargetID: ref.QueueTargetID}, batch)
     if err != nil {
         return nil, err
     }
@@ -331,7 +326,7 @@ func (q *Queues) ObserveQueue(ctx context.Context, ref task.RunRef, batch bool) 
 }
 
 func validAdmission(req queue.Request, ref task.RunRef) bool {
-    if req.FormatVersion != queue.Version || req.ID != ref.QueueRequestID || req.RunID != ref.ID ||
+    if req.FormatVersion != queue.Version || req.RunID != ref.ID ||
         req.ProjectID != ref.ProjectID || req.TargetID != ref.QueueTargetID {
         return false
     }
@@ -357,7 +352,7 @@ func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) 
     ids := make([]string, 0, len(refs))
     saved := make(map[string]task.RunRef, len(refs))
     for _, ref := range refs {
-        if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
+        if ref.QueueTargetID == "" {
             continue
         }
         if first.QueueTargetID == "" {
@@ -388,10 +383,10 @@ func (q *Queues) ListQueue(ctx context.Context, refs []task.RunRef, batch bool) 
 // CancelQueuedRun durably cancels a queued/preparing run before dispatch, or returns
 // the admitted queue state when the Coordinator already launched it.
 func (q *Queues) CancelQueuedRun(ctx context.Context, ref task.RunRef, batch bool) (*queue.Request, error) {
-    if ref.QueueRequestID == "" || ref.QueueTargetID == "" {
+    if ref.QueueTargetID == "" {
         return nil, fault.At(queueFault("QUEUE_IDENTITY_MISMATCH", nil), "local_state")
     }
-    cmd := queue.Command{Action: "cancel", ID: ref.QueueRequestID, TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
+    cmd := queue.Command{Action: "cancel", TargetID: ref.QueueTargetID, Request: new(queueRequest(ref))}
     result, err := q.call(ctx, ref, cmd, batch)
     if err != nil {
         return result.Request, err

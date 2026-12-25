@@ -1,5 +1,5 @@
 // Package queue defines admission contracts independently of process
-// supervision. A queue request and its eventual Run retain linked identities.
+// supervision. Admission and execution use the same Run ID.
 package queue
 
 import "time"
@@ -9,7 +9,6 @@ const Version = 1
 // Request is the public queue identity and admission phase, never a private spec.
 type Request struct {
     FormatVersion int        `json:"format_version"`
-    ID            string     `json:"request_id"`
     TargetID      string     `json:"target_id"`
     ProjectID     string     `json:"project_id"`
     RunID         string     `json:"run_id"`
@@ -61,7 +60,6 @@ type Execution struct {
 // Command is the private machine-level control input carried over SSH.
 type Command struct {
     Action                   string     `json:"action"`
-    ID                       string     `json:"request_id,omitempty"`
     TargetID                 string     `json:"target_id,omitempty"`
     HostBinding              string     `json:"host_binding,omitempty"`
     Slots                    *int       `json:"slots,omitempty"`

@@ -58,7 +58,7 @@ func (c Coordinator) Tick(ctx context.Context) error {
         if !e.Attempted {
             err = c.launch(ctx, e)
         } else {
-            err = c.recordOutcome(ctx, e.Request.ID, c.Runs.Observe(ctx, e), "QUEUE_EXECUTION_UNCONFIRMED")
+            err = c.recordOutcome(ctx, e.Request.RunID, c.Runs.Observe(ctx, e), "QUEUE_EXECUTION_UNCONFIRMED")
         }
         if err != nil {
             return err
@@ -86,11 +86,11 @@ func (c Coordinator) launch(ctx context.Context, e queuestate.Entry) error {
     if err := ctx.Err(); err != nil {
         return err
     }
-    attempted, err := c.Store.MarkAttempted(ctx, e.Request.ID)
+    attempted, err := c.Store.MarkAttempted(ctx, e.Request.RunID)
     if err != nil {
         return err
     }
-    return c.recordOutcome(ctx, e.Request.ID, c.Runs.Launch(ctx, attempted), "QUEUE_DISPATCH_UNCONFIRMED")
+    return c.recordOutcome(ctx, e.Request.RunID, c.Runs.Launch(ctx, attempted), "QUEUE_DISPATCH_UNCONFIRMED")
 }
 
 func (c Coordinator) recordOutcome(ctx context.Context, id string, outcome Outcome, unconfirmedCode string) error {

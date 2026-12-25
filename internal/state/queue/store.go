@@ -23,7 +23,7 @@ import (
     "modernc.org/sqlite"
 )
 
-const SchemaVersion = 4
+const SchemaVersion = 5
 const applicationID = 0x4c514555
 
 const schema = `
@@ -41,8 +41,7 @@ CREATE TABLE queue_owner(
     paused INTEGER NOT NULL CHECK(paused IN (0,1))
 );
 CREATE TABLE queue_requests(
-    id TEXT PRIMARY KEY,
-    run_id TEXT NOT NULL UNIQUE,
+    run_id TEXT PRIMARY KEY NOT NULL,
     state TEXT NOT NULL,
     sequence INTEGER NOT NULL,
     slot_index INTEGER,
@@ -53,7 +52,7 @@ CREATE TABLE queue_requests(
 CREATE UNIQUE INDEX queue_sequence ON queue_requests(sequence) WHERE sequence>0;
 CREATE INDEX queue_state ON queue_requests(state,sequence);
 PRAGMA application_id=1280394581;
-PRAGMA user_version=4;
+PRAGMA user_version=5;
 `
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$`)
@@ -296,7 +295,7 @@ func (s *Store) rebindIdentity(ctx context.Context, identity Identity) error {
         return err
     }
     // A clone may retain history but must never submit its donor's backlog.
-    rows, err := tx.QueryContext(ctx, `SELECT public,execution,attempted FROM queue_requests
+    rows, err := tx.QueryContext(ctx, `SELECT run_id,public,execution,attempted FROM queue_requests
         WHERE state IN('dispatching','unconfirmed','submitted') OR (? AND state IN('preparing','queued'))`, hostChanged)
     if err != nil {
         return err
@@ -459,7 +458,7 @@ func (s *Store) SetPaused(ctx context.Context, paused bool) (queue.Status, error
 
 // Prepare durably binds one request and Run before any source side effect.
 func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution) (Entry, error) {
-    if r.FormatVersion != queue.Version || !idPattern.MatchString(r.ID) || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
+    if r.FormatVersion != queue.Version || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
         return Entry{}, errors.New("QUEUE_BAD_REQUEST")
     }
     r.State = "preparing"
@@ -486,10 +485,10 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     if slots == 0 {
         return Entry{}, errors.New("QUEUE_NOT_ENABLED")
     }
-    existing, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", r.ID))
+    existing, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", r.RunID))
     if err == nil {
         old, _ := json.Marshal(existing.Execution)
-        if existing.Request.RunID != r.RunID || existing.Request.ProjectID != r.ProjectID || !slices.Equal(existing.Request.Tags, r.Tags) || !existing.Request.CreatedAt.Equal(r.CreatedAt) || string(old) != string(execution) {
+        if existing.Request.TargetID != r.TargetID || existing.Request.ProjectID != r.ProjectID || !slices.Equal(existing.Request.Tags, r.Tags) || !existing.Request.CreatedAt.Equal(r.CreatedAt) || string(old) != string(execution) {
             return Entry{}, errors.New("QUEUE_REQUEST_EXISTS")
         }
         return existing, nil
@@ -497,8 +496,8 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e queue.Execution)
     if !errors.Is(err, sql.ErrNoRows) {
         return Entry{}, err
     }
-    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,?,NULL,?,?,0)",
-        r.ID, r.RunID, r.State, r.Sequence, public, execution)
+    _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,NULL,?,?,0)",
+        r.RunID, r.State, r.Sequence, public, execution)
     if err != nil {
         return Entry{}, err
     }
@@ -512,11 +511,12 @@ type row interface{ Scan(...any) error }
 
 func entry(r row, extra ...any) (Entry, error) {
     var e Entry
+    var runID string
     var public, private []byte
-    if err := r.Scan(append([]any{&public, &private, &e.Attempted}, extra...)...); err != nil {
+    if err := r.Scan(append([]any{&runID, &public, &private, &e.Attempted}, extra...)...); err != nil {
         return e, err
     }
-    if json.Unmarshal(public, &e.Request) != nil || json.Unmarshal(private, &e.Execution) != nil || e.Request.FormatVersion != queue.Version {
+    if json.Unmarshal(public, &e.Request) != nil || json.Unmarshal(private, &e.Execution) != nil || e.Request.FormatVersion != queue.Version || e.Request.RunID != runID {
         return Entry{}, errors.New("QUEUE_BAD_SCHEMA")
     }
     e.Request.Position, e.Request.Ahead = nil, nil
@@ -537,11 +537,8 @@ func rankedEntry(r row) (Entry, error) {
     return e, err
 }
 
-func (s *Store) Entry(ctx context.Context, id string) (Entry, error) {
-    return rankedEntry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE id=?", id))
-}
 func (s *Store) Run(ctx context.Context, id string) (Entry, error) {
-    return rankedEntry(s.database.QueryRowContext(ctx, "SELECT public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE run_id=?", id))
+    return rankedEntry(s.database.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE run_id=?", id))
 }
 
 // List returns live work before history, across project aliases.
@@ -549,10 +546,10 @@ func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     if limit < 1 || limit > 1000 {
         return nil, false, errors.New("QUEUE_BAD_REQUEST")
     }
-    rows, err := s.database.QueryContext(ctx, `SELECT public,execution,attempted,`+aheadColumn+` FROM queue_requests q ORDER BY
+    rows, err := s.database.QueryContext(ctx, `SELECT run_id,public,execution,attempted,`+aheadColumn+` FROM queue_requests q ORDER BY
         CASE WHEN state IN('dispatching','unconfirmed','submitted') THEN 0 WHEN state='queued' THEN 1 WHEN state='preparing' THEN 2 ELSE 3 END,
         CASE WHEN state IN('dispatching','unconfirmed','submitted','queued') THEN sequence ELSE 0 END,
-        julianday(json_extract(public,'$.updated_at')) DESC,id LIMIT ?`, limit+1)
+        julianday(json_extract(public,'$.updated_at')) DESC,run_id LIMIT ?`, limit+1)
     if err != nil {
         return nil, false, err
     }
@@ -586,8 +583,8 @@ func saveEntry(ctx context.Context, tx *sql.Tx, e *Entry) error {
         e.Execution.WebhookBearer = ""
     }
     _, err = tx.ExecContext(ctx, `UPDATE queue_requests SET state=?,sequence=?,slot_index=?,public=?,attempted=?,
-        execution=CASE WHEN ? THEN CAST(json_remove(execution,'$.webhook_bearer') AS BLOB) ELSE execution END WHERE id=?`,
-        e.Request.State, e.Request.Sequence, slot, b, e.Attempted, scrubBearer, e.Request.ID)
+        execution=CASE WHEN ? THEN CAST(json_remove(execution,'$.webhook_bearer') AS BLOB) ELSE execution END WHERE run_id=?`,
+        e.Request.State, e.Request.Sequence, slot, b, e.Attempted, scrubBearer, e.Request.RunID)
     return err
 }
 
@@ -598,7 +595,7 @@ func (s *Store) Admit(ctx context.Context, id string) (Entry, error) {
         return Entry{}, err
     }
     defer tx.Rollback()
-    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", id))
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", id))
     if err != nil {
         return e, err
     }
@@ -674,8 +671,8 @@ func (s *Store) Reserve(ctx context.Context) ([]Entry, error) {
             freeSlots = append(freeSlots, i)
         }
     }
-    rows, err := tx.QueryContext(ctx, `SELECT public,execution,attempted FROM queue_requests
-        WHERE state='queued' ORDER BY sequence ASC, id ASC LIMIT ?`, availableSlots)
+    rows, err := tx.QueryContext(ctx, `SELECT run_id,public,execution,attempted FROM queue_requests
+        WHERE state='queued' ORDER BY sequence ASC, run_id ASC LIMIT ?`, availableSlots)
     if err != nil {
         return nil, err
     }
@@ -719,7 +716,7 @@ func (s *Store) Reserve(ctx context.Context) ([]Entry, error) {
 
 // Active includes uncertain reservations so absence of a response never frees capacity silently.
 func (s *Store) Active(ctx context.Context) ([]Entry, error) {
-    rows, err := s.database.QueryContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted') ORDER BY sequence,id")
+    rows, err := s.database.QueryContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE state IN('dispatching','unconfirmed','submitted') ORDER BY sequence,run_id")
     if err != nil {
         return nil, err
     }
@@ -742,7 +739,7 @@ func (s *Store) MarkAttempted(ctx context.Context, id string) (Entry, error) {
         return Entry{}, err
     }
     defer tx.Rollback()
-    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", id))
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", id))
     if err != nil {
         return e, err
     }
@@ -782,7 +779,7 @@ func (s *Store) CompleteByRunID(ctx context.Context, runID, reason string) error
         return err
     }
     defer tx.Rollback()
-    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE run_id=?", runID))
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", runID))
     if errors.Is(err, sql.ErrNoRows) {
         return nil
     }
@@ -812,7 +809,7 @@ func (s *Store) outcome(ctx context.Context, id string, terminal bool, code stri
         return Entry{}, err
     }
     defer tx.Rollback()
-    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", id))
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", id))
     if err != nil {
         return e, err
     }
@@ -856,10 +853,10 @@ func (s *Store) Cancel(ctx context.Context, id string) (Entry, error) { return s
 
 // CancelUnprepared creates a no-start tombstone even if the first prepare never arrived.
 func (s *Store) CancelUnprepared(ctx context.Context, r queue.Request, e queue.Execution) (Entry, error) {
-    if r.FormatVersion != queue.Version || !idPattern.MatchString(r.ID) || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
+    if r.FormatVersion != queue.Version || !idPattern.MatchString(r.RunID) || !idPattern.MatchString(r.ProjectID) || r.TargetID != s.TargetID || r.CreatedAt.IsZero() || !path.IsAbs(e.Root) || e.Version == "" {
         return Entry{}, errors.New("QUEUE_BAD_REQUEST")
     }
-    return s.cancel(ctx, r.ID, &Entry{Request: r, Execution: e})
+    return s.cancel(ctx, r.RunID, &Entry{Request: r, Execution: e})
 }
 
 func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, error) {
@@ -868,7 +865,7 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
         return Entry{}, err
     }
     defer tx.Rollback()
-    e, err := entry(tx.QueryRowContext(ctx, "SELECT public,execution,attempted FROM queue_requests WHERE id=?", id))
+    e, err := entry(tx.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted FROM queue_requests WHERE run_id=?", id))
     if errors.Is(err, sql.ErrNoRows) && fallback != nil {
         e = *fallback
         e.Request.State = "preparing"
@@ -877,13 +874,13 @@ func (s *Store) cancel(ctx context.Context, id string, fallback *Entry) (Entry, 
         e.Attempted = false
         public, _ := json.Marshal(e.Request)
         execution, _ := json.Marshal(e.Execution)
-        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(id,run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,?,NULL,?,?,0)",
-            e.Request.ID, e.Request.RunID, "preparing", 0, public, execution)
+        _, err = tx.ExecContext(ctx, "INSERT INTO queue_requests(run_id,state,sequence,slot_index,public,execution,attempted) VALUES(?,?,?,NULL,?,?,0)",
+            e.Request.RunID, "preparing", 0, public, execution)
     }
     if err != nil {
         return e, err
     }
-    if fallback != nil && (e.Request.RunID != fallback.Request.RunID || e.Request.ProjectID != fallback.Request.ProjectID || e.Execution.Root != fallback.Execution.Root) {
+    if fallback != nil && (e.Request.TargetID != fallback.Request.TargetID || e.Request.ProjectID != fallback.Request.ProjectID || e.Execution.Root != fallback.Execution.Root) {
         return e, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
     if e.Request.State == "canceled" {

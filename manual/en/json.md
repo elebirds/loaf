@@ -35,7 +35,7 @@ Use `--into DIR` to redirect them or if that project has moved.
 
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
-`tags`, `submission`, `queue_request_id`, `queue`, `phase`,
+`tags`, `submission`, `queue`, `phase`,
 `completed_at`, `duration_millis`, `signal`, `reason`, `query_error`, `state_error`, `log`,
 `log_tail`, `pull`, `auto_stop`, `stop_grace_millis`, `cleaned_at`,
 `cleanup_pending`, `last_observation`, `last_query_failure`, and `observed_at`.
@@ -74,7 +74,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 - `auto_stop` reports shutdown for `run --auto-stop` or single-run `wait --auto-stop`
   (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, `status`, optional
   `instance_id`, `request_id`, and `error`).
-- `queue`: queue request metadata (`request_id`, `target_id`, `state`,
+- `queue`: queue request metadata (`run_id`, `target_id`, `state`,
   `sequence`, `slot_index`, `gpu_ids`, `reason_code`) for queued runs. When
   `state` is `queued`, the machine ledger derives `position` (1-based) and
   `ahead` (0-based count of queued requests before this one). They are present
@@ -104,7 +104,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `stop ID1 ID2 …` | `runs[]` rows with `run` (a `View`), `outcome` (`stopped`, `already_terminal`, or `failed`), and optional `error`; totals `selected`, `stopped`, `already_terminal`, `failed` |
 | `status`, `status --local` | `runs`, `total`, `eligible`, `examined`, `matched`, `unresolved`, `state_errors`, `limit`, `truncated`, `filters` (cached terminal runs skip SSH unless `--refresh` is set; `--local` adds `source: "local"`) |
 | `status ID --local`, `status --job-key KEY --local` | Task `View` plus `source: "local"`, `project_id`, `project_root`, `attempted_at`, `outputs`, `client_version`, `compatible`, `instance` or `destination`, plus `current_instance` if the alias now points to another cloud instance |
-| `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
+| `run --dry-run` | `run_mode` (`auto` or `direct`), `wait` (boolean), optional `timeout_millis`, normalized `args`, `setup_present`, `environment_keys` (names only), `shared_dirs`, `source` plan, `outputs`, optional `pull`, `job_key`, `tags`, `max_runtime_millis` (0 means unlimited), `auto_stop`, `webhook` |
 | `machine`, `machine list/show` | `targets` array and `project` selection |
 | `machine add/use/remove` | Saved alias, project selection, or removal result |
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |

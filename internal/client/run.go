@@ -62,7 +62,7 @@ type runPlan struct {
     target           string
     machine          config.Target
     source           sources.Plan
-    metadata         task.RunMetadata
+    tags             []string
     execution        execution.ExecutionSpec
     maxRuntimeMillis int64
     webhook          webhook.Config
@@ -106,7 +106,7 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 func (c *Projects) planRun(ctx context.Context, in RunInput) (runPlan, error) {
     var p runPlan
     var err error
-    p.metadata, err = task.NormalizeRunMetadata(task.RunMetadata{Tags: in.Tags})
+    p.tags, err = task.NormalizeTags(in.Tags)
     if err != nil {
         return p, err
     }
@@ -236,7 +236,7 @@ func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit Prog
         Connection:               p.machine,
         RemoteDir:                p.remoteDir(),
         Plan:                     p.source,
-        Metadata:                 p.metadata,
+        Tags:                     p.tags,
         Batch:                    in.Policy.Batch,
         JobKey:                   value(in.JobKey),
         MaxRuntimeMillis:         p.maxRuntimeMillis,
@@ -252,11 +252,6 @@ func (c *Projects) submit(ctx context.Context, p runPlan, in RunInput, emit Prog
         // Give foreground pull and cloud power-off priority. The Supervisor
         // still owns the fallback if the client times out or disconnects.
         submit.AutoStopDelayMillis = (60 * time.Second).Milliseconds()
-    }
-    if in.JobKey != nil {
-        submit.Claim = func(ctx context.Context, ref task.RunRef) (task.RunRef, error) {
-            return c.State.ClaimJob(ctx, *in.JobKey, ref)
-        }
     }
     var shutdown *cloud.ShutdownResult
     if in.Shutdown != nil {
@@ -399,7 +394,7 @@ func (c *Projects) previewRun(in RunInput, p runPlan) execution.RunPreview {
         Outputs:           p.execution.Outputs,
         Pull:              pull,
         Source:            p.source,
-        Metadata:          p.metadata,
+        Tags:              p.tags,
         JobKey:            value(in.JobKey),
         AutoStop:          in.AutoStop,
         Webhook:           p.webhook.URL,

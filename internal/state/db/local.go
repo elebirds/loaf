@@ -21,7 +21,7 @@ import (
 )
 
 const applicationID = 0x4c4f4146
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 const localSchema = `
 CREATE TABLE meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), series TEXT NOT NULL);
@@ -32,22 +32,15 @@ CREATE TABLE runs (
     created_at TEXT NOT NULL,
     attempted_at TEXT,
     submission TEXT NOT NULL,
-    queue_request_id TEXT NOT NULL DEFAULT '',
     data BLOB NOT NULL,
-    metadata BLOB,
+    job_key TEXT NOT NULL,
     observation BLOB
 );
 CREATE INDEX runs_project ON runs(project_id, created_at DESC, id);
-CREATE UNIQUE INDEX runs_queue_request ON runs(queue_request_id) WHERE queue_request_id != '';
-CREATE TABLE job_keys (
-    project_id TEXT NOT NULL,
-    job_key TEXT NOT NULL,
-    run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
-    PRIMARY KEY(project_id, job_key)
-);
+CREATE UNIQUE INDEX runs_job_key ON runs(project_id,job_key) WHERE job_key != '';
 CREATE TABLE cloud_requests (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data BLOB NOT NULL);
 PRAGMA application_id=1280262470;
-PRAGMA user_version=6;
+PRAGMA user_version=7;
 `
 
 // Pool holds the SQLite handle for one local store's lifetime.

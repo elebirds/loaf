@@ -58,14 +58,14 @@ Development builds and prereleases (including `v1.0.0-rc.*`) use
 `state-v4/state.db` and require matching development software identities for
 saved work. The v1.0 SQLite layouts are:
 
-- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 6**,
-  5 tables (`meta`, `projects`, `runs`, `job_keys`, `cloud_requests`).
+- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 7**,
+  4 tables (`meta`, `projects`, `runs`, `cloud_requests`).
 - **Remote project database** (`<remote-project>/.loaf-control-v3/state.sqlite3`):
   **schema 5**, 3 tables (`ownership`, `sync_state`, `runs`).
 - **Remote machine queue ledger**:
   `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for formal `1.x`,
   `~/.local/share/loaf/queue-v2/state.sqlite3` for development and RC.
-  **Schema 4**, 2 tables (`queue_owner`, `queue_requests`).
+  **Schema 5**, 2 tables (`queue_owner`, `queue_requests`).
 
 Every database records its formal or development compatibility series. Copying a
 development database into the formal directory does not convert it into formal

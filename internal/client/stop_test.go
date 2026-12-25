@@ -87,7 +87,7 @@ func TestStopManyCancelsOnlyExplicitQueuedRuns(t *testing.T) {
         if err != nil || result.Run == nil {
             t.Fatal(result, err)
         }
-        ids = append(ids, result.Run.QueueRequestID)
+        ids = append(ids, result.Run.ID)
         runs = append(runs, result.Run.ID)
     }
     got, err := q.Projects.StopMany(t.Context(), StopInput{IDs: []string{runs[0], runs[2]}}, nil)
@@ -95,7 +95,7 @@ func TestStopManyCancelsOnlyExplicitQueuedRuns(t *testing.T) {
         t.Fatalf("explicit stop: %+v %v", got.Batch, err)
     }
     for i, want := range []string{"canceled", "queued", "canceled"} {
-        entry, err := remote.store.Entry(t.Context(), ids[i])
+        entry, err := remote.store.Run(t.Context(), ids[i])
         if err != nil || entry.Request.State != want || entry.Request.AttemptedAt != nil {
             t.Fatalf("queue row %d: %+v %v", i, entry.Request, err)
         }

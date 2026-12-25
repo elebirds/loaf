@@ -94,14 +94,14 @@ An unstarted preparation stays out of history and waits. If a response is
 lost, observe the same ID rather than replaying the mutation.
 
 SQLite layouts in v1.0:
-- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 6**,
-  5 tables (`meta`, `projects`, `runs`, `job_keys`, `cloud_requests`), using a
+- **Local database** (`stable-v1/state.db` or `state-v4/state.db`): **schema 7**,
+  4 tables (`meta`, `projects`, `runs`, `cloud_requests`), using a
   pooled `*sql.DB` per store lifecycle.
 - **Remote project database** (`.loaf-control-v3/state.sqlite3`): **schema 5**,
   3 tables (`ownership`, `sync_state`, `runs`).
 - **Remote machine queue database** (under `~/.local/share/loaf`):
   `queue-stable-v1/state.sqlite3` for formal `1.x` and `queue-v2/state.sqlite3`
-  for development and RC. **Schema 4**, 2 tables (`queue_owner`,
+  for development and RC. **Schema 5**, 2 tables (`queue_owner`,
   `queue_requests`), with `FileControlPersistWAL`.
 
 SQL transactions cover short metadata updates only; they never span SSH, HTTP,

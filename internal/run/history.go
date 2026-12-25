@@ -24,7 +24,7 @@ type HistoryFilters struct {
 
 // Validate rejects unknown statuses and invalid tags.
 func (f HistoryFilters) Validate() error {
-    if _, err := task.NormalizeRunMetadata(task.RunMetadata{Tags: f.Tags}); err != nil {
+    if _, err := task.NormalizeTags(f.Tags); err != nil {
         return err
     }
     for _, status := range f.Statuses {
@@ -195,7 +195,7 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
                 continue
             }
         }
-        if s.Remote != nil && ref.Cleanup == nil && (ref.Submission == "submitted" || ref.QueueRequestID != "" && ref.Visible()) {
+        if s.Remote != nil && ref.Cleanup == nil && (ref.Submission == "submitted" || ref.QueueTargetID != "" && ref.Visible()) {
             connBytes, err := json.Marshal(ref.Connection)
             if err != nil {
                 remainingIdx = append(remainingIdx, i)
@@ -258,7 +258,7 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
         for _, idx := range idxs {
             ref := refs[idx]
             rec := records[ref.ID]
-            if ref.QueueRequestID != "" && (rec == nil ||
+            if ref.QueueTargetID != "" && (rec == nil ||
                 (ref.Submission != "submitted" && matching(ref, rec) && !queueAttemptAccepted(ref, rec))) {
                 queueIdx = append(queueIdx, idx)
                 continue
@@ -305,7 +305,7 @@ func (s Service) observeHistory(ctx context.Context, refs []task.RunRef, batch, 
         for _, idx := range queueIdx {
             ref := refs[idx]
             admission, ok := admissions[ref.ID]
-            if ok && admission.RunID == ref.ID && admission.ID == ref.QueueRequestID && admission.ProjectID == ref.ProjectID {
+            if ok && admission.RunID == ref.ID && admission.TargetID == ref.QueueTargetID && admission.ProjectID == ref.ProjectID {
                 if rejected, ok := queueRejection(ref, &admission, now); ok {
                     observations[idx] = s.batchObservation(ctx, ref, rejected, nil)
                     continue

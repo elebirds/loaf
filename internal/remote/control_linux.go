@@ -543,7 +543,7 @@ func markRunLost(dir string, r *wire.RunRecord, reason string) {
         _ = state.MarkLost(filepath.Base(dir), reason, now)
         state.Close()
     }
-    if r.Request.QueueRequestID != "" {
+    if r.Request.QueueTargetID != "" {
         releaseQueueSlotBestEffort(r.Request.RunID, reason)
     }
 }

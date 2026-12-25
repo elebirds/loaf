@@ -175,7 +175,6 @@ func TestQueueAdmissionVisibilityAndMonotoneConfirmedStates(t *testing.T) {
     t.Cleanup(func() { store.Close() })
     ctx := t.Context()
     ref := reference(1)
-    ref.QueueRequestID = "q_000000000000000000000001"
     ref.QueueTargetID = "queue-target"
     for _, tc := range []struct {
         save, retain string
@@ -266,13 +265,13 @@ func TestRunLocatorRejectsDamagedRow(t *testing.T) {
         t.Fatal("accepted mismatched indexed attempt", err)
     }
 
-    // Corrupt runs.metadata JSON must fail closed instead of being silently ignored.
+    // A damaged tag list must not be mistaken for an untagged Run.
     refMeta := reference(9)
     refMeta.Submission, refMeta.AttemptedAt = "submitted", &stamp
     if err := store.SaveRun(ctx, refMeta); err != nil {
         t.Fatal(err)
     }
-    if _, err := database.Exec("UPDATE runs SET metadata='{corrupt' WHERE id=?", refMeta.ID); err != nil {
+    if _, err := database.Exec("UPDATE runs SET data=json_set(data,'$.tags','invalid') WHERE id=?", refMeta.ID); err != nil {
         t.Fatal(err)
     }
     if _, err := store.Run(refMeta.ProjectID, refMeta.ID); !errors.As(err, &stateFault) || stateFault.Code != "BAD_CONFIG" {
@@ -280,20 +279,41 @@ func TestRunLocatorRejectsDamagedRow(t *testing.T) {
     }
 }
 
-func TestClaimJobReturnsClaimedRunWithJobKey(t *testing.T) {
+func TestConcurrentJobKeyClaimsKeepOneRunPerProject(t *testing.T) {
     store := testStore(t)
-    ctx := context.Background()
-    ref := reference(10)
-    ref.QueueRequestID = "q_000000000000000000000001"
-    ref.QueueTargetID = "queue-target"
-    claimed, err := store.ClaimJob(ctx, "exp-key-1", ref)
-    if err != nil || claimed.ID != ref.ID || claimed.JobKey != "exp-key-1" {
-        t.Fatalf("ClaimJob returned %+v err=%v", claimed, err)
+    ctx := t.Context()
+    var wg sync.WaitGroup
+    errs := make([]error, 8)
+    for i := range errs {
+        wg.Go(func() {
+            ref := reference(i)
+            ref.JobKey, ref.Tags = "same", []string{ref.ID}
+            errs[i] = store.SaveRun(ctx, ref)
+        })
     }
-    dup, err := store.ClaimJob(ctx, "exp-key-1", reference(11))
-    var failure *fault.Error
-    if !errors.As(err, &failure) || failure.Code != "JOB_KEY_EXISTS" || failure.Params["RunID"] != ref.ID || dup.ID != ref.ID ||
-        dup.JobKey != "exp-key-1" || dup.QueueRequestID != ref.QueueRequestID || dup.QueueTargetID != ref.QueueTargetID {
-        t.Fatalf("duplicate ClaimJob returned %+v err=%v", dup, err)
+    wg.Wait()
+    winner, err := store.FindJob(ctx, reference(0).ProjectID, "same")
+    if err != nil || winner.ID == "" || len(winner.Tags) != 1 || winner.Tags[0] != winner.ID {
+        t.Fatal(winner, err)
+    }
+    for i, err := range errs {
+        if reference(i).ID == winner.ID {
+            if err != nil {
+                t.Fatal(err)
+            }
+            continue
+        }
+        var f *fault.Error
+        if !errors.As(err, &f) || f.Code != "JOB_KEY_EXISTS" || f.Params["RunID"] != winner.ID {
+            t.Fatal(i, err)
+        }
+        if _, err := store.Run(winner.ProjectID, reference(i).ID); err == nil {
+            t.Fatal("loser was saved")
+        }
+    }
+    other := reference(10)
+    other.ProjectID, other.JobKey = "p_000000000000000000000002", "same"
+    if err := store.SaveRun(ctx, other); err != nil {
+        t.Fatal(err)
     }
 }

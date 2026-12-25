@@ -107,7 +107,7 @@ func run() int {
         rsync := tools.Rsync
         prepare := cachedRunnerPrepare(client, bootstrap)
         sender := ssh.Rsync{Client: client, Binary: rsync}
-        runs = &execution.Service{Index: state, Metadata: state, Observations: state, Check: executionCheck{client}, Runner: prepare, Send: sender, Remote: client}
+        runs = &execution.Service{Index: state, Observations: state, Check: executionCheck{client}, Runner: prepare, Send: sender, Remote: client}
         syncer = sources.Service{Check: executionCheck{client}, Runner: prepare, Send: sender}
         cleaner = execution.CleanupService{Runs: runs, Index: state, Remote: client, Runner: prepare}
         browser = execution.OutputBrowser{Remote: client, Runner: prepare}

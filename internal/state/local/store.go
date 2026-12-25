@@ -98,15 +98,15 @@ func stateError(err error) error {
 func loadRun(ctx context.Context, q interface {
     QueryRowContext(context.Context, string, ...any) *sql.Row
 }, id string) (task.RunRef, error) {
-    return scanRun(q.QueryRowContext(ctx, "SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE id=?", id).Scan)
+    return scanRun(q.QueryRowContext(ctx, "SELECT id,project_id,submission,attempted_at,data,job_key FROM runs WHERE id=?", id).Scan)
 }
 
 func scanRun(scan func(...any) error) (task.RunRef, error) {
     var id, projectID, submission string
     var attempted sql.NullString
-    var data, meta []byte
+    var data []byte
     var ref task.RunRef
-    if err := scan(&id, &projectID, &submission, &attempted, &data, &meta); err != nil {
+    if err := scan(&id, &projectID, &submission, &attempted, &data, &ref.JobKey); err != nil {
         return ref, err
     }
     if json.Unmarshal(data, &ref) != nil || !task.ValidRun(ref) ||
@@ -119,20 +119,13 @@ func scanRun(scan func(...any) error) (task.RunRef, error) {
             return task.RunRef{}, fault.New("BAD_CONFIG", "run_state", nil)
         }
     }
-    if len(meta) > 0 {
-        var md task.RunMetadata
-        if json.Unmarshal(meta, &md) != nil {
-            return task.RunRef{}, fault.New("BAD_CONFIG", "run_state", nil)
-        }
-        ref.Tags = md.Tags
-    }
     return ref, nil
 }
 
 func sameBinding(a, b task.RunRef) bool {
     return a.ProjectID == b.ProjectID && a.RemoteDir == b.RemoteDir && a.Runner == b.Runner &&
-        a.Target == b.Target && a.Version == b.Version && a.QueueRequestID == b.QueueRequestID && a.QueueTargetID == b.QueueTargetID &&
-        reflect.DeepEqual(a.Connection, b.Connection) && slices.Equal(a.Outputs, b.Outputs)
+        a.Target == b.Target && a.Version == b.Version && a.QueueTargetID == b.QueueTargetID &&
+        a.JobKey == b.JobKey && slices.Equal(a.Tags, b.Tags) && reflect.DeepEqual(a.Connection, b.Connection) && slices.Equal(a.Outputs, b.Outputs)
 }
 
 // SaveRun commits the locator and submission intent before remote side effects.
@@ -172,9 +165,15 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
         attempted = ref.AttemptedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
     }
     created := ref.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
-    _, err = tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,created_at,attempted_at,submission,queue_request_id,data) VALUES(?,?,?,?,?,?,?)
+    _, err = tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,created_at,attempted_at,submission,data,job_key) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,submission=excluded.submission,data=excluded.data`,
-        ref.ID, ref.ProjectID, created, attempted, ref.Submission, ref.QueueRequestID, data)
+        ref.ID, ref.ProjectID, created, attempted, ref.Submission, data, ref.JobKey)
+    if err != nil && ref.JobKey != "" {
+        var owner string
+        if tx.QueryRowContext(ctx, "SELECT id FROM runs WHERE project_id=? AND job_key=?", ref.ProjectID, ref.JobKey).Scan(&owner) == nil && owner != ref.ID {
+            return task.JobKeyExists(owner)
+        }
+    }
     if err == nil {
         err = tx.Commit()
     }
@@ -192,7 +191,7 @@ func (s *Store) LookupRun(id string) (task.RunRef, string, error) {
         return task.RunRef{}, "", stateError(err)
     }
     defer release()
-    row := database.QueryRow(`SELECT r.id,r.project_id,r.submission,r.attempted_at,r.data,r.metadata,p.root
+    row := database.QueryRow(`SELECT r.id,r.project_id,r.submission,r.attempted_at,r.data,r.job_key,p.root
         FROM runs r JOIN projects p ON p.id=r.project_id WHERE r.id=?`, id)
     var root string
     ref, err := scanRun(func(fields ...any) error {
@@ -217,7 +216,7 @@ func (s *Store) Run(projectID, id string) (task.RunRef, error) {
         return task.RunRef{}, stateError(err)
     }
     defer release()
-    ref, err := scanRun(database.QueryRow("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND id=?", projectID, id).Scan)
+    ref, err := scanRun(database.QueryRow("SELECT id,project_id,submission,attempted_at,data,job_key FROM runs WHERE project_id=? AND id=?", projectID, id).Scan)
     if errors.Is(err, sql.ErrNoRows) {
         return task.RunRef{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
@@ -235,7 +234,7 @@ func (s *Store) Runs(projectID string) ([]task.RunRef, error) {
         return nil, stateError(err)
     }
     defer release()
-    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,metadata FROM runs WHERE project_id=? AND submission!='preparing' ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
+    rows, err := database.Query("SELECT id,project_id,submission,attempted_at,data,job_key FROM runs WHERE project_id=? AND submission!='preparing' ORDER BY COALESCE(attempted_at, created_at) DESC, id", projectID)
     if err != nil {
         return nil, stateError(err)
     }
@@ -287,55 +286,6 @@ func (s *Store) RecordCleanup(ctx context.Context, ref task.RunRef, cleanup *tas
         return err
     }
     _, err = tx.ExecContext(ctx, "UPDATE runs SET data=? WHERE id=?", data, ref.ID)
-    if err == nil {
-        err = tx.Commit()
-    }
-    return stateError(err)
-}
-
-// SaveRunMetadata binds normalized labels once, before submission.
-func (s *Store) SaveRunMetadata(ctx context.Context, projectID, id string, next task.RunMetadata) error {
-    next, err := task.NormalizeRunMetadata(next)
-    if err != nil {
-        return err
-    }
-    database, release, err := s.Open(ctx, true)
-    if err != nil {
-        return stateError(err)
-    }
-    defer release()
-    tx, err := database.BeginTx(ctx, nil)
-    if err != nil {
-        return stateError(err)
-    }
-    defer tx.Rollback()
-    ref, err := loadRun(ctx, tx, id)
-    if errors.Is(err, sql.ErrNoRows) || err == nil && ref.ProjectID != projectID {
-        return fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-    }
-    if err != nil {
-        return stateError(err)
-    }
-    var oldData []byte
-    err = tx.QueryRowContext(ctx, "SELECT metadata FROM runs WHERE id=?", id).Scan(&oldData)
-    if err != nil && !errors.Is(err, sql.ErrNoRows) {
-        return stateError(err)
-    }
-    if len(oldData) > 0 {
-        var old task.RunMetadata
-        if err = json.Unmarshal(oldData, &old); err != nil {
-            return stateError(err)
-        }
-        if !slices.Equal(old.Tags, next.Tags) {
-            return fault.New("BAD_CONFIG", "run_metadata_immutable", nil)
-        }
-        return nil
-    }
-    data, err := json.Marshal(next)
-    if err != nil {
-        return err
-    }
-    _, err = tx.ExecContext(ctx, "UPDATE runs SET metadata=? WHERE id=?", data, id)
     if err == nil {
         err = tx.Commit()
     }

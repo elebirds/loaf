@@ -166,13 +166,7 @@ func TestStopBatchKeepsOrderedOutcomesAndLocalizesRowErrors(t *testing.T) {
 
 func TestExplicitStopPrintsSummary(t *testing.T) {
     o, _, refs := psFixture(t)
-    o.Runs.Metadata = o.State
     o.Runs.Remote = &batchStopCLI{t: t}
-    for i, tags := range [][]string{{"sweep", "fixture,tag"}, {"sweep"}, {"fixture,tag"}, {"sweep", "fixture,tag"}} {
-        if err := o.State.SaveRunMetadata(t.Context(), refs[i].ProjectID, refs[i].ID, task.RunMetadata{Tags: tags}); err != nil {
-            t.Fatal(err)
-        }
-    }
     code, out, diagnostic := run(t, o, "--lang", "zh-Hans", "stop", refs[0].ID, refs[3].ID, "--grace", "0s")
     remote := o.Runs.Remote.(*batchStopCLI)
     if code != 0 || !strings.Contains(out, "已选 2 项 · 已停止 2 项 · 已结束 0 项 · 失败 0 项") ||

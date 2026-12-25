@@ -1285,12 +1285,6 @@ other = "queue operation"
 [run_metadata_invalid]
 other = "Use up to 16 printable, nonempty tags of at most 64 characters each."
 
-[run_metadata_immutable]
-other = "Saved task names and tags cannot be replaced."
-
-[run_metadata_unavailable]
-other = "Task annotation storage is unavailable."
-
 [flag_run_tag]
 other = "Task tag; repeat for multiple literal tags (selection requires all tags)."
 
@@ -1770,9 +1764,6 @@ other = "No Run is saved under this job key in the current project."
 
 [ps_selection]
 other = "Provide one Run ID or --job-key."
-
-[inspect_queue_request]
-other = "Saved queue request: {{.ID}}"
 
 [outputs_work_dir]
 other = "Work directory on the bound machine: {{.Path}}"

@@ -227,7 +227,7 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     projDir := t.TempDir()
     remote := &launchCapture{Remote: testRunRemote("succeeded", ""), cancelErr: errors.New("could not contact runner")}
     runs := &execution.Service{
-        Index: state, Metadata: state, Observations: state,
+        Index: state, Observations: state,
         Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
         Send:   sourceSenderStub{sync: acceptSourceSync},
@@ -298,7 +298,7 @@ func cloudRunFixture(t *testing.T, p *cloudProviderFixture, remote execution.Rem
     state := local.New(r.Config.StateDir)
     t.Cleanup(func() { state.Close() })
     runs := &execution.Service{
-        Index: state, Metadata: state, Observations: state, Check: runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}), Send: sourceSenderStub{sync: acceptSourceSync}, Remote: remote,
+        Index: state, Observations: state, Check: runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}), Send: sourceSenderStub{sync: acceptSourceSync}, Remote: remote,
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
     }
     return &Projects{Config: r.Config, State: state, Settings: r.Settings, Runs: runs, Cloud: r.Cloud, CWD: r.CWD}, binding
@@ -534,7 +534,7 @@ func TestRunAndWaitAutoStopUseCloudPowerOffAPI(t *testing.T) {
     }
     projDir := t.TempDir()
     runs := &execution.Service{
-        Index: state, Metadata: state, Observations: state,
+        Index: state, Observations: state,
         Check:  runCheck(ssh.Report{Arch: "x86_64", RemoteDir: "/remote/project"}),
         Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/remote/runner", nil },
         Send:   sourceSenderStub{sync: acceptSourceSync},

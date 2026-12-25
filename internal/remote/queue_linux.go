@@ -129,7 +129,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
     request := func(e queuestate.Entry) {
-        if e.Request.ID != "" {
+        if e.Request.RunID != "" {
             q := e.Request
             result.Request = &q
         }
@@ -203,7 +203,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, err
         }
     case "prepare":
-        if command.Request == nil || command.Execution == nil {
+        if command.Request == nil || command.Execution == nil || command.Request.RunID != req.RunID || command.Request.ProjectID != req.ProjectID || command.Request.TargetID != store.TargetID || command.Execution.Root != req.Root {
             return result, errors.New("QUEUE_BAD_REQUEST")
         }
         e := *command.Execution
@@ -218,9 +218,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             return result, errors.New("QUEUE_CAPACITY_BUSY")
         }
         defer activity.Close()
-        q := *command.Request
-        q.TargetID = store.TargetID
-        prepared, prepareErr := store.Prepare(ctx, q, e)
+        prepared, prepareErr := store.Prepare(ctx, *command.Request, e)
         request(prepared)
         if prepareErr != nil {
             return result, prepareErr
@@ -231,12 +229,18 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if err = claimQueuedRun(root, prepared.Request.RunID); err != nil {
             return result, err
         }
-    case "enqueue":
-        e, entryErr := store.Entry(ctx, command.ID)
+    case "show", "enqueue":
+        e, entryErr := store.Run(ctx, req.RunID)
         if entryErr != nil {
             return result, entryErr
         }
+        if e.Request.ProjectID != req.ProjectID || e.Execution.Root != req.Root || e.Request.TargetID != command.TargetID {
+            return result, errors.New("QUEUE_IDENTITY_MISMATCH")
+        }
         request(e)
+        if command.Action == "show" {
+            break
+        }
         runReq := queuedExecution(e, "status")
         dir, pathErr := runPath(runReq)
         if pathErr != nil {
@@ -254,7 +258,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         if record.Phase != "prepared" || record.SupervisorPID != 0 {
             return result, errors.New("QUEUE_INPUT_NOT_PREPARED")
         }
-        admitted, admitErr := store.Admit(ctx, command.ID)
+        admitted, admitErr := store.Admit(ctx, req.RunID)
         request(admitted)
         if admitErr != nil {
             return result, admitErr
@@ -272,12 +276,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         for _, e := range entries {
             result.Requests = append(result.Requests, e.Request)
         }
-    case "show":
-        e, entryErr := store.Entry(ctx, command.ID)
-        if entryErr != nil {
-            return result, entryErr
-        }
-        request(e)
     case wire.QueueActionListRuns:
         result.Requests = []queue.Request{}
         for _, id := range req.RunIDs {
@@ -294,20 +292,14 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         }
         return result, nil
     case "cancel":
-        var e queuestate.Entry
-        var cancelErr error
-        if command.Request != nil {
-            r := *command.Request
-            if r.ID != command.ID || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || r.FormatVersion != queue.Version || r.CreatedAt.IsZero() || !identifier.MatchString(r.ID) || !identifier.MatchString(r.RunID) || !identifier.MatchString(r.ProjectID) || !filepath.IsAbs(req.Root) {
-                return result, errors.New("QUEUE_BAD_REQUEST")
-            }
-            if err = claimQueuedRun(root, r.RunID); err != nil {
-                return result, err
-            }
-            e, cancelErr = store.CancelUnprepared(ctx, r, queue.Execution{Version: wire.Version, Root: req.Root})
-        } else {
-            e, cancelErr = store.Cancel(ctx, command.ID)
+        r := command.Request
+        if r == nil || r.RunID != req.RunID || r.ProjectID != req.ProjectID || r.TargetID != store.TargetID || r.FormatVersion != queue.Version || r.CreatedAt.IsZero() || !identifier.MatchString(r.RunID) || !identifier.MatchString(r.ProjectID) || !filepath.IsAbs(req.Root) {
+            return result, errors.New("QUEUE_BAD_REQUEST")
         }
+        if err = claimQueuedRun(root, r.RunID); err != nil {
+            return result, err
+        }
+        e, cancelErr := store.CancelUnprepared(ctx, *r, queue.Execution{Version: wire.Version, Root: req.Root})
         request(e)
         if cancelErr != nil {
             return result, cancelErr
@@ -513,7 +505,7 @@ func validateQueueExecution(q queue.Request, e queue.Execution) error {
     if !wire.CompatibleVersion(wire.Version, e.Version) {
         return errors.New("VERSION_MISMATCH")
     }
-    if !identifier.MatchString(q.ProjectID) || !identifier.MatchString(q.RunID) || !identifier.MatchString(q.ID) || !filepath.IsAbs(e.Root) || filepath.Clean(e.Root) != e.Root || e.Root == "/" {
+    if !identifier.MatchString(q.ProjectID) || !identifier.MatchString(q.RunID) || !filepath.IsAbs(e.Root) || filepath.Clean(e.Root) != e.Root || e.Root == "/" {
         return errors.New("QUEUE_BAD_REQUEST")
     }
     home, _ := os.UserHomeDir()
@@ -555,7 +547,7 @@ func queuedExecution(e queuestate.Entry, action string) wire.Request {
         WebhookAllowInsecureHTTP: e.Execution.WebhookAllowInsecureHTTP,
     }
     if action == "launch" {
-        req.QueueRequestID = e.Request.ID
+        req.QueueTargetID = e.Request.TargetID
         req.AttemptedAt = e.Request.AttemptedAt
     }
     return req
@@ -597,6 +589,9 @@ func QueueRunGuard(req wire.Request, launching bool) error {
         return err
     }
     if _, err = os.Lstat(filepath.Join(root, "claims", req.RunID)); errors.Is(err, os.ErrNotExist) {
+        if launching && req.QueueTargetID != "" {
+            return errors.New("QUEUE_NO_START")
+        }
         return nil
     } else if err != nil {
         return errors.New("QUEUE_UNSAFE_STATE")
@@ -624,7 +619,7 @@ func QueueRunGuard(req wire.Request, launching bool) error {
         if e.Request.State != "dispatching" || !e.Attempted {
             return errors.New("QUEUE_NO_START")
         }
-        if req.QueueRequestID != e.Request.ID || req.AttemptedAt == nil || e.Request.AttemptedAt == nil || !req.AttemptedAt.Equal(*e.Request.AttemptedAt) {
+        if req.QueueTargetID != e.Request.TargetID || req.AttemptedAt == nil || e.Request.AttemptedAt == nil || !req.AttemptedAt.Equal(*e.Request.AttemptedAt) {
             return errors.New("QUEUE_IDENTITY_MISMATCH")
         }
         expected := queuedExecution(e, "launch")
@@ -901,7 +896,7 @@ func queueOutcome(e queuestate.Entry, r *wire.RunRecord) coordinator.Outcome {
     if !sameExecution(r.Request, queuedExecution(e, "launch")) {
         return coordinator.Outcome{Code: "QUEUE_RUN_MISMATCH"}
     }
-    if r.Request.QueueRequestID != e.Request.ID || r.Request.AttemptedAt == nil || e.Request.AttemptedAt == nil || !r.Request.AttemptedAt.Equal(*e.Request.AttemptedAt) {
+    if r.Request.QueueTargetID != e.Request.TargetID || r.Request.AttemptedAt == nil || e.Request.AttemptedAt == nil || !r.Request.AttemptedAt.Equal(*e.Request.AttemptedAt) {
         return coordinator.Outcome{Code: "QUEUE_RUN_MISMATCH"}
     }
     if r.Status == "unknown" {

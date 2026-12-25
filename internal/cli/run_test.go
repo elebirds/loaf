@@ -20,6 +20,7 @@ import (
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -55,8 +56,8 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
         {name: "lost", view: execution.View{Status: "lost", Reason: "HOST_REBOOTED"}, want: [][]string{{"loaf", "logs", id}}},
         {name: "preparing", view: execution.View{Submission: "preparing", Status: "unknown"}, want: [][]string{{"loaf", "status", id, "--local"}}},
         {name: "unconfirmed", view: execution.View{Submission: "uncertain", Status: "running"}, want: [][]string{{"loaf", "status", id}}},
-        {name: "lost-enqueue", view: execution.View{Status: "queued", Submission: "uncertain", QueueRequestID: "q_1"}, want: [][]string{{"loaf", "status", id}}},
-        {name: "lost-prepare", view: execution.View{Status: "unknown", Submission: "preparing", QueueRequestID: "q_1"}, want: [][]string{{"loaf", "status", id}}},
+        {name: "lost-enqueue", view: execution.View{Status: "queued", Submission: "uncertain", Ref: task.RunRef{QueueTargetID: "queue"}}, want: [][]string{{"loaf", "status", id}}},
+        {name: "lost-prepare", view: execution.View{Status: "unknown", Submission: "preparing", Ref: task.RunRef{QueueTargetID: "queue"}}, want: [][]string{{"loaf", "status", id}}},
         {name: "query-failed", view: execution.View{Status: "unknown", QueryError: "SSH_FAILED"}, want: [][]string{{"loaf", "status", id}}},
         {name: "cleaned-success", view: execution.View{Status: "succeeded", CleanedAt: &now}},
         {name: "partial-deletion", view: execution.View{Status: "succeeded", CleanupPending: true}},
@@ -68,7 +69,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
                 t.Fatal(actions, err)
             }
             for i, action := range actions {
-                if tc.view.Submission == "preparing" && tc.view.QueueRequestID == "" && action.Kind != "status" {
+                if tc.view.Submission == "preparing" && tc.view.Ref.QueueTargetID == "" && action.Kind != "status" {
                     t.Fatal(action)
                 }
                 if !reflect.DeepEqual(action.Command, tc.want[i]) || action.RequiresConfirmation {
@@ -336,7 +337,6 @@ func TestRunPublicContractsAndLiteralArgv(t *testing.T) {
 
 func TestRunMaxRuntimeAndWebhookIdentityReachWire(t *testing.T) {
     o, remote := runFixture(t)
-    o.Runs.Metadata = o.State
     code, out, stderr := run(t, o, "run", "--max-runtime", "1ns",
         "--job-key", "train/pilot-1", "--webhook", "https://example.invalid/terminal", "--json", "--", "true")
     if code != 0 || stderr != "" || remote.req.MaxRuntimeMillis != 1 || remote.req.JobKey != "train/pilot-1" ||

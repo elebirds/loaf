@@ -250,20 +250,20 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
 func TestStopQueuedCancelPropagatesObservationStateError(t *testing.T) {
     service, input, _, _ := executionFixture(t)
     service.Queue = queueObserverStub{cancel: func(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
-        return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: "canceled"}, nil
+        return &queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, State: "canceled"}, nil
     }}
     service.Observations = failingObservations{}
     ref := task.RunRef{
-        ID:             "r_000000000000000000000088",
-        ProjectID:      input.Project.ID,
-        Target:         input.Target,
-        Connection:     input.Connection,
-        RemoteDir:      "/remote/project",
-        Runner:         "/remote/runner",
-        Version:        wire.Version,
-        QueueRequestID: "q_000000000000000000000088", QueueTargetID: "queue-target",
-        CreatedAt:  time.Now().UTC(),
-        Submission: "queued",
+        ID:            "r_000000000000000000000088",
+        ProjectID:     input.Project.ID,
+        Target:        input.Target,
+        Connection:    input.Connection,
+        RemoteDir:     "/remote/project",
+        Runner:        "/remote/runner",
+        Version:       wire.Version,
+        QueueTargetID: "queue-target",
+        CreatedAt:     time.Now().UTC(),
+        Submission:    "queued",
     }
     got, err := service.Stop(context.Background(), ref, nil, true)
     if err == nil || got.Status != "stopped" || got.Reason != "QUEUE_CANCELED" || got.StateError != "BAD_CONFIG" {

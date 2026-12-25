@@ -22,14 +22,14 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
             now := time.Now().UTC()
             ref := task.RunRef{
                 ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
-                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target",
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueTargetID: "queue-target",
                 Version: wire.Version, CreatedAt: now, Submission: "queued",
             }
             if err := state.SaveRun(t.Context(), ref); err != nil {
                 t.Fatal(err)
             }
             admission := &queue.Request{
-                ID: ref.QueueRequestID, RunID: ref.ID, State: "completed", ReasonCode: reason, UpdatedAt: now, AttemptedAt: &now,
+                TargetID: ref.QueueTargetID, RunID: ref.ID, State: "completed", ReasonCode: reason, UpdatedAt: now, AttemptedAt: &now,
             }
             if reason == "HOST_REBOUND" {
                 admission.AttemptedAt = nil // Reset also completes reserved but unattempted donor work.
@@ -80,7 +80,7 @@ func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
             now := time.Now().UTC()
             ref := task.RunRef{
                 ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection,
-                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target",
+                RemoteDir: "/remote/project", Runner: "/remote/runner", QueueTargetID: "queue-target",
                 Version: wire.Version, CreatedAt: now, Submission: "queued",
             }
             if err := state.SaveRun(t.Context(), ref); err != nil {
@@ -93,14 +93,14 @@ func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
                 if tc.settle && shows > 1 {
                     state = "submitted"
                 }
-                return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, State: state, AttemptedAt: &now}, nil
+                return &queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, State: state, AttemptedAt: &now}, nil
             }}
             service.Remote = remoteStub{observe: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (wire.Observation, error) {
                 observes++
                 if !tc.settle || shows != 2 || req.WaitMillis <= 0 {
                     t.Fatalf("status RPC before dispatch settled or without a budget: shows=%d wait=%d", shows, req.WaitMillis)
                 }
-                req.QueueRequestID, req.AttemptedAt = ref.QueueRequestID, &now
+                req.QueueTargetID, req.AttemptedAt = ref.QueueTargetID, &now
                 return wire.Observation{Record: &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", SupervisorPID: 42}}, nil
             }}
             got, err := service.ObserveLifecycle(t.Context(), ref, tc.wait, 0, true)
@@ -121,29 +121,29 @@ func TestObserveConfirmsOnlyBoundQueuedAdmissionAndRealAttempt(t *testing.T) {
             service, input, _, _ := executionFixture(t)
             state := service.Index.(*local.Store)
             service.Observations = state
-            ref := task.RunRef{ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection, RemoteDir: "/remote/project", Runner: "/remote/runner", Version: wire.Version, QueueRequestID: "q_000000000000000000000001", QueueTargetID: "queue-target", CreatedAt: time.Now().UTC(), Submission: "preparing"}
+            ref := task.RunRef{ID: "r_000000000000000000000001", ProjectID: input.Project.ID, Target: input.Target, Connection: input.Connection, RemoteDir: "/remote/project", Runner: "/remote/runner", Version: wire.Version, QueueTargetID: "queue-target", CreatedAt: time.Now().UTC(), Submission: "preparing"}
             if mode == "direct_preparing" {
-                ref.QueueRequestID, ref.QueueTargetID = "", ""
+                ref.QueueTargetID = ""
             }
             if err := state.SaveRun(context.Background(), ref); err != nil {
                 t.Fatal(err)
             }
             attempted := time.Now().UTC().Add(-time.Minute)
             req := request(ref, 0, 100)
-            req.QueueRequestID, req.AttemptedAt = ref.QueueRequestID, &attempted
+            req.QueueTargetID, req.AttemptedAt = ref.QueueTargetID, &attempted
             record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 123}
             switch mode {
             case "unknown_after_accept":
                 record.Status = "unknown"
             case "different_queue":
-                record.Request.QueueRequestID = "q_000000000000000000000002"
+                record.Request.QueueTargetID = "q_000000000000000000000002"
             case "missing_attempt":
                 record.Request.AttemptedAt = nil
             case "not_accepted":
                 record.Status, record.Phase, record.SupervisorPID = "preparing", "copying", 0
             case "prepared_without_queue":
                 record.Status, record.Phase, record.SupervisorPID = "preparing", "prepared", 0
-                record.Request.QueueRequestID, record.Request.AttemptedAt = "", nil
+                record.Request.QueueTargetID, record.Request.AttemptedAt = "", nil
             case "save_failed":
                 service.Index = failRunSave(state, 1)
             }
@@ -174,7 +174,7 @@ func TestObserveConfirmsOnlyBoundQueuedAdmissionAndRealAttempt(t *testing.T) {
                 }
             }
             changed := saved
-            changed.QueueRequestID = "q_000000000000000000000003"
+            changed.QueueTargetID = "q_000000000000000000000003"
             if err := state.SaveRun(context.Background(), changed); err == nil {
                 t.Fatal("frozen queue identity changed")
             }

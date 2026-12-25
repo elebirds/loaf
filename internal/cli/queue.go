@@ -114,7 +114,7 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
 }
 
 func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
-    fmt.Fprintf(out, "%s  %s  %s", req.ID, req.RunID, localizedQueueState(req.State, l))
+    fmt.Fprintf(out, "%s  %s", req.RunID, localizedQueueState(req.State, l))
     if req.Position != nil {
         fmt.Fprintf(out, "  %s", l.Text("queue_position", map[string]any{"Value": *req.Position}))
     }

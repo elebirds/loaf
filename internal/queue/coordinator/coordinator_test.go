@@ -35,9 +35,9 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    for _, id := range []string{"q_1", "q_2"} {
+    for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, ID: id, RunID: "r_" + id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -50,7 +50,7 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    pending, err := s.Entry(ctx, "q_1")
+    pending, err := s.Run(ctx, "r_1")
     if err != nil || pending.Request.State != "unconfirmed" || pending.Request.ReasonCode != "QUEUE_DISPATCH_UNCONFIRMED" {
         t.Fatalf("uncertain dispatch: %+v %v", pending, err)
     }
@@ -72,11 +72,11 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
         t.Fatalf("uncertainty released slot: %+v", status)
     }
     adapter.loseConfirmation = false
-    adapter.outcome["r_q_1"] = Outcome{Accepted: true, Terminal: true}
+    adapter.outcome["r_1"] = Outcome{Accepted: true, Terminal: true}
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    if len(adapter.launches) != 2 || adapter.launches[1] != "r_q_2" {
+    if len(adapter.launches) != 2 || adapter.launches[1] != "r_2" {
         t.Fatalf("did not dispatch successor after verified terminal: %v", adapter.launches)
     }
 }
@@ -88,9 +88,9 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
-    for _, id := range []string{"q_1", "q_2"} {
+    for _, id := range []string{"r_1", "r_2"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, ID: id, RunID: "r_" + id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -103,7 +103,7 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    accepted, err := s.Entry(ctx, "q_1")
+    accepted, err := s.Run(ctx, "r_1")
     if err != nil || accepted.Request.State != "submitted" {
         t.Fatalf("missing confirmed admission: %+v %v", accepted, err)
     }
@@ -112,7 +112,7 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    observed, err := s.Entry(ctx, "q_1")
+    observed, err := s.Run(ctx, "r_1")
     status, _ := s.Status(ctx)
     if err != nil || observed.Request.State != "submitted" || observed.Request.ReasonCode != "QUEUE_EXECUTION_UNCONFIRMED" || status.Reserved != 1 || status.Queued != 1 || len(adapter.launches) != 1 || !observed.Request.AttemptedAt.Equal(*accepted.Request.AttemptedAt) {
         t.Fatalf("confirmed fact lost: %+v %+v %v", observed, status, err)
@@ -147,9 +147,9 @@ func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
-    for _, id := range []string{"q_1", "q_2", "q_3"} {
+    for _, id := range []string{"r_1", "r_2", "r_3"} {
         now := time.Now().UTC()
-        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, ID: id, RunID: "r_" + id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
+        _, err = s.Prepare(ctx, queue.Request{FormatVersion: 1, RunID: id, ProjectID: "project", TargetID: s.TargetID, CreatedAt: now}, queue.Execution{Version: "test", Root: "/tmp/project", Args: []string{"command"}})
         if err != nil {
             t.Fatal(err)
         }
@@ -159,37 +159,37 @@ func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
     }
     adapter := &failingLaunchRuns{
         launchOutcome: map[string]Outcome{
-            "r_q_1": {Terminal: true, Code: "RUN_CLEANED"},
+            "r_1": {Terminal: true, Code: "RUN_CLEANED"},
         },
         obsOutcome: map[string]Outcome{
-            "r_q_2": {Terminal: true, Code: "RUN_NOT_FOUND"},
+            "r_2": {Terminal: true, Code: "RUN_NOT_FOUND"},
         },
     }
     c := Coordinator{Store: s, Runs: adapter}
-    // Tick 1: q_1 fails permanently on Launch -> slot released immediately.
+    // Tick 1: r_1 fails permanently on Launch -> slot released immediately.
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    e1, err := s.Entry(ctx, "q_1")
+    e1, err := s.Run(ctx, "r_1")
     if err != nil || e1.Request.State != "completed" || e1.Request.ReasonCode != "RUN_CLEANED" {
-        t.Fatalf("q_1 not released: %+v err=%v", e1, err)
+        t.Fatalf("r_1 not released: %+v err=%v", e1, err)
     }
-    // Tick 2: q_2 is dispatched and accepted.
+    // Tick 2: r_2 is dispatched and accepted.
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    if len(adapter.launches) != 2 || adapter.launches[1] != "r_q_2" {
-        t.Fatalf("q_2 was not dispatched after q_1 permanent rejection: %v", adapter.launches)
+    if len(adapter.launches) != 2 || adapter.launches[1] != "r_2" {
+        t.Fatalf("r_2 was not dispatched after r_1 permanent rejection: %v", adapter.launches)
     }
-    // Tick 3: q_2 observes permanent RUN_NOT_FOUND -> slot released and q_3 dispatched.
+    // Tick 3: r_2 observes permanent RUN_NOT_FOUND -> slot released and r_3 dispatched.
     if err = c.Tick(ctx); err != nil {
         t.Fatal(err)
     }
-    e2, err := s.Entry(ctx, "q_2")
+    e2, err := s.Run(ctx, "r_2")
     if err != nil || e2.Request.State != "completed" || e2.Request.ReasonCode != "RUN_NOT_FOUND" {
-        t.Fatalf("q_2 not released on permanent observe error: %+v err=%v", e2, err)
+        t.Fatalf("r_2 not released on permanent observe error: %+v err=%v", e2, err)
     }
-    if len(adapter.launches) != 3 || adapter.launches[2] != "r_q_3" {
-        t.Fatalf("q_3 was not dispatched: %v", adapter.launches)
+    if len(adapter.launches) != 3 || adapter.launches[2] != "r_3" {
+        t.Fatalf("r_3 was not dispatched: %v", adapter.launches)
     }
 }

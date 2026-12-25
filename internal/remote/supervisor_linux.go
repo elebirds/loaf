@@ -170,7 +170,7 @@ func Supervise(dir string) error {
         return saveErr
     }
 
-    if r.Request.QueueRequestID != "" {
+    if r.Request.QueueTargetID != "" {
         if terminal(r.Status) {
             releaseQueueSlotBestEffort(r.Request.RunID, "")
         } else {

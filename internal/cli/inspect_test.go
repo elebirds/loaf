@@ -10,13 +10,11 @@ import (
 
     "github.com/elebirds/loaf/internal/cloud"
     execution "github.com/elebirds/loaf/internal/run"
-    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
 func TestRunTagsAndLocalFilters(t *testing.T) {
     o, remote := runFixture(t)
-    o.Runs.Metadata = o.State
     code, out, stderr := run(t, o, "run", "--tag", "seed1", "--tag", "ab", "--tag", "seed1", "--json", "--", "python", "--name", "literal")
     var accepted struct {
         Data execution.View `json:"data"`
@@ -231,10 +229,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
 }
 
 func TestMissingIDNeverSelectsOtherAgentsRun(t *testing.T) {
-    o, remote, refs := psFixture(t)
-    if err := o.State.SaveRunMetadata(t.Context(), refs[2].ProjectID, refs[2].ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
-        t.Fatal(err)
-    }
+    o, remote, _ := psFixture(t)
     puller, cleaner := &fakePuller{}, &fakeCleaner{}
     o.Puller, o.Cleaner = puller, cleaner
     o.CWD = t.TempDir()

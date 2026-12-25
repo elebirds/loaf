@@ -164,7 +164,7 @@ func stopOrphanGroup(dir string, r *wire.RunRecord, grace time.Duration) (*wire.
     if err := save(dir, &stopped); err != nil {
         return r, err
     }
-    if r.Request.QueueRequestID != "" {
+    if r.Request.QueueTargetID != "" {
         releaseQueueSlotBestEffort(r.Request.RunID, stopped.Reason)
     }
     return &stopped, nil

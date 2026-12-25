@@ -18,7 +18,7 @@ func TestUXHQueuePreviewStaysOffline(t *testing.T) {
     if err != nil || result.Preview == nil || result.Run != nil || len(*remote.order) != 0 {
         t.Fatal(result, err)
     }
-    if !slices.Equal(result.Preview.Args, args) || !slices.Equal(result.Preview.Metadata.Tags, []string{"baseline", "seed 1"}) {
+    if !slices.Equal(result.Preview.Args, args) || !slices.Equal(result.Preview.Tags, []string{"baseline", "seed 1"}) {
         t.Fatal(result.Preview)
     }
     if _, err := os.Stat(q.Projects.State.Path); !os.IsNotExist(err) {
@@ -39,7 +39,7 @@ func TestUXHQueueStaticAliasesShareOneLedger(t *testing.T) {
         t.Fatal(err)
     }
     b, err := q.List(ctx, QueueListInput{Target: new("same-machine"), Limit: 1})
-    if err != nil || a.Status.TargetID != b.Status.TargetID || a.Requests[0].ID != submitted.Run.Queue.ID || b.Requests[0].ID != submitted.Run.Queue.ID {
+    if err != nil || a.Status.TargetID != b.Status.TargetID || a.Requests[0].RunID != submitted.Run.Queue.RunID || b.Requests[0].RunID != submitted.Run.Queue.RunID {
         t.Fatal(a, b, err)
     }
     if remote.targets[len(remote.targets)-1] != remote.targets[len(remote.targets)-2] {

@@ -174,7 +174,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
         }
         coordinator := f.shell(`pgrep -f "^/home/researcher/.local/share/loaf/bin/$1/loaf-runner __coordinate "`, before.Version)
         first := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--json", "--", "/bin/sh", "-c", `mkdir -p outputs; while [ ! -f /tmp/loaf-v1-queue-release ]; do sleep .03; done; printf old >outputs/result.txt`)
-        if first.Queue == nil || first.QueueRequestID == "" {
+        if first.Queue == nil || first.Queue.RunID != first.ID {
             t.Fatal(first)
         }
         sourceFile(t, secondProject, "input.txt", "frozen-new-input")

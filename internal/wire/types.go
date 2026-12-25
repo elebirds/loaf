@@ -40,7 +40,7 @@ type Request struct {
     ProjectID                string            `json:"project_id,omitempty"`
     RunID                    string            `json:"run_id,omitempty"`
     RunIDs                   []string          `json:"run_ids,omitempty"`
-    QueueRequestID           string            `json:"queue_request_id,omitempty"`
+    QueueTargetID            string            `json:"queue_target_id,omitempty"`
     JobKey                   string            `json:"job_key,omitempty"`
     Target                   string            `json:"target,omitempty"`
     AttemptedAt              *time.Time        `json:"attempted_at,omitempty"`

@@ -70,20 +70,20 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
             }
             dir, record := supervisorFixture(t, wire.Request{Args: args})
             r := queue.Request{
-                FormatVersion: queue.Version, ID: "q_orphan", TargetID: store.TargetID,
+                FormatVersion: queue.Version, TargetID: store.TargetID,
                 ProjectID: record.Request.ProjectID, RunID: record.Request.RunID, CreatedAt: record.CreatedAt,
             }
             spec := queue.Execution{Version: wire.Version, Root: record.Request.Root, Args: args, WebhookBearer: "private"}
             if _, err := store.Prepare(ctx, r, spec); err != nil {
                 t.Fatal(err)
             }
-            if _, err := store.Admit(ctx, r.ID); err != nil {
+            if _, err := store.Admit(ctx, r.RunID); err != nil {
                 t.Fatal(err)
             }
             if _, err := store.Reserve(ctx); err != nil {
                 t.Fatal(err)
             }
-            attempted, err := store.MarkAttempted(ctx, r.ID)
+            attempted, err := store.MarkAttempted(ctx, r.RunID)
             if err != nil {
                 t.Fatal(err)
             }
@@ -127,7 +127,7 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
                 }
                 time.Sleep(10 * time.Millisecond)
             }
-            if _, err := store.Confirm(ctx, r.ID, false); err != nil {
+            if _, err := store.Confirm(ctx, r.RunID, false); err != nil {
                 t.Fatal(err)
             }
             reset := func() error {
@@ -186,7 +186,7 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
             if err != nil || saved.Status != wantStatus || saved.Request.WebhookBearer != "" {
                 t.Fatalf("terminal result not persisted or bearer retained: %+v %v", saved, err)
             }
-            admission, err := store.Entry(ctx, r.ID)
+            admission, err := store.Run(ctx, r.RunID)
             if err != nil || admission.Request.State != "completed" || admission.Request.SlotIndex != nil || admission.Request.ReasonCode != wantReason {
                 t.Fatalf("confirmed group exit did not release the slot: %+v %v", admission.Request, err)
             }

@@ -275,7 +275,7 @@ func TestHistoryBatchNoPerRunFallbackSeparatesConnectionsAndPropagatesStateError
 func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
     refs := historyRefs()[:6]
     for i := range refs {
-        refs[i].Submission, refs[i].QueueRequestID = "queued", fmt.Sprintf("queue-%d", i)
+        refs[i].Submission, refs[i].QueueTargetID = "queued", fmt.Sprintf("queue-%d", i)
     }
     refs[0].Submission = "submitted"
     now := time.Now().UTC()
@@ -284,12 +284,12 @@ func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
         refs[1].ID: {FormatVersion: wire.FormatVersion, Request: request(refs[1], 0, 0), Status: "running", SupervisorPID: 123},
         refs[2].ID: {FormatVersion: wire.FormatVersion, Request: request(refs[2], 0, 0), Status: "preparing", Phase: "prepared"},
     }
-    records[refs[0].ID].Request.QueueRequestID = refs[0].QueueRequestID
-    records[refs[1].ID].Request.QueueRequestID = refs[1].QueueRequestID
+    records[refs[0].ID].Request.QueueTargetID = refs[0].QueueTargetID
+    records[refs[1].ID].Request.QueueTargetID = refs[1].QueueTargetID
     records[refs[1].ID].Request.AttemptedAt = &now
     pending := func(i int, state, reason string) queue.Request {
         ref := refs[i]
-        return queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: state, ReasonCode: reason, UpdatedAt: now}
+        return queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, ProjectID: ref.ProjectID, State: state, ReasonCode: reason, UpdatedAt: now}
     }
     var queried []string
     remote := remoteStub{statusBatch: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (map[string]*wire.RunRecord, map[string]string, error) {
@@ -311,7 +311,7 @@ func TestHistoryBatchesDispatchedQueuedAndUndispatchedAdmissions(t *testing.T) {
         },
         observe: func(_ context.Context, ref task.RunRef, _ bool) (*queue.Request, error) {
             shows.Add(1)
-            return &queue.Request{ID: ref.QueueRequestID, RunID: ref.ID, ProjectID: ref.ProjectID, State: "queued"}, nil
+            return &queue.Request{TargetID: ref.QueueTargetID, RunID: ref.ID, ProjectID: ref.ProjectID, State: "queued"}, nil
         },
     }
     s := Service{Index: historyIndex{refs}, Remote: remote, Queue: admissions}

@@ -77,7 +77,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
   `~/.local/state/loaf/stable-v1/state.db`; development and RC builds use
   `~/.local/state/loaf/state-v4/state.db`. `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` override the configuration and state bases. Local SQLite uses
-  **schema 6** with **5 tables** (`meta`, `projects`, `runs`, `job_keys`,
+  **schema 7** with **4 tables** (`meta`, `projects`, `runs`,
   `cloud_requests`) and a pooled connection per CLI invocation. Credentials stay
   separate in the selected keyring or private `credentials/` directory.
 - **Native Windows:** Defaults to `%APPDATA%\loaf\config.toml` and
@@ -93,7 +93,7 @@ bearer_env = "LOAF_HOOK_TOKEN"
   copies (`runs/<id>/work`), logs, and outputs remain ordinary files.
 - **Remote machine queue state:** Formal `1.x` uses
   `~/.local/share/loaf/queue-stable-v1/state.sqlite3`; development and RC use
-  `~/.local/share/loaf/queue-v2/state.sqlite3`. Both use **schema 4** with
+  `~/.local/share/loaf/queue-v2/state.sqlite3`. Both use **schema 5** with
   **2 tables** (`queue_owner`, `queue_requests`), storing GPU slot assignments
   (`slot_index`, `gpu_ids`) and `--idle-shutdown` policy.
 

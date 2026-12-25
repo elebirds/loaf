@@ -31,11 +31,11 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
         t.Fatal(err)
     }
     target := store.TargetID
-    request := queue.Request{FormatVersion: 1, ID: "q_old", RunID: "r_old", ProjectID: "project", TargetID: target, CreatedAt: time.Now().UTC()}
+    request := queue.Request{FormatVersion: 1, RunID: "r_old", ProjectID: "project", TargetID: target, CreatedAt: time.Now().UTC()}
     if _, err = store.Prepare(ctx, request, queue.Execution{Version: "v1.0.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
-    if _, err = store.Admit(ctx, request.ID); err != nil {
+    if _, err = store.Admit(ctx, request.RunID); err != nil {
         t.Fatal(err)
     }
     store.Close()
@@ -44,15 +44,15 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     if err != nil || store.TargetID != target {
         t.Fatal("new helper did not reuse the ledger", store, err)
     }
-    kept, err := store.Entry(ctx, request.ID)
+    kept, err := store.Run(ctx, request.RunID)
     if err != nil || kept.Execution.Version != "v1.0.0" {
         t.Fatal(kept, err)
     }
-    request.ID, request.RunID = "q_new", "r_new"
+    request.RunID = "r_new"
     if _, err = store.Prepare(ctx, request, queue.Execution{Version: "v1.1.0", Root: "/project", Args: []string{"true"}}); err != nil {
         t.Fatal(err)
     }
-    if _, err = store.Admit(ctx, request.ID); err != nil {
+    if _, err = store.Admit(ctx, request.RunID); err != nil {
         t.Fatal(err)
     }
     store.Close()
@@ -63,8 +63,8 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
         t.Fatal("old Coordinator lost its own ledger", err)
     }
     defer store.Close()
-    old, err := store.Entry(ctx, "q_old")
-    newer, nextErr := store.Entry(ctx, "q_new")
+    old, err := store.Run(ctx, "r_old")
+    newer, nextErr := store.Run(ctx, "r_new")
     if err != nil || nextErr != nil || old.Execution.Version != "v1.0.0" || newer.Execution.Version != "v1.1.0" {
         t.Fatal(old, newer, err, nextErr)
     }

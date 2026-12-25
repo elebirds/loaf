@@ -68,7 +68,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         return result, cleanupFault("CLEAN_NOT_CONFIRMED", nil)
     }
     // Unsubmitted preparations and canceled queue runs are eligible via remote no-start fence.
-    if ref.Submission == "preparing" && ref.QueueRequestID == "" {
+    if ref.Submission == "preparing" && ref.QueueTargetID == "" {
         result.Eligible = true
         return result, nil
     }
@@ -80,7 +80,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         }
         runner = prepared.Runner
     }
-    if ref.QueueRequestID != "" && ref.Submission != "submitted" && s.Runs.Queue != nil {
+    if ref.QueueTargetID != "" && ref.Submission != "submitted" && s.Runs.Queue != nil {
         admission, err := s.Runs.Queue.ObserveQueue(ctx, ref, batch)
         if err != nil {
             return result, cleanupFault(errorCode(err), err)
@@ -171,13 +171,13 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
     result.Eligible = true
     result.Forced = preview.Forced
     req := wire.Request{
-        FormatVersion:  wire.FormatVersion,
-        Version:        ref.Version,
-        Root:           ref.RemoteDir,
-        ProjectID:      ref.ProjectID,
-        RunID:          ref.ID,
-        QueueRequestID: ref.QueueRequestID,
-        Force:          preview.Forced,
+        FormatVersion: wire.FormatVersion,
+        Version:       ref.Version,
+        Root:          ref.RemoteDir,
+        ProjectID:     ref.ProjectID,
+        RunID:         ref.ID,
+        QueueTargetID: ref.QueueTargetID,
+        Force:         preview.Forced,
     }
     receipt, err := s.Remote.Clean(ctx, ref.Connection, runner, req, batch)
     if err != nil && preview.Forced && receipt == nil && ctx.Err() == nil && canFallbackForcedClean(err) {

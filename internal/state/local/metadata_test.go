@@ -2,15 +2,9 @@ package local
 
 import (
     "context"
-    "os"
-    "reflect"
     "slices"
-    "sync"
     "testing"
     "time"
-
-    "github.com/elebirds/loaf/internal/task"
-    "github.com/elebirds/loaf/internal/testutil"
 )
 
 func TestEqualAttemptTimesHaveStableOrder(t *testing.T) {
@@ -37,52 +31,23 @@ func TestEqualAttemptTimesHaveStableOrder(t *testing.T) {
     }
 }
 
-func TestRunMetadataIsSeparatePrivateImmutableAndConcurrent(t *testing.T) {
+func TestRunTagsAndKeyAreImmutable(t *testing.T) {
     store := testStore(t)
     ref := reference(1)
-    if _, err := store.Runs(ref.ProjectID); err != nil {
+    ref.JobKey, ref.Tags = "experiment", []string{"sweep"}
+    if err := store.SaveRun(t.Context(), ref); err != nil {
         t.Fatal(err)
     }
-    if _, err := os.Stat(store.Path); !os.IsNotExist(err) {
-        t.Fatal("read wrote state", err)
+    ref.JobKey = "new"
+    if err := store.SaveRun(t.Context(), ref); err == nil {
+        t.Fatal("changed frozen job key")
     }
-    ref.Submission = "uncertain"
-    ref.AttemptedAt = &ref.CreatedAt
-    if err := store.SaveRun(context.Background(), ref); err != nil {
-        t.Fatal(err)
+    ref.JobKey, ref.Tags = "experiment", nil
+    if err := store.SaveRun(t.Context(), ref); err == nil {
+        t.Fatal("changed frozen tags")
     }
-    original, err := store.Runs(ref.ProjectID)
-    if err != nil {
-        t.Fatal(err)
-    }
-    m := task.RunMetadata{Tags: []string{"seed1", "ablation", "seed1"}}
-    var wg sync.WaitGroup
-    for range 8 {
-        wg.Add(1)
-        go func() {
-            defer wg.Done()
-            if err := store.SaveRunMetadata(context.Background(), ref.ProjectID, ref.ID, m); err != nil {
-                t.Error(err)
-            }
-        }()
-    }
-    wg.Wait()
-    got, err := store.Run(ref.ProjectID, ref.ID)
-    if err != nil || !slices.Equal(got.Tags, []string{"ablation", "seed1"}) {
-        t.Fatal(got, err)
-    }
-    testutil.Private(t, store.Path, false)
-    after, _ := store.Runs(ref.ProjectID)
-    if len(after) != len(original) || after[0].ID != original[0].ID || after[0].Submission != original[0].Submission || !reflect.DeepEqual(after[0].Connection, original[0].Connection) {
-        t.Fatal("annotations changed locator identity")
-    }
-    if !slices.Equal(after[0].Tags, []string{"ablation", "seed1"}) {
-        t.Fatal("annotations not loaded on locator", after[0])
-    }
-    if err := store.SaveRunMetadata(context.Background(), ref.ProjectID, ref.ID, task.RunMetadata{Tags: []string{"replacement"}}); err == nil {
-        t.Fatal("replaced immutable labels")
-    }
-    if _, err := store.Runs(ref.ProjectID); err != nil {
-        t.Fatal("metadata corrupted locator access", err)
+    saved, err := store.FindJob(t.Context(), ref.ProjectID, "experiment")
+    if err != nil || saved.ID != ref.ID || !slices.Equal(saved.Tags, []string{"sweep"}) {
+        t.Fatal(saved, err)
     }
 }

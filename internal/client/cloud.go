@@ -30,7 +30,7 @@ func (c *Resources) localAccount(in CloudSelect) (string, cloud.Account, error) 
     if !ok {
         return name, account, fault.New("BAD_CONFIG", "cloud_account_unknown", nil)
     }
-    if in.Product != nil && !cloud.ValidProduct(*in.Product) {
+    if in.Product != nil && !cloud.ValidProductFor(account.Provider, *in.Product) {
         return name, account, cloudConfigError()
     }
     return name, account, nil
@@ -124,17 +124,60 @@ func (c *Resources) cloudCredentials(ctx context.Context, b cloud.Binding, showP
     if err != nil {
         return CloudCredentials{}, cloud.Failure(err)
     }
+    if rp, ok := p.(cloud.RuntimeProxy); ok {
+        proxy, err := rp.Proxy(ctx, b.Ref)
+        if err != nil {
+            return CloudCredentials{}, cloud.Failure(err)
+        }
+        result := CloudCredentials{
+            Instance: b.Ref,
+            Proxy:    &cloud.ProxyConnection{URL: proxy.URL, ExpiresAt: proxy.ExpiresAt},
+        }
+        if showPassword {
+            tok := proxy.Token
+            result.ProxyToken = &tok
+        }
+        return result, nil
+    }
     conn, err := p.Connection(ctx, b.Ref)
     if err != nil {
         return CloudCredentials{}, cloud.Failure(err)
     }
-    result := CloudCredentials{Instance: b.Ref, Connection: conn}
+    result := CloudCredentials{Instance: b.Ref, Connection: &conn}
     if showPassword {
         password := conn.Password
         result.Password = &password
     }
     result.Connection.Password = ""
     return result, nil
+}
+
+// CloudKeepAlive runs an explicit, deadline-bounded foreground keep-alive loop.
+func (c *Resources) CloudKeepAlive(ctx context.Context, in CloudKeepAliveInput, approve ApproveCloud) (cloud.KeepAliveSummary, error) {
+    b, err := c.binding(in.Select, in.ID)
+    if err != nil {
+        return cloud.KeepAliveSummary{}, err
+    }
+    if in.ReleaseOnExit {
+        if err := approveCloud(ctx, in.Yes, approve, CloudApproval{
+            Operation:         "release",
+            InstanceID:        b.Ref.ID,
+            Account:           b.Ref.Account,
+            Product:           b.Ref.Product,
+            Target:            in.ID,
+            ReleaseOnExit:     true,
+            KeepAliveDuration: in.Duration,
+        }); err != nil {
+            return cloud.KeepAliveSummary{Instance: b.Ref}, err
+        }
+    }
+    return c.Cloud.KeepAlive(ctx, cloud.KeepAliveInput{
+        Binding:       b,
+        Duration:      in.Duration,
+        Interval:      in.Interval,
+        ReleaseOnExit: in.ReleaseOnExit,
+        Progress:      in.Progress,
+    })
 }
 
 func approveCloud(ctx context.Context, yes bool, approve ApproveCloud, request CloudApproval) error {
@@ -301,6 +344,9 @@ func (c *Resources) CloudResize(ctx context.Context, in CloudResizeInput, approv
     b, err := c.binding(in.Select, in.ID)
     if err != nil {
         return cloud.Receipt{}, err
+    }
+    if b.Ref.Provider == "colab" {
+        return cloud.Receipt{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_operation_unsupported", nil)
     }
     var cap *cloud.Money
     if in.MaxStorageDailyPrice != nil {

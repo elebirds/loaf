@@ -32,6 +32,9 @@ type CloudApproval struct {
     WaitGPU                             time.Duration
     Continuous                          bool
     NoGPU, Replace, ReleaseSource       bool
+    ReleaseOnExit                       bool
+    KeepAliveDuration                   time.Duration
+    AccountInfo                         *cloud.AccountInfo
     Plan                                *cloud.Plan
 }
 
@@ -153,11 +156,24 @@ type CloudAcquisition struct {
     Observation *cloud.SearchResult `json:"observation,omitempty"`
 }
 
-// CloudCredentials exposes a password only for an explicit reveal request.
+// CloudCredentials exposes a password or runtime proxy token only on explicit reveal.
 type CloudCredentials struct {
-    Instance   cloud.Ref        `json:"instance"`
-    Connection cloud.Connection `json:"connection"`
-    Password   *string          `json:"password,omitempty"`
+    Instance   cloud.Ref              `json:"instance"`
+    Connection *cloud.Connection      `json:"connection,omitempty"`
+    Password   *string                `json:"password,omitempty"`
+    Proxy      *cloud.ProxyConnection `json:"proxy,omitempty"`
+    ProxyToken *string                `json:"proxy_token,omitempty"`
+}
+
+// CloudKeepAliveInput configures an explicit, time-bounded foreground keep-alive loop.
+type CloudKeepAliveInput struct {
+    Select        CloudSelect
+    ID            string
+    Duration      time.Duration
+    Interval      time.Duration
+    ReleaseOnExit bool
+    Yes           bool
+    Progress      func(cloud.Event) error
 }
 
 // AcquisitionResult preserves progress at an interrupted application boundary.
@@ -178,6 +194,8 @@ type PowerResult struct {
 // LoginInput describes explicit login preferences; absence retains existing account settings.
 type LoginInput struct {
     Name, Username                                            string
+    Provider, QuotaProject, OAuthClientFile                   string
+    FromColabCLI, NoBrowser                                   bool
     PhoneArea, CredentialStore, Product                       *string
     PasswordStdin, Prompt, Verify, Remember, Replace, Default bool
 }
@@ -188,16 +206,21 @@ type LoginPrompts struct {
     Password      func(context.Context) ([]byte, error)
     Verification  func(context.Context) ([]byte, error)
     StdinPassword func(context.Context) ([]byte, error)
+    OAuthCode     func(context.Context, string) (string, error)
+    NotifyURL     func(string)
 }
 
 // LoginResult describes the stored authentication identity without secret material.
 type LoginResult struct {
-    Account    string         `json:"account"`
-    Identity   cloud.Identity `json:"identity"`
-    Store      string         `json:"credential_store"`
-    Remembered bool           `json:"password_remembered"`
-    Standard   bool           `json:"standard"`
-    Pro        *bool          `json:"pro,omitempty"`
+    Account      string         `json:"account"`
+    Provider     string         `json:"provider,omitempty"`
+    Product      string         `json:"product,omitempty"`
+    QuotaProject string         `json:"quota_project,omitempty"`
+    Identity     cloud.Identity `json:"identity"`
+    Store        string         `json:"credential_store"`
+    Remembered   bool           `json:"password_remembered"`
+    Standard     bool           `json:"standard"`
+    Pro          *bool          `json:"pro,omitempty"`
 }
 
 // LogoutResult confirms erasure of the selected credential entry.

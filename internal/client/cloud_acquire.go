@@ -121,6 +121,9 @@ func (c *Resources) searchProvider(ctx context.Context, in CloudSearchInput) (cl
     if err != nil {
         return nil, plan, err
     }
+    if a.Provider == "colab" {
+        return nil, plan, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_operation_unsupported", nil)
+    }
     plan.Product = selectedProduct(in.Select, a, plan.Product)
     plan.AutoDL.Compatibility = in.Plan.Compatibility
     plan.AutoDL.Name = in.Plan.ImageName
@@ -202,29 +205,51 @@ func (c *Resources) planAcquisition(ctx context.Context, in CloudAcquireInput, c
     if err != nil {
         return out, err
     }
-    plan, err := c.resolveResourcePlan(in.Plan, layers, defaults...)
-    if err != nil {
-        return out, err
-    }
     if in.CloneFrom == nil {
         name, account, err := c.localAccount(in.Select)
         if err != nil {
             return out, err
         }
         out.name, out.account = name, account
-        plan.Product = selectedProduct(in.Select, account, plan.Product)
-        if !cloud.ValidProduct(plan.Product) {
-            return out, cloudConfigError()
+        if account.Provider == "colab" {
+            if !in.RemoteBaseExplicit && (in.RemoteBase == "" || in.RemoteBase == DefaultRemoteBase) {
+                out.remoteBase = ColabRemoteBase
+            }
+            if account.DefaultProduct != "" {
+                p := account.DefaultProduct
+                defaults = append([]cloud.Profile{{Product: &p}}, defaults...)
+            }
         }
-        plan.AutoDL.Name, plan.AutoDL.Compatibility = in.Plan.ImageName, in.Plan.Compatibility
-    } else {
-        source, err := c.cloneBinding(in, plan.Product)
+        plan, err := c.resolveResourcePlan(in.Plan, layers, defaults...)
         if err != nil {
             return out, err
         }
-        out.name, out.account, out.source = source.Ref.Account, source.Settings, &source
-        plan.Product = source.Ref.Product
+        plan.Product = selectedProduct(in.Select, account, plan.Product)
+        if !cloud.ValidProductFor(account.Provider, plan.Product) {
+            return out, cloudConfigError()
+        }
+        plan.AutoDL.Name, plan.AutoDL.Compatibility = in.Plan.ImageName, in.Plan.Compatibility
+        if in.DataDiskGB != 0 {
+            if in.Plan.Explicit.AutoDL.ExpandDataDiskGB != nil {
+                return out, fault.Invalid("--data-disk", "conflicting_arguments", "cloud_disk_conflict")
+            }
+            plan.AutoDL.ExpandDataDiskGB = 0
+        }
+        plan.DataDiskGB, plan.Shutdown = in.DataDiskGB, in.Shutdown
+        applyOffer(&plan, in)
+        out.plan, out.layers = plan, layers
+        return out, nil
     }
+    plan, err := c.resolveResourcePlan(in.Plan, layers, defaults...)
+    if err != nil {
+        return out, err
+    }
+    source, err := c.cloneBinding(in, plan.Product)
+    if err != nil {
+        return out, err
+    }
+    out.name, out.account, out.source = source.Ref.Account, source.Settings, &source
+    plan.Product = source.Ref.Product
     if in.DataDiskGB != 0 {
         if in.Plan.Explicit.AutoDL.ExpandDataDiskGB != nil {
             return out, fault.Invalid("--data-disk", "conflicting_arguments", "cloud_disk_conflict")
@@ -366,12 +391,22 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
     if err = cloud.ValidateAcquisition(plan, a.Credential.Mode); err != nil {
         return result, err
     }
-    if (plan.Continuous || plan.OfferID != "") && plan.Clone == nil {
+    if a.Provider == "autodl" && (plan.Continuous || plan.OfferID != "") && plan.Clone == nil {
         if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, true, true); err != nil {
             return result, err
         }
     }
-    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "acquire", Plan: &plan, Account: name, Product: plan.Product, Target: in.Name, Replace: in.Replace, ReleaseSource: in.ReleaseSource}); err != nil {
+    var accountInfo *cloud.AccountInfo
+    if a.Provider == "colab" {
+        if p, openErr := c.Cloud.Open(ctx, name, a, plan.Product); openErr == nil {
+            if insp, ok := p.(cloud.AccountInspector); ok {
+                if info, infoErr := insp.AccountInfo(ctx); infoErr == nil {
+                    accountInfo = &info
+                }
+            }
+        }
+    }
+    if err = approveCloud(ctx, in.Yes, approve, CloudApproval{Operation: "acquire", Plan: &plan, Account: name, Product: plan.Product, Target: in.Name, Replace: in.Replace, ReleaseSource: in.ReleaseSource, AccountInfo: accountInfo}); err != nil {
         return result, err
     }
     if notify.URL != "" {
@@ -391,7 +426,7 @@ func (c *Resources) CloudAcquire(ctx context.Context, in CloudAcquireInput, appr
             _ = webhook.Send(send, nil, notify, payload)
         }()
     }
-    if plan.Clone == nil {
+    if a.Provider == "autodl" && plan.Clone == nil {
         explicitImage := in.Plan.Explicit.AutoDL.Image != nil || in.Plan.Explicit.AutoDL.PrivateImageUUID != nil
         if err := c.populateImageCompatibility(ctx, name, a, nil, &plan, false, explicitImage); err != nil {
             return result, err

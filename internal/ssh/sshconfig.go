@@ -213,6 +213,10 @@ func RenderConfig(targets map[string]config.Target, loafBin string) string {
     }
     names := make([]string, 0, len(targets))
     for name := range targets {
+        target := targets[name]
+        if target.Cloud != nil && target.Cloud.Ref.Provider == "colab" {
+            continue
+        }
         if config.ValidName(name) {
             names = append(names, name)
         }

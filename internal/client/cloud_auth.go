@@ -18,7 +18,7 @@ func (r *Resources) Login(ctx context.Context, input LoginInput, policy CallPoli
     if err := ctx.Err(); err != nil {
         return result, err
     }
-    if !config.ValidName(input.Name) || r.Auth == nil || r.Config == nil || input.Product != nil && !cloud.ValidProduct(*input.Product) {
+    if !config.ValidName(input.Name) || r.Auth == nil || r.Config == nil {
         return result, fault.New("BAD_CONFIG", "cloud_config", nil)
     }
     if input.PasswordStdin && input.Prompt {
@@ -27,6 +27,17 @@ func (r *Resources) Login(ctx context.Context, input LoginInput, policy CallPoli
     var previous *cloud.Account
     if old, ok := r.Settings.Cloud.Accounts[input.Name]; ok {
         previous = &old
+    }
+    provider := strings.TrimSpace(input.Provider)
+    if provider == "" {
+        if previous != nil {
+            provider = previous.Provider
+        } else {
+            provider = "autodl"
+        }
+    }
+    if !cloud.ValidProvider(provider) || input.Product != nil && !cloud.ValidProductFor(provider, *input.Product) {
+        return result, fault.New("BAD_CONFIG", "cloud_config", nil)
     }
     source := ""
     if input.CredentialStore != nil {
@@ -43,6 +54,50 @@ func (r *Resources) Login(ctx context.Context, input LoginInput, policy CallPoli
     }
     if !cloud.ValidCredentialStore(source) {
         return result, fault.New("BAD_CONFIG", "cloud_config", nil)
+    }
+    if provider == "colab" {
+        if input.QuotaProject != "" {
+            probe := cloud.Account{Provider: "colab", DefaultProduct: "api", QuotaProject: input.QuotaProject, Credential: cloud.CredentialRef{Mode: "adc"}}
+            if probe.Validate() != nil {
+                return result, fault.New("BAD_CONFIG", "cloud_config", nil)
+            }
+        }
+        if input.NoBrowser && (policy.Batch || prompts.OAuthCode == nil) {
+            return result, fault.New("BAD_CONFIG", "cloud_oauth_code_required", nil)
+        }
+        prod := ""
+        if input.Product != nil {
+            prod = *input.Product
+        }
+        account, tok, err := r.Auth.SignInOAuth(ctx, cloud.OAuthLoginInput{
+            Provider:        "colab",
+            Product:         prod,
+            QuotaProject:    input.QuotaProject,
+            OAuthClientFile: input.OAuthClientFile,
+            FromColabCLI:    input.FromColabCLI,
+            NoBrowser:       input.NoBrowser,
+            PromptCode:      prompts.OAuthCode,
+            NotifyURL:       prompts.NotifyURL,
+        }, previous, cloud.LoginOptions{Store: source, Replace: input.Replace}, func(account cloud.Account) error {
+            return r.Config.SaveLogin(ctx, input.Name, account, previous, input.Default)
+        })
+        if err != nil {
+            return result, cloud.Failure(err)
+        }
+        result = LoginResult{
+            Account:      input.Name,
+            Provider:     "colab",
+            Product:      account.DefaultProduct,
+            QuotaProject: account.QuotaProject,
+            Store:        source,
+            Identity:     tok.Identity,
+        }
+        settings, err := r.Config.Load()
+        if err != nil {
+            return result, err
+        }
+        r.Settings = settings
+        return result, nil
     }
     in := cloud.LoginInput{Username: input.Username, PhoneArea: "+86"}
     if input.PhoneArea != nil {

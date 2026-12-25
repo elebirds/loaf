@@ -30,6 +30,9 @@ func (c *Resources) CloudPreview(ctx context.Context, in CloudAcquireInput) (Clo
         return checkAcquisitionTarget(c.Settings.Targets, in)
     })
     out.Account, out.AuthMode = local.name, local.account.Credential.Mode
+    if local.account.Provider == "colab" {
+        out.PendingChecks = []string{"eligibility", "capacity", "proxy"}
+    }
     if err != nil {
         return out, err
     }
@@ -88,7 +91,10 @@ func (c *Resources) resourceSources(layers []resourceLayer, plan cloud.Plan) map
     for _, layer := range layers {
         profileSources(reflect.ValueOf(layer.profile), "", layer.name, sources)
     }
-    if c.Settings.Cloud.Safety.MaxComputeHourlyPrice != "" {
+    if c.Settings.Cloud.Safety.MinCCUBalance != nil && plan.Colab.MinCCUBalance != nil && *plan.Colab.MinCCUBalance >= *c.Settings.Cloud.Safety.MinCCUBalance {
+        sources["colab.min_ccu_balance"] = "user cloud.safety"
+    }
+    if cloud.ProviderForProduct(plan.Product) != "colab" && c.Settings.Cloud.Safety.MaxComputeHourlyPrice != "" {
         ceiling, _ := cloud.ParseMoney(c.Settings.Cloud.Safety.MaxComputeHourlyPrice, "CNY")
         if plan.Requirements.MaxComputeHourlyPrice != nil && !cloud.Less(*plan.Requirements.MaxComputeHourlyPrice, ceiling) {
             sources["max_compute_hourly_price"] = "user cloud.safety"

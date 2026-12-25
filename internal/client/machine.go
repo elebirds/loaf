@@ -41,6 +41,9 @@ func (c *Machines) Exec(ctx context.Context, in ExecInput, streams Streams) (Exe
     if err != nil {
         return ExecResult{}, err
     }
+    if target.Cloud != nil && target.Cloud.Ref.Provider == "colab" {
+        return ExecResult{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+    }
     settings := []config.ExecSettings{c.Settings.Exec, file.Exec}
     if in.CWD != nil {
         settings = append(settings, config.ExecSettings{CWD: in.CWD})
@@ -66,6 +69,9 @@ func (c *Machines) SSH(ctx context.Context, target string, streams Streams) erro
     if err != nil {
         return err
     }
+    if machine.Cloud != nil && machine.Cloud.Ref.Provider == "colab" {
+        return fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+    }
     if c.Operations == nil {
         return fault.New("SSH_FAILED", "ssh_missing", nil)
     }
@@ -84,6 +90,9 @@ func (c *Machines) Forward(ctx context.Context, target string, remote int, local
     name, machine, _, _, err := c.machine(ctx, target)
     if err != nil {
         return err
+    }
+    if machine.Cloud != nil && machine.Cloud.Ref.Provider == "colab" {
+        return fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
     }
     if c.Operations == nil {
         return fault.New("SSH_FAILED", "ssh_missing", nil)
@@ -108,9 +117,15 @@ func (c *Machines) SSHConfig(ctx context.Context, write bool) (SSHConfigResult, 
         return SSHConfigResult{}, fault.Wrap("OPERATION_CANCELED", "operation_canceled", err)
     }
     content := renderSSHConfig(c.Settings.Targets)
+    sshTargets := 0
+    for _, t := range c.Settings.Targets {
+        if t.Cloud == nil || t.Cloud.Ref.Provider != "colab" {
+            sshTargets++
+        }
+    }
     result := SSHConfigResult{
         Content: content,
-        Targets: len(c.Settings.Targets),
+        Targets: sshTargets,
     }
     if !write {
         return result, nil

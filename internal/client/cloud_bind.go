@@ -22,6 +22,8 @@ const (
     DefaultRemoteBase = "~/.local/share/loaf/projects"
     // AutoDLRemoteBase is preferred automatically on AutoDL instances when /root/autodl-tmp is writable.
     AutoDLRemoteBase = "/root/autodl-tmp/loaf/projects"
+    // ColabRemoteBase is the default managed directory label for Colab runtimes.
+    ColabRemoteBase = "/content/loaf/projects"
 
     maxReadyTimeout = 10 * time.Minute
     // DefaultCloneReadyTimeout is the recommended readiness timeout for clone data-disk copies.
@@ -203,7 +205,7 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
             return result, fault.New("BAD_CONFIG", "target_exists", map[string]any{"Target": name})
         }
     }
-    if c.Operations == nil {
+    if b.Ref.Provider != "colab" && c.Operations == nil {
         return result, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     window := ready
@@ -284,51 +286,87 @@ func (c *Resources) bindCloud(ctx context.Context, name string, b cloud.Binding,
             if e := emit(stage, nil, nil); e != nil {
                 return result, e
             }
-            probeArgs := []string{"/bin/true"}
-            var probeOut limitedBuffer
-            var stdout io.Writer = io.Discard
-            if autoDetect && b.Ref.Provider == "autodl" {
-                probeArgs = []string{"/bin/sh", "-c", autoDLProbeScript}
-                probeOut.limit = 4096
-                stdout = &probeOut
-            }
-            probe, stop := context.WithTimeout(deadline, 10*time.Second)
-            _, failure = c.Operations.Exec(probe, target, ssh.ExecInput{Args: probeArgs, Batch: true}, nil, stdout, io.Discard)
-            retry := retryableReadiness(failure) || errors.Is(probe.Err(), context.DeadlineExceeded) && deadline.Err() == nil
-            stop()
-            if ctx.Err() != nil {
-                return result, ctx.Err()
-            }
-            if failure == nil {
-                if autoDetect && b.Ref.Provider == "autodl" && hasMarkerLine(probeOut.String(), autoDLTmpMarker) {
-                    target.RemoteBase = AutoDLRemoteBase
+            if rp, isProxy := provider.(cloud.RuntimeProxy); isProxy && b.Ref.Provider == "colab" {
+                probe, stop := context.WithTimeout(deadline, 15*time.Second)
+                _, failure = rp.Proxy(probe, b.Ref)
+                failure = cloud.Failure(failure)
+                retry := retryableReadiness(failure) || errors.Is(probe.Err(), context.DeadlineExceeded) && deadline.Err() == nil
+                stop()
+                if ctx.Err() != nil {
+                    return result, ctx.Err()
                 }
-                // The alias may have changed during the wait. An idempotent
-                // rebind may only replace the same binding without --replace.
-                latest, err := c.Config.Load()
-                if err != nil {
-                    return result, err
-                }
-                prev, exists := latest.Targets[name]
-                sameBinding := prev.Cloud != nil && *prev.Cloud == b
-                if err := c.Config.Add(ctx, name, target, replace || sameBinding); err != nil {
-                    return result, err
-                }
-                if exists {
-                    if prev.Cloud == nil || prev.Cloud.Ref != b.Ref {
+                if failure == nil {
+                    if target.RemoteBase == DefaultRemoteBase {
+                        target.RemoteBase = ColabRemoteBase
+                    }
+                    latest, err := c.Config.Load()
+                    if err != nil {
+                        return result, err
+                    }
+                    prev, exists := latest.Targets[name]
+                    sameBinding := prev.Cloud != nil && *prev.Cloud == b
+                    if err := c.Config.Add(ctx, name, target, replace || sameBinding); err != nil {
+                        return result, err
+                    }
+                    if exists && (prev.Cloud == nil || prev.Cloud.Ref != b.Ref) {
                         delete(latest.RunModes, name)
                     }
-                    refreshManagedSSHConfig(c.Config, c.HomeDir)
+                    latest.Targets[name] = target
+                    c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
+                    result.RemoteBase = target.RemoteBase
+                    result.Status = "ready"
+                    return result, nil
                 }
-                latest.Targets[name] = target
-                c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
-                result.RemoteBase = target.RemoteBase
-                result.Status = "ready"
-                result.SSHKeyAuthorized = c.authorizeDefaultSSHKey(deadline, target)
-                return result, nil
-            }
-            if !retry {
-                return result, readinessFailure(failure)
+                if !retry {
+                    return result, readinessFailure(failure)
+                }
+            } else {
+                probeArgs := []string{"/bin/true"}
+                var probeOut limitedBuffer
+                var stdout io.Writer = io.Discard
+                if autoDetect && b.Ref.Provider == "autodl" {
+                    probeArgs = []string{"/bin/sh", "-c", autoDLProbeScript}
+                    probeOut.limit = 4096
+                    stdout = &probeOut
+                }
+                probe, stop := context.WithTimeout(deadline, 10*time.Second)
+                _, failure = c.Operations.Exec(probe, target, ssh.ExecInput{Args: probeArgs, Batch: true}, nil, stdout, io.Discard)
+                retry := retryableReadiness(failure) || errors.Is(probe.Err(), context.DeadlineExceeded) && deadline.Err() == nil
+                stop()
+                if ctx.Err() != nil {
+                    return result, ctx.Err()
+                }
+                if failure == nil {
+                    if autoDetect && b.Ref.Provider == "autodl" && hasMarkerLine(probeOut.String(), autoDLTmpMarker) {
+                        target.RemoteBase = AutoDLRemoteBase
+                    }
+                    // The alias may have changed during the wait. An idempotent
+                    // rebind may only replace the same binding without --replace.
+                    latest, err := c.Config.Load()
+                    if err != nil {
+                        return result, err
+                    }
+                    prev, exists := latest.Targets[name]
+                    sameBinding := prev.Cloud != nil && *prev.Cloud == b
+                    if err := c.Config.Add(ctx, name, target, replace || sameBinding); err != nil {
+                        return result, err
+                    }
+                    if exists {
+                        if prev.Cloud == nil || prev.Cloud.Ref != b.Ref {
+                            delete(latest.RunModes, name)
+                        }
+                        refreshManagedSSHConfig(c.Config, c.HomeDir)
+                    }
+                    latest.Targets[name] = target
+                    c.Settings.Targets, c.Settings.RunModes = latest.Targets, latest.RunModes
+                    result.RemoteBase = target.RemoteBase
+                    result.Status = "ready"
+                    result.SSHKeyAuthorized = c.authorizeDefaultSSHKey(deadline, target)
+                    return result, nil
+                }
+                if !retry {
+                    return result, readinessFailure(failure)
+                }
             }
         }
         if ready == 0 || deadline.Err() != nil || (clone != nil && waited >= ready) {

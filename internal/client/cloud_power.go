@@ -55,6 +55,9 @@ func (c *Resources) CloudPower(ctx context.Context, in CloudPowerInput, approve 
 
 func (c *Resources) power(ctx context.Context, in CloudPowerInput, b cloud.Binding, check func(context.Context) error, approve ApproveCloud) (result PowerResult, err error) {
     result.Reference = b.Ref
+    if b.Ref.Provider == "colab" {
+        return result, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_operation_unsupported", nil)
+    }
     waiting := in.WaitGPU > 0 || in.Continuous
     priced := waiting || in.MaxComputeHourlyPrice != nil
     if c.Cloud == nil || in.Wait < 0 || in.Wait > 30*time.Minute || in.NoGPU && !in.Start {
@@ -225,6 +228,9 @@ func (c *Resources) CloudRestart(ctx context.Context, in CloudPowerInput, approv
     b, err := c.binding(in.Select, in.ID)
     if err != nil {
         return cloud.Receipt{}, err
+    }
+    if b.Ref.Provider == "colab" {
+        return cloud.Receipt{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_operation_unsupported", nil)
     }
     q, err := c.restartQuote(ctx, b, in.MaxComputeHourlyPrice)
     if err != nil {

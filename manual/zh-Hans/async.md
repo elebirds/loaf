@@ -43,13 +43,13 @@ A 跑完后，B 可以接着使用显卡，A 的 Agent 同时分析结果。会�
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
-loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m --webhook https://hooks.example/loaf
+loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
 ```
 
 - `--slots` 设置机器上允许同时执行的队列任务槽位数（1–64）。
 - `--gpus` 指定队列管理的 GPU ID 列表；省略时远端 helper 会通过 `nvidia-smi` 自动探测 NVIDIA GPU。
 - `--gpus-per-slot` 默认取 `max(1, len(gpus)/slots)`（整数除法）。有 GPU 时，每槽卡数不能超过卡池大小。若 `slots * gpus_per_slot <= len(gpus)`，各槽位互不共享 GPU；超出时按 GPU 列表循环分配，让各卡均衡分担槽位。派发时选择空闲的 `slot_index`（`0..slots-1`）并设置该槽的 `CUDA_VISIBLE_DEVICES`，但不覆盖 `[run.env]` 或 `run -e` 的显式设置。无 GPU 时仅限制并发数。
-- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，尚未完成的入队准备、同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时；`queue enable --webhook ""` 只清除 Webhook。
+- `--idle-shutdown <时长>` 启用空闲自动关机。即使队列看似为空，尚未完成的入队准备、同步、上传或直连 Supervisor 持有的 Loaf 活动锁也会阻止关机。达到空闲时长且可以关机时，Coordinator 发送已配置的 Webhook，再次检查队列后执行关机。`queue enable --idle-shutdown 0s` 关闭计时。
 
 同一 SSH 用户／主机下的多个项目与别名共享这份容量账本。直接提交（`loaf run --direct`）和外部 SSH 进程不经过协作队列限流。
 
@@ -85,10 +85,10 @@ loaf queue resume --target gpu
 loaf queue reset --target gpu
 ```
 
-- `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与活跃／最近请求，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含实时计算的 FIFO `position`（从 1 开始）和 `ahead`（前面还有几条排队请求，首条为 0）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。
+- `queue list` 返回容量配置（`slots`、`gpus`、`gpus_per_slot`、`reserved`、`queued`、`paused`、`idle_shutdown_millis`、`coordinator_running`）与正在占用槽位和排队的任务、所属项目和 Run ID，已分配时包含 `slot_index` 和 `gpu_ids`。排队请求还包含实时计算的 FIFO `position`（从 1 开始）。Runner 的单任务 `show` 查询也返回这些字段，可在实时 `status` 和 `logs` 的 `data.queue` 读取。历史任务见 `loaf status`。
 - `queue pause` 暂停新派发，不影响已在运行的任务；`queue resume` 唤醒 Coordinator 继续按 FIFO 派发。
-- Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。重启后，若 `queued > 0` 且未暂停，`queue list`（及内部机器队列 `status` 探测）会尝试启动缺失的 Coordinator；单任务状态或日志查询不会唤醒它。
-- 在**克隆机**上，机器级查询和 `queue enable` 仅在没有占位、排队或准备中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队与准备请求，保留历史且不重放这些请求。
+- Coordinator 通过 `SIGUSR1` 唤醒，发信号前根据 `coordinator.pid` 与 `coordinator.lock` 验证进程。未启用空闲关机时，空闲 5 分钟后退出。查询不会启动调度或重绑账本。重启后若仍有任务，请执行 `queue resume`。
+- 在**克隆机**上，`queue enable` 仅在没有占位、排队或准备中的请求时自动重绑；否则返回 `QUEUE_IDENTITY_MISMATCH`。在克隆机执行 `queue reset` 可显式接管账本：以 `reason_code: "HOST_REBOUND"` 关闭源机遗留的占位，取消源机的排队与准备请求，保留历史且不重放这些请求。
 - 在**原主机**上，`queue reset` 保留排队与准备中的工作。存在正在派发的请求、存活的 Supervisor 或任务进程组、以及未确认的启动时，返回 `QUEUE_CAPACITY_BUSY`，不会释放占位。
 
 ## 取消排队任务与清理数据
@@ -146,7 +146,7 @@ loaf run --target gpu --auto-stop -- python3 train.py
 
 Loaf 提供极简无状态 JSON Webhook，无需本地常驻 Bridge 守护进程或投递数据库。
 
-在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。`run` 使用该配置。`queue enable --webhook` 可单独指定队列通知地址。
+在用户配置 `~/.config/loaf/config.toml` 中为 `run` 和 `queue enable` 设置通知地址。每次 `queue enable` 都应用当前通知配置，未配置时会清除已保存的队列通知地址。
 
 ```toml
 # ~/.config/loaf/config.toml

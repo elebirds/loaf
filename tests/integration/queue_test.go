@@ -242,14 +242,13 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     }
     for i, run := range runs[2:] {
         request := pending[run.ID]
-        if request.RunID != run.ID || request.Position == nil || *request.Position != i+1 ||
-            request.Ahead == nil || *request.Ahead != i {
-            t.Fatalf("queued request %s: want position=%d ahead=%d, got %+v", run.ID, i+1, i, request)
+        if request.RunID != run.ID || request.Position == nil || *request.Position != i+1 {
+            t.Fatalf("queued request %s: want position=%d, got %+v", run.ID, i+1, request)
         }
     }
     logs := runCLI(t, projA, "logs", runs[2].ID, "--json")
     if logs.Status != "queued" || logs.Reason != "" || logs.QueueState() != "queued" ||
-        logs.Queue.Position == nil || *logs.Queue.Position != 1 || logs.Queue.Ahead == nil || *logs.Queue.Ahead != 0 {
+        logs.Queue.Position == nil || *logs.Queue.Position != 1 {
         t.Fatalf("logs did not report the undispatched run and its position: %+v", logs)
     }
 
@@ -270,6 +269,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     }
     clean(canceledRun.ID)
 
+    attempts := make(map[string]*time.Time)
     f.shell(`touch "$HOME/fifo-release"`)
     for i, project := range projects {
         for j := i; j < len(runs); j += len(projects) {
@@ -278,6 +278,7 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
                 view.Pull == nil || view.Pull.Destination == "" {
                 t.Fatalf("%s did not pull its own successful run: %+v", project, view)
             }
+            attempts[view.ID] = view.Queue.AttemptedAt
             file := filepath.Join(project, "loaf-results", view.ID, "outputs", "result.txt")
             payload, err := os.ReadFile(file)
             marker, gpu, found := strings.Cut(strings.TrimSpace(string(payload)), ":")
@@ -292,10 +293,6 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
 
     // Two slots may finish in either order. Launch attempts, not completion
     // times, must follow the shared admission order.
-    attempts := make(map[string]*time.Time)
-    for _, request := range queueCLI(t, projB, "list").Requests {
-        attempts[request.RunID] = request.AttemptedAt
-    }
     var previous time.Time
     for _, run := range runs {
         at := attempts[run.ID]

@@ -174,7 +174,6 @@ type queueEnableCommand struct {
     GPUs         csvList        `name:"gpus" help:"flag_queue_gpus" value-type:"csv" ux-group:"common"`
     GPUsPerSlot  *int           `name:"gpus-per-slot" help:"flag_queue_gpus_per_slot" ux-group:"common"`
     IdleShutdown *time.Duration `help:"flag_queue_idle_shutdown" value-type:"duration" ux-group:"advanced"`
-    Webhook      *string        `help:"flag_queue_webhook" config:"notify.webhook" ux-group:"advanced"`
 }
 
 type cloudCommand struct {

@@ -311,13 +311,13 @@ func TestQueueEnableKeepsIdleShutdownAndWebhookIndependent(t *testing.T) {
     file := filepath.Join(directory, "webhook.json")
     const url = "https://example.invalid/idle"
     call(queue.Command{WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(60000))})
-    res := call(queue.Command{IdleShutdownMillis: new(int64(0))})
+    res := call(queue.Command{WebhookURL: url, WebhookBearer: "keep-me", IdleShutdownMillis: new(int64(0))})
     if cfg := loadQueueWebhook(directory); cfg.URL != url || cfg.Bearer != "keep-me" || res.Status.IdleShutdownMillis != 0 {
         t.Fatalf("disabling shutdown changed webhook or left shutdown enabled: %+v %+v", cfg, res.Status)
     }
-    call(queue.Command{IdleShutdownMillis: new(int64(45000))})
+    call(queue.Command{WebhookURL: url, IdleShutdownMillis: new(int64(45000))})
     for range 2 { // Explicit clear also succeeds if the file is already absent.
-        res = call(queue.Command{ClearWebhook: true})
+        res = call(queue.Command{})
         if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) || res.Status.IdleShutdownMillis != 45000 {
             t.Fatalf("clearing webhook did not remove it or changed shutdown policy: %+v %v", res.Status, err)
         }
@@ -365,7 +365,7 @@ func TestQueueEnableDerivesGPUsPerSlot(t *testing.T) {
     }
 }
 
-func TestQueueStatusAndListRebindAnIdleCloneButShowDoesNot(t *testing.T) {
+func TestQueueQueriesCannotAdoptClones(t *testing.T) {
     for _, action := range []string{"status", "list"} {
         t.Run(action, func(t *testing.T) {
             dir, donor, store := queueFixture(t)
@@ -391,19 +391,14 @@ func TestQueueStatusAndListRebindAnIdleCloneButShowDoesNot(t *testing.T) {
             if _, err := call("show"); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
                 t.Fatalf("per-run show adopted an idle clone: %v", err)
             }
-            res, err := call(action)
-            if err != nil || res.Status == nil || res.Status.TargetID != store.TargetID {
-                t.Fatalf("idle clone was not adopted with the same ledger identity: %+v %v", res, err)
-            }
-            res, err = call("show")
-            if err != nil || res.Request == nil || res.Request.State != "canceled" {
-                t.Fatalf("history lost after clone rebind: %+v %v", res, err)
+            if _, err := call(action); err == nil || err.Error() != "QUEUE_IDENTITY_MISMATCH" {
+                t.Fatalf("query adopted idle clone: %v", err)
             }
         })
     }
 }
 
-func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T) {
+func TestQueueOnlyResumeWakesBacklog(t *testing.T) {
     for _, action := range []string{"status", "list"} {
         t.Run(action, func(t *testing.T) {
             dir, identity, store := queueFixture(t)
@@ -418,9 +413,6 @@ func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T)
             starts := 0
             start := func(root string) error {
                 starts++
-                if starts == 1 { // A failed wake must not turn a successful status read into an error.
-                    return errors.New("QUEUE_COORDINATOR_UNCONFIRMED")
-                }
                 lock, err := queueOwnerLock(root, true)
                 if err == nil {
                     t.Cleanup(func() { lock.Close() })
@@ -448,14 +440,13 @@ func TestQueueMachineQueriesWakeBacklogButNotPausedOrPerRunQueries(t *testing.T)
             if _, err := store.SetPaused(ctx, false); err != nil {
                 t.Fatal(err)
             }
-            if call(action).CoordinatorRunning || starts != 1 {
-                t.Fatalf("did not attempt to wake backlog: starts=%d", starts)
+            if call(action).CoordinatorRunning || starts != 0 {
+                t.Fatal("read restarted dispatch")
             }
-            if !call(action).CoordinatorRunning || starts != 2 {
-                t.Fatalf("status did not reflect successful wake: starts=%d", starts)
-            }
-            if !call(action).CoordinatorRunning || starts != 2 {
-                t.Fatalf("existing Coordinator was restarted: starts=%d", starts)
+            cmd := queue.Command{Action: "pause", Paused: new(false)}
+            _, err := queueControlAt(ctx, wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Queue: &cmd}, dir, identity, start)
+            if err != nil || !call(action).CoordinatorRunning || starts != 1 {
+                t.Fatalf("resume did not wake coordinator: starts=%d err=%v", starts, err)
             }
         })
     }

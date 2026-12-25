@@ -2317,8 +2317,6 @@ other = "Comma-separated GPU IDs managed by the queue (auto-detected if omitted)
 other = "GPUs per slot. By default, divide available GPUs by slots, rounding down to at least 1."
 [flag_queue_idle_shutdown]
 other = "Shut down the machine after the queue stays idle for this duration (0s disables shutdown)."
-[flag_queue_webhook]
-other = "Webhook URL for idle shutdown; pass an empty value to clear it."
 [flag_queue_limit]
 other = "Maximum queue requests to list."
 [flag_run_direct]
@@ -2837,3 +2835,9 @@ other = "Choose either --local or --refresh."
 
 [ps_unobserved]
 other = "No observation yet"
+
+[queue_resume_hint]
+other = "Coordinator stopped. Run loaf queue resume on this target to restart dispatch."
+
+[queue_truncated]
+other = "Use --limit to list more active and waiting runs."

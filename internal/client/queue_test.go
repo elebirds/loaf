@@ -250,7 +250,7 @@ func TestQueueSubmitFreezesInputAndMarksQueued(t *testing.T) {
     }
 }
 
-func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *testing.T) {
+func TestQueueEnableUsesUserNotificationSettings(t *testing.T) {
     q, remote, _, checker, _ := queueClientFixture(t)
     ctx := t.Context()
     for _, value := range []int{-1, 0, 17} {
@@ -266,22 +266,21 @@ func TestQueueEnablePreservesOmittedValuesAndClearsAnExplicitEmptyWebhook(t *tes
         t.Fatal(enabled, err)
     }
     cmd := remote.enabled
-    if cmd == nil || cmd.GPUsPerSlot != nil || cmd.ClearWebhook || cmd.IdleShutdownMillis == nil || *cmd.IdleShutdownMillis != 0 {
+    if cmd == nil || cmd.GPUsPerSlot != nil || cmd.IdleShutdownMillis == nil || *cmd.IdleShutdownMillis != 0 {
         t.Fatalf("omission or explicit 0s changed meaning: %+v", cmd)
     }
     q.Projects.Settings.Notify = config.NotifySettings{Webhook: "https://example.invalid/hook", BearerEnv: "UNSET_TOKEN"}
     q.Projects.LookupEnv = func(string) (string, bool) {
-        t.Error("explicit webhook clear looked up the old bearer")
-        return "", false
+        return "token", true
     }
-    enabled, err = q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2), Webhook: new("  ")})
+    enabled, err = q.Enable(ctx, QueueEnableInput{Slots: 1, GPUsPerSlot: new(2)})
     if err != nil || enabled.Status == nil {
         t.Fatal(enabled, err)
     }
     cmd = remote.enabled
-    if cmd == nil || !cmd.ClearWebhook || cmd.WebhookURL != "" || cmd.WebhookBearer != "" || cmd.IdleShutdownMillis != nil ||
+    if cmd == nil || cmd.WebhookURL != "https://example.invalid/hook" || cmd.WebhookBearer != "token" || cmd.IdleShutdownMillis != nil ||
         cmd.GPUsPerSlot == nil || *cmd.GPUsPerSlot != 2 {
-        t.Fatalf("clear/explicit GPU width not sent independently: %+v", cmd)
+        t.Fatalf("notification/explicit GPU width not sent independently: %+v", cmd)
     }
 }
 
@@ -300,7 +299,7 @@ func TestQueueListPreservesBoundedCoverage(t *testing.T) {
         t.Fatal(err)
     }
     result, err := q.List(ctx, QueueListInput{Limit: 1})
-    if err != nil || !result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != second.Run.Queue.RunID {
+    if err != nil || result.HasMore || len(result.Requests) != 1 || result.Requests[0].RunID != second.Run.Queue.RunID {
         t.Fatalf("list lost live work or coverage: %+v %v", result, err)
     }
 }

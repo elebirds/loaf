@@ -9,8 +9,7 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-// QueueControl transports one admission operation. Status/list may idempotently
-// adopt an idle clone or wake backlog; they never re-submit a request.
+// QueueControl transports one admission operation.
 func (c *Client) QueueControl(ctx context.Context, target config.Target, runner string, request wire.Request, batch bool) (queue.Result, error) {
     request.Action = "queue"
     response, err := c.ControlResponse(ctx, target, runner, request, batch)

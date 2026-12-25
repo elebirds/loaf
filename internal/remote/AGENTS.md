@@ -80,11 +80,11 @@ or owning state. Command details live in the public guide and nearby tests.
   - Machine queue SQLite: `~/.local/share/loaf/queue-stable-v1/state.sqlite3` for
     formal `1.x`, `queue-v2/state.sqlite3` for development and RCs. Schema 5,
     2 tables (`queue_owner`, `queue_requests`), with `FileControlPersistWAL`.
-    Machine queue status/list and `enable` can rebind a clone only with no
+    Machine queue `enable` can rebind a clone only with no
     reserved, queued, or preparing requests. Explicit `reset` closes all
     unfinished donor requests on a clone; on the same host it refuses live or
-    unconfirmed startup and keeps queued work. Machine queries can wake an
-    unpaused backlog after reboot. Per-Run show never rebinds or wakes the queue.
+    unconfirmed startup and keeps queued work. Use `queue resume` after reboot.
+    Queries never rebind or wake the queue.
 - Compatibility begins at formal `v1.0.0`: newer formal `1.x` clients manage older
   formal `1.x` work through supported formats. Reject unsupported series and
   unknown formats before writes; do not import `v0.x`, development or RC work.

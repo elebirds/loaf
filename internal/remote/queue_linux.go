@@ -105,9 +105,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         store, err = queuestate.OpenForReset(ctx, path, identity)
     } else {
         store, err = queuestate.Open(ctx, path, identity, write)
-        if machineQuery && err != nil && err.Error() == "QUEUE_IDENTITY_MISMATCH" {
-            store, err = queuestate.OpenAutoRebindIfEmpty(ctx, path, identity)
-        }
     }
     if err != nil {
         return result, err
@@ -161,7 +158,7 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
             }); err != nil {
                 return result, err
             }
-        } else if command.ClearWebhook {
+        } else {
             if rmErr := os.Remove(filepath.Join(root, "webhook.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
                 return result, errors.New("QUEUE_WRITE_FAILED")
             }
@@ -298,11 +295,6 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
         return result, errors.New("QUEUE_NOT_ENABLED")
     }
     status.CoordinatorRunning = coordinatorRunning(root)
-    // A machine query can revive backlog after reboot. Per-run show never wakes work.
-    if machineQuery && statusErr == nil && status.Queued > 0 && !status.Paused && !status.CoordinatorRunning {
-        _ = start(root)
-        status.CoordinatorRunning = coordinatorRunning(root)
-    }
     result.Status = &status
     return result, statusErr
 }

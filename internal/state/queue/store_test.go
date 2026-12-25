@@ -242,7 +242,6 @@ func TestAutoRebindIfEmptyRejectsAllUnfinishedDonorWork(t *testing.T) {
                 name string
                 open func() (*Store, error)
             }{
-                {"status", func() (*Store, error) { return OpenAutoRebindIfEmpty(ctx, s.Path, clone) }},
                 {"enable", func() (*Store, error) { return OpenAutoRebind(ctx, s.Path, clone, true) }},
             } {
                 rebound, err := rebind.open()
@@ -523,7 +522,7 @@ func TestQueueDatabasePrivateAndUnknownSchemaUnchanged(t *testing.T) {
     }
 }
 
-func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
+func TestQueueListOnlyCurrentWork(t *testing.T) {
     ctx := context.Background()
     s := newStore(t)
     for i := 0; i < 25; i++ {
@@ -549,24 +548,23 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
             t.Fatal(err)
         }
     }
-    prepare(t, s, "r_preparing", "project")
-    entries, more, err := s.List(ctx, 4)
-    if err != nil || !more {
+    entries, more, err := s.List(ctx, 3)
+    if err != nil || more {
         t.Fatalf("coverage: more=%v error=%v", more, err)
     }
     ids := []string{}
     for _, e := range entries {
         ids = append(ids, e.Request.RunID)
-        if e.Request.State != "queued" && (e.Request.Position != nil || e.Request.Ahead != nil) {
+        if e.Request.State != "queued" && e.Request.Position != nil {
             t.Fatalf("non-queued state received a rank: %+v", e.Request)
         }
     }
-    if !slices.Equal(ids, []string{"r_active", "r_second", "r_first", "r_preparing"}) {
+    if !slices.Equal(ids, []string{"r_active", "r_second", "r_first"}) {
         t.Fatalf("current work buried or FIFO order lost: %v", ids)
     }
     checkRank := func(e Entry, want int, err error) {
         t.Helper()
-        if err != nil || e.Request.Position == nil || *e.Request.Position != want || e.Request.Ahead == nil || *e.Request.Ahead != want-1 {
+        if err != nil || e.Request.Position == nil || *e.Request.Position != want {
             t.Fatalf("rank for %s: %+v %v, want position %d", e.Request.RunID, e.Request, err, want)
         }
     }
@@ -576,8 +574,8 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     checkRank(selected, 2, err)
     selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 2, err)
-    entries, more, err = s.List(ctx, 29)
-    if err != nil || more || len(entries) != 29 {
+    entries, more, err = s.List(ctx, 2)
+    if err != nil || !more || len(entries) != 2 {
         t.Fatalf("exact coverage: count=%d more=%v error=%v", len(entries), more, err)
     }
     if _, _, err = s.List(ctx, 0); err == nil {
@@ -589,7 +587,7 @@ func TestQueueListKeepsCurrentWorkAheadOfBoundedHistory(t *testing.T) {
     selected, err = s.Run(ctx, "r_first")
     checkRank(selected, 1, err)
     var persisted bool
-    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL OR json_type(public,'$.ahead') IS NOT NULL FROM queue_requests WHERE run_id='r_first'").Scan(&persisted); err != nil || persisted {
+    if err := s.database.QueryRowContext(ctx, "SELECT json_type(public,'$.position') IS NOT NULL FROM queue_requests WHERE run_id='r_first'").Scan(&persisted); err != nil || persisted {
         t.Fatalf("derived rank was persisted: %v", err)
     }
 }

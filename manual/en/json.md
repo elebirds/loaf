@@ -78,8 +78,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   `instance_id`, `request_id`, and `error`).
 - `queue`: queue request metadata (`run_id`, `target_id`, `state`,
   `sequence`, `slot_index`, `gpu_ids`, `reason_code`) for queued runs. When
-  `state` is `queued`, the machine ledger derives `position` (1-based) and
-  `ahead` (0-based count of queued requests before this one). They are present
+  `state` is `queued`, the machine ledger derives `position` (1-based). It appears
   in live queue observations, including `queue list` and per-run `data.queue`
   from the runner's `show`.
 - `query_error`: remote observation failed; not a training failure.
@@ -117,7 +116,7 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. |
 | `run --wait`, `wait ID` | Task `View` with `timed_out` (boolean), optional `pull` and `auto_stop` |
 | `clean` | `dry_run`, `runs[]` (`run`, `path`, `eligible`, `cleaned`, `forced`, `error_code`); covers terminal runs, canceled/unstarted preparations (with `no_start_at` fence), and `--force` |
-| `queue list/enable/disable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` and `ahead` while queued; `slot_index` and `gpu_ids` when assigned) |
+| `queue list/enable/disable/pause/resume/reset` | `status` (`target_id`, `slots`, `gpus`, `gpus_per_slot`, `idle_shutdown_millis`, `reserved`, `queued`, `paused`, `coordinator_running`) and optional `requests[]` (`position` while queued; `slot_index` and `gpu_ids` when assigned) |
 | `cloud search` | `plan`, `matches[]`, `offers: null`, `examined`, `complete`, `observed_at`, optional `scan_offset`/`next_offset`/`has_more`; optional `rejected_summary` (reason → count) and, with `--show-rejected`, `rejected` (offer ID → reason array) |
 | `cloud catalog gpu/region/image` | Account/product, canonical `items`, `examined`/`complete` coverage, and `observed_at` |
 | `cloud profile list/show/save/remove` | Profile names/scopes and merged `plan` with field sources |

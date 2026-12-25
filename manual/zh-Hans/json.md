@@ -39,7 +39,7 @@
 - `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status ID`、`run --wait` 和 `wait ID` 在 `failed` 或 `lost` 时用 `log_tail` 返回可用的失败日志，最多 60 行、32 KiB。任务列表和等待成功时省略日志。用 `loaf logs ID` 查看输出，加 `-f` 实时跟踪。缓存缺少失败日志且机器仍在线时，可用 `status ID --refresh` 补查。
 - `pull`：`run --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
 - `auto_stop`：`run --auto-stop` 或单任务 `wait --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
-- `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
+- `queue`：队列任务的排队元数据（`run_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取该字段。
 - `query_error`：远端查询失败，不代表训练失败。
 - `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。
 - 列表和 `status ID --local` 返回 `source` 为 `local` 的本地记录。`status` 与 `observed_at` 一起读，`running` 表示上次观测时仍在运行。用 `status ID` 复查。后续查询失败单独记为 `last_query_failure`，保留上次观测。
@@ -65,7 +65,7 @@
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。 |
 | `run --wait`、`wait ID` | 任务 `View` 加布尔值 `timed_out`，可选 `pull` 和 `auto_stop` |
 | `clean` | `dry_run`、`runs[]`（`run`、`path`、`eligible`、`cleaned`、`forced`、`error_code`）；覆盖终态、已取消／未启动准备（含 `no_start_at` 围栏）及 `--force` |
-| `queue list/enable/disable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`、`ahead`；已分配时含 `slot_index`、`gpu_ids`） |
+| `queue list/enable/disable/pause/resume/reset` | `status`（`target_id`、`slots`、`gpus`、`gpus_per_slot`、`idle_shutdown_millis`、`reserved`、`queued`、`paused`、`coordinator_running`）及可选 `requests[]`（排队中含 `position`；已分配时含 `slot_index`、`gpu_ids`） |
 | `cloud search` | `plan`、`matches[]`、`offers: null`、`examined`、`complete`、`observed_at`，可选 `scan_offset`／`next_offset`／`has_more`、`rejected_summary`（原因 → 数量），加 `--show-rejected` 后另有 `rejected`（报价 ID → 原因数组） |
 | `cloud catalog gpu/region/image` | 账号／产品、规范 `items`、`examined`／`complete` 覆盖与 `observed_at` |
 | `cloud profile list/show/save/remove` | 模板列表／作用域及合并后的 `plan` 与字段来源 |

@@ -15,7 +15,6 @@ type Request struct {
     State         string     `json:"state"`
     Sequence      uint64     `json:"sequence"`
     Position      *int       `json:"position,omitempty"`
-    Ahead         *int       `json:"ahead,omitempty"`
     SlotIndex     *int       `json:"slot_index,omitempty"`
     GPUIDs        []string   `json:"gpu_ids,omitempty"`
     CreatedAt     time.Time  `json:"created_at"`
@@ -46,7 +45,6 @@ type Command struct {
     GPUs                     []string `json:"gpus,omitempty"`
     GPUsPerSlot              *int     `json:"gpus_per_slot,omitempty"`
     IdleShutdownMillis       *int64   `json:"idle_shutdown_millis,omitempty"`
-    ClearWebhook             bool     `json:"clear_webhook,omitempty"`
     WebhookURL               string   `json:"webhook_url,omitempty"`
     WebhookBearer            string   `json:"webhook_bearer,omitempty"`
     WebhookAllowInsecureHTTP bool     `json:"webhook_allow_insecure_http,omitempty"`
@@ -57,10 +55,8 @@ type Command struct {
 
 // Result preserves selected identities and admission facts on partial failures.
 type Result struct {
-    StateError string    `json:"state_error,omitempty"`
-    Request    *Request  `json:"request,omitempty"`
-    Requests   []Request `json:"requests,omitempty"`
-    HasMore    bool      `json:"has_more,omitempty"`
-    Status     *Status   `json:"status,omitempty"`
-    Cleaned    []string  `json:"cleaned,omitempty"`
+    Request  *Request  `json:"request,omitempty"`
+    Requests []Request `json:"requests,omitempty"`
+    HasMore  bool      `json:"has_more,omitempty"`
+    Status   *Status   `json:"status,omitempty"`
 }

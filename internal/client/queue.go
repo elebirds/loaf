@@ -31,11 +31,10 @@ type QueueEnableInput struct {
     GPUs         []string
     GPUsPerSlot  *int
     IdleShutdown *time.Duration
-    Webhook      *string
     Policy       CallPolicy
 }
 
-// QueueListInput lists active/recent queued requests on one target.
+// QueueListInput lists active and waiting requests on one target.
 type QueueListInput struct {
     Target *string
     Limit  int
@@ -197,17 +196,13 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
         GPUs:        append([]string(nil), in.GPUs...),
         GPUsPerSlot: in.GPUsPerSlot,
     }
-    if in.Webhook != nil && strings.TrimSpace(*in.Webhook) == "" {
-        cmd.ClearWebhook = true
-    } else {
-        webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, in.Webhook, q.Projects.LookupEnv)
-        if err != nil {
-            return queue.Result{}, err
-        }
-        cmd.WebhookURL = webhookCfg.URL
-        cmd.WebhookBearer = webhookCfg.BearerToken
-        cmd.WebhookAllowInsecureHTTP = webhookCfg.AllowInsecureHTTP
+    webhookCfg, err := resolveWebhook(q.Projects.Settings.Notify, nil, q.Projects.LookupEnv)
+    if err != nil {
+        return queue.Result{}, err
     }
+    cmd.WebhookURL = webhookCfg.URL
+    cmd.WebhookBearer = webhookCfg.BearerToken
+    cmd.WebhookAllowInsecureHTTP = webhookCfg.AllowInsecureHTTP
     if in.IdleShutdown != nil {
         ms := in.IdleShutdown.Milliseconds()
         cmd.IdleShutdownMillis = &ms

@@ -110,7 +110,7 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 loaf run --target gpu --pull --auto-stop -- python3 train.py
 
 # Enable FIFO once for the remote SSH user. Add --direct for a one-off bypass.
-loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
+loaf queue enable --target gpu --slots 4 --idle-shutdown 15m
 loaf run --target gpu -- python3 train.py
 ```
 

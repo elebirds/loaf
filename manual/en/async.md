@@ -64,7 +64,7 @@ History and results remain available.
 
 ```bash
 loaf queue enable --target gpu --slots 4 --gpus 0,1,2,3 --gpus-per-slot 1
-loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m --webhook https://hooks.example/loaf
+loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m
 ```
 
 - `--slots` sets how many queued runs may execute concurrently on the machine
@@ -84,7 +84,7 @@ loaf queue enable --target gpu --slots 2 --gpus-per-slot 2 --idle-shutdown 15m -
   also block shutdown, including direct Supervisors, sync and upload work
   outside the queue. The Coordinator sends any configured webhook, rechecks
   queue eligibility, then shuts down. Use `queue enable --idle-shutdown 0s` to
-  disable the timer or `queue enable --webhook ""` to clear only the webhook.
+  disable the timer.
 
 Projects and aliases pointing at the same SSH user/host share that machine's
 capacity ledger. Direct runs (`loaf run --direct`) and external SSH processes
@@ -145,21 +145,16 @@ loaf queue reset --target gpu
 
 - `queue list` reports capacity (`slots`, `gpus`, `gpus_per_slot`, `reserved`,
   `queued`, `paused`, `idle_shutdown_millis`, `coordinator_running`) and active
-  or recent requests with their `slot_index` and `gpu_ids` when assigned.
-  Queued requests also include the derived FIFO `position` (1-based) and
-  `ahead` (number of queued requests ahead, 0 for the first). Per-run queue
-  observations (the runner's `show`, exposed in `data.queue` on live status and
-  logs) report the same fields.
+  and waiting requests with their project, Run ID, `slot_index` and `gpu_ids` when assigned.
+  The 1-based `position` of waiting work also appears in live `status ID` and
+  `logs ID` results. Use `loaf status` for history.
 - `queue pause` stops new dispatches while letting running tasks finish.
   `queue resume` wakes the Coordinator to dispatch pending FIFO work.
 - The Coordinator wakes on `SIGUSR1`, sent to the process verified using
   `coordinator.pid` and `coordinator.lock`. When idle without auto-shutdown,
-  it exits after 5 minutes. After reboot, `queue list` (or the internal
-  machine-queue `status` probe) starts a missing Coordinator if
-  `queued > 0` and the queue is not paused. Per-run status and logs never wake it.
-- On a cloned host, those same machine-level queries can rebind the ledger
-  automatically only if there are no reservations, queued or preparing
-  requests. The same condition applies to `queue enable`; otherwise expect
+  it exits after 5 minutes. Queries never start dispatch or rebind the ledger.
+  If work remains after a reboot, use `queue resume`.
+- On a clone, `queue enable` can rebind an idle ledger. Unfinished work gives
   `QUEUE_IDENTITY_MISMATCH`. Run `queue reset` on the **clone** to adopt the
   ledger explicitly. It closes donor reservations and cancels queued or
   preparing donor requests with `reason_code: "HOST_REBOUND"`; it keeps
@@ -250,7 +245,7 @@ Loaf supports an optional, stateless JSON webhook—no local bridge daemon or
 delivery database is required.
 
 Configure `[notify]` defaults for `run` and `queue enable` in
-`~/.config/loaf/config.toml`. Run notifications use these settings. Override the queue endpoint with `queue enable --webhook`.
+`~/.config/loaf/config.toml`. Each `queue enable` applies the current notification settings, clearing the saved endpoint if none is configured.
 
 ```toml
 # ~/.config/loaf/config.toml

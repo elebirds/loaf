@@ -33,7 +33,6 @@ func (c *invocation) queue(ctx context.Context, path string) (any, error) {
             GPUs:         v.GPUs.Values,
             GPUsPerSlot:  v.GPUsPerSlot,
             IdleShutdown: v.IdleShutdown,
-            Webhook:      v.Webhook,
             Policy:       c.policy,
         })
     case "queue disable":
@@ -80,6 +79,9 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
             "Queued": s.Queued,
             "State":  state,
         }))
+        if !s.Paused && !s.CoordinatorRunning && (s.Queued > 0 || s.Reserved > 0) {
+            fmt.Fprintln(out, l.Text("queue_resume_hint"))
+        }
         if len(s.GPUs) > 0 || s.GPUsPerSlot > 0 {
             perSlot := s.GPUsPerSlot
             if perSlot <= 0 {
@@ -105,16 +107,13 @@ func printQueue(out io.Writer, data any, l *i18n.Localizer) (bool, error) {
         fmt.Fprintln(out, l.Text("queue_empty"))
     }
     if r.HasMore {
-        fmt.Fprintln(out, l.Text("runs_truncated"))
-    }
-    if r.StateError != "" {
-        fmt.Fprintln(out, l.Text("run_state_save_failed", map[string]any{"Code": r.StateError}))
+        fmt.Fprintln(out, l.Text("queue_truncated"))
     }
     return true, nil
 }
 
 func printQueueRequest(out io.Writer, req queue.Request, l *i18n.Localizer) {
-    fmt.Fprintf(out, "%s  %s", req.RunID, localizedQueueState(req.State, l))
+    fmt.Fprintf(out, "%s  %s  %s", req.RunID, req.ProjectID, localizedQueueState(req.State, l))
     if req.Position != nil {
         fmt.Fprintf(out, "  %s", l.Text("queue_position", map[string]any{"Value": *req.Position}))
     }

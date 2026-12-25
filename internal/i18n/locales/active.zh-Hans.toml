@@ -2317,8 +2317,6 @@ other = "队列管理的逗号分隔 GPU ID（省略时自动探测）。"
 other = "每槽 GPU 数量。默认用可用 GPU 数除以槽数，向下取整，最少为 1。"
 [flag_queue_idle_shutdown]
 other = "队列持续空闲达到该时长后自动关机（0s 禁用）。"
-[flag_queue_webhook]
-other = "空闲关机时通知的 Webhook 地址；传入空值可清除。"
 [flag_queue_limit]
 other = "最多列出的队列请求数。"
 [flag_run_direct]
@@ -2837,3 +2835,9 @@ other = "--local 和 --refresh 只能选一个。"
 
 [ps_unobserved]
 other = "尚未观测"
+
+[queue_resume_hint]
+other = "调度进程已停止。在这台机器上执行 loaf queue resume 恢复派发。"
+
+[queue_truncated]
+other = "用 --limit 查看更多占用槽位或等待中的任务。"

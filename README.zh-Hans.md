@@ -87,7 +87,7 @@ loaf cloud acquire gpu --clone-from gpu --replace --release-source --max-compute
 loaf run --target gpu --pull --auto-stop -- python3 train.py
 
 # 同一远端用户启用一次，所有项目自动排队。单次直跑加 --direct。
-loaf queue enable --target gpu --slots 4 --idle-shutdown 15m --webhook https://hooks.example/loaf
+loaf queue enable --target gpu --slots 4 --idle-shutdown 15m
 loaf run --target gpu -- python3 train.py
 ```
 

@@ -80,7 +80,6 @@ type rebindMode int
 const (
     rebindNever rebindMode = iota
     rebindIfIdle
-    rebindIfEmpty
     rebindReset
 )
 
@@ -94,12 +93,6 @@ func OpenAutoRebind(ctx context.Context, path string, identity Identity, write b
     return open(ctx, path, identity, write, rebindIfIdle)
 }
 
-// OpenAutoRebindIfEmpty lets a machine query adopt an existing clone only when
-// it has no unfinished requests to inherit.
-func OpenAutoRebindIfEmpty(ctx context.Context, path string, identity Identity) (*Store, error) {
-    return open(ctx, path, identity, true, rebindIfEmpty)
-}
-
 // OpenForReset opens a writable queue ledger for an explicit host rebind/reset,
 // allowing caller target verification before clearing stale reservations.
 func OpenForReset(ctx context.Context, path string, identity Identity) (*Store, error) {
@@ -110,7 +103,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if !filepath.IsAbs(path) || write && identity.Host == "" {
         return nil, errors.New("QUEUE_IDENTITY_MISMATCH")
     }
-    if write && rebind != rebindIfEmpty {
+    if write {
         if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
             return nil, err
         }
@@ -121,7 +114,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
         }
         return nil, err
     }
-    if write && rebind != rebindIfEmpty {
+    if write {
         file, err := privatefs.Create(path)
         if err == nil {
             err = file.Close()
@@ -160,7 +153,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
     if err = database.QueryRowContext(ctx, "SELECT user_version, application_id FROM pragma_user_version, pragma_application_id").Scan(&version, &app); err != nil {
         return fail(err)
     }
-    if version == 0 && app == 0 && write && rebind != rebindIfEmpty {
+    if version == 0 && app == 0 && write {
         tx, err := database.BeginTx(ctx, nil)
         if err != nil {
             return fail(err)
@@ -231,7 +224,7 @@ func open(ctx context.Context, path string, identity Identity, write bool, rebin
             return fail(errors.New("QUEUE_WRITE_FAILED"))
         }
     }
-    if hostChanged && (rebind == rebindIfIdle || rebind == rebindIfEmpty) {
+    if hostChanged && rebind == rebindIfIdle {
         if err = s.rebindIfIdle(ctx, identity); err != nil {
             return fail(err)
         }
@@ -463,7 +456,7 @@ func (s *Store) Prepare(ctx context.Context, r queue.Request, e wire.Request) (E
     }
     r.State = "preparing"
     r.Sequence = 0
-    r.Position, r.Ahead = nil, nil
+    r.Position = nil
     r.UpdatedAt = r.CreatedAt
     r.AttemptedAt = nil
     r.SlotIndex = nil
@@ -519,7 +512,7 @@ func entry(r row, extra ...any) (Entry, error) {
     if json.Unmarshal(public, &e.Request) != nil || json.Unmarshal(private, &e.Execution) != nil || e.Request.FormatVersion != queue.Version || e.Request.RunID != runID {
         return Entry{}, errors.New("QUEUE_BAD_SCHEMA")
     }
-    e.Request.Position, e.Request.Ahead = nil, nil
+    e.Request.Position = nil
     return e, nil
 }
 
@@ -532,7 +525,7 @@ func rankedEntry(r row) (Entry, error) {
     e, err := entry(r, &ahead)
     if err == nil && ahead.Valid {
         n := int(ahead.Int64)
-        e.Request.Ahead, e.Request.Position = &n, new(n+1)
+        e.Request.Position = new(n + 1)
     }
     return e, err
 }
@@ -541,15 +534,14 @@ func (s *Store) Run(ctx context.Context, id string) (Entry, error) {
     return rankedEntry(s.database.QueryRowContext(ctx, "SELECT run_id,public,execution,attempted,"+aheadColumn+" FROM queue_requests q WHERE run_id=?", id))
 }
 
-// List returns live work before history, across project aliases.
+// List returns only live work, across project aliases.
 func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
     if limit < 1 || limit > 1000 {
         return nil, false, errors.New("QUEUE_BAD_REQUEST")
     }
-    rows, err := s.database.QueryContext(ctx, `SELECT run_id,public,execution,attempted,`+aheadColumn+` FROM queue_requests q ORDER BY
-        CASE WHEN state IN('dispatching','unconfirmed','submitted') THEN 0 WHEN state='queued' THEN 1 WHEN state='preparing' THEN 2 ELSE 3 END,
-        CASE WHEN state IN('dispatching','unconfirmed','submitted','queued') THEN sequence ELSE 0 END,
-        julianday(json_extract(public,'$.updated_at')) DESC,run_id LIMIT ?`, limit+1)
+    rows, err := s.database.QueryContext(ctx, `SELECT run_id,public,execution,attempted,`+aheadColumn+` FROM queue_requests q
+        WHERE state IN('dispatching','unconfirmed','submitted','queued')
+        ORDER BY state='queued',sequence LIMIT ?`, limit+1)
     if err != nil {
         return nil, false, err
     }
@@ -569,7 +561,7 @@ func (s *Store) List(ctx context.Context, limit int) ([]Entry, bool, error) {
 }
 
 func saveEntry(ctx context.Context, tx *sql.Tx, e *Entry) error {
-    e.Request.Position, e.Request.Ahead = nil, nil
+    e.Request.Position = nil
     b, err := json.Marshal(e.Request)
     if err != nil {
         return err

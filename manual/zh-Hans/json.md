@@ -118,7 +118,7 @@
 loaf help run --json
 ```
 
-`data.help` 与终端帮助文本一致，包含分组展示的 cloud 子命令。结构化字段包括 `command`、`arguments`、`flags`（`name`、`type`、`description`、`required`、`repeatable`、`variadic`、`list_format`、`default`、`configurable`、`config_key`、`group`、`enum`、`requires`、`conflicts_with`、`exactly_one_of`、`applicable_when`）、`commands` 与 `examples`（以 `loaf` 开头的 argv 数组）。
+返回命令名 `command`、简述 `description`、`arguments`、`flags`（`name`、`short`、`type`、`description`、`required`、`repeatable`、`variadic`、`list_format`、`default`、`configurable`、`config_key`、`group`、`enum`、`requires`、`conflicts_with`、`exactly_one_of`、`applicable_when`）、`commands` 与 `examples`（以 `loaf` 开头的 argv 数组）。
 
 输入错误包含可选 `error.reason`、`error.argument`、`error.help_command`（argv）、`error.location`（`file`、`field`、1-based `line`／`column`）及 `error.issues[]`（汇总多处本地缺漏的 `argument`／`reason`）。`VERSION_MISMATCH` 附带 `expected_version` 与 `actual_version`。
 

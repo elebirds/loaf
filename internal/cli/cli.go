@@ -126,7 +126,7 @@ func Execute(ctx context.Context, args []string, o Options) int {
         if p.json {
             return p.finish(help, nil)
         }
-        if _, err := io.WriteString(o.Out, help.Help); err != nil {
+        if _, err := io.WriteString(o.Out, renderHelp(parsed.node, help, l)); err != nil {
             return 1
         }
         return 0

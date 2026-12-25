@@ -109,7 +109,7 @@
 
 ## 参数与条件
 
-使用 `loaf help COMMAND` 查看参数描述、内置默认值、范围及示例；`loaf help COMMAND --json` 增加结构化参数元数据。清单与帮助来自同一命令声明。[参数构造](guide.md#准确构造参数)说明原样 argv、重复选项、CSV、false/零/空值和 Shell 边界。[配置参考](configuration.md)解释生效优先级，[JSON](json.md)说明结果与错误。
+使用 `loaf help COMMAND` 查看参数描述、内置默认值、范围及示例。`loaf help COMMAND --json` 返回结构化命令和参数说明。清单与帮助来自同一命令声明。[参数构造](guide.md#准确构造参数)说明原样 argv、重复选项、CSV、false/零/空值和 Shell 边界。[配置参考](configuration.md)解释生效优先级，[JSON](json.md)说明结果与错误。
 
 命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。
 

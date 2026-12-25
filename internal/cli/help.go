@@ -21,6 +21,7 @@ type helpValue struct {
     ApplicableWhen []string `json:"applicable_when,omitempty"`
     Enum           []string `json:"enum,omitempty"`
     Name           string   `json:"name"`
+    Short          string   `json:"short,omitempty"`
     Type           string   `json:"type"`
     Description    string   `json:"description"`
     Required       bool     `json:"required"`
@@ -38,12 +39,12 @@ type helpChild struct {
 }
 
 type helpResult struct {
-    Help      string      `json:"help"`
-    Command   string      `json:"command"`
-    Arguments []helpValue `json:"arguments"`
-    Flags     []helpValue `json:"flags"`
-    Examples  [][]string  `json:"examples"`
-    Commands  []helpChild `json:"commands"`
+    Description string      `json:"description"`
+    Command     string      `json:"command"`
+    Arguments   []helpValue `json:"arguments"`
+    Flags       []helpValue `json:"flags"`
+    Examples    [][]string  `json:"examples"`
+    Commands    []helpChild `json:"commands"`
 }
 
 func helpText(id string, l *i18n.Localizer) string {
@@ -126,6 +127,9 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
                 continue
             }
             v := describeValue(flag.Value, l)
+            if flag.Short != 0 {
+                v.Short = string(flag.Short)
+            }
             if v.Group == "" {
                 v.Group = "global"
                 if node.Parent != nil {
@@ -165,9 +169,11 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
     } else if example := node.Tag.Get("example"); example != "" {
         h.Examples = append(h.Examples, strings.Fields(example))
     }
-    var text strings.Builder
-    renderHelp(&text, node, h, l, helpCommandGroups(node))
-    h.Help = text.String()
+    short := node.Help
+    if short == "" {
+        short = "root_short"
+    }
+    h.Description = l.Text(short)
     return h
 }
 
@@ -182,12 +188,9 @@ func helpCommandGroups(node *kong.Node) []string {
     }
 }
 
-func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer, groups []string) {
-    short := node.Help
-    if short == "" {
-        short = "root_short"
-    }
-    fmt.Fprintf(out, "%s\n\n%s\n  %s", l.Text(short), l.Text("usage"), node.FullPath())
+func renderHelp(node *kong.Node, h helpResult, l *i18n.Localizer) string {
+    out := &strings.Builder{}
+    fmt.Fprintf(out, "%s\n\n%s\n  %s", h.Description, l.Text("usage"), h.Command)
     if args := node.Tag.Get("usage-args"); args != "" {
         fmt.Fprintf(out, " %s %s", l.Text("options_arg"), l.Text(args))
     } else {
@@ -214,7 +217,7 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
             fmt.Fprintln(out, "  "+display)
         }
     }
-    if len(groups) > 0 {
+    if groups := helpCommandGroups(node); len(groups) > 0 {
         for _, group := range groups {
             fmt.Fprintln(out, "\n"+l.Text("group_"+group))
             for _, child := range node.Children {
@@ -242,9 +245,8 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
             fmt.Fprintln(out, "\n"+l.Text(heading))
         }
         label := "--" + flag.Name
-        original := findFlag(node, label)
-        if original.Short != 0 {
-            label = "-" + string(original.Short) + ", " + label
+        if flag.Short != "" {
+            label = "-" + flag.Short + ", " + label
         }
         if flag.Type != "bool" {
             label += " <" + l.Text("type_"+flag.Type) + ">"
@@ -259,6 +261,7 @@ func renderHelp(out io.Writer, node *kong.Node, h helpResult, l *i18n.Localizer,
         }
         writeHelpLine(out, label, description)
     }
+    return out.String()
 }
 
 // orderedHelpFlags orders annotations, not command names or a second flag table.

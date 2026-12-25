@@ -109,7 +109,7 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 
 ## Parameters and constraints
 
-Use `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges and examples; `loaf help COMMAND --json` adds machine-readable argument and flag metadata. The same declarations produce this list and the help interface. [Argument construction](guide.md#construct-arguments-without-guessing) covers literal argv, repeated flags, CSV, false/zero/empty values and Shell boundaries. [Configuration](configuration.md) explains effective precedence. [JSON](json.md) explains result types and errors.
+Use `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges and examples. `loaf help COMMAND --json` returns structured command and parameter descriptions. The same declarations produce this list and the help interface. [Argument construction](guide.md#construct-arguments-without-guessing) covers literal argv, repeated flags, CSV, false/zero/empty values and Shell boundaries. [Configuration](configuration.md) explains effective precedence. [JSON](json.md) explains result types and errors.
 
 Commands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.
 

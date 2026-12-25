@@ -98,7 +98,7 @@ func TestCloudHelpUsesSameGroupedTextInJSON(t *testing.T) {
         human := out
         code, out, stderr = run(t, o, "--lang", lang, "help", "cloud", "--json")
         var result struct{ Data helpResult }
-        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.Help != human {
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.Description == "" || !strings.HasPrefix(human, result.Data.Description) || strings.Contains(out, `"help":`) {
             t.Fatal(lang, code, out, stderr)
         }
         names := []string{}

@@ -27,23 +27,25 @@ func TestHelpGroupsFollowGrammarAndKeepEveryFlag(t *testing.T) {
     }
     for _, language := range []string{"en", "zh-Hans"} {
         l, _ := i18n.New(language, nil)
-        h := helpData(parser.Model.Children[0], l)
+        node := parser.Model.Children[0]
+        help := renderHelp(node, helpData(node, l), l)
         previous := -1
         for _, text := range []string{l.Text("help_examples"), "  loaf demo", l.Text("cloud_help_common"), "--common", l.Text("cloud_help_conditions"), "--filter", l.Text("cloud_help_advanced"), "--advanced", l.Text("cloud_help_global"), "--json"} {
-            next := strings.Index(h.Help[previous+1:], text)
+            next := strings.Index(help[previous+1:], text)
             if next < 0 {
-                t.Fatalf("%s: missing or unordered %q:\n%s", language, text, h.Help)
+                t.Fatalf("%s: missing or unordered %q:\n%s", language, text, help)
             }
             previous += next + 1
         }
         actual, _ := newParser(&grammar{})
         for _, node := range commandNodes(actual.Model.Node) {
             h := helpData(node, l)
+            help := renderHelp(node, h, l)
             for _, flag := range h.Flags {
                 // Descriptions/examples can mention another option; count
                 // option rows rather than arbitrary text occurrences.
                 count := 0
-                for _, line := range strings.Split(h.Help, "\n") {
+                for _, line := range strings.Split(help, "\n") {
                     if strings.HasPrefix(line, "  --"+flag.Name+" ") || strings.HasPrefix(line, "  -") && strings.Contains(line, ", --"+flag.Name+" ") {
                         count++
                     }
@@ -118,19 +120,18 @@ func TestHelpExamplesUseSafeDisplayAndRetainHelpOnFailure(t *testing.T) {
         h := helpData(node, l)
         argv := []string{"loaf", "run", "--", "printf", "%s", "#literal", "~/literal", "!literal", ""}
         h.Examples = [][]string{argv, {"loaf", "PRIVATE\x1b[31m"}}
-        var out strings.Builder
-        renderHelp(&out, node, h, l, helpCommandGroups(node))
+        out := renderHelp(node, h, l)
         display, err := commandDisplay(argv)
-        if err != nil || !strings.Contains(out.String(), "  "+display+"\n") {
-            t.Fatal(out.String(), err)
+        if err != nil || !strings.Contains(out, "  "+display+"\n") {
+            t.Fatal(out, err)
         }
         read, err := shell.Fields(display, testCommandEnvironment)
         if err != nil || !reflect.DeepEqual(read, argv) {
             t.Fatal(read, err)
         }
         diagnostic := (&presenter{locale: l, command: "run"}).error(commandDisplayError()).Message
-        if !strings.Contains(out.String(), diagnostic) || strings.Contains(out.String(), "PRIVATE") || strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), "--dry-run") {
-            t.Fatal("unsafe example hid help or leaked input", out.String())
+        if !strings.Contains(out, diagnostic) || strings.Contains(out, "PRIVATE") || strings.Contains(out, "\x1b") || !strings.Contains(out, "--dry-run") {
+            t.Fatal("unsafe example hid help or leaked input", out)
         }
     }
 }

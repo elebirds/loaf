@@ -218,9 +218,8 @@ or `SHUTDOWN_UNVERIFIED`. Never fall back to stopping the alias automatically.
 loaf help run --json
 ```
 
-`data.help` contains the same text as terminal help, including grouped cloud
-commands. Structured fields include `command`,
-`arguments`, `flags` (`name`, `type`, `description`, `required`, `repeatable`,
+Structured help returns `command`, a short `description`,
+`arguments`, `flags` (`name`, `short`, `type`, `description`, `required`, `repeatable`,
 `variadic`, `list_format`, `default`, `configurable`, `config_key`, `group`,
 `enum`, `requires`, `conflicts_with`, `exactly_one_of`, `applicable_when`),
 `commands`, and `examples` (argv arrays starting with `loaf`).

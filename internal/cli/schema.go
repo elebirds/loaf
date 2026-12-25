@@ -25,7 +25,6 @@ type grammar struct {
     PS          psCommand      `cmd:"" name:"status" group:"experiments" help:"ps_short" example:"loaf status"`
     Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs r_0123456789abcdef01234567"`
     Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop r_0123456789abcdef01234567"`
-    Outputs     outputsCommand `cmd:"" group:"experiments" help:"outputs_short" example:"loaf outputs r_0123456789abcdef01234567"`
     Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait r_0123456789abcdef01234567"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull r_0123456789abcdef01234567"`
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
@@ -129,13 +128,6 @@ type logsCommand struct {
 type stopCommand struct {
     IDs   []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     Grace *string  `help:"flag_stop_grace" builtin-default:"10s" value-type:"duration" ux-group:"advanced"`
-}
-
-type outputsCommand struct {
-    ID            string `arg:"" help:"run_id_arg" value-type:"run-id"`
-    Depth         int    `default:"2" help:"flag_outputs_depth"`
-    Limit         int    `default:"200" help:"flag_outputs_limit"`
-    PrepareRunner bool   `help:"flag_outputs_prepare" ux-group:"advanced"`
 }
 
 type waitCommand struct {

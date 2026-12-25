@@ -24,7 +24,6 @@
 | `loaf status` | `loaf status` | 在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。 |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
 | `loaf stop` | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止一个或多个任务。 |
-| `loaf outputs` | `loaf outputs r_0123456789abcdef01234567` | 查看任务的输出文件。 |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |
 | `loaf pull` | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
 | `loaf clean` | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
@@ -113,7 +112,7 @@
 
 命令直接执行。`-i / --interactive` 只允许补齐当前命令的输入或确认。裸 `loaf` 和 `loaf cloud` 即使带 `-i` 也显示离线帮助；`machine`、`status`、`queue` 保持有限查询语义。交互输入需要终端，与 `--json` 冲突，也不代表批准变更。
 
-`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean` 需要明确的任务 ID。共享同一本地状态库时可从任意目录调用。不带 ID 的 `status` 列出当前项目的任务。
+`logs`、`wait`、`pull`、`stop` 和 `clean` 需要明确的任务 ID。共享同一本地状态库时可从任意目录调用。不带 ID 的 `status` 列出当前项目的任务。
 
 ```bash
 loaf run

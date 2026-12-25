@@ -360,21 +360,15 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
         t.Fatalf("pulled file mismatch: %q %v", string(data), err)
     }
 
-    // Inventory also accepts internal absolute symlinks inside work.
-    code, out := cli(t, project, "outputs", second.ID, "--json")
-    if code != 0 || !strings.Contains(string(out), `"outputs/abs_link"`) {
-        t.Fatalf("outputs inventory rejected internal absolute symlink: code=%d out=%s", code, string(out))
-    }
-
     // Escaping symlinks outside work remain rejected with UNSAFE_PATH.
     f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, second.RemoteDir, second.ID)
-    code, out = cli(t, project, "pull", second.ID, "--json")
+    code, out := cli(t, project, "pull", second.ID, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatalf("escaping symlink was not rejected: code=%d out=%s", code, string(out))
     }
 }
 
-func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
+func TestPullFrozenOutputsAndBatchDownloads(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run scripts/integration.sh")
     }
@@ -399,33 +393,6 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
         if saved.Status != "unknown" || saved.LastObservation == nil || saved.LastObservation.Status != "succeeded" {
             t.Fatalf("local status lost the last observed outcome: %+v", saved)
         }
-    }
-
-    outputs := func(id string, args ...string) (int, execution.OutputListing, []byte) {
-        t.Helper()
-        code, out := cli(t, project, append([]string{"outputs", id, "--limit=200", "--json"}, args...)...)
-        var listing struct {
-            Data execution.OutputListing `json:"data"`
-        }
-        if err := json.Unmarshal(out, &listing); err != nil {
-            t.Fatal(string(out), err)
-        }
-        return code, listing.Data, out
-    }
-    before := f.remoteRecord(first.RemoteDir, first.ID)
-    if code, listing, out := outputs(first.ID, "--depth=1"); code != 0 || !listing.Truncated || listing.DepthLimited == 0 {
-        t.Fatalf("depth-limited inventory: exit=%d %s", code, out)
-    }
-    // Inventory requires an explicit runner deployment after the fixture removes its helper.
-    f.shell(`rm "$HOME/.local/share/loaf/bin/"*/loaf-runner`)
-    if code, _, out := outputs(first.ID); code != 1 || !strings.Contains(string(out), `"code":"RUNNER_REQUIRED"`) {
-        t.Fatalf("inventory without runner: exit=%d %s", code, out)
-    }
-    if code, _, out := outputs(first.ID, "--prepare-runner"); code != 0 {
-        t.Fatalf("inventory with runner preparation: exit=%d %s", code, out)
-    }
-    if after := f.remoteRecord(first.RemoteDir, first.ID); before != after {
-        t.Fatal("inventory changed the run record")
     }
 
     // A changed current alias must not redirect either download.
@@ -457,12 +424,6 @@ func TestPullInventoryRunnerAndBatchDownloads(t *testing.T) {
             t.Fatalf("batch did not use the second run's configured outputs: %q (%v)", data, err)
         }
     }
-    f.shell(`rm "$1/runs/$2/work/extra"`, second.RemoteDir, second.ID)
-    if code, listing, out := outputs(second.ID, "--depth=1"); code != 1 || !listing.Truncated || listing.DepthLimited == 0 ||
-        len(listing.Missing) != 1 || !strings.Contains(string(out), `"code":"OUTPUT_MISSING"`) {
-        t.Fatalf("partial depth-limited inventory: exit=%d %s", code, out)
-    }
-
     parent := filepath.Join(project, "single export")
     destination := filepath.Join(parent, first.ID)
     sourceFile(t, destination, "keep.txt", "local extra")

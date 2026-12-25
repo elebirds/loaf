@@ -29,7 +29,7 @@ explicit queries such as `loaf machine list --json`, `loaf status --json`, and
 ### Task result fields (`View`)
 
 With the same local state, use full IDs from any directory for `status`, `logs`,
-`wait`, `outputs`, `pull`, `stop` and `clean`. `status ID --local` returns
+`wait`, `pull`, `stop` and `clean`. `status ID --local` returns
 `data.project_root`. Downloads go to the original project's `loaf-results/ID`.
 Use `--into DIR` to redirect them or if that project has moved.
 
@@ -113,7 +113,6 @@ per card; CLI memory floors use GiB, while platform disk-expansion flags use GB.
 | `machine ssh-config` | `content`, `written`, `targets`, optional `path` and `include_added` |
 | `sync` | Flat fields: `dry_run`, `root`, effective `policy` (including `max_file_size_bytes`, `max_total_size_bytes`, `allow_large`), `selection_source`, `selected_files`, `selected_bytes`, `excluded`, optional `files` (`--dry-run`), and transfer fields (`target`, `project_id`, `remote_dir`, `changed_files`) |
 | `upload` | `dry_run`, absolute `local_path`, `shared_dir`, `selected_files`, `selected_bytes`, `checksum`; optional transfer fields `target`, `project_id`, `remote_dir` (shared destination), `changed_files` |
-| `outputs` | Frozen roots, entries, missing roots, and bounded inventory coverage |
 | `pull ID [--into DIR]` | `run_id`, `target`, `destination`, `paths`, `downloaded_paths`, `missing_paths`, `policy`, optional `changed_files` |
 | `pull ID1 ID2 … [--into DIR]` | `runs[].result`, optional `runs[].error`, and `selected`/`completed`/`failed`/`unexamined` counts. Each run gets its own directory under the original project’s `loaf-results` or `--into DIR` |
 | `check` | `report` with `disk_available_bytes`, optional `disk_total_bytes` and `has_autodl_tmp`, and `resources` with CPU, RAM, and `gpus[]`. Each GPU includes `process_count` when observed, including zero. |

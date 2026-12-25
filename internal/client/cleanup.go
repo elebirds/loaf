@@ -8,21 +8,6 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
 )
 
-// Outputs observes metadata without starting a process or deploying implicitly.
-func (c *Projects) OutputsList(ctx context.Context, id string, depth, limit int, prepare bool, policy CallPolicy) (execution.OutputListing, error) {
-    if depth < 0 || depth > 20 || limit < 1 || limit > 1000 {
-        return execution.OutputListing{}, fault.Invalid("--depth/--limit", "out_of_range", "outputs_bounds")
-    }
-    if c.Runs == nil || c.Outputs == nil {
-        return execution.OutputListing{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    ref, _, err := c.State.LookupRun(id)
-    if err != nil {
-        return execution.OutputListing{}, err
-    }
-    return c.Outputs.List(ctx, ref, depth, limit, prepare, policy.Batch)
-}
-
 // CleanInput selects explicit saved IDs for an eligibility check.
 // PrepareRunner permits helper preparation; it never authorizes payload deletion.
 type CleanInput struct {

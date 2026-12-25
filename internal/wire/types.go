@@ -53,8 +53,6 @@ type Request struct {
     GraceMillis              *int64            `json:"grace_millis,omitempty"`
     Outputs                  []string          `json:"outputs,omitempty"`
     DestinationFS            *OutputFilesystem `json:"destination_filesystem,omitempty"`
-    Depth                    int               `json:"depth,omitempty"`
-    Limit                    int               `json:"limit,omitempty"`
     Force                    bool              `json:"force,omitempty"`
     MaxRuntimeMillis         int64             `json:"max_runtime_millis,omitempty"`
     AutoStop                 bool              `json:"auto_stop,omitempty"`
@@ -101,7 +99,6 @@ type Response struct {
     Error         *Error                `json:"error,omitempty"`
     Log           *LogChunk             `json:"log,omitempty"`
     Outputs       *OutputSelection      `json:"outputs,omitempty"`
-    Inventory     *OutputInventory      `json:"inventory,omitempty"`
     Cleanup       *CleanupReceipt       `json:"cleanup,omitempty"`
 }
 

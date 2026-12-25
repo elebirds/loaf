@@ -17,11 +17,11 @@ import (
     "github.com/elebirds/loaf/internal/wire"
 )
 
-func TestOutputControlPreservesPathAndPartialInventory(t *testing.T) {
+func TestOutputControlPreservesPath(t *testing.T) {
     const path = "outputs/line\nname"
     response, err := json.Marshal(wire.Response{
         FormatVersion: wire.FormatVersion, Version: wire.Version,
-        Error: &wire.Error{Code: "UNSAFE_PATH", Path: path}, Inventory: &wire.OutputInventory{Examined: 1},
+        Error: &wire.Error{Code: "UNSAFE_PATH", Path: path},
     })
     if err != nil {
         t.Fatal(err)
@@ -35,10 +35,6 @@ func TestOutputControlPreservesPathAndPartialInventory(t *testing.T) {
     if !errors.As(err, &failure) || failure.Code != "UNSAFE_PATH" || failure.Params["Detail"] != `Path: "outputs/line\nname"` ||
         !errors.As(err, &remote) || remote.Path != path || fault.Stage(err) != "outputs" {
         t.Fatal(err, failure)
-    }
-    inventory, err := c.Inventory(t.Context(), target, "/runner", req, true)
-    if inventory.Examined != 1 || !errors.As(err, &failure) || failure.Code != "UNSAFE_PATH" || failure.Params["Detail"] != "" || fault.Stage(err) != "inventory" {
-        t.Fatal(inventory, err, failure)
     }
 }
 

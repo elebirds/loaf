@@ -134,7 +134,7 @@ loaf logs <run-id> -f                       # 实时追踪日志（--json 输出
 loaf wait r_A --pull --json         # 等待该任务并自动拉回产物
 ```
 
-使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`outputs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
+使用同一本地状态库时，在任意目录都可以用完整 ID 执行 `status`、`logs`、`wait`、`pull`、`stop` 和 `clean`。只有 `status` 能省略 ID，默认列出当前项目的任务，支持按标签或任务键查询。用 `status ID --local` 可离线找回原项目根目录。
 
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
 - **失败日志**在单个任务的 `log_tail` 中，最多 60 行（32 KiB）。列表和等待成功的 JSON 结果省略日志。查看输出用 `loaf logs ID`。
@@ -169,10 +169,9 @@ loaf stop r_A r_B --json
 - 若 Supervisor 已退出，但同一次开机的子进程组仍存活，状态是 `unknown / SUPERVISOR_LOST_CHILD_ALIVE`，队列槽位仍保留。用 `stop <run-id>` 校验进程组归属并终止它；确认退出后记为 `stopped / USER_STOPPED` 并释放槽位。
 - 丢失确认返回 `STOP_UNCONFIRMED`（退出码 3）；请查询原 `run_id`。
 
-## 浏览与取回实验输出
+## 取回实验输出
 
 ```bash
-loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
@@ -181,7 +180,7 @@ loaf pull r_A r_B --into ./comparison --json
 
 - 默认拉取 `outputs/` 或提交时冻结的 `[outputs] paths`。一个或多个任务都下载到项目下的 `loaf-results/<run-id>`。原项目目录不可用时，用 `--into DIR` 指定父目录。相对路径从当前目录算起，每个任务写入各自的 `DIR/<run-id>`。开始传输前会检查所有目标路径。
 - 单任务读 `data.destination`，多个 ID 读 `data.runs[].result.destination`。非交互的批量下载最多并发四个任务。
-- **输出中的软链：** `outputs` 与 `pull` 均允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
+- **输出中的软链：** `pull` 允许软链（包括 PyTorch Lightning／Hydra／WandB 常见的绝对路径 `latest` 软链），只要 `filepath.EvalSymlinks` 规范目标严格位于 `runs/<run-id>/work` 内部；越界软链和特殊文件仍被拒绝。
 - 默认按大小与修改时间增量同步（`--checksum` 按需开启）。缺失路径时，单任务返回 `OUTPUT_MISSING`，批量下载返回 `PULL_PARTIAL` 并在对应行说明错误。两者都以 1 退出，保留已下载成功的路径。
 
 ## 回收任务数据（`clean`）

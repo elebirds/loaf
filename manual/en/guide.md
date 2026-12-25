@@ -208,7 +208,7 @@ loaf wait r_A --pull --json         # Wait for this run and pull outputs
 ```
 
 With the same local state, use full IDs from any directory for `status`,
-`logs`, `outputs`, `wait`, `pull`, `stop` and `clean`. Only `status` can omit
+`logs`, `wait`, `pull`, `stop` and `clean`. Only `status` can omit
 the ID. It lists the current project and supports `--tag` and `--job-key`.
 Use `status ID --local` to find the submitting directory without SSH.
 
@@ -276,10 +276,9 @@ each run's outcome separately. For each selected run:
 - Lost confirmation returns `STOP_UNCONFIRMED` (exit 3); query the same
   `run_id` rather than starting a new run.
 
-## Browse and retrieve experiment outputs
+## Retrieve experiment outputs
 
 ```bash
-loaf outputs <run-id> --depth 2 --limit 200 --json
 loaf pull <run-id> --json
 loaf pull <run-id> --path outputs --path checkpoints --into ./export
 loaf pull r_A r_B --json
@@ -294,7 +293,7 @@ loaf pull r_A r_B --into ./comparison --json
 - Read `data.destination` for one ID or `data.runs[].result.destination`
   for multiple IDs. Batch transfers use up to four workers in batch mode.
 
-- **Symlinks in outputs:** Both `outputs` and `pull` allow symlinks—including
+- **Symlinks in outputs:** `pull` allows symlinks—including
   absolute symlinks such as PyTorch Lightning / Hydra / WandB `latest`
   pointers—provided `filepath.EvalSymlinks` resolves strictly inside
   `runs/<run-id>/work`. Escaping links and special files are rejected.

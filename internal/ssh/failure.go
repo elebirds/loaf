@@ -49,7 +49,7 @@ func FailureKind(err error) string {
             return "ssh_transport"
         case "CHECK_FAILED":
             return "remote_prerequisite"
-        case "BUILD_REQUIRED", "RUNNER_REQUIRED", "VERSION_MISMATCH":
+        case "BUILD_REQUIRED", "VERSION_MISMATCH":
             return "runner"
         case "BAD_CONFIG":
             return "configuration"

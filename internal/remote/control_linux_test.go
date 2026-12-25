@@ -309,13 +309,10 @@ func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *test
         t.Fatalf("clean-preview not rejected: code=%d out=%s", code, out.String())
     }
 
-    // ~/ root resolution works across Outputs, Inventory, Observe, and Follow.
-    tildeReq := wire.Request{FormatVersion: 1, Version: wire.Version, Root: "~/proj", ProjectID: "project", RunID: "r1", Outputs: []string{"outputs"}, Depth: 2, Limit: 20, Tail: 10}
+    // ~/ root resolution works across Outputs, Observe, and Follow.
+    tildeReq := wire.Request{FormatVersion: 1, Version: wire.Version, Root: "~/proj", ProjectID: "project", RunID: "r1", Outputs: []string{"outputs"}, Tail: 10}
     if sel, err := Outputs(context.Background(), tildeReq); err != nil || len(sel.Available) != 1 {
         t.Fatalf("Outputs with ~/ root failed: %+v err=%v", sel, err)
-    }
-    if inv, err := Inventory(context.Background(), tildeReq); err != nil || len(inv.Entries) == 0 {
-        t.Fatalf("Inventory with ~/ root failed: %+v err=%v", inv, err)
     }
     if obs, err := Observe(context.Background(), tildeReq); err != nil || obs.Log.Text != "line1\n" {
         t.Fatalf("Observe with ~/ root failed: %+v err=%v", obs, err)

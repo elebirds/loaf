@@ -37,11 +37,6 @@ type RunCleaner interface {
     Clean(context.Context, execution.CleanResult, bool) (execution.CleanResult, error)
 }
 
-// OutputBrowser reads bounded metadata within frozen outputs.
-type OutputBrowser interface {
-    List(context.Context, task.RunRef, int, int, bool, bool) (execution.OutputListing, error)
-}
-
 // OutputPuller retrieves selected outputs without presentation concerns.
 type OutputPuller interface {
     Pull(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error)
@@ -63,7 +58,6 @@ type Dependencies struct {
     Runner     RunnerVerifier
     Syncer     Synchronizer
     Cleaner    RunCleaner
-    Outputs    OutputBrowser
     Puller     OutputPuller
     Runs       *execution.Service
     Operations MachineOperations
@@ -81,7 +75,6 @@ type Projects struct {
     Runs      *execution.Service
     Syncer    Synchronizer
     Cleaner   RunCleaner
-    Outputs   OutputBrowser
     Puller    OutputPuller
     Cloud     *cloud.Service
     LookupEnv func(string) (string, bool)
@@ -127,7 +120,7 @@ type App struct {
 func New(d Dependencies, settings config.Global) *App {
     return &App{
         Queue:     d.Queue,
-        Projects:  &Projects{Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Outputs: d.Outputs, Puller: d.Puller, Cloud: d.Cloud, LookupEnv: d.LookupEnv, CWD: d.CWD},
+        Projects:  &Projects{Config: d.Config, State: d.State, Settings: settings, Runs: d.Runs, Syncer: d.Syncer, Cleaner: d.Cleaner, Puller: d.Puller, Cloud: d.Cloud, LookupEnv: d.LookupEnv, CWD: d.CWD},
         Machines:  &Machines{Config: d.Config, State: d.State, Settings: settings, Checker: d.Checker, Runner: d.Runner, Operations: d.Operations, CWD: d.CWD},
         Resources: &Resources{Runs: d.Runs, Config: d.Config, Settings: settings, Cloud: d.Cloud, Auth: d.Auth, Operations: d.Operations, CWD: d.CWD},
     }

@@ -64,8 +64,6 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         fmt.Fprintln(out, l.Text("pull_batch_summary", map[string]any{"Count": r.Completed, "Total": r.Selected, "Value": r.Failed, "Matched": r.Unexamined}))
     case execution.RunPreview:
         printPreview(out, r, l)
-    case execution.OutputListing:
-        printOutputs(out, r, l)
     case sources.PullResult:
         printPull(out, r, l, ok)
     case client.CleanBatch:

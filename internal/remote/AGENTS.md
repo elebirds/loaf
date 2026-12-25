@@ -39,7 +39,7 @@ or owning state. Command details live in the public guide and nearby tests.
 - Optional `--auto-stop` is eligible after `succeeded`, `failed`, or a stop for
   `MAX_RUNTIME_EXCEEDED` is persisted and the terminal webhook completes.
   Foreground pull failure can disarm the delayed remote fallback.
-- Outputs and inventory allow symlinks (including absolute symlinks) whose
+- Output downloads allow symlinks (including absolute symlinks) whose
   canonical target (`filepath.EvalSymlinks`) stays strictly inside `runs/<id>/work`;
   reject any escape or special file.
 - Preserve accepted submission, observed status, query failure and local-save

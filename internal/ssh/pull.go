@@ -41,22 +41,19 @@ func (c *Client) Outputs(ctx context.Context, target config.Target, runner strin
         }
         err = errBadResponse
     }
-    return wire.OutputSelection{}, outputControlFault(err, req.Action)
-}
 
-func outputControlFault(err error, stage string) error {
     var remote *RemoteError
     if errors.As(err, &remote) {
         detail := ""
-        if stage == "outputs" && remote.Path != "" {
+        if remote.Path != "" {
             detail = fmt.Sprintf("Path: %q", remote.Path)
         }
-        return fault.At(pullFailure(remote.Code, err, detail), stage)
+        return wire.OutputSelection{}, fault.At(pullFailure(remote.Code, err, detail), req.Action)
     }
     if errors.Is(err, errBadResponse) {
-        return fault.At(pullFailure("BAD_RESPONSE", err, ""), stage)
+        return wire.OutputSelection{}, fault.At(pullFailure("BAD_RESPONSE", err, ""), req.Action)
     }
-    return err
+    return wire.OutputSelection{}, err
 }
 
 // PullInput contains only one invocation's saved location and literal subpaths.

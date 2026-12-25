@@ -24,7 +24,6 @@ Generated from the CLI grammar. NAME, IDs, hosts and environment references in e
 | `loaf status` | `loaf status` | Check a full run ID from any directory. Job keys and lists use the current project. |
 | `loaf logs` | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop` | `loaf stop r_0123456789abcdef01234567` | Stop one or more runs by ID. |
-| `loaf outputs` | `loaf outputs r_0123456789abcdef01234567` | List a task's output files. |
 | `loaf wait` | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
 | `loaf pull` | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean` | `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
@@ -113,7 +112,7 @@ Use `loaf help COMMAND` for parameter descriptions, built-in defaults, ranges an
 
 Commands execute directly. `-i / --interactive` only enables input or confirmation for the current command. Bare `loaf` and `loaf cloud` show offline help, including with `-i`; `machine`, `status` and `queue` keep finite query semantics. Interactive input requires a terminal, conflicts with `--json`, and never grants approval.
 
-Use explicit run IDs for `logs`, `outputs`, `wait`, `pull`, `stop` and `clean`. With the same local state, they work from any directory. Bare `status` lists the current project.
+Use explicit run IDs for `logs`, `wait`, `pull`, `stop` and `clean`. With the same local state, they work from any directory. Bare `status` lists the current project.
 
 ```bash
 loaf run

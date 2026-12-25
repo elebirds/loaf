@@ -23,7 +23,7 @@
 
 ### 任务结果字段（`View`）
 
-共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`outputs`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
+共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs`、`wait`、`pull`、`stop` 和 `clean`。`status ID --local` 返回原项目的 `data.project_root`。默认下载到原项目的 `loaf-results/ID`。原项目已移动或需另选目录时，使用 `--into DIR`。
 
 任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`tags`、`submission`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure` 与 `observed_at`。
 
@@ -62,7 +62,6 @@
 | `machine ssh-config` | `content`、`written`、`targets`，可选 `path` 与 `include_added` |
 | `sync` | 扁平字段：`dry_run`、`root`、生效 `policy`（含 `max_file_size_bytes`、`max_total_size_bytes`、`allow_large`）、`selection_source`、`selected_files`、`selected_bytes`、`excluded`，`--dry-run` 附带 `files`，实际同步附带 `target`／`project_id`／`remote_dir`／`changed_files` |
 | `upload` | `dry_run`、绝对路径 `local_path`、`shared_dir`、`selected_files`、`selected_bytes`、`checksum`；可选传输字段 `target`、`project_id`、`remote_dir`（共享目录位置）、`changed_files` |
-| `outputs` | 冻结输出根、条目列表、缺失根与有界覆盖计数 |
 | `pull ID [--into DIR]` | `run_id`、`target`、`destination`、`paths`、`downloaded_paths`、`missing_paths`、`policy` 及可选 `changed_files` |
 | `pull ID1 ID2 … [--into DIR]` | `runs[].result`、可选 `runs[].error` 及 `selected`／`completed`／`failed`／`unexamined` 计数。每个任务写入默认下载根目录或 `--into DIR` 下的 ID 子目录 |
 | `check` | `report` 包含 `disk_available_bytes`、可选的 `disk_total_bytes` 和 `has_autodl_tmp`，以及含 CPU、内存和 `gpus[]` 的 `resources`。能读取 GPU 进程数时返回 `process_count`，包括零。 |

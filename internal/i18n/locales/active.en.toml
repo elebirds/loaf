@@ -1387,39 +1387,6 @@ other = "  Last observed exit: {{.Value}}"
 [last_query_failure]
 other = "  Last query failure {{.Value}}: {{.Code}} ({{.Stage}})"
 
-[outputs_short]
-other = "List a task's output files."
-
-[flag_outputs_depth]
-other = "Maximum depth below each saved output root (0–20)."
-
-[flag_outputs_limit]
-other = "Maximum metadata entries (1–1000); report omitted coverage."
-
-[flag_outputs_prepare]
-other = "Explicitly deploy/repair the current runner before listing."
-
-[outputs_bounds]
-other = "Output depth must be 0–20 and the entry limit 1–1000."
-
-[outputs_runner_required]
-other = "A matching executable runner is not available; listing made no remote changes."
-
-[outputs_prepare_hint]
-other = "Repeat outputs with --prepare-runner to explicitly deploy or repair the helper."
-
-[outputs_heading]
-other = "Output metadata for {{.ID}} (live tree):"
-
-[output_missing_entry]
-other = "Missing: {{.Path}}"
-
-[outputs_coverage]
-other = "Listed {{.Count}} entries; examined roots {{.Matched}}/{{.Total}}; depth-limited directories {{.Value}}."
-
-[outputs_truncated]
-other = "Listing is incomplete at the depth or entry bound; unvisited contents are unknown."
-
 [flag_pull_into]
 other = "Download to DIR/<run-id>. Relative paths start in the current directory."
 
@@ -1458,9 +1425,6 @@ other = "Selected {{.Count}} files, {{.Bytes}} source bytes under {{.Root}}."
 
 [run_preview_not_snapshot]
 other = "This is a local selection, not a source snapshot or transfer estimate; remote prerequisites remain unchecked."
-
-[operation_stage_inventory]
-other = "output inventory"
 
 [check_step_connect]
 other = "Connection"
@@ -1539,15 +1503,6 @@ other = "Download parent: {{.Root}}"
 
 [trace_reason_observation_timeout]
 other = "observation budget expired"
-
-[output_type_file]
-other = "file"
-
-[output_type_directory]
-other = "directory"
-
-[output_type_symlink]
-other = "symlink"
 
 [pull_not_examined]
 other = "Download was not attempted before cancellation; no completed transfer is claimed."
@@ -1765,9 +1720,6 @@ other = "No Run is saved under this job key in the current project."
 [ps_selection]
 other = "Provide one Run ID or --job-key."
 
-[outputs_work_dir]
-other = "Work directory on the bound machine: {{.Path}}"
-
 [queue_active]
 other = "dispatch enabled"
 
@@ -1779,9 +1731,6 @@ other = "No requests in this queue page."
 
 [source_large_warning]
 other = "Selected source is at least 1 GiB. Review exclusions; selected bytes are not the incremental upload size."
-
-[outputs_observed_bytes]
-other = "Observed regular output files: {{.Count}}; bytes: {{.Bytes}}. Bounded output coverage is not total Run storage."
 
 [clean_payload_scope]
 other = "Deletion includes this Run’s working copy, logs and outputs under the path above; local downloads remain."

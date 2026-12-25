@@ -83,9 +83,6 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return result, err
     case "logs":
         return c.logs(ctx)
-    case "outputs":
-        v := g.Outputs
-        return c.app.Projects.OutputsList(ctx, v.ID, v.Depth, v.Limit, v.PrepareRunner, c.policy)
     case "pull":
         v := g.Pull
         result, err := c.app.Projects.Pull(ctx, client.PullInput{

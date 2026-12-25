@@ -54,7 +54,6 @@ func run() int {
     var runner application.RunnerVerifier
     var syncer application.Synchronizer
     var cleaner application.RunCleaner
-    var browser application.OutputBrowser
     var puller application.OutputPuller
     var runs *execution.Service
     var operations application.MachineOperations
@@ -110,14 +109,13 @@ func run() int {
         runs = &execution.Service{Index: state, Observations: state, Check: executionCheck{client}, Runner: prepare, Send: sender, Remote: client}
         syncer = sources.Service{Check: executionCheck{client}, Runner: prepare, Send: sender}
         cleaner = execution.CleanupService{Runs: runs, Index: state, Remote: client, Runner: prepare}
-        browser = execution.OutputBrowser{Remote: client, Runner: prepare}
         puller = sources.PullService{Remote: client, Runner: prepare, Receive: sender}
     }
     ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
     defer cancel()
     app := application.New(application.Dependencies{
         Config: store, State: state, Cloud: cloudService, Auth: authentication,
-        Runs: runs, Checker: checker, Runner: runner, Syncer: syncer, Outputs: browser,
+        Runs: runs, Checker: checker, Runner: runner, Syncer: syncer,
         Puller: puller, Cleaner: cleaner, Operations: operations, LookupEnv: os.LookupEnv, CWD: cwd,
     }, settings)
     app.Queue = application.NewQueueService(app.Projects, queueRemote)

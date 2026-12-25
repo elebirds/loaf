@@ -1387,39 +1387,6 @@ other = "  上次观察的退出码：{{.Value}}"
 [last_query_failure]
 other = "  最近查询失败 {{.Value}}：{{.Code}}（{{.Stage}}）"
 
-[outputs_short]
-other = "查看任务的输出文件。"
-
-[flag_outputs_depth]
-other = "每个已保存输出根目录下的最大深度（0–20）。"
-
-[flag_outputs_limit]
-other = "元数据条目上限（1–1000），报告未覆盖范围。"
-
-[flag_outputs_prepare]
-other = "明确允许在列出前部署或修复当前 runner。"
-
-[outputs_bounds]
-other = "输出深度必须为 0–20，条目上限为 1–1000。"
-
-[outputs_runner_required]
-other = "没有可用的匹配 runner；浏览未修改远端。"
-
-[outputs_prepare_hint]
-other = "使用 outputs --prepare-runner 明确允许部署或修复辅助程序后重试。"
-
-[outputs_heading]
-other = "任务 {{.ID}} 的输出元数据（实时文件树）："
-
-[output_missing_entry]
-other = "缺失：{{.Path}}"
-
-[outputs_coverage]
-other = "已列出 {{.Count}} 个条目；已检查根目录 {{.Matched}}/{{.Total}}；深度受限目录 {{.Value}} 个。"
-
-[outputs_truncated]
-other = "列表达到深度或条目上限，未访问部分的内容未知。"
-
 [flag_pull_into]
 other = "下载到 DIR/<任务 ID>。相对路径以当前目录为基准。"
 
@@ -1458,9 +1425,6 @@ other = "在 {{.Root}} 下选择 {{.Count}} 个文件，源码大小 {{.Bytes}} 
 
 [run_preview_not_snapshot]
 other = "这是本地文件选择，不是冻结快照或传输量估计；尚未检查远端先决条件。"
-
-[operation_stage_inventory]
-other = "输出浏览"
 
 [check_step_connect]
 other = "连接"
@@ -1539,15 +1503,6 @@ other = "下载父目录：{{.Root}}"
 
 [trace_reason_observation_timeout]
 other = "观察预算已耗尽"
-
-[output_type_file]
-other = "文件"
-
-[output_type_directory]
-other = "目录"
-
-[output_type_symlink]
-other = "符号链接"
 
 [pull_not_examined]
 other = "取消前未执行此下载，不计为已完成传输。"
@@ -1765,9 +1720,6 @@ other = "当前项目没有保存该任务键对应的 Run。"
 [ps_selection]
 other = "请提供一个 Run ID 或 --job-key。"
 
-[outputs_work_dir]
-other = "原绑定机器上的工作目录：{{.Path}}"
-
 [queue_active]
 other = "允许派发"
 
@@ -1779,9 +1731,6 @@ other = "本页没有队列请求。"
 
 [source_large_warning]
 other = "所选源码至少 1 GiB。请检查排除规则；所选字节数不等于增量上传大小。"
-
-[outputs_observed_bytes]
-other = "已观察普通输出文件 {{.Count}} 个，共 {{.Bytes}} 字节。有界输出统计不代表整个 Run 占用。"
 
 [clean_payload_scope]
 other = "删除包括上述路径下此 Run 的工作副本、日志和产物；本地下载保留。"

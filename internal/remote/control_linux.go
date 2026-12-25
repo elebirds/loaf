@@ -94,6 +94,14 @@ func Serve(in io.Reader, out io.Writer) int {
             response.Record = &copyRec
         }
         err = handleErr
+        if err == nil && req.Action == "version" {
+            // The preflight already verifies this runner. Confirm absence without
+            // another SSH request, but leave any existing ledger to QueueControl.
+            if root, e := QueueDirectory(); e == nil {
+                _, statErr := os.Lstat(filepath.Join(root, "state.sqlite3"))
+                response.QueueAbsent = errors.Is(statErr, os.ErrNotExist)
+            }
+        }
     }
     response.OK = err == nil
     if err != nil {

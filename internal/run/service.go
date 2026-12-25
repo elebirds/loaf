@@ -330,7 +330,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         Submission: "preparing",
     }
     ref.Name, ref.Tags = metadata.Name, metadata.Tags
-    if in.Admission != nil {
+    if in.Admission != nil && !report.QueueAbsent {
         ref.QueueTargetID, err = in.Admission.QueueTarget(ctx, ref, in.Batch)
         if err != nil {
             return View{}, err

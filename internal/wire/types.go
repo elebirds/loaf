@@ -92,6 +92,7 @@ type Error struct {
 
 // Response is the single control response on SSH stdout.
 type Response struct {
+    QueueAbsent   bool                  `json:"queue_absent,omitempty"`
     Queue         *queue.Result         `json:"queue,omitempty"`
     FormatVersion int                   `json:"format_version"`
     Version       string                `json:"version"`

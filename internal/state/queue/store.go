@@ -445,9 +445,14 @@ func (s *Store) Disable(ctx context.Context) error {
 }
 
 func (s *Store) SetPaused(ctx context.Context, paused bool) (queue.Status, error) {
-    _, err := s.database.ExecContext(ctx, "UPDATE queue_owner SET paused=? WHERE singleton=1", paused)
+    result, err := s.database.ExecContext(ctx, "UPDATE queue_owner SET paused=? WHERE singleton=1 AND slots>0", paused)
     if err != nil {
         return queue.Status{}, err
+    }
+    if n, err := result.RowsAffected(); err != nil {
+        return queue.Status{}, err
+    } else if n == 0 {
+        return queue.Status{}, errors.New("QUEUE_NOT_ENABLED")
     }
     return s.Status(ctx)
 }
@@ -905,9 +910,6 @@ func ErrorCode(err error) error {
     }
     if errors.Is(err, sql.ErrNoRows) {
         return errors.New("QUEUE_NOT_FOUND")
-    }
-    if errors.Is(err, os.ErrNotExist) {
-        return errors.New("QUEUE_NOT_ENABLED")
     }
     switch err.Error() {
     case "QUEUE_NOT_ENABLED", "BAD_FORMAT", "BAD_COMMAND", "BAD_ENV", "UNSAFE_PATH", "PROJECT_BUSY", "SYNC_INCOMPLETE", "RUN_NOT_FOUND", "RUN_EXISTS", "WRITE_FAILED", "CLEAN_BUSY", "CLEAN_UNSAFE", "VERSION_MISMATCH", "QUEUE_IDENTITY_MISMATCH", "QUEUE_UNSAFE_STATE", "QUEUE_BAD_SCHEMA", "QUEUE_WRITE_FAILED", "QUEUE_INVALID_SLOTS", "QUEUE_CAPACITY_BUSY", "QUEUE_BAD_REQUEST", "QUEUE_REQUEST_EXISTS", "QUEUE_NOT_PREPARING", "QUEUE_NOT_ACTIVE", "QUEUE_NOT_CANCELABLE", "QUEUE_DISPATCH_ALREADY_ATTEMPTED", "QUEUE_INPUT_NOT_PREPARED", "QUEUE_COORDINATOR_UNCONFIRMED", "QUEUE_CLEAN_UNCONFIRMED", "QUEUE_NO_START":

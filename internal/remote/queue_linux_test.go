@@ -848,6 +848,12 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
     if row, err := store.Entry(ctx, r.ID); err != nil || row.Request.State != "canceled" {
         t.Fatal(row, err)
     }
+    if _, err := store.SetPaused(ctx, true); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
+        t.Fatal("paused a disabled queue", err)
+    }
+    if queuestate.ErrorCode(os.ErrNotExist).Error() == "QUEUE_NOT_ENABLED" {
+        t.Fatal("a missing file during a queue operation cannot authorize direct execution")
+    }
     r.ID, r.RunID = "q_new", "r_new"
     if _, err := store.Prepare(ctx, r, e); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
         t.Fatal("stale admission", err)

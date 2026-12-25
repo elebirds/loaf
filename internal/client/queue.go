@@ -164,18 +164,14 @@ func queueFault(code string, cause error) *fault.Error {
 // autoStopBlocker preserves queue-specific diagnostics on the saved binding.
 // Even an empty or absent queue still requires the final machine idle check.
 func (q *Queues) autoStopBlocker(ctx context.Context, ref task.RunRef, batch bool) *fault.Error {
-    result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
-    var f *fault.Error
-    if errors.As(err, &f) && f.Code == "QUEUE_NOT_ENABLED" {
-        return nil
-    }
+    status, err := q.queueStatus(ctx, ref, batch)
     params := map[string]any{"Target": ref.Target}
-    if err != nil || result.Status == nil || result.Status.TargetID == "" {
+    if err != nil {
         blocked := fault.Wrap("QUEUE_STATUS_UNAVAILABLE", "wait_auto_stop_queue_check", err)
         blocked.Params = params
         return blocked
     }
-    if result.Status.Reserved > 0 || result.Status.Queued > 0 {
+    if status.Reserved > 0 || status.Queued > 0 {
         return fault.New("QUEUE_NOT_IDLE", "wait_auto_stop_queue_busy", params)
     }
     return nil
@@ -223,18 +219,23 @@ func (q *Queues) Enable(ctx context.Context, in QueueEnableInput) (queue.Result,
 
 // QueueTarget returns an empty ID only when the remote confirms no queue.
 func (q *Queues) QueueTarget(ctx context.Context, ref task.RunRef, batch bool) (string, error) {
+    status, err := q.queueStatus(ctx, ref, batch)
+    return status.TargetID, err
+}
+
+func (q *Queues) queueStatus(ctx context.Context, ref task.RunRef, batch bool) (queue.Status, error) {
     result, err := q.call(ctx, ref, queue.Command{Action: "status"}, batch)
     var f *fault.Error
     if errors.As(err, &f) && f.Code == "QUEUE_NOT_ENABLED" {
-        return "", nil
+        return queue.Status{}, nil
     }
     if err != nil {
-        return "", err
+        return queue.Status{}, err
     }
     if result.Status == nil || result.Status.TargetID == "" {
-        return "", queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
+        return queue.Status{}, queueFailure("QUEUE_RESPONSE_MISMATCH", nil)
     }
-    return result.Status.TargetID, nil
+    return *result.Status, nil
 }
 
 func (q *Queues) PrepareQueued(ctx context.Context, ref task.RunRef, in execution.SubmitInput) error {

@@ -104,7 +104,9 @@ func queueControlAt(ctx context.Context, req wire.Request, root string, identity
     }
     path := filepath.Join(root, "state.sqlite3")
     if command.Action != "enable" && command.Action != "reset" {
-        if _, err = os.Lstat(path); err != nil {
+        if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+            return result, errors.New("QUEUE_NOT_ENABLED")
+        } else if err != nil {
             return result, err
         }
     }

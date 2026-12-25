@@ -93,6 +93,7 @@ type Report struct {
     GPU                string               `json:"gpu,omitempty"`
     Resources          *ResourceObservation `json:"resources,omitempty"`
     RunnerPath         string               `json:"runner_path,omitempty"`
+    QueueAbsent        bool                 `json:"-"`
     RunnerVerified     bool                 `json:"runner_verified,omitempty"`
     Issues             []string             `json:"issues"`
 }
@@ -172,6 +173,7 @@ func (c *Client) check(ctx context.Context, target config.Target, remoteDir stri
         var response wire.Response
         r.RunnerVerified = json.Unmarshal([]byte(fields[10]), &response) == nil &&
             response.OK && response.Error == nil && response.FormatVersion == wire.FormatVersion && response.Version == wire.Version
+        r.QueueAbsent = r.RunnerVerified && response.QueueAbsent
     }
     if !minimal {
         r.HasAutoDLTmp = fields[11] == "yes"

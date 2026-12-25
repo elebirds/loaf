@@ -29,12 +29,13 @@ separate remote roots. Write results under `outputs/` or configure
 loaf run --target gpu --wait 0s --json -- python3 train.py
 ```
 
-For each accepted run the host saves the **session, project directory and
-`data.run_id`**. Start a separate background process in that directory with
-the full ID in place of `RUN_ID`. The agent can pause while the host waits.
+For each accepted run the host saves the **session and `data.run_id`**.
+Using the same local state as the submitters, the host can start one background
+process per ID from a single directory. Replace `RUN_ID` with the full ID.
+Each agent can pause while the host waits. Results go to `./results/<run-id>`.
 
 ```bash
-loaf wait RUN_ID --pull --json
+loaf wait RUN_ID --pull --into ./results --json
 ```
 
 Each `wait` observes the run for up to 30 minutes by default. Read `data.run_id`
@@ -43,7 +44,7 @@ failed job. Read any returned data even on a nonzero exit.
 
 | Observed result | What the host does |
 | --- | --- |
-| `succeeded` | Check `pull.destination` and `pull.missing_paths`. Resume that session with the results. If download failed, retry only `loaf pull RUN_ID --json`. |
+| `succeeded` | Check `pull.destination` and `pull.missing_paths`. Resume that session with the results. If download failed, retry only `loaf pull RUN_ID --into ./results --json`. |
 | `failed`, `lost` or `stopped` | Resume that session with `reason` and any `log_tail`. Dispatch can fail before an exit code or webhook exists. |
 | `data.timed_out` is true or observation failed | Keep the ID. Recheck with `loaf status RUN_ID --json` or repeat the wait. Do not resubmit. |
 

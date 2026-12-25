@@ -51,6 +51,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
             Statuses: v.Status, Tags: v.Tag, Policy: c.policy,
         })
         if result.View != nil {
+            p.outsideProject = result.OutsideProject
             return *result.View, err
         }
         if result.Details != nil && result.Details.ID != "" {

@@ -122,7 +122,7 @@ loaf cloud stop gpu --extend 1h -i
 
 ### Two projects on one GPU
 
-[Set up a single slot](manual/en/async.md#share-one-gpu-across-projects) and let each agent submit from its own project. The host can run `loaf wait RUN_ID --pull --json` in each original directory and resume the matching session as soon as its result arrives. No public webhook endpoint is required.
+[Set up a single slot](manual/en/async.md#share-one-gpu-across-projects) and let each agent submit from its own project. The host saves each session and its run ID. Using the same local state, it can run `loaf wait RUN_ID --pull --into ./results --json` per ID from one directory and resume each session when its result arrives. No public webhook endpoint is required.
 
 ### Coding Agent 1-turn loop
 
@@ -134,7 +134,7 @@ On a configured machine, submit, wait and download in one call.
 loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
-If the wait expires, continue with `loaf wait RUN_ID --pull --json`.
+If the wait expires, continue in the same project with `loaf wait RUN_ID --pull --json`.
 Use `loaf pull ID1 ID2` to retrieve several runs later. Add `--into DIR` to download one or more runs to `DIR/<run-id>`.
 If you submitted with a job key and only have that key, use
 `loaf status --job-key KEY --json` to get the original ID and status together.

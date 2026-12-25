@@ -304,10 +304,10 @@ other = "[run-id]"
 other = "Sync and start a durable background task."
 
 [ps_short]
-other = "Check a run by ID or job key, or list recent runs in this project."
+other = "Check a full run ID from any directory. Job keys and lists use the current project."
 
 [logs_short]
-other = "Read a bounded log tail or follow one run."
+other = "Read or follow logs by full run ID from anywhere. Defaults to the latest run in this project."
 
 [flag_wait]
 other = "Wait up to this duration after acceptance; never stop the task."
@@ -371,8 +371,11 @@ other = "Run observations are included, but some local state updates failed. Che
 [run_state_save_failed]
 other = "local state save failed: {{.Code}}"
 
+[saved_run_not_found]
+other = "No saved run matches this ID. Check the full ID and use the same local state directory as the submission."
+
 [run_not_found]
-other = "No matching saved run exists in this project. List saved tasks with loaf status --local; for another project, run the command from its directory."
+other = "No matching run in this project. Use loaf status --local to list runs or loaf status ID --local to find the original project."
 
 [run_ambiguous]
 other = "The latest run is ambiguous. Specify its run ID instead of selecting an older task."
@@ -546,7 +549,7 @@ other = "Another download is writing this destination. Wait for it to finish or 
 other = "local downloaded results"
 
 [pull_short]
-other = "Download outputs from one or more saved runs."
+other = "Download run outputs. For other projects, specify full IDs and --into DIR."
 
 [flag_pull_path]
 other = "Literal work-relative output path; repeat to override the saved selection."
@@ -1374,7 +1377,7 @@ other = "The log consumer failed. Observation stopped without acknowledging this
 other = "<run-id>... | --tag <tag>"
 
 [wait_short]
-other = "Wait for selected tasks to finish."
+other = "Wait by full run ID from anywhere or by tag in this project."
 
 [flag_wait_timeout]
 other = "Foreground observation budget, greater than 0s and at most 24h; never stops tasks."
@@ -2513,7 +2516,7 @@ other = "Allow source transfers exceeding the default size guard."
 [flag_auto_stop]
 other = "Stop the machine after a direct run succeeds or fails. On cloud targets with --wait, try cloud power-off first, with remote shutdown as a fallback."
 [flag_wait_auto_stop]
-other = "Stop the original cloud instance after the selected runs and pulls finish if Loaf can verify the machine is idle."
+other = "From the submitting project, stop the original instance after waiting and downloading if Loaf verifies it is idle."
 [wait_auto_stop_cloud_only]
 other = "--auto-stop on wait requires at least one cloud-managed target."
 [wait_auto_stop_queue_busy]
@@ -2551,7 +2554,7 @@ other = "Write managed config to ~/.ssh/config.d/loaf and include it in ~/.ssh/c
 [flag_sync_checksum]
 other = "Compare files by checksum instead of size and modification time."
 [flag_wait_pull]
-other = "Automatically pull configured outputs for succeeded runs."
+other = "Download outputs of successful runs. Use --into DIR outside the submitting project."
 [flag_webhook]
 other = "Webhook URL for the remote run's terminal notification."
 [health_autodl_tmp]

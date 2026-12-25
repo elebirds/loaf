@@ -182,6 +182,32 @@ func (s *Store) SaveRun(ctx context.Context, ref task.RunRef) error {
     return stateError(err)
 }
 
+// LookupRun resolves an exact ID and its original root in this state namespace.
+// Project-scoped operations (including stop and clean) continue to use Run.
+func (s *Store) LookupRun(id string) (task.RunRef, string, error) {
+    database, release, err := s.Open(context.Background(), false)
+    if os.IsNotExist(err) {
+        return task.RunRef{}, "", fault.New("RUN_NOT_FOUND", "saved_run_not_found", nil)
+    }
+    if err != nil {
+        return task.RunRef{}, "", stateError(err)
+    }
+    defer release()
+    row := database.QueryRow(`SELECT r.id,r.project_id,r.submission,r.attempted_at,r.data,r.metadata,p.root
+        FROM runs r JOIN projects p ON p.id=r.project_id WHERE r.id=?`, id)
+    var root string
+    ref, err := scanRun(func(fields ...any) error {
+        return row.Scan(append(fields, &root)...)
+    })
+    if errors.Is(err, sql.ErrNoRows) {
+        return task.RunRef{}, "", fault.New("RUN_NOT_FOUND", "saved_run_not_found", nil)
+    }
+    if err == nil && !filepath.IsAbs(root) {
+        return task.RunRef{}, "", fault.New("BAD_CONFIG", "run_state", nil)
+    }
+    return ref, root, stateError(err)
+}
+
 // Run reads one explicit project-scoped identity, including preparation attempts.
 func (s *Store) Run(projectID, id string) (task.RunRef, error) {
     database, release, err := s.Open(context.Background(), false)

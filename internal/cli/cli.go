@@ -165,17 +165,18 @@ func Execute(ctx context.Context, args []string, o Options) int {
 }
 
 type presenter struct {
-    regionCatalog []cloud.CatalogItem
-    cloudDeclined bool
-    cloudContext  *cloudContext
-    nextActions   []nextAction
-    waited        bool
-    command       string
-    json          bool
-    out, err      io.Writer
-    locale        *i18n.Localizer
-    trace         *ssh.Trace
-    writeErr      error
+    regionCatalog  []cloud.CatalogItem
+    cloudDeclined  bool
+    cloudContext   *cloudContext
+    nextActions    []nextAction
+    waited         bool
+    outsideProject bool
+    command        string
+    json           bool
+    out, err       io.Writer
+    locale         *i18n.Localizer
+    trace          *ssh.Trace
+    writeErr       error
 }
 
 func (p *presenter) stream(data any) error {
@@ -297,7 +298,7 @@ func (p *presenter) finish(data any, err error) int {
             p.nextActions = []nextAction{action}
         }
     } else if isRun && (p.command == "run" || p.command == "status") {
-        p.nextActions, actionErr = runNextActions(run)
+        p.nextActions, actionErr = runNextActions(run, p.outsideProject)
     }
     if err == nil && actionErr != nil {
         err, view = actionErr, p.error(actionErr)

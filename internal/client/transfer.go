@@ -251,7 +251,7 @@ func (c *Projects) executePull(ctx context.Context, plan pullPlan, batch bool, e
     }
     selected := plan.selections[0]
     progress(emit, Progress{Stage: "pull", Target: selected.ref.Target, RunID: selected.ref.ID})
-    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, plan.policy, batch)
+    pulled, err := c.Puller.Pull(ctx, selected.ref, selected.destination, selected.paths, selected.policy, batch)
     return PullResult{Single: &pulled}, err
 }
 
@@ -271,7 +271,7 @@ func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emi
                 progressMu.Lock()
                 progress(emit, Progress{Stage: "pull", Target: item.ref.Target, RunID: item.ref.ID})
                 progressMu.Unlock()
-                pulled, err := c.Puller.Pull(ctx, item.ref, item.destination, item.paths, plan.policy, batch)
+                pulled, err := c.Puller.Pull(ctx, item.ref, item.destination, item.paths, item.policy, batch)
                 examined[i] = true
                 result.Runs[i] = PullRow{Result: pulled, Error: err}
             }
@@ -288,7 +288,7 @@ func (c *Projects) batchPull(ctx context.Context, plan pullPlan, batch bool, emi
             item := plan.selections[i]
             result.Runs[i].Result = sources.PullResult{
                 RunID: item.ref.ID, Target: item.ref.Target, Destination: item.destination,
-                Policy: plan.policy, Paths: item.paths, DownloadedPaths: []string{}, MissingPaths: []string{},
+                Policy: item.policy, Paths: item.paths, DownloadedPaths: []string{}, MissingPaths: []string{},
             }
             result.Runs[i].Error = fault.New("NOT_EXAMINED", "pull_not_examined", nil)
         } else if row.Error != nil {

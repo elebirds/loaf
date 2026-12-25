@@ -7,6 +7,7 @@ import (
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/localpath"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
@@ -26,9 +27,10 @@ type PSInput struct {
 
 // PSResult preserves distinct single-run, offline and list contracts.
 type PSResult struct {
-    View    *execution.View
-    Details *execution.LocalDetails
-    History *execution.History
+    View           *execution.View
+    Details        *execution.LocalDetails
+    History        *execution.History
+    OutsideProject bool
 }
 
 // PS observes saved bindings, never redirects an existing run to a new target.
@@ -51,23 +53,25 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
     if service == nil {
         return PSResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, file, err := c.boundProject(ctx)
-    if err != nil {
-        return PSResult{}, err
-    }
-    if single {
-        var ref task.RunRef
-        if in.JobKey != nil {
+    var project config.Project
+    var file config.ProjectFile
+    var ref task.RunRef
+    var err error
+    if in.ID != "" {
+        ref, project.Root, err = c.State.LookupRun(in.ID)
+    } else {
+        project, file, err = c.boundProject(ctx)
+        if err == nil && in.JobKey != nil {
             ref, err = c.State.FindJob(ctx, project.ID, *in.JobKey)
             if err == nil && ref.ID == "" {
                 return PSResult{}, fault.New("JOB_KEY_NOT_FOUND", "job_key_not_found", nil)
             }
-        } else {
-            ref, err = service.Select(project.ID, in.ID)
         }
-        if err != nil {
-            return PSResult{}, err
-        }
+    }
+    if err != nil {
+        return PSResult{}, err
+    }
+    if single {
         if in.Local {
             detail, err := service.Inspect(project.Root, ref)
             if err != nil {
@@ -80,7 +84,12 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
         }
         observed, err := service.ObserveCached(ctx, ref, 0, 0, in.Policy.Batch, in.Refresh)
         observed.Log = nil
-        return PSResult{View: &observed}, err
+        result := PSResult{View: &observed}
+        if in.ID != "" {
+            cwd, pathErr := localpath.Canonical(c.CWD)
+            result.OutsideProject = pathErr != nil || !localpath.Contains(project.Root, cwd)
+        }
+        return result, err
     }
     layers := []config.StatusSettings{c.Settings.Status, file.Status}
     if in.Limit != nil {
@@ -140,11 +149,22 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     if c.Runs == nil {
         return execution.WaitResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, file, err := c.boundProject(ctx)
-    if err != nil {
-        return execution.WaitResult{}, err
+    var refs []task.RunRef
+    var downloads pullProjects
+    var err error
+    // A default download or a shutdown needs the submitting project.
+    if len(in.IDs) > 0 && len(in.Tags) == 0 && !in.AutoStop && (!in.Pull || in.Into != nil) {
+        refs, downloads, err = c.savedAttempts(in.IDs, in.Pull, nil)
+    } else {
+        project, file, bindErr := c.boundProject(ctx)
+        if bindErr != nil {
+            return execution.WaitResult{}, bindErr
+        }
+        refs, err = c.Runs.Freeze(project.ID, in.IDs, in.Tags)
+        if err == nil && in.Pull {
+            downloads, err = c.projectDownloads(project, file, nil)
+        }
     }
-    refs, err := c.Runs.Freeze(project.ID, in.IDs, in.Tags)
     if err != nil {
         return execution.WaitResult{}, err
     }
@@ -167,7 +187,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     }, changed)
     var pullErr error
     if in.Pull {
-        pullErr = c.pullWaitOutputs(ctx, project, file, in, result.Runs)
+        pullErr = c.pullWaitOutputs(ctx, downloads, in, result.Runs)
     }
     var stopErr error
     if in.AutoStop && !result.FailedFast && pullErr == nil && waitErr == nil && !result.TimedOut && result.Pending == 0 && result.QueryErrors == 0 && result.Interrupted == 0 && len(result.Runs) > 0 {
@@ -197,7 +217,7 @@ func (c *Projects) Wait(ctx context.Context, in WaitInput, changed func(executio
     return result, stopErr
 }
 
-func (c *Projects) pullWaitOutputs(ctx context.Context, project config.Project, file config.ProjectFile, in WaitInput, runs []execution.View) error {
+func (c *Projects) pullWaitOutputs(ctx context.Context, downloads pullProjects, in WaitInput, runs []execution.View) error {
     var completed []*execution.View
     for i := range runs {
         if runs[i].Status == "succeeded" && runs[i].QueryError == "" {
@@ -207,12 +227,8 @@ func (c *Projects) pullWaitOutputs(ctx context.Context, project config.Project, 
     if len(completed) == 0 {
         return nil
     }
-    policy, err := config.ResolvePull(c.Settings.Pull, file.Pull)
-    if err != nil {
-        return err
-    }
     input := PullInput{Into: in.Into, Policy: in.Policy}
-    return c.pullCompleted(ctx, project, policy, input, nil, completed...)
+    return c.pullCompleted(ctx, downloads, input, nil, completed...)
 }
 
 // LogsInput describes bounded log reading or streaming follow.
@@ -238,21 +254,33 @@ func (c *Projects) Logs(ctx context.Context, in LogsInput, feedback LogsFeedback
     if c.Runs == nil {
         return LogsResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    project, file, err := c.boundProject(ctx)
+    tail, err := config.ResolveTail(c.Settings.Logs, config.LogSettings{Tail: in.Tail})
     if err != nil {
         return LogsResult{}, err
     }
-    layers := []config.LogSettings{c.Settings.Logs, file.Logs}
-    if in.Tail != nil {
-        layers = append(layers, config.LogSettings{Tail: in.Tail})
+    var ref task.RunRef
+    var file config.ProjectFile
+    if in.ID != "" {
+        var root string
+        ref, root, err = c.State.LookupRun(in.ID)
+        if err == nil && in.Tail == nil {
+            file, _, err = config.ReadProject(root)
+        }
+    } else {
+        var project config.Project
+        project, file, err = c.boundProject(ctx)
+        if err == nil {
+            ref, err = c.Runs.Select(project.ID, "")
+        }
     }
-    tail, err := config.ResolveTail(layers...)
     if err != nil {
         return LogsResult{}, err
     }
-    ref, err := c.Runs.Select(project.ID, in.ID)
-    if err != nil {
-        return LogsResult{}, err
+    if in.Tail == nil && file.Logs.Tail != nil {
+        tail, err = config.ResolveTail(file.Logs)
+        if err != nil {
+            return LogsResult{}, err
+        }
     }
     if err := execution.AvailabilityError(ref); err != nil {
         return LogsResult{}, err

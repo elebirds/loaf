@@ -23,6 +23,8 @@
 
 ### 任务结果字段（`View`）
 
+共用同一本地状态库时，可从任意目录将完整的 `data.run_id` 传给 `status`、`logs` 或 `wait`。`status ID --local` 返回原项目的 `data.project_root`。在原项目之外执行 `pull` 或 `wait --pull` 时需加 `--into DIR`。使用 `wait --auto-stop` 时须回到原项目。
+
 任务结果包含 `run_id`、`version`、`target`、`remote_dir`、`status`、`created_at` 及可为空的 `exit_code`。可选字段包括 `job_key`、`name`、`tags`、`submission`、`queue_request_id`、`queue`、`phase`、`completed_at`、`duration_millis`、`signal`、`reason`、`query_error`、`state_error`、`log`、`log_tail`、`pull`、`auto_stop`、`stop_grace_millis`、`cleaned_at`、`cleanup_pending`、`last_observation`、`last_query_failure`、`observed_at` 与 `query_interrupted`。
 
 - `status`：`preparing`、`queued`、`starting`、`running`、`succeeded`、`failed`、`stopped`、`lost`、`cleaned` 或 `unknown`。
@@ -35,7 +37,7 @@
 - `duration_millis`：从 `created_at` 到 `completed_at`（已终态）或 `observed_at`（其他状态）的毫秒数。缺少所需时间戳时省略，时钟偏差导致负数时记为 0。它不等同于 `--max-runtime` 的计时。
 - `log` 与 `log_tail`：`log` 包含 `text`、字节偏移 `offset` 和 `truncated`。`status` 与 `wait` 可在 `log_tail` 附带最多 60 行、32 KiB 的失败日志。有限的 `run --wait --json` 观察到 `failed` 或 `lost` 时，把可用的失败日志按相同上限保存在 `log.text`，不重复返回 `log_tail`。需要更多时调用 `logs`。
 - `pull`：`run --wait ... --pull` 或 `wait ... --pull` 自动拉回 `succeeded` 任务产物时内联的 `PullResult`。
-- `auto_stop`：`run --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
+- `auto_stop`：`run --auto-stop` 或单任务 `wait --auto-stop` 返回的关机结果（`target`、`method`——`"cloud_api"` 或 `"remote_shutdown"`、`status`，以及可选 `instance_id`、`request_id`、`error`）。
 - `queue`：队列任务的排队元数据（`request_id`、`target_id`、`state`、`sequence`、`slot_index`、`gpu_ids`、`reason_code`）。`state` 为 `queued` 时，机器账本计算 `position`（从 1 开始）和 `ahead`（前方排队请求数，首条为 0）。`queue list` 与 Runner 的单任务 `show`（实时查询结果的 `data.queue`）均可读取两者。
 - `query_error`：远端查询失败，不代表训练失败。
 - `state_error`：本地持久化失败，已核实的远端状态／退出码仍然有效。

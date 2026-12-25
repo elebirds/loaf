@@ -141,6 +141,12 @@ and bounded lock timeouts. Compatibility starts with formal `v1.0.0`; see
 
 ## Precedence, explicit overrides, and preview
 
+Full-ID status checks and plain waits use the saved binding without project
+discovery. For `logs ID` and downloads by ID with `--into`, Loaf reads
+`logs.tail` or `pull.checksum` at the original project root. If its
+`loaf.toml` is gone, user settings and built-in defaults still apply.
+Relative `--into` paths start at the calling directory.
+
 Every preference follows **explicit CLI flag → project `loaf.toml` → user
 `config.toml` → built-in default**, with each scalar inherited independently:
 

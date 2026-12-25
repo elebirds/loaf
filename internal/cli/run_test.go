@@ -26,13 +26,16 @@ import (
 func TestFinishedCloudRunSuggestsConfirmedShutdownByID(t *testing.T) {
     v := execution.View{ID: "r_000000000000000000000001", Status: "succeeded", Target: "gpu"}
     v.Ref.Connection.Cloud = &cloud.Binding{}
-    actions, err := runNextActions(v)
+    actions, err := runNextActions(v, false)
     if err != nil || len(actions) != 2 || actions[0].Kind != "pull" || actions[1].Kind != "stop_instance" || !actions[1].RequiresConfirmation ||
         !slices.Equal(actions[1].Command, []string{"loaf", "cloud", "stop", "--run", v.ID}) {
         t.Fatal(actions, err)
     }
+    if actions, err := runNextActions(v, true); err != nil || len(actions) != 1 || actions[0].Kind != "pull" {
+        t.Fatal(actions, err)
+    }
     v.Status = "stopped"
-    if actions, err := runNextActions(v); err != nil || len(actions) != 1 || actions[0].Kind != "logs" {
+    if actions, err := runNextActions(v, false); err != nil || len(actions) != 1 || actions[0].Kind != "logs" {
         t.Fatal(actions, err)
     }
 }
@@ -58,7 +61,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
     } {
         t.Run(tc.name, func(t *testing.T) {
             tc.view.ID = id
-            actions, err := runNextActions(tc.view)
+            actions, err := runNextActions(tc.view, false)
             if err != nil || len(actions) != len(tc.want) {
                 t.Fatal(actions, err)
             }

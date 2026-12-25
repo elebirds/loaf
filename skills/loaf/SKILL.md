@@ -21,12 +21,13 @@ description: Run and retrieve remote Loaf experiments by SSH; check targets, sub
 ## Share one GPU across sessions
 
 - [Configure one slot](../../manual/en/async.md#share-one-gpu-across-projects) and use the same queued alias. Submit in each project with `loaf run --target gpu --wait 0s --json -- python3 train.py`.
-- Once accepted, hand the host the session, submitting directory and `data.run_id`. The host runs `loaf wait ID --pull --json` separately in each original directory and resumes only the matching session. One selected run returns `data.status`, `data.timed_out` and available `data.reason`, `data.pull.destination` and `data.pull.missing_paths` directly. Only multiple runs use `data.runs[]`.
-- On timeout or a query error, observe the same ID again. On download failure after success, retry only `pull ID`. Dispatch can fail without a webhook or exit code.
+- Once accepted, hand the host the session and `data.run_id`. With the same local state, run `loaf wait ID --pull --into ./results --json` once per ID from any directory. Resume only the matching session. One selected run returns `data.status`, `data.timed_out` and available `data.reason`, `data.pull.destination` and `data.pull.missing_paths` directly. Only multiple runs use `data.runs[]`.
+- On timeout or a query error, observe the same ID again. On download failure after success, retry only `loaf pull ID --into ./results --json` from the same directory. Dispatch can fail without a webhook or exit code.
 
 ## Observe, stop, or reclaim by ID
 
-- Read `loaf status ID --json` or `loaf logs ID --json`. Use `loaf stop ID --json` for one run, or `loaf stop --tag sweep --json` for an authorized batch. Check each row's `outcome`; canceling a wait or log stream never stops work.
+- From any directory in the same local state, use full IDs for `loaf status ID --json`, `loaf logs ID --json` and `loaf wait ID --json`. For cross-project downloads, pass `--into DIR`. Find the original project via `loaf status ID --local --json` and `data.project_root`. Return there for default downloads, stop, clean or shutdown (including `wait --auto-stop`).
+- Use `loaf stop ID --json` for one run, or `loaf stop --tag sweep --json` for an authorized batch. Check each row's `outcome`; canceling a wait or log stream never stops work.
 - With explicit permission for the whole cloud instance, `loaf cloud stop --run ID -y --json` checks a finished run's original machine. Use `loaf cloud start --run ID -y --json` for an authorized restart of a stopped original instance. See [loaf-cloud](../loaf-cloud/SKILL.md) for GPU waiting and disk quotes.
 - For `SUPERVISOR_LOST_CHILD_ALIVE`, stop the original ID; even force cleanup refuses the live group. Preview `loaf clean ID --dry-run --json`; delete with `-y` only after explicit authorization.
 

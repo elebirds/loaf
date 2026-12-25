@@ -28,6 +28,11 @@ explicit queries such as `loaf machine list --json`, `loaf status --json`, and
 
 ### Task result fields (`View`)
 
+Within the same local state, pass the full `data.run_id` to `status`, `logs`
+or `wait` from any directory. `status ID --local` returns the original
+`data.project_root`. Outside the submitting project, specify `--into DIR`
+for `pull` and `wait --pull`. Run `wait --auto-stop` in the original project.
+
 A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
 `created_at`, and nullable `exit_code`. Optional fields include `job_key`,
 `name`, `tags`, `submission`, `queue_request_id`, `queue`, `phase`,
@@ -61,7 +66,7 @@ A task result includes `run_id`, `version`, `target`, `remote_dir`, `status`,
   `log_tail`. Use `logs` to request more.
 - `pull`: inline `PullResult` populated when `run --wait ... --pull` or
   `wait ... --pull` automatically downloads outputs for a `succeeded` run.
-- `auto_stop`: populated when `run --auto-stop` reports post-run shutdown
+- `auto_stop` reports shutdown for `run --auto-stop` or single-run `wait --auto-stop`
   (`target`, `method` — `"cloud_api"` or `"remote_shutdown"`, `status`, optional
   `instance_id`, `request_id`, and `error`).
 - `queue`: queue request metadata (`request_id`, `target_id`, `state`,

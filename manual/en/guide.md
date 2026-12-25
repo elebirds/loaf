@@ -197,8 +197,18 @@ loaf wait --tag sweep --pull --json         # Wait for all tagged runs and pull 
 loaf wait r_A r_B --fail-fast --json        # Return on first confirmed failure
 ```
 
-- Select one run by ID or by its project-scoped `--job-key`. Add `--local`
-  to either form for saved details without SSH.
+With the same local state, a full ID works from any directory for
+`status ID`, `status ID --local`, `logs ID` (including `-f`) and `wait ID`.
+Use `status ID --local` to find the original project root without SSH.
+For downloads outside that project, choose a parent explicitly with
+`pull ID --into DIR` or `wait ID --pull --into DIR`. These commands and
+plain `wait` can take IDs from several projects together.
+
+Lists, job keys, tags, latest-run selection, default download locations,
+`stop`, `clean` and shutdown (including `wait --auto-stop`) stay scoped to
+the submitting project. Use `status --job-key KEY` there if you only have
+the key. Add `--local` for saved details.
+
 - **Fast status with terminal caching & batch RPC:** `loaf status` returns
   already confirmed terminal runs (`succeeded`, `failed`, `stopped`, `lost`,
   `cleaned`) directly from local SQLite—preventing dead/destroyed cloud

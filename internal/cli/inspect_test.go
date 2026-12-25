@@ -3,11 +3,14 @@ package cli
 import (
     "context"
     "encoding/json"
+    "os"
+    "path/filepath"
     "strings"
     "testing"
 
     "github.com/elebirds/loaf/internal/cloud"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -173,5 +176,94 @@ func TestVersionMismatchHasStructuredVersions(t *testing.T) {
         if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Error.ActualVersion != "old-build" || r.Error.ExpectedVersion != wire.Version || r.Data.Version != "old-build" {
             t.Fatal(code, out, stderr)
         }
+    }
+}
+
+func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    origin, err := filepath.EvalSymlinks(o.CWD)
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := os.WriteFile(filepath.Join(origin, "loaf.toml"), []byte("[pull]\nchecksum=true\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    host, err := filepath.EvalSymlinks(t.TempDir())
+    if err != nil {
+        t.Fatal(err)
+    }
+    o.CWD = host
+    if err := os.WriteFile(filepath.Join(host, "loaf.toml"), []byte("[broken"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    id := refs[2].ID
+    puller := &fakePuller{}
+    o.Puller = puller
+    code, out, stderr := run(t, o, "status", id, "--local", "--json")
+    var offline struct{ Data execution.LocalDetails }
+    if code != 0 || stderr != "" || remote.calls != 0 || json.Unmarshal([]byte(out), &offline) != nil ||
+        offline.Data.ProjectRoot != origin || offline.Data.ProjectID != refs[2].ProjectID || offline.Data.ID != id {
+        t.Fatal(code, out, stderr)
+    }
+    code, out, stderr = run(t, o, "status", id, "--json")
+    var status struct {
+        Data    execution.View
+        Actions []nextAction `json:"next_actions"`
+    }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &status) != nil || status.Data.ID != id ||
+        len(status.Actions) != 1 || strings.Join(status.Actions[0].Command, " ") != "loaf pull "+id+" --into ./loaf-results" {
+        t.Fatal(code, out, stderr)
+    }
+    for _, args := range [][]string{
+        {"logs", id}, {"logs", id, "-f"}, {"wait", id, "--timeout", "1s"},
+        {"pull", id, "--into", "results"}, {"wait", id, "--pull", "--into", "results", "--timeout", "1s"},
+    } {
+        code, out, stderr := run(t, o, append(args, "--json")...)
+        if code != 0 || stderr != "" || !strings.Contains(out, id) {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    if puller.calls != 2 || puller.ref.Connection.Destination != "original" || !puller.policy.Checksum ||
+        puller.destination != filepath.Join(host, "results", id) {
+        t.Fatal(puller)
+    }
+    for _, args := range [][]string{{"status", id[:12]}, {"wait", id, id[:12]}, {"pull", id, id[:12], "--into", "results"}} {
+        code, out, stderr := run(t, o, append(args, "--json")...)
+        if code != 1 || stderr != "" || !strings.Contains(out, `"code":"RUN_NOT_FOUND"`) || puller.calls != 2 {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+}
+
+func TestFullIDDoesNotExpandProjectActions(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    if err := o.State.SaveRunMetadata(t.Context(), refs[2].ProjectID, refs[2].ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
+        t.Fatal(err)
+    }
+    puller, cleaner := &fakePuller{}, &fakeCleaner{}
+    o.Puller, o.Cleaner = puller, cleaner
+    o.CWD = t.TempDir()
+    if code, out, stderr := run(t, o, "machine", "use", "lab", "--json"); code != 0 {
+        t.Fatal(out, stderr)
+    }
+    id := refs[2].ID
+    for _, args := range [][]string{
+        {"logs"}, {"pull"}, {"pull", "--into", "results"}, {"pull", id},
+        {"wait", id, "--pull"}, {"wait", id, "--auto-stop"}, {"wait", id, "--pull", "--into", "results", "--auto-stop"},
+        {"stop", id}, {"clean", id, "--yes"},
+    } {
+        code, out, stderr := run(t, o, append(args, "--json")...)
+        if code == 0 || stderr != "" || !strings.Contains(out, "RUN_NOT_FOUND") {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    if code, list := psResult(t, o, "status", "--local"); code != 0 || list.Total != 0 {
+        t.Fatal(code, list)
+    }
+    if code, out, stderr := run(t, o, "wait", "--tag", "sweep", "--json"); code != 2 || stderr != "" {
+        t.Fatal(code, out, stderr)
+    }
+    if remote.calls != 0 || puller.calls != 0 || cleaner.previews != 0 {
+        t.Fatal(remote.calls, puller.calls, cleaner.previews)
     }
 }

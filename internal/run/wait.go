@@ -35,7 +35,9 @@ func (s Service) Freeze(projectID string, ids, tags []string) ([]task.RunRef, er
         return nil, err
     }
     if len(ids) > 0 {
-        return s.SelectAttempts(projectID, ids)
+        return SelectAttempts(ids, func(id string) (task.RunRef, error) {
+            return s.Index.Run(projectID, id)
+        })
     }
     refs, err := s.Index.Runs(projectID)
     if err != nil {
@@ -55,7 +57,7 @@ func (s Service) Freeze(projectID string, ids, tags []string) ([]task.RunRef, er
 }
 
 // SelectAttempts selects explicit visible runs (including queued runs) for wait and pull.
-func (s Service) SelectAttempts(projectID string, ids []string) ([]task.RunRef, error) {
+func SelectAttempts(ids []string, lookup func(string) (task.RunRef, error)) ([]task.RunRef, error) {
     if len(ids) == 0 || len(ids) > 1000 {
         return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
     }
@@ -66,7 +68,7 @@ func (s Service) SelectAttempts(projectID string, ids []string) ([]task.RunRef, 
             return nil, fault.Invalid("run-id/--tag", "conflicting_arguments", "wait_selection")
         }
         seen[id] = true
-        ref, err := s.Select(projectID, id)
+        ref, err := lookup(id)
         if err != nil {
             return nil, err
         }

@@ -96,6 +96,8 @@ bearer_env = "LOAF_HOOK_TOKEN"
 
 ## 优先级、显式覆盖与离线预览
 
+按完整 ID 查看状态或单纯等待时，Loaf 直接使用提交时的绑定。按 ID 读取日志或用 `--into` 下载时，`logs.tail` 和 `pull.checksum` 取自各自原项目根目录。原项目的 `loaf.toml` 已不存在时，沿用用户设置和内置默认值。`--into` 的相对路径以调用目录为准。
+
 所有偏好统一遵循 **显式命令行参数 → 项目 `loaf.toml` → 用户 `config.toml` → 内置默认**，标量逐项独立继承：
 
 - `[run] wait`：默认 `"0s"`（0s–24h），仅作用于 `loaf run`。等待已提交的任务用 `loaf wait ID --timeout 5m`。

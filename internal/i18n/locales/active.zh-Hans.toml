@@ -304,10 +304,10 @@ other = "[任务 ID]"
 other = "同步项目并启动可找回的后台任务。"
 
 [ps_short]
-other = "按 ID 或任务键查询任务，或列出当前项目最近的任务。"
+other = "在任意目录按完整 ID 查询任务。任务键和任务列表限于当前项目。"
 
 [logs_short]
-other = "读取有限日志尾部或持续查看任务日志。"
+other = "在任意目录按完整 ID 读取或跟踪日志。省略 ID 时取当前项目最近的任务。"
 
 [flag_wait]
 other = "远端接管后最多等待此时长；到期不停止任务。"
@@ -371,8 +371,11 @@ other = "已保留任务观察结果，但部分本地状态保存失败。请�
 [run_state_save_failed]
 other = "本地状态保存失败：{{.Code}}"
 
+[saved_run_not_found]
+other = "本地没有匹配该 ID 的任务。请核对完整 ID，并使用提交时的本地状态目录。"
+
 [run_not_found]
-other = "当前项目中没有匹配的已保存任务。用 loaf status --local 查看已保存任务；其他项目的任务请在其目录中操作。"
+other = "当前项目没有匹配的任务。用 loaf status --local 查看列表，或用 loaf status ID --local 找回原项目目录。"
 
 [run_ambiguous]
 other = "无法唯一确定最近任务，请明确指定任务 ID，不会改选更旧任务。"
@@ -546,7 +549,7 @@ other = "另一次下载正在写入同一目的地，请等待其完成或用 -
 other = "本地已下载的结果"
 
 [pull_short]
-other = "下载一个或多个任务的输出。"
+other = "下载任务产物。跨项目下载请指定完整 ID 和 --into DIR。"
 
 [flag_pull_path]
 other = "工作目录内的字面相对输出路径，可重复指定以覆盖已保存的选择。"
@@ -1374,7 +1377,7 @@ other = "日志接收端处理失败，已停止观察且未确认当前块；�
 other = "<任务 ID>... | --tag <标签>"
 
 [wait_short]
-other = "等待选定任务完成。"
+other = "在任意目录按完整 ID 等待任务，或按当前项目的标签等待。"
 
 [flag_wait_timeout]
 other = "前台观察预算，大于 0s 且不超过 24h；不会停止任务。"
@@ -2513,7 +2516,7 @@ other = "允许超出默认大小保护上限的源码同步。"
 [flag_auto_stop]
 other = "直跑任务成功或失败后自动关机。对云目标使用 --wait 时，优先调用云 API，远端关机作为后备。"
 [flag_wait_auto_stop]
-other = "等待所选任务和指定的拉取操作完成，确认 Loaf 在原云实例上空闲后再请求关机。"
+other = "仅限原项目。等待任务和下载完成，确认 Loaf 在原云实例上空闲后再请求关机。"
 [wait_auto_stop_cloud_only]
 other = "wait --auto-stop 需要至少一个云托管目标。"
 [wait_auto_stop_queue_busy]
@@ -2551,7 +2554,7 @@ other = "将托管配置写入 ~/.ssh/config.d/loaf 并在 ~/.ssh/config 中引�
 [flag_sync_checksum]
 other = "按校验和而非大小和修改时间比对文件。"
 [flag_wait_pull]
-other = "等待结束后自动拉取成功任务的输出文件。"
+other = "下载成功任务的产物。在原项目之外需要指定 --into DIR。"
 [flag_webhook]
 other = "远端任务结束时发送通知的 Webhook 地址。"
 [health_autodl_tmp]

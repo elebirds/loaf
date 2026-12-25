@@ -32,6 +32,24 @@ type ProjectFile struct {
     }   `toml:"outputs"`
 }
 
+// ReadProject reads only the specified root. A saved run may outlive its
+// checkout. Callers resolve just the preferences needed by their command.
+func ReadProject(root string) (ProjectFile, bool, error) {
+    var c ProjectFile
+    path := filepath.Join(root, "loaf.toml")
+    data, err := os.ReadFile(path)
+    if errors.Is(err, os.ErrNotExist) {
+        return c, false, nil
+    }
+    if err == nil {
+        err = decodeTOML(data, &c)
+    }
+    if err != nil {
+        return c, false, configFailure(path, "project_config", err)
+    }
+    return c, true, nil
+}
+
 // Discover chooses the nearest project TOML, Git worktree root, or current directory.
 func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFile, err error) {
     file := ""
@@ -49,12 +67,13 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
         return "", c, err
     }
     for dir := root; ; dir = filepath.Dir(dir) {
-        data, err := os.ReadFile(filepath.Join(dir, "loaf.toml"))
-        if err == nil {
+        var found bool
+        c, found, err = ReadProject(dir)
+        if err != nil {
+            return "", c, err
+        }
+        if found {
             file = filepath.Join(dir, "loaf.toml")
-            if err := decodeTOML(data, &c); err != nil {
-                return "", c, configFailure(filepath.Join(dir, "loaf.toml"), "project_config", err)
-            }
             if c.RemoteDir != "" && !ValidRemotePath(c.RemoteDir) {
                 return "", c, fault.New("BAD_CONFIG", "invalid_remote", nil)
             }
@@ -89,9 +108,6 @@ func Discover(ctx context.Context, cwd string) (projectRoot string, c ProjectFil
                 return "", c, err
             }
             return dir, c, nil
-        }
-        if !errors.Is(err, os.ErrNotExist) {
-            return "", c, configFailure(filepath.Join(dir, "loaf.toml"), "project_config", err)
         }
         if filepath.Dir(dir) == dir {
             break

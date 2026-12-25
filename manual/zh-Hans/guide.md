@@ -129,7 +129,10 @@ loaf wait --tag sweep --pull --json         # 等待整批标签任务并自动�
 loaf wait r_A r_B --fail-fast --json        # 首次确认失败时结束等待
 ```
 
-- 单个任务可按 ID 或当前项目的 `--job-key` 查询。两种写法都可以加 `--local`，只读本地记录，不连接 SSH。
+使用同一本地状态库时，在任何目录都能用完整 ID 执行 `status ID`、`status ID --local`、`logs ID`（含 `-f`）和 `wait ID`。用 `status ID --local` 可离线找回原项目根目录。跨目录下载需要显式指定父目录，用 `pull ID --into DIR` 或 `wait ID --pull --into DIR`。这两种命令和单纯的 `wait` 都能一次接收多个项目的 ID。
+
+列表、任务键、标签、最近任务、默认下载位置、`stop`、`clean` 和关机（含 `wait --auto-stop`）仍限定在原项目。只有任务键时，在原项目执行 `status --job-key KEY`，加 `--local` 可离线查询。
+
 - **终态本地缓存与批量 RPC：** `loaf status` 对已确认终态任务（`succeeded`、`failed`、`stopped`、`lost`、`cleaned`）直接返回本地缓存，不再连已销毁的旧云机；同机活跃任务合并为单次 `status-batch` RPC 查询。需要远端复查时加 `--refresh`。
 - **失败日志：** `failed` 或 `lost` 的任务结果最多附带末尾 60 行（32 KiB）。有 `log.text` 时读取该字段（例如有限的 `run --wait --json`），否则读取 `log_tail`。更多日志用 `loaf logs`。
 - **主机重启自愈（`lost`）：** 远端宿主机重启（`boot_id` 变化）时，活跃记录自动收敛为终态 `status: "lost"`、`reason: "HOST_REBOOTED"` 并自动释放队列槽位。

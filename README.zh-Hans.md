@@ -99,7 +99,7 @@ loaf cloud stop gpu --extend 1h -i
 
 ### 两个项目共用一张显卡
 
-[设置单槽队列](manual/zh-Hans/async.md#多个项目共用一张显卡)后，各 Agent 在自己的项目目录提交。宿主在对应目录分别运行 `loaf wait RUN_ID --pull --json`，谁先结束就恢复谁的会话，无需公网 Webhook 接收端。
+[设置单槽队列](manual/zh-Hans/async.md#多个项目共用一张显卡)后，各 Agent 在自己的项目目录提交。宿主记下每个会话及其任务 ID。共用同一本地状态库时，宿主可在一个目录里为每个 ID 分别运行 `loaf wait RUN_ID --pull --into ./results --json`，谁先结束就恢复谁的会话，无需公网 Webhook 接收端。
 
 ### Coding Agent 单轮闭环
 
@@ -110,7 +110,7 @@ loaf cloud stop gpu --extend 1h -i
 loaf run --target gpu --wait 30m --pull --json -- python3 train.py
 ```
 
-等待到期后，用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`。单个或多个任务都可加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
+等待到期后，在原项目用 `loaf wait RUN_ID --pull --json` 继续等待。稍后批量下载用 `loaf pull ID1 ID2`。单个或多个任务都可加 `--into DIR`，产物写入 `DIR/<任务 ID>`。
 若提交时指定了任务键，手边只剩这个键，用 `loaf status --job-key KEY --json` 就能同时找回原 ID 和任务状态。
 失败或 `lost` 的任务会在 `data.log_tail` 内联最多 60 行日志。
 可用 `loaf help <cmd> --json` 发现参数；详见 [JSON 参考](manual/zh-Hans/json.md)与[命令参考](manual/zh-Hans/commands.md)。

@@ -52,15 +52,18 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         }
         return reply.Data
     }
+    // The host only knows the session and run ID. Its workspace is unrelated.
+    host := t.TempDir()
+    sourceFile(t, host, "loaf.toml", "[invalid")
     type completion struct {
-        project string
+        session string
         out     []byte
         err     error
     }
     done := make(chan completion, 3)
-    observe := func(project, id string) {
+    observe := func(session, id string) {
         t.Helper()
-        cmd := commandFor(project, "wait", id, "--pull", "--timeout", "30s", "--json")
+        cmd := commandFor(host, "wait", id, "--pull", "--into", "results", "--timeout", "30s", "--json")
         var out bytes.Buffer
         cmd.Stdout = &out
         if err := cmd.Start(); err != nil {
@@ -68,16 +71,16 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         }
         go func() {
             err := cmd.Wait()
-            done <- completion{project, out.Bytes(), err}
+            done <- completion{session, out.Bytes(), err}
         }()
     }
-    receive := func(project, id string) execution.View {
+    receive := func(session, id string) execution.View {
         t.Helper()
         event := <-done
         var reply struct{ Data execution.View }
-        if event.err != nil || event.project != project || json.Unmarshal(event.out, &reply) != nil ||
+        if event.err != nil || event.session != session || json.Unmarshal(event.out, &reply) != nil ||
             reply.Data.ID != id {
-            t.Fatalf("expected %s in %s, got %s: %v %s", id, project, event.project, event.err, event.out)
+            t.Fatalf("expected %s in %s, got %s: %v %s", id, session, event.session, event.err, event.out)
         }
         return reply.Data
     }
@@ -90,7 +93,7 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         t.Fatalf("expected one shared slot and isolated roots: %+v", s)
     }
     // A bounded wait can expire while B is queued. Reattach to that same ID.
-    out, err := commandFor(b, "wait", second.ID, "--pull", "--timeout", "1s", "--json").Output()
+    out, err := commandFor(host, "wait", second.ID, "--pull", "--into", "results", "--timeout", "1s", "--json").Output()
     var pending struct {
         Data struct {
             execution.View
@@ -100,21 +103,21 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     if err == nil || json.Unmarshal(out, &pending) != nil || !pending.Data.TimedOut || pending.Data.ID != second.ID || pending.Data.Pull != nil {
         t.Fatalf("expected B to remain pending: %v %s", err, out)
     }
-    observe(a, first.ID)
-    observe(b, second.ID)
-    finish := func(project, name, id string) {
+    observe("A", first.ID)
+    observe("B", second.ID)
+    finish := func(session, name, id string) {
         t.Helper()
         f.shell(`touch "$HOME/release-$1"`, name)
-        result := receive(project, id)
+        result := receive(session, id)
         if result.Status != "succeeded" || result.Pull == nil || result.Pull.RunID != id || len(result.Pull.MissingPaths) != 0 {
             t.Fatalf("missing successful pull: %+v", result)
         }
-        data, err := os.ReadFile(filepath.Join(project, "loaf-results", id, "outputs", "result.txt"))
+        data, err := os.ReadFile(filepath.Join(host, "results", id, "outputs", "result.txt"))
         if err != nil || string(data) != name+":0" {
             t.Fatalf("wrong result for %s: %q %v", id, data, err)
         }
     }
-    finish(a, "first", first.ID)
+    finish("A", "first", first.ID)
     waitRunFile(t, f, second, "work/ready")
 
     // Remove only this fixture's prepared record before dispatch. No
@@ -122,9 +125,9 @@ printf '%s:%s' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     failed := submit(a, "missing")
     f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
         "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
-    finish(b, "second", second.ID)
-    observe(a, failed.ID)
-    if v := receive(a, failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
+    finish("B", "second", second.ID)
+    observe("A", failed.ID)
+    if v := receive("A", failed.ID); v.Status != "failed" || v.Reason != "RUN_NOT_FOUND" || v.ExitCode != nil || v.Pull != nil {
         t.Fatalf("did not receive the pre-launch failure: %+v", v)
     }
 }

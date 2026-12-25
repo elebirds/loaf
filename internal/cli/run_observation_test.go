@@ -278,3 +278,23 @@ func TestTerminalRunStageKeepsOutcomeAndNextActionClear(t *testing.T) {
         }
     }
 }
+
+func TestWaitOneTagMatchAndRemovedFlags(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    ref := refs[2]
+    if err := o.State.SaveRunMetadata(t.Context(), ref.ProjectID, ref.ID, task.RunMetadata{Tags: []string{"sweep"}}); err != nil {
+        t.Fatal(err)
+    }
+    for _, args := range [][]string{{"status", ref.ID, "--wait", "1s"}, {"wait", ref.ID, "--webhook", "https://example.invalid/hook"}} {
+        code, out, stderr := run(t, o, append(args, "--json")...)
+        if code != 2 || stderr != "" || remote.calls != 0 || !strings.Contains(out, `"code":"BAD_CONFIG"`) {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    code, out, stderr := run(t, o, "wait", "--tag", "sweep", "--json")
+    var reply struct{ Data waitedRun }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil || reply.Data.ID != ref.ID ||
+        !reply.Data.Examined || reply.Data.TimedOut || reply.Data.Status != "succeeded" || strings.Contains(out, `"runs":`) {
+        t.Fatal(code, out, stderr)
+    }
+}

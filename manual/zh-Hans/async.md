@@ -22,17 +22,17 @@ loaf machine set gpu --run-mode queue
 loaf run --target gpu --wait 0s --json -- python3 train.py
 ```
 
-每次确认提交成功后，宿主记下**原会话、项目目录和 `data.run_id`**。宿主分别在对应的项目目录后台执行下列命令，用完整 ID 替换 `RUN_ID`。Agent 此时可以暂停。
+每次确认提交成功后，宿主记下**原会话和 `data.run_id`**。宿主和各项目使用同一本地状态库时，可以从同一个目录为每个任务分别启动一个后台等待进程。用完整 ID 替换 `RUN_ID`。Agent 此时可以暂停，产物会分别写入 `./results/<任务 ID>`。
 
 ```bash
-loaf wait RUN_ID --pull --json
+loaf wait RUN_ID --pull --into ./results --json
 ```
 
 每次 `wait` 默认最多等待 30 分钟。单任务直接读 `data.run_id` 和 `data.status`，多个任务读 `data.runs[]`。等待命令成功时，任务仍可能失败。命令返回非零退出码时也要查看已返回的任务信息。
 
 | 观察结果 | 宿主操作 |
 | --- | --- |
-| `succeeded` | 检查 `pull.destination` 和 `pull.missing_paths`，带着结果恢复对应会话。若下载失败，只重试 `loaf pull RUN_ID --json`。 |
+| `succeeded` | 检查 `pull.destination` 和 `pull.missing_paths`，带着结果恢复对应会话。若下载失败，只重试 `loaf pull RUN_ID --into ./results --json`。 |
 | `failed`、`lost` 或 `stopped` | 把 `reason` 和可用的 `log_tail` 交给原会话。任务在启动前失败时，可能没有退出码和 Webhook。 |
 | `data.timed_out` 为真或查询失败 | 保留原 ID，用 `loaf status RUN_ID --json` 补查或再次等待。不要重复提交。 |
 
@@ -165,7 +165,7 @@ loaf run --target gpu --wait 30m --webhook https://hooks.example/loaf -- python3
 
 安全与发送规则：
 - 直连和队列任务的配置通知均由远端 Supervisor 发送。它先保存终态，再发送含 `job_key`、`name`、`target`（已设置时）的通知。Supervisor 保存终态前清除记录中的 `WebhookBearer`；队列请求完成或取消时，账本也会清除对应 Token。
-- `wait` 仅在返回等待结果，宿主可直接据此恢复会话。
+- `wait` 不发送通知。宿主可根据等待结果恢复会话。
 - HTTP `POST` 超时为 10 秒，不跟随重定向；投递失败不改变任务状态或 `wait` 结果。
 - `bearer_env` 仅允许写在用户 `~/.config/loaf/config.toml` 中（禁止出现在仓库共享的 `loaf.toml`），且只保存环境变量名；Token 值不会写入 TOML 或公开输出，覆盖 Webhook URL 时也不会把原端点的 `bearer_env` 发往其他域名。
 - 使用 Bearer 认证时强制要求 `https://`；纯 `http://` 默认仅允许回环地址（`localhost`、`127.0.0.1`、`::1`），非回环 `http://` 需显式配置 `allow_insecure_http = true`。URL 禁止内嵌 `user:pass@` 凭据。

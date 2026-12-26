@@ -28,7 +28,7 @@
 | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
 | `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
-| `loaf upload ./weights checkpoints` | 将本地文件或目录中的内容上传到已声明的共享目录。 |
+| `loaf upload ./data data --dry-run` | 将文件或目录内容上传到已声明的共享目录，不套用源码排除规则。 |
 | `loaf queue` | 管理单机共享队列。 |
 | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
 | `loaf queue enable --target gpu` | 为当前机器和 SSH 用户启用队列。 |

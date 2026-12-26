@@ -32,7 +32,7 @@ type grammar struct {
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
     Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_example --dry-run"`
     Sync        syncCommand    `cmd:"" group:"experiments" help:"sync_short" example:"loaf sync --dry-run"`
-    Upload      uploadCommand  `cmd:"" group:"experiments" help:"upload_short" example:"loaf upload ./weights checkpoints"`
+    Upload      uploadCommand  `cmd:"" group:"experiments" help:"upload_short" example:"loaf upload ./data data --dry-run"`
     Cloud       cloudCommand   `cmd:"" group:"resources" help:"cloud_short" example:"loaf cloud"`
     Queue       queueCommand   `cmd:"" group:"experiments" help:"queue_short" example:"loaf queue"`
     Help        helpCommand    `cmd:"" group:"diagnostics" help:"help_short" example:"loaf help run"`

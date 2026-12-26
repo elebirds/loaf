@@ -69,7 +69,7 @@ python3 verify.py loaf-results/ID
 loaf status
 loaf status ID
 loaf logs ID -f
-loaf wait ID --timeout 30m --pull --into ./results
+loaf wait ID --timeout 30m --pull
 ```
 
 - `status` 按时间倒序列出本项目的本地历史。可按 `--target` 筛选，`--limit` 默认 20，范围 1–1000。`status ID --local` 还会显示原目录和绑定。
@@ -84,12 +84,14 @@ loaf wait ID --timeout 30m --pull --into ./results
 
 ```bash
 loaf pull ID
-loaf pull ID --path outputs/metrics.csv --path checkpoints --into ./results
+loaf pull ID --path outputs/metrics.csv --path checkpoints
 loaf stop ID --grace 30s
 loaf clean ID --dry-run
 ```
 
-`pull` 按提交时保存的路径下载，默认将 `outputs/` 放到原项目的 `loaf-results/ID/`。用 `--into` 改父目录，相对路径从调用处计算，仍按 ID 分开存放。重复传 `--path` 选择工作副本内的具体路径。软链接的目标必须在副本内。框架生成的 `latest` 等绝对链接只要解析后仍在副本内就能下载，特殊文件会被拒绝。原项目已移动时可用 `--into` 指定新位置。若内容可能变化而大小和修改时间不变，加 `--checksum`。
+`pull` 按提交时保存的路径下载，默认将 `outputs/` 放到原项目的 `loaf-results/ID/`。原项目已移动时可用 `--into DIR` 更换父目录，相对路径从调用处计算，仍按 ID 分开存放。自定义目录请放在源码树外，或[从源码同步中排除](configuration.md)。
+
+重复传 `--path` 选择工作副本内的具体路径。软链接的目标必须在副本内。框架生成的 `latest` 等绝对链接只要解析后仍在副本内就能下载，特殊文件会被拒绝。若内容可能变化而大小和修改时间不变，加 `--checksum`。
 
 出现 `OUTPUT_MISSING` 时，已下载的文件会保留。先核对 `downloaded_paths` 和 `missing_paths`，再单独重试下载。文件名可以包含逗号或空格，例如 `loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'`。Loaf 不展开通配符。
 

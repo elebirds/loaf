@@ -39,6 +39,17 @@ func TestREADMEInstallVersionAppliesToShell(t *testing.T) {
     }
 }
 
+// Exercise the same argv that readers get in the command reference.
+func runHelpExample(t *testing.T, o testOptions, command ...string) (int, string, string) {
+    t.Helper()
+    code, out, stderr := run(t, o, append([]string{"--json", "help"}, command...)...)
+    var reply struct{ Data helpResult }
+    if code != 0 || json.Unmarshal([]byte(out), &reply) != nil || len(reply.Data.Examples) == 0 || len(reply.Data.Examples[0]) < 2 {
+        t.Fatal(command, code, out, stderr)
+    }
+    return run(t, o, reply.Data.Examples[0][1:]...)
+}
+
 // LOAF_UPDATE_MANUAL=1 regenerates just the command reference from the grammar.
 // Ordinary tests compare without writing. Workflows and examples remain prose.
 func TestCommandReferenceAndExamples(t *testing.T) {

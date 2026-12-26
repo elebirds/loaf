@@ -18,10 +18,10 @@ loaf run --target gpu --priority 0 --job-key baseline --json -- python3 train.py
 
 By the time a job enters the queue, Loaf has copied the selected code and saved its command and environment overrides. Later edits on your laptop affect future submissions. Shared directories such as `data/` and `.venv/` stay live. Finish uploads or package updates before submitting jobs that need them.
 
-For each accepted task, the host saves the originating session and `data.run_id`. With the same local state, start one background process per ID from a common directory.
+For each accepted task, the host saves the originating session and `data.run_id`. With the same local state, start one background process per ID from any directory. Each download goes to `loaf-results/ID/` in the original project.
 
 ```bash
-loaf wait ID --pull --into ./results --json
+loaf wait ID --pull --json
 ```
 
 The model can pause while this command runs. The host stays available to collect results and resume the matching session. If it disconnects, the remote queue continues. Start the wait again with the saved ID. Check [the outcome](json.md) before resuming. A completed job frees its slot independently of download and analysis.

@@ -51,8 +51,6 @@ max_total_size = "200MiB"
 
 ```bash
 loaf sync --dry-run
-loaf upload ./prepared-data data --dry-run
-loaf upload ./prepared-data data
 loaf run --dry-run --json
 ```
 
@@ -64,13 +62,22 @@ loaf run --dry-run --json
 
 - Git 项目默认选择已跟踪文件和未被 Git 忽略的未跟踪文件，跳过子模块。Loaf 的例外规则无法恢复被 Git 排除的文件。
 - Loaf 默认跳过环境、缓存、`node_modules/` 和 `*.pt`、`*.pth`、`*.ckpt`、`*.safetensors` 等权重文件。示例中的 `!weights/small.pt` 让这一个文件不受权重排除规则限制。
-- 声明的产物、共享目录、本地下载结果和私有状态不会随源码上传。即使 Git 已跟踪，`.git`、`loaf.toml`、`.env`、`.env.*`、`.ssh/`、常见 SSH 私钥文件名、`*.pem` 和 `*.key` 也会排除。文件内容中的秘密信息仍需自行检查。
+- 源码同步会跳过声明的产物、共享目录、默认下载目录 `loaf-results/` 和私有状态。若在项目内自定义下载目录，例如从项目根目录使用 `--into ./results`，请在 `[sync].exclude` 中加入 `"results/"`。
+- 即使 Git 已跟踪，`.git`、`loaf.toml`、`.env`、`.env.*`、`.ssh/`、常见 SSH 私钥文件名、`*.pem` 和 `*.key` 也会排除。文件内容中的秘密信息仍需自行检查。
 
 示例中的单文件 50 MiB、总计 200 MiB 是默认上限。`--allow-large` 只对本次传输放宽体积限制。需要按内容比较时加 `--checksum`，默认比较大小和修改时间。
 
 ### 共享数据只传一次
 
-执行 `loaf upload ./prepared-data data` 后，工作副本中访问 `data/train.csv` 就能读到原来的 `prepared-data/train.csv`。单独上传文件时保留文件名。上传可能覆盖同名文件，会保留其他文件。先等上传完成，再提交读取它的任务，例如 `loaf run -- python3 train.py --input data/train.csv`。
+按上例在 `shared_dirs` 中声明 `data`，把 `train.csv` 放在项目的 `data/` 下。源码同步会跳过这个目录。显式上传会发送目录内容，不套用源码排除规则，上传前先检查有没有私密文件。
+
+```bash
+loaf upload ./data data --dry-run
+loaf upload ./data data
+loaf run -- python3 train.py --input data/train.csv
+```
+
+数据集超出体积上限时，给两条 `upload` 命令都加上 `--allow-large`。单独上传文件时保留文件名。上传可能覆盖同名文件，会保留其他文件。等上传完成后再提交读取它的任务，后续运行可直接复用这份远端数据。
 
 ## 个人配置
 

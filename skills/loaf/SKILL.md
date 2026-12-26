@@ -15,11 +15,11 @@ For a new machine, save a working SSH destination with `loaf machine add gpu --s
 - Run local code with `loaf run --target gpu --pull --json -- python3 train.py`. This syncs, waits and retrieves `outputs/` on success. The project can supply `run.command` and `outputs.paths`. Use `loaf sync --dry-run --json` to inspect selected files.
 - For a long run, submit once with `loaf run --target gpu --job-key KEY --json -- python3 train.py`. Choose a nonsecret key unique to this job in this project. An enabled queue applies automatically. On a shared GPU, add `--priority 0` before `--` to require the queue. Never fall back to `--direct` on that GPU.
 
-Put environment setup in a project script such as `loaf run --target gpu -- bash train.sh`. For large inputs declare `data` in `shared_dirs` outside the output paths. Finish `loaf upload ./prepared-data data --target gpu --json` before submitting readers. Queued code has its own copy, but updates to shared data and environments affect other runs.
+Put environment setup in a project script such as `loaf run --target gpu -- bash train.sh`. Declare `data` in `shared_dirs` and keep inputs in `./data/` so source sync skips them. Explicit uploads bypass source filters. Check for private files, then finish `loaf upload ./data data --target gpu --json` before submitting readers. Add `--allow-large` to the upload only if needed. Changes to shared data and environments affect other runs.
 
 ## Hand off a long run
 
-Save the session and full `data.run_id` as soon as submission returns. From the same local state, let the host wait in the background with `loaf wait ID --pull --into ./results --json`. Suspend model work. Resume only the matching session. The host must remain available to download files. No model polling is needed.
+Save the session and full `data.run_id` as soon as submission returns. From the same local state, let the host wait in the background with `loaf wait ID --pull --json`. Results go to the original project's `loaf-results/ID/`. Suspend model work. Resume only the matching session. The host must remain available to download files. No model polling is needed.
 
 Use `loaf queue --target gpu --json` for live machine work. Match `requests[]` by run ID. Bare `status` shows local project history. A key is scoped to the original project. A full ID works across directories in the same local state for status, logs, wait, pull, stop and clean. `wait ID --timeout 30m` limits observation. `run --max-runtime 2h` limits actual execution.
 
@@ -27,7 +27,8 @@ Read `data` even on errors. Exit 0 means the CLI operation worked. Check `data.s
 
 | Result | Action |
 | --- | --- |
-| `succeeded` | Check `data.pull.destination` and `data.pull.missing_paths`. Standalone `pull` uses `data.destination`. `--into` changes the parent and keeps the ID subdirectory. If retrieval failed, retry only `loaf pull ID --into ./results --json` from the same directory. |
+| `succeeded` | Check `data.pull.destination` and `data.pull.missing_paths`. If retrieval failed, retry only `loaf pull ID --json` and read `data.destination`. Reuse any original `--into` parent. Keep custom destinations outside source sync. |
+| `SYNC_TOO_LARGE` | For source sync, inspect `loaf sync --dry-run --allow-large --json` and exclude large inputs. For an upload, preview that upload with `--dry-run --allow-large`. |
 | `failed`, `lost` or `stopped` | Report `reason`, `exit_code` and available `log_tail`. Use `loaf logs ID --json` for more. |
 | Wait timed out or observation failed | Continue with the same ID and download options. Inspect `next_actions[].command` as argv. |
 | `JOB_KEY_EXISTS` or uncertain submission | Check `loaf status ID --json` with `error.existing_run_id` or the saved ID. With only a key, use `loaf status --job-key KEY --json` in the original project. Never replay an uncertain submission. |

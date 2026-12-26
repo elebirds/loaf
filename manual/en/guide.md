@@ -69,7 +69,7 @@ Keep the full ID from `run`. With the same local state, `status ID`, `logs`, `wa
 loaf status
 loaf status ID
 loaf logs ID -f
-loaf wait ID --timeout 30m --pull --into ./results
+loaf wait ID --timeout 30m --pull
 ```
 
 - Bare `status` lists this project's local history, newest first. Filter with `--target` or `--limit` (default 20, range 1–1000). `status ID --local` includes the original root and binding.
@@ -84,12 +84,14 @@ The remote log rotates at 256 MiB and keeps one previous file. For a permanent t
 
 ```bash
 loaf pull ID
-loaf pull ID --path outputs/metrics.csv --path checkpoints --into ./results
+loaf pull ID --path outputs/metrics.csv --path checkpoints
 loaf stop ID --grace 30s
 loaf clean ID --dry-run
 ```
 
-`pull` copies the output paths saved at submission, defaulting to `outputs/`, into the original project's `loaf-results/ID/`. `--into` selects a different parent relative to the caller. Each ID keeps its own directory. Repeat `--path` to select literal work-relative paths. Symlink targets must stay inside the working copy. Absolute links such as a framework's `latest` pointer are allowed if they resolve inside the copy. Special files are rejected. If the project has moved, supply `--into`. Use `--checksum` for files whose contents may have changed without a size or timestamp change.
+`pull` copies the output paths saved at submission, defaulting to `outputs/`, into the original project's `loaf-results/ID/`. If the project has moved, use `--into DIR` to change the parent. Relative paths start at the caller's directory. Each ID keeps its own directory. Pick a destination outside your source tree or [exclude it from sync](configuration.md).
+
+Repeat `--path` to select literal work-relative paths. Symlink targets must stay inside the working copy. Absolute links such as a framework's `latest` pointer are allowed if they resolve inside the copy. Special files are rejected. Use `--checksum` for files whose contents may have changed without a size or timestamp change.
 
 `OUTPUT_MISSING` leaves successful downloads in place. Check `downloaded_paths` and `missing_paths` before retrying the download alone. For a literal comma or space in a file name, use `loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'`. Loaf does not expand wildcards.
 

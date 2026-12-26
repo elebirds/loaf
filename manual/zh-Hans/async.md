@@ -18,10 +18,10 @@ loaf run --target gpu --priority 0 --job-key baseline --json -- python3 train.py
 
 入队时，Loaf 已经复制选中的代码，保存了命令和环境变量设置。之后修改本地代码只影响新提交的任务。`data/`、`.venv/` 等共享目录仍指向实时内容，先完成上传或依赖更新，再提交需要它们的任务。
 
-任务被接收后，宿主保存原会话和 `data.run_id`。使用同一本地状态库，从统一目录为每个 ID 启动一个后台进程。
+任务被接收后，宿主保存原会话和 `data.run_id`。使用同一本地状态库，从任意目录为每个 ID 启动一个后台进程。结果分别下载到原项目的 `loaf-results/ID/`。
 
 ```bash
-loaf wait ID --pull --into ./results --json
+loaf wait ID --pull --json
 ```
 
 模型可以暂停，宿主负责接收结果并恢复对应会话。宿主断线后远端仍会继续派发，重新上线后用原 ID 续等。恢复会话前先检查[执行结果](json.md)。任务结束即释放槽位，下载和分析不占用下一项任务的时间。

@@ -141,13 +141,22 @@ func TestPullStringArgumentsDoNotBecomeGlobalOptions(t *testing.T) {
     }
 }
 
-func TestConfiguredResultBaseIsExcludedBySync(t *testing.T) {
+func TestSharedInputsAndDownloadedResultsStayOutOfSync(t *testing.T) {
     o, _ := runFixture(t)
-    if err := os.MkdirAll(filepath.Join(o.CWD, "loaf-results", "old-run"), 0700); err != nil {
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("shared_dirs = ['data']\n"), 0600); err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(filepath.Join(o.CWD, "loaf-results", "old-run", "data.txt"), []byte("result"), 0600); err != nil {
-        t.Fatal(err)
+    for _, name := range []string{"data/train.csv", "loaf-results/old-run/outputs/result.csv", "train.py"} {
+        file := filepath.Join(o.CWD, name)
+        if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+            t.Fatal(err)
+        }
+        if err := os.WriteFile(file, []byte("test"), 0600); err != nil {
+            t.Fatal(err)
+        }
+    }
+    if code, out, stderr := runHelpExample(t, o, "upload"); code != 0 || !strings.Contains(out, "data") {
+        t.Fatal(code, out, stderr)
     }
     syncer := &fakeSyncer{}
     o.Syncer = syncer
@@ -155,10 +164,8 @@ func TestConfiguredResultBaseIsExcludedBySync(t *testing.T) {
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
-    for _, file := range syncer.Plan.Files {
-        if strings.HasPrefix(file.Path, "loaf-results/") {
-            t.Fatal("downloaded output selected for upload", file)
-        }
+    if len(syncer.Plan.Files) != 1 || syncer.Plan.Files[0].Path != "train.py" {
+        t.Fatal("expected only source files", syncer.Plan.Files)
     }
 }
 

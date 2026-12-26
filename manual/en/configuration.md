@@ -51,8 +51,6 @@ The cache defaults for `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME` and `TORCH_HOM
 
 ```bash
 loaf sync --dry-run
-loaf upload ./prepared-data data --dry-run
-loaf upload ./prepared-data data
 loaf run --dry-run --json
 ```
 
@@ -64,13 +62,22 @@ Inspect `data.excluded` in `loaf sync --dry-run --json`. Look for the path or an
 
 - Git selection includes tracked files and untracked files Git allows. It skips submodules. A Loaf exception cannot bring back a file excluded by Git.
 - Loaf normally skips environments, caches, `node_modules/` and weights such as `*.pt`, `*.pth`, `*.ckpt` and `*.safetensors`. The example's `!weights/small.pt` makes an exception to the weight rule.
-- Declared outputs, shared directories, local results and private state stay out of source sync. Even tracked files matching `.git`, `loaf.toml`, `.env`, `.env.*`, `.ssh/`, standard SSH private key names, `*.pem` or `*.key` are excluded. Check file contents for secrets yourself.
+- Source sync skips declared outputs, shared directories, the default `loaf-results/` and private state. For a custom download folder inside the project, such as `--into ./results` from the project root, add `"results/"` to `[sync].exclude`.
+- Even tracked files matching `.git`, `loaf.toml`, `.env`, `.env.*`, `.ssh/`, standard SSH private key names, `*.pem` or `*.key` are excluded. Check file contents for secrets yourself.
 
 The example shows the default 50 MiB per file and 200 MiB total limits. `--allow-large` bypasses the size guard for one transfer. `--checksum` compares contents instead of relying on size and modification time.
 
 ### Upload shared inputs once
 
-`loaf upload ./prepared-data data` puts `prepared-data/train.csv` at `data/train.csv` in each work copy. A single file keeps its basename. Upload can overwrite matching files and leaves unrelated files in place. Finish the upload before starting readers, for example `loaf run -- python3 train.py --input data/train.csv`.
+Declare `data` in `shared_dirs` as above and put `train.csv` in the project's `data/`. Source sync skips this directory. An explicit upload sends its contents without the source exclusion rules, so check the directory for private files first.
+
+```bash
+loaf upload ./data data --dry-run
+loaf upload ./data data
+loaf run -- python3 train.py --input data/train.csv
+```
+
+For a dataset over the limits, add `--allow-large` to both upload commands. A single file keeps its basename. Upload can overwrite matching files and leaves unrelated files in place. Finish uploading before starting readers. Later runs reuse the same remote data.
 
 ## Personal settings
 

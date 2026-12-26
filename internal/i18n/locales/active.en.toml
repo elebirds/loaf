@@ -241,7 +241,7 @@ other = "Choose a separate storage root with machine add --remote-dir. Keep the 
 [sync_short]
 other = "Synchronize working sources to the managed remote cache."
 [upload_short]
-other = "Upload a local file or directory contents to a declared shared directory."
+other = "Upload a file or directory contents to a declared shared directory without source filters."
 [upload_local_path_arg]
 other = "Local file or directory to upload."
 [upload_shared_dir_arg]

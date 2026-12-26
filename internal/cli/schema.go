@@ -26,6 +26,7 @@ type grammar struct {
     Logs        logsCommand    `cmd:"" group:"experiments" help:"logs_short" example:"loaf logs r_0123456789abcdef01234567"`
     Stop        stopCommand    `cmd:"" group:"experiments" help:"stop_short" example:"loaf stop r_0123456789abcdef01234567"`
     Wait        waitCommand    `cmd:"" group:"experiments" help:"wait_short" example:"loaf wait r_0123456789abcdef01234567"`
+    Path        pathCommand    `cmd:"" group:"experiments" help:"path_short" example:"loaf path r_0123456789abcdef01234567 outputs/best.pt"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull r_0123456789abcdef01234567"`
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
     SSH         struct{}       `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
@@ -131,6 +132,11 @@ type waitCommand struct {
     Pull     bool           `help:"flag_wait_pull" ux-group:"common"`
     Into     *string        `help:"flag_auto_pull_into" value-type:"path" requires:"--pull" ux-group:"advanced"`
     AutoStop bool           `help:"flag_wait_auto_stop" ux-group:"advanced"`
+}
+
+type pathCommand struct {
+    ID           string `arg:"" help:"run_id_arg" value-type:"run-id"`
+    RelativePath string `arg:"" help:"path_relative_arg" value-type:"path"`
 }
 
 type pullCommand struct {

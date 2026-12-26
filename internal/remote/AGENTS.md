@@ -68,6 +68,8 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 
 ## Protect files and state
 
+- For `path`, confirm the launch and check one regular file without transferring it.
+  Use the same ownership, cleanup and link checks as downloads.
 - Download only regular files and directories. Resolve symlinks and require
   targets strictly inside the run's work directory. Reject escapes and devices.
 - `clean` needs explicit IDs and confirmation. Record a tombstone and erase

@@ -61,6 +61,7 @@
 | `queue` | 本机别名 `target`、`status` 对象中的 `slots`、`reserved`、`queued`、`paused`、`coordinator_running`，可选的 `gpus`、`gpus_per_slot` 和 `idle_shutdown_millis`、可选 `has_more` 与 `requests[]`。每行含 `run_id`、`project_id`、`state`、`priority`、`sequence`。本地匹配后可有 `project_name` 和 `job_key`。排位看 `position`，分卡看 `slot_index` 和 `gpu_ids` |
 | `run --dry-run` | `target`、`args`、文件数 `source.files`、`source.bytes`、`outputs`、`wait`，以及 `environment_keys` 等可选设置 |
 | `sync`、`upload` | `selected_files`、`selected_bytes` 和可选 `changed_files`。同步预览附 `selection_source`、`policy`、`excluded[]` 和 `files[]`，上传含 `local_path` 和 `shared_dir` |
+| `path ID RELATIVE_PATH` | 成功时返回 `run_id` 和已检查的远端绝对路径 `path`。文件不存在时返回 `OUTPUT_MISSING`。 |
 | `pull ID` | `destination`、`paths`、`downloaded_paths`、`missing_paths` 和可选 `changed_files`。自动下载时放在 `pull` 下 |
 | `clean` | `dry_run` 和 `runs[]`，每项含 `run`、`path`、`eligible`、`cleaned` 及可选 `forced` 或 `error_code` |
 | `machine` | 已保存的 `targets` 和项目选择 `project`。`machine ssh-config` 返回 `content` 和 `written` |

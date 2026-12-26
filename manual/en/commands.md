@@ -25,6 +25,7 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop r_0123456789abcdef01234567` | Stop or cancel one run by ID. |
 | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
+| `loaf path r_0123456789abcdef01234567 outputs/best.pt` | Check one file and print its absolute path on the original machine. |
 | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |

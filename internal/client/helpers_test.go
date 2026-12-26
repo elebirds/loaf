@@ -12,7 +12,6 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     sources "github.com/elebirds/loaf/internal/sync"
-    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -40,12 +39,6 @@ type cloudProviderStub struct {
 
 func (s cloudProviderStub) Get(ctx context.Context, ref cloud.Ref) (cloud.Instance, error) {
     return s.get(ctx, ref)
-}
-
-type pullerStub func(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error)
-
-func (s pullerStub) Pull(ctx context.Context, ref task.RunRef, dest string, paths []string, policy config.PullPolicy, batch bool) (sources.PullResult, error) {
-    return s(ctx, ref, dest, paths, policy, batch)
 }
 
 type sourceSenderStub struct {

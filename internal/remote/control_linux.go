@@ -55,7 +55,7 @@ func Serve(in io.Reader, out io.Writer) int {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
         response.Cleanup, err = Clean(ctx, req)
-    } else if err == nil && req.Action == "outputs" {
+    } else if err == nil && (req.Action == "outputs" || req.Action == "path") {
         ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
         defer cancel()
         selection, selectionErr := Outputs(ctx, req)

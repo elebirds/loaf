@@ -225,3 +225,34 @@ func TestConfiguredResultDirectoryIsNeverUploaded(t *testing.T) {
         t.Fatal(plan, err)
     }
 }
+
+func TestPathOnlyReturnsConfirmedFilesWithoutDownloading(t *testing.T) {
+    const name = "outputs/seed 1.pt"
+    ref := task.RunRef{ID: "run", ProjectID: "project", QueueTargetID: "queue", RemoteDir: "/saved project", Version: wire.Version, Connection: config.Target{Destination: "original"}}
+    remote := &outputRemote{selection: wire.OutputSelection{Available: []string{name}}}
+    svc := PullService{Remote: remote, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }}
+    got, err := svc.Path(t.Context(), ref, name, true)
+    if err != nil || got != "/saved project/runs/run/work/"+name || remote.req.Action != "path" || remote.req.RunID != ref.ID || remote.req.QueueTargetID != "queue" || remote.target.Destination != "original" || remote.req.DestinationFS != nil {
+        t.Fatal(got, err, remote)
+    }
+    check := func(name, code string) {
+        t.Helper()
+        got, err := svc.Path(t.Context(), ref, name, true)
+        var f *fault.Error
+        if got != "" || !errors.As(err, &f) || f.Code != code {
+            t.Fatal(name, got, err)
+        }
+    }
+    remote.selection = wire.OutputSelection{Available: []string{"different"}}
+    check(name, "BAD_RESPONSE")
+    remote.selection = wire.OutputSelection{Missing: []string{name}}
+    check(name, "OUTPUT_MISSING")
+    svc = PullService{}
+    for _, bad := range []string{"", "/absolute", "../escape", "outputs/", "a\nb"} {
+        check(bad, "BAD_CONFIG")
+    }
+    ref.Cleanup = &task.RunCleanup{}
+    check(name, "CLEAN_UNCONFIRMED")
+    ref.Cleanup.CleanedAt = &ref.CreatedAt
+    check(name, "RUN_CLEANED")
+}

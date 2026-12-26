@@ -204,7 +204,7 @@ func targetForbidden(path string) bool {
         return true
     }
     switch path {
-    case "logs", "stop", "pull", "clean", "wait":
+    case "logs", "stop", "path", "pull", "clean", "wait":
         return true
     }
     return false

@@ -122,6 +122,15 @@ func TestPublicPullWorkflow(t *testing.T) {
     if started.Status != "failed" {
         t.Fatal(started)
     }
+    if code, out := cli(t, project, "path", started.ID, "outputs/latest", "--json"); code != 0 || !bytes.Contains(out, []byte(started.WorkDir+"/outputs/latest")) {
+        t.Fatal(code, string(out))
+    }
+    for name, want := range map[string]string{"outputs": "OUTPUT_NOT_FILE", "outputs/missing": "OUTPUT_MISSING", "../outside": "BAD_CONFIG"} {
+        code, out := cli(t, project, "path", started.ID, name, "--json")
+        if code == 0 || !bytes.Contains(out, []byte(`"code":"`+want+`"`)) || bytes.Contains(out, []byte(`"path":`)) {
+            t.Fatal(name, code, string(out))
+        }
+    }
     changed := 4
     if !nativeSymlinks(t) {
         code, out := cli(t, project, "pull", started.ID, "--json")

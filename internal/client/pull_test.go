@@ -19,6 +19,8 @@ import (
 )
 
 type recordingPuller struct {
+    OutputPuller
+    err          error
     refs         []task.RunRef
     destinations []string
     policies     []config.PullPolicy
@@ -28,7 +30,7 @@ func (p *recordingPuller) Pull(_ context.Context, ref task.RunRef, destination s
     p.refs = append(p.refs, ref)
     p.destinations = append(p.destinations, destination)
     p.policies = append(p.policies, policy)
-    return sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: paths, Policy: policy}, nil
+    return sources.PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: paths, Policy: policy}, p.err
 }
 
 func pullPlanFixture(t *testing.T) (*Projects, []task.RunRef, *recordingPuller) {

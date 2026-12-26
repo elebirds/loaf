@@ -49,6 +49,9 @@ func printResult(out io.Writer, data any, l *i18n.Localizer, ok bool) error {
         printUpload(out, r, l, ok)
     case execution.RunPreview:
         printPreview(out, r, l)
+    case client.OutputPath:
+        _, err := fmt.Fprintln(out, r.Path)
+        return err
     case sources.PullResult:
         printPull(out, r, l, ok)
     case client.CleanBatch:

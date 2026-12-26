@@ -63,7 +63,7 @@ python3 verify.py loaf-results/ID
 
 ## Follow one job
 
-Keep the full ID from `run`. With the same local state, `status ID`, `logs`, `wait`, `pull`, `stop` and `clean` follow that ID from any directory, even if the alias changes. For power operations see [Power by run ID](cloud.md#power-by-run-id).
+Keep the full ID from `run`. With the same local state, `status ID`, `logs`, `wait`, `path`, `pull`, `stop` and `clean` follow that ID from any directory, even if the alias changes. For power operations see [Power by run ID](cloud.md#power-by-run-id).
 
 ```bash
 loaf status
@@ -79,6 +79,10 @@ loaf wait ID --timeout 30m --pull
 - Optional `run --job-key baseline` prevents a second submission with that key in this project. Recover the ID with `status --job-key baseline`. See [recovery](troubleshooting.md) for a failed submission.
 
 The remote log rotates at 256 MiB and keeps one previous file. For a permanent training record, write metrics to a file under `outputs/`. If a saved failure has no log tail, try `loaf status ID --refresh` while the machine is still available.
+
+## Locate a remote file
+
+`loaf path ID outputs/best.pt` prints the absolute path of a file on the original machine without downloading it. It checks the run and the file over SSH. Use a literal path relative to the run’s working directory. Links must resolve to regular files inside that directory. A live file can still change. Check the outcome with `wait ID` before using a finished model and keep the run until all readers finish.
 
 ## Collect, stop or delete
 

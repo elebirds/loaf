@@ -9,6 +9,7 @@ import (
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/localpath"
     sources "github.com/elebirds/loaf/internal/sync"
+    "github.com/elebirds/loaf/internal/task"
 )
 
 // PullInput retains literal paths and optional destination/checksum overrides.
@@ -33,25 +34,45 @@ func validatePullDirectory(pull bool, into *string) error {
     return nil
 }
 
+func (c *Projects) outputRun(id string) (task.RunRef, string, error) {
+    if c.Puller == nil {
+        return task.RunRef{}, "", fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
+    ref, root, err := c.State.LookupRun(id)
+    if err == nil && !ref.Visible() {
+        err = fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+    }
+    return ref, root, err
+}
+
+// OutputPath names one verified file on the saved machine.
+type OutputPath struct {
+    RunID string `json:"run_id"`
+    Path  string `json:"path"`
+}
+
+func (c *Projects) Path(ctx context.Context, id, name string, policy CallPolicy) (OutputPath, error) {
+    ref, _, err := c.outputRun(id)
+    if err != nil {
+        return OutputPath{}, err
+    }
+    file, err := c.Puller.Path(ctx, ref, name, policy.Batch)
+    return OutputPath{RunID: id, Path: file}, err
+}
+
 // Pull validates the saved binding and local destination before transferring.
 func (c *Projects) Pull(ctx context.Context, in PullInput, emit ProgressFunc) (*sources.PullResult, error) {
     if err := validatePullDirectory(true, in.Into); err != nil {
         return nil, err
-    }
-    if c.Puller == nil {
-        return nil, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
     cwd, err := localpath.Canonical(c.CWD)
     if err != nil {
         return nil, err
     }
     policy := config.PullPolicy{BaseDir: config.ResultsDir, Checksum: value(in.Checksum)}
-    ref, root, err := c.State.LookupRun(in.ID)
+    ref, root, err := c.outputRun(in.ID)
     if err != nil {
         return nil, err
-    }
-    if !ref.Visible() {
-        return nil, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
     }
     if in.Into == nil {
         if current, err := localpath.Canonical(root); err != nil || current != root {

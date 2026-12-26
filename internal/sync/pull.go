@@ -6,6 +6,7 @@ import (
     "io"
     "io/fs"
     "os"
+    "path"
     "path/filepath"
     "slices"
     "strings"
@@ -75,22 +76,12 @@ func OutputPaths(paths []string) ([]string, error) {
     return result, nil
 }
 
-// Pull downloads available selected outputs and reports missing selections as a
-// partial failure. It never waits for training or mutates its records/locator.
-func (s PullService) Pull(ctx context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, batch bool) (result PullResult, err error) {
-    result = PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: []string{}, DownloadedPaths: []string{}, MissingPaths: []string{}, Policy: policy}
+func checkOutputRun(ref task.RunRef) error {
     if !wire.CompatibleVersion(wire.Version, ref.Version) {
         f := fault.New("VERSION_MISMATCH", "runner_version_mismatch", map[string]any{"Expected": wire.Version, "Actual": ref.Version})
         f.Hint = "runner_version_hint"
-        return result, f
+        return f
     }
-    defer func() {
-        if err != nil && ctx.Err() != nil {
-            f := fault.Wrap("PULL_CANCELED", "pull_canceled", ctx.Err())
-            f.Hint = "pull_retry"
-            err = f
-        }
-    }()
     if ref.Cleanup != nil {
         code, message := "CLEAN_UNCONFIRMED", "clean_unconfirmed"
         if ref.Cleanup.CleanedAt != nil {
@@ -100,8 +91,70 @@ func (s PullService) Pull(ctx context.Context, ref task.RunRef, destination stri
         if ref.Cleanup.CleanedAt == nil {
             f.Hint = "clean_retry"
         }
-        return result, f
+        return f
     }
+    return nil
+}
+
+func (s PullService) selectOutputs(ctx context.Context, ref task.RunRef, req wire.Request, batch bool) (runner string, selected wire.OutputSelection, err error) {
+    preflight, cancel := context.WithTimeout(ctx, 30*time.Second)
+    arch, err := s.Remote.RunnerArch(preflight, ref.Connection, batch)
+    if err == nil {
+        runner, err = s.Runner(preflight, ref.Connection, arch, batch)
+    }
+    cancel()
+    if err != nil {
+        return "", selected, err
+    }
+    req.FormatVersion, req.Version = wire.FormatVersion, ref.Version
+    req.Root, req.ProjectID, req.RunID = ref.RemoteDir, ref.ProjectID, ref.ID
+    selected, err = s.Remote.Outputs(ctx, ref.Connection, runner, req, batch)
+    if err != nil {
+        return "", selected, err
+    }
+    if !validOutputSelection(req.Outputs, selected) {
+        return "", selected, fault.New("BAD_RESPONSE", "pull_format", nil)
+    }
+    return runner, selected, nil
+}
+
+// Path checks a single file on the original machine without starting rsync.
+func (s PullService) Path(ctx context.Context, ref task.RunRef, name string, batch bool) (string, error) {
+    if err := checkOutputRun(ref); err != nil {
+        return "", err
+    }
+    if !wire.ValidOutputPath(name) {
+        return "", fault.Invalid("relative-path", "invalid_value", "pull_paths")
+    }
+    work := ref.WorkDir()
+    if work == "" {
+        return "", fault.New("BAD_CONFIG", "run_state", nil)
+    }
+    req := wire.Request{Action: "path", Outputs: []string{name}, QueueTargetID: ref.QueueTargetID}
+    _, selected, err := s.selectOutputs(ctx, ref, req, batch)
+    if err != nil {
+        return "", err
+    }
+    if len(selected.Missing) != 0 {
+        return "", fault.New("OUTPUT_MISSING", "path_missing", map[string]any{"Path": name})
+    }
+    return path.Join(work, name), nil
+}
+
+// Pull downloads available selected outputs and reports missing selections as a
+// partial failure. It never waits for training or mutates its records/locator.
+func (s PullService) Pull(ctx context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, batch bool) (result PullResult, err error) {
+    result = PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: []string{}, DownloadedPaths: []string{}, MissingPaths: []string{}, Policy: policy}
+    if err := checkOutputRun(ref); err != nil {
+        return result, err
+    }
+    defer func() {
+        if err != nil && ctx.Err() != nil {
+            f := fault.Wrap("PULL_CANCELED", "pull_canceled", ctx.Err())
+            f.Hint = "pull_retry"
+            err = f
+        }
+    }()
     result.Paths, err = OutputPaths(paths)
     if err != nil {
         return result, err
@@ -110,23 +163,10 @@ func (s PullService) Pull(ctx context.Context, ref task.RunRef, destination stri
         return result, fault.New("UNSAFE_PATH", "pull_destination", nil)
     }
     filesystem := destinationFilesystem(destination)
-    preflight, cancel := context.WithTimeout(ctx, 30*time.Second)
-    arch, err := s.Remote.RunnerArch(preflight, ref.Connection, batch)
-    var runner string
-    if err == nil {
-        runner, err = s.Runner(preflight, ref.Connection, arch, batch)
-    }
-    cancel()
+    req := wire.Request{Action: "outputs", Outputs: result.Paths, DestinationFS: filesystem}
+    runner, selected, err := s.selectOutputs(ctx, ref, req, batch)
     if err != nil {
         return result, err
-    }
-    req := wire.Request{FormatVersion: wire.FormatVersion, Version: ref.Version, Action: "outputs", Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Outputs: result.Paths, DestinationFS: filesystem}
-    selected, err := s.Remote.Outputs(ctx, ref.Connection, runner, req, batch)
-    if err != nil {
-        return result, err
-    }
-    if !validOutputSelection(result.Paths, selected) {
-        return result, fault.New("BAD_RESPONSE", "pull_format", nil)
     }
     result.MissingPaths = append(result.MissingPaths, selected.Missing...)
     if len(selected.Available) > 0 {

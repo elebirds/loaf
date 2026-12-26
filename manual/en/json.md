@@ -61,6 +61,7 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 | `queue` | Machine alias `target`, `status` object with `slots`, `reserved`, `queued`, `paused`, `coordinator_running` and optional `gpus`, `gpus_per_slot` and `idle_shutdown_millis`, optional `has_more` and `requests[]`. Each row includes `run_id`, `project_id`, `state`, `priority` and `sequence`. `project_name` and `job_key` come from matching local runs. `position` is for waiting work, `slot_index` and `gpu_ids` for allocations. |
 | `run --dry-run` | `target`, `args`, `source.files` (count), `source.bytes`, `outputs`, `wait` and optional settings including `environment_keys`. |
 | `sync`, `upload` | `selected_files`, `selected_bytes`, optional `changed_files`. Sync preview includes `selection_source`, `policy`, `excluded[]` and `files[]`. Upload names `local_path` and `shared_dir`. |
+| `path ID RELATIVE_PATH` | `run_id` and the checked absolute remote `path` on success. Missing files return `OUTPUT_MISSING`. |
 | `pull ID` | `destination`, `paths`, `downloaded_paths`, `missing_paths`, optional `changed_files`. Automatic downloads nest these under `pull`. |
 | `clean` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, `cleaned` and optional `forced` or `error_code`. |
 | `machine` | Saved `targets` and `project` selection. `machine ssh-config` returns `content` and `written`. |

@@ -39,6 +39,7 @@ type RunCleaner interface {
 
 // OutputPuller retrieves selected outputs without presentation concerns.
 type OutputPuller interface {
+    Path(context.Context, task.RunRef, string, bool) (string, error)
     Pull(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error)
 }
 

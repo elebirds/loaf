@@ -33,7 +33,8 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
     if !wire.CompatibleVersion(wire.Version, req.Version) {
         return selection, errors.New("VERSION_MISMATCH")
     }
-    if len(req.Outputs) == 0 {
+    fileOnly := req.Action == "path"
+    if len(req.Outputs) == 0 || fileOnly && len(req.Outputs) != 1 {
         return selection, errors.New("BAD_REQUEST")
     }
     if req.DestinationFS != nil && req.DestinationFS.Name != "windows-ntfs" {
@@ -76,6 +77,14 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
     }
     if record.Request.FormatVersion != wire.FormatVersion || record.Request.ProjectID != req.ProjectID || record.Request.RunID != req.RunID || record.Request.Root != req.Root {
         return selection, errors.New("BAD_FORMAT")
+    }
+    if fileOnly {
+        if record.PreparationOnly() || record.SupervisorPID == 0 && !wire.Terminal(record.Status) {
+            return selection, errors.New("OUTPUT_UNCONFIRMED")
+        }
+        if record.Request.Version != req.Version || record.Request.QueueTargetID != req.QueueTargetID {
+            return selection, errors.New("BAD_FORMAT")
+        }
     }
     work := filepath.Join(dir, "work")
     workInfo, err := os.Lstat(work)
@@ -175,6 +184,9 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
             if err != nil || (!targetInfo.Mode().IsRegular() && !targetInfo.IsDir()) {
                 return &outputError{"UNSAFE_PATH", name}
             }
+            if fileOnly && targetInfo.IsDir() {
+                return &outputError{"OUTPUT_NOT_FILE", name}
+            }
             // Internal absolute symlinks are dereferenced by rsync --copy-unsafe-links;
             // validate dereferenced target subtrees and reject ancestor cycles.
             if filepath.IsAbs(target) && targetInfo.IsDir() {
@@ -203,7 +215,10 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
         if err != nil {
             return selection, &outputError{"OUTPUT_READ_FAILED", name}
         }
-        if info.Mode()&os.ModeSymlink != 0 {
+        if fileOnly && info.IsDir() {
+            return selection, &outputError{"OUTPUT_NOT_FILE", name}
+        }
+        if fileOnly || info.Mode()&os.ModeSymlink != 0 {
             err = visit(name, fs.FileInfoToDirEntry(info), nil)
         } else {
             err = fs.WalkDir(root.FS(), name, visit)

@@ -532,6 +532,24 @@ other = "Another download is writing this destination. Wait for it to finish or 
 [sync_reason_results]
 other = "local downloaded results"
 
+[path_short]
+other = "Check one file and print its absolute path on the original machine."
+
+[path_relative_arg]
+other = "Literal file path relative to the run working directory."
+
+[path_missing]
+other = "No such file in this run’s working directory  {{.Path}}"
+
+[path_unconfirmed]
+other = "The remote run has no confirmed launch. Check loaf status ID before using its files."
+
+[path_not_file]
+other = "Choose a regular file inside this run’s working directory."
+
+[operation_stage_path]
+other = "remote file check"
+
 [pull_short]
 other = "Download outputs by run ID."
 

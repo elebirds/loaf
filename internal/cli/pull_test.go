@@ -9,6 +9,7 @@ import (
     "strings"
     "testing"
 
+    "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     sources "github.com/elebirds/loaf/internal/sync"
@@ -24,6 +25,15 @@ type fakePuller struct {
     batch       bool
     missing     bool
     offline     bool
+}
+
+func (p *fakePuller) Path(_ context.Context, ref task.RunRef, name string, batch bool) (string, error) {
+    p.calls++
+    p.ref, p.batch = ref, batch
+    if p.offline {
+        return "", fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
+    return ref.WorkDir() + "/" + name, nil
 }
 
 func (p *fakePuller) Pull(_ context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, batch bool) (sources.PullResult, error) {
@@ -181,5 +191,32 @@ func TestPullRejectsMultipleIDsBeforeDownload(t *testing.T) {
         if code != 2 || stderr != "" || puller.calls != 0 || !json.Valid([]byte(out)) {
             t.Fatal(code, out, stderr)
         }
+    }
+}
+
+func TestPathUsesOriginalBindingAcrossProjects(t *testing.T) {
+    o, _, refs := psFixture(t)
+    o.CWD = t.TempDir()
+    puller := &fakePuller{}
+    o.Puller = puller
+    id, name := refs[0].ID, "outputs/中文, best.pt"
+    want := refs[0].RemoteDir + "/runs/" + id + "/work/" + name
+    code, out, stderr := run(t, o, "path", id, name)
+    if code != 0 || out != want+"\n" || stderr != "" || puller.ref.Connection.Destination != "original" || puller.destination != "" {
+        t.Fatal(code, out, stderr, puller)
+    }
+    code, out, stderr = run(t, o, "path", id, name, "--json")
+    var reply struct{ Data client.OutputPath }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &reply) != nil || reply.Data.RunID != id || reply.Data.Path != want || !puller.batch {
+        t.Fatal(code, out, stderr)
+    }
+    for _, args := range [][]string{{"path", id}, {"path", id, name, "extra"}, {"path", id, name, "--target", "lab"}} {
+        if code, out, stderr := run(t, o, args...); code != 2 || out != "" || stderr == "" || puller.calls != 2 {
+            t.Fatal(args, code, out, stderr)
+        }
+    }
+    puller.offline = true
+    if code, out, stderr := run(t, o, "path", id, name); code != 1 || out != "" || stderr == "" {
+        t.Fatal(code, out, stderr)
     }
 }

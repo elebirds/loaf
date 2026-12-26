@@ -205,3 +205,35 @@ func TestOutputsRejectMismatchedRecordVersionWithoutMutation(t *testing.T) {
         t.Fatal("changed incompatible run")
     }
 }
+
+func TestPathRequiresConfirmedLaunchAndOneSafeFile(t *testing.T) {
+    req, work := outputFixture(t)
+    req.Action, req.Outputs = "path", []string{"checkpoints/model.bin"}
+    _, err := Outputs(t.Context(), req)
+    expectCode(t, err, "OUTPUT_UNCONFIRMED")
+    record, err := read(filepath.Dir(work))
+    if err != nil {
+        t.Fatal(err)
+    }
+    record.Status, record.SupervisorPID = "running", 123
+    if err := seedRecord(filepath.Dir(work), record); err != nil {
+        t.Fatal(err)
+    }
+    for link, target := range map[string]string{"best.pt": "../checkpoints/model.bin", "dir": "../checkpoints", "escape": "/etc/passwd"} {
+        if err := os.Symlink(target, filepath.Join(work, "outputs", link)); err != nil {
+            t.Fatal(err)
+        }
+    }
+    for name, want := range map[string]string{"outputs/中文 space.json": "", "outputs/best.pt": "", "outputs/dir": "OUTPUT_NOT_FILE", "checkpoints": "OUTPUT_NOT_FILE", "outputs/escape": "UNSAFE_PATH", "outputs/dir/model.bin": "UNSAFE_PATH"} {
+        req.Outputs = []string{name}
+        selected, err := Outputs(t.Context(), req)
+        if want != "" {
+            expectCode(t, err, want)
+        } else if err != nil || !reflect.DeepEqual(selected.Available, req.Outputs) {
+            t.Fatal(name, selected, err)
+        }
+    }
+    req.QueueTargetID = "other"
+    _, err = Outputs(t.Context(), req)
+    expectCode(t, err, "BAD_FORMAT")
+}

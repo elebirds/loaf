@@ -25,6 +25,7 @@
 | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
 | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止或取消一个任务。 |
 | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |
+| `loaf path r_0123456789abcdef01234567 outputs/best.pt` | 检查一个文件，输出它在原机器上的绝对路径。 |
 | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |

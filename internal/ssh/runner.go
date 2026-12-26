@@ -198,7 +198,7 @@ func (c *Client) controlResponse(ctx context.Context, target config.Target, comm
 
 func readOnlyControl(request wire.Request) bool {
     switch request.Action {
-    case "version", "status", "observe", "outputs", wire.ActionCheckShutdown, wire.ActionCheckIdle:
+    case "version", "status", "observe", "outputs", "path", wire.ActionCheckShutdown, wire.ActionCheckIdle:
         return true
     case "queue":
         if request.Queue != nil {

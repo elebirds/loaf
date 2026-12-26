@@ -63,7 +63,7 @@ python3 verify.py loaf-results/ID
 
 ## 跟进一个任务
 
-记下 `run` 返回的完整 ID。共用同一本地状态库时，`status ID`、`logs`、`wait`、`pull`、`stop`、`clean` 都能在任意目录按 ID 跟进，机器别名改绑也不会改变原任务的位置。开关机另见[按任务 ID 开关原机](cloud.md#按任务-id-开关原机)。
+记下 `run` 返回的完整 ID。共用同一本地状态库时，`status ID`、`logs`、`wait`、`path`、`pull`、`stop`、`clean` 都能在任意目录按 ID 跟进，机器别名改绑也不会改变原任务的位置。开关机另见[按任务 ID 开关原机](cloud.md#按任务-id-开关原机)。
 
 ```bash
 loaf status
@@ -79,6 +79,10 @@ loaf wait ID --timeout 30m --pull
 - 可用 `run --job-key baseline` 防止在同一项目内重复提交，用 `status --job-key baseline` 找回 ID。提交失败时看[故障恢复](troubleshooting.md)。
 
 远端日志文件达到 256 MiB 时轮转，只保留上一份。需要长期留存的训练指标请写进 `outputs/`。本地保存的失败结果缺少日志尾部时，趁机器仍可访问，执行 `loaf status ID --refresh` 重新获取。
+
+## 定位远端文件
+
+`loaf path ID outputs/best.pt` 通过 SSH 在原机器上检查任务和文件，只输出绝对路径，不下载文件。传入相对于任务工作目录的文件路径，符号链接必须指向该目录内的普通文件。运行中的文件可能仍在写入。要使用训练完成的模型，先用 `wait ID` 核实结果，等所有读取任务结束后再清理原任务。
 
 ## 下载、停止或删除
 

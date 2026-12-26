@@ -532,6 +532,24 @@ other = "另一次下载正在写入同一目的地，请等待其完成或用 -
 [sync_reason_results]
 other = "本地已下载的结果"
 
+[path_short]
+other = "检查一个文件，输出它在原机器上的绝对路径。"
+
+[path_relative_arg]
+other = "相对于任务工作目录的文件路径，按字面值处理。"
+
+[path_missing]
+other = "任务工作目录中没有此文件  {{.Path}}"
+
+[path_unconfirmed]
+other = "远端尚未确认任务启动。请先用 loaf status ID 核实，再使用任务文件。"
+
+[path_not_file]
+other = "请选择任务工作目录内的普通文件。"
+
+[operation_stage_path]
+other = "远端文件检查"
+
 [pull_short]
 other = "按任务 ID 下载产物。"
 

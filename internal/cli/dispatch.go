@@ -79,6 +79,12 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return result, err
     case "logs":
         return c.logs(ctx)
+    case "path":
+        file, err := c.app.Projects.Path(ctx, g.Path.ID, g.Path.RelativePath, c.policy)
+        if err != nil {
+            return nil, err
+        }
+        return file, nil
     case "pull":
         v := g.Pull
         result, err := c.app.Projects.Pull(ctx, client.PullInput{

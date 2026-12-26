@@ -33,7 +33,9 @@ func (c *Client) RunnerArch(ctx context.Context, target config.Target, batch boo
 // Outputs reads a transient selection using the matching current helper.
 // It never requests execution.
 func (c *Client) Outputs(ctx context.Context, target config.Target, runner string, req wire.Request, batch bool) (wire.OutputSelection, error) {
-    req.Action = "outputs"
+    if req.Action != "path" {
+        req.Action = "outputs"
+    }
     response, err := c.ControlResponse(ctx, target, runner, req, batch)
     if err == nil {
         if response.Outputs != nil {
@@ -48,7 +50,11 @@ func (c *Client) Outputs(ctx context.Context, target config.Target, runner strin
         if remote.Path != "" {
             detail = fmt.Sprintf("Path: %q", remote.Path)
         }
-        return wire.OutputSelection{}, fault.At(pullFailure(remote.Code, err, detail), req.Action)
+        failure := pullFailure(remote.Code, err, detail)
+        if req.Action == "path" && failure.Hint == "pull_retry" {
+            failure.Hint = ""
+        }
+        return wire.OutputSelection{}, fault.At(failure, req.Action)
     }
     if errors.Is(err, errBadResponse) {
         return wire.OutputSelection{}, fault.At(pullFailure("BAD_RESPONSE", err, ""), req.Action)
@@ -164,6 +170,10 @@ func pullFailure(code string, cause error, diagnostic string) *fault.Error {
         message, hint = "pull_format", "pull_format_hint"
     case "RUN_NOT_FOUND":
         message = "run_not_found"
+    case "OUTPUT_UNCONFIRMED":
+        message, hint = "path_unconfirmed", ""
+    case "OUTPUT_NOT_FILE":
+        message, hint = "path_not_file", ""
     case "OUTPUT_MISSING":
         message = "pull_missing"
     case "OUTPUT_READ_FAILED":

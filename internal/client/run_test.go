@@ -20,8 +20,6 @@ import (
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/state/local"
-    sources "github.com/elebirds/loaf/internal/sync"
-    "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -240,9 +238,7 @@ func TestFinalizeRunPreservesInstanceOnPullErrorAndReturnsStopError(t *testing.T
     pullErr := errors.New("pull disk full")
     projects := &Projects{
         Config: r.Config, State: state, Settings: settings, Runs: runs, Cloud: r.Cloud, CWD: projDir,
-        Puller: pullerStub(func(context.Context, task.RunRef, string, []string, config.PullPolicy, bool) (sources.PullResult, error) {
-            return sources.PullResult{}, pullErr
-        }),
+        Puller: &recordingPuller{err: pullErr},
     }
     target := "gpu"
     res, err := projects.Run(context.Background(), RunInput{

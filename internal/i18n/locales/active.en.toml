@@ -2314,7 +2314,7 @@ other = "Query one run remotely even if its final state is cached."
 [flag_queue_gpus]
 other = "Comma-separated GPU IDs. Detected on first enable, retained on updates."
 [flag_queue_gpus_per_slot]
-other = "GPUs per slot. A new queue divides its pool evenly, rounding down."
+other = "GPUs per slot. Requires detected GPUs or --gpus. Defaults to an even split, rounded down."
 [flag_queue_idle_shutdown]
 other = "Shut down the machine after the queue stays idle for this duration (0s disables shutdown)."
 [flag_queue_limit]

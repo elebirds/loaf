@@ -23,7 +23,7 @@ func newStore(t *testing.T) *Store {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     t.Cleanup(func() { s.Close() })
@@ -342,7 +342,7 @@ func TestReserveAssignsDisjointGPUs(t *testing.T) {
     }{
         {name: "one_gpu_each", gpus: []string{"2", "7"}, perSlot: 1, want: [][]string{{"2"}, {"7"}}},
         {name: "disjoint_multi_gpu", gpus: []string{"2", "7", "9", "12"}, perSlot: 2, want: [][]string{{"2", "7"}, {"9", "12"}}},
-        {name: "cpu_slots", perSlot: 1, want: [][]string{nil, nil}},
+        {name: "cpu_slots", want: [][]string{nil, nil}},
     } {
         t.Run(tc.name, func(t *testing.T) {
             ctx := t.Context()

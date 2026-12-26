@@ -34,7 +34,7 @@ func queueFixture(t *testing.T) (string, queuestate.Identity, *queuestate.Store)
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     t.Cleanup(func() { store.Close() })
@@ -336,7 +336,8 @@ func TestQueueEnableDerivesGPUsPerSlot(t *testing.T) {
         {name: "two_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 2, want: 2},
         {name: "one_per_slot", gpus: []string{"0", "1", "2", "3"}, slots: 4, want: 1},
         {name: "oversubscribed", gpus: []string{"0", "1"}, slots: 4, wantErr: "QUEUE_INVALID_SLOTS"},
-        {name: "cpu_only", slots: 2, want: 1},
+        {name: "cpu_only", slots: 2, want: 0},
+        {name: "explicit_width_without_devices", slots: 2, explicit: new(1), wantErr: "QUEUE_INVALID_SLOTS"},
         {name: "explicit_override", gpus: []string{"0", "1", "2", "3"}, slots: 1, explicit: new(2), want: 2},
         {name: "impossible_width", gpus: []string{"0", "1"}, slots: 1, explicit: new(3), wantErr: "QUEUE_INVALID_SLOTS"},
         {name: "zero_slots", gpus: []string{"0", "1"}, slots: 0, wantErr: "QUEUE_INVALID_SLOTS"},
@@ -776,7 +777,7 @@ func TestCheckShutdownRequiresEligibleRunSameBootAndIdleMachine(t *testing.T) {
 func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
     root, identity, store := queueFixture(t)
     ctx := t.Context()
-    if _, err := store.ConfigureOptions(ctx, 1, nil, 1, new(int64(60000))); err != nil {
+    if _, err := store.ConfigureOptions(ctx, 1, nil, 0, new(int64(60000))); err != nil {
         t.Fatal(err)
     }
     disable := func() error {
@@ -813,7 +814,7 @@ func TestQueueDisableRequiresIdleAndKeepsHistory(t *testing.T) {
     if _, err := store.Enqueue(ctx, r, e); err == nil || err.Error() != "QUEUE_NOT_ENABLED" {
         t.Fatal("stale admission", err)
     }
-    if _, err := store.ConfigureOptions(ctx, 1, nil, 1, nil); err != nil {
+    if _, err := store.ConfigureOptions(ctx, 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     if _, err := store.Enqueue(ctx, r, e); err != nil {

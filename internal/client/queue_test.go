@@ -197,7 +197,7 @@ func queueClientFixture(t *testing.T) (*Queues, *queueRemote, *queueTransfer, *q
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     t.Cleanup(func() { store.Close() })

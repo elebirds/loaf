@@ -22,7 +22,7 @@ func TestFormalQueueSharesLedgerAndNewInputsAcrossPeers(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := store.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     target := store.TargetID

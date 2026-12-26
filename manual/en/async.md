@@ -53,7 +53,7 @@ loaf queue enable --target gpu --idle-shutdown 0s
 
 The first line assigns devices 0,1 to one slot and 2,3 to the other. The second turns off only idle shutdown. **Updating an enabled queue keeps every omitted capacity setting.** To change the split, provide all affected values together.
 
-- First enable after setup or disable defaults to one slot, probes `nvidia-smi` and divides detected GPUs across slots, rounding down. With no GPUs it limits concurrency only.
+- First enable after setup or disable defaults to one slot, probes `nvidia-smi` and divides detected GPUs across slots, rounding down. With no GPUs it limits concurrency only. Explicit `--gpus-per-slot` requires detected or configured devices. Use `--gpus` to supply the pool if detection fails.
 - Choose 1–64 slots and distinct device IDs. All slots must fit the pool. The queue sets `CUDA_VISIBLE_DEVICES`. Remove that variable from `run.env` and `-e` for queued runs. Wait for active reservations to finish before replacing their pool or width.
 - `queue list --limit N` returns up to 100 rows by default, at most 1000. `position` counts waiting jobs from 1. `slot_index` counts allocated slots from 0. Local `status` remains a history view.
 

@@ -36,7 +36,7 @@ func TestRestartNeverReplaysAttemptedLaunchAndRetainsCapacity(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"r_1", "r_2"} {
@@ -89,7 +89,7 @@ func TestObservationFailureDoesNotRevokeConfirmedAdmission(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
-    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"r_1", "r_2"} {
@@ -148,7 +148,7 @@ func TestPermanentRejectionReleasesSlotForNextQueuedJob(t *testing.T) {
         t.Fatal(err)
     }
     defer s.Close()
-    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 1, nil); err != nil {
+    if _, err := s.ConfigureOptions(t.Context(), 1, nil, 0, nil); err != nil {
         t.Fatal(err)
     }
     for _, id := range []string{"r_1", "r_2", "r_3"} {

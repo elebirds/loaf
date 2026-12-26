@@ -331,6 +331,9 @@ func (s *Store) Status(ctx context.Context) (queue.Status, error) {
             return result, errors.New("QUEUE_BAD_SCHEMA")
         }
     }
+    if len(result.GPUs) == 0 {
+        result.GPUsPerSlot = 0
+    }
     return result, nil
 }
 
@@ -383,6 +386,9 @@ func (s *Store) ConfigureOptions(ctx context.Context, slots int, gpus []string, 
         }
         effectiveGPUs = gpus
         curGPUsRaw = string(encoded)
+    }
+    if gpusPerSlot > 0 && len(effectiveGPUs) == 0 {
+        return queue.Status{}, errors.New("QUEUE_INVALID_SLOTS")
     }
     if currentSlots == 0 && gpusPerSlot == 0 {
         gpusPerSlot = max(1, len(effectiveGPUs)/slots)

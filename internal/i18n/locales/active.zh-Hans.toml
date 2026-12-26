@@ -2314,7 +2314,7 @@ other = "即使已缓存终态也从远端复查该任务。"
 [flag_queue_gpus]
 other = "用逗号分隔 GPU 编号。首次启用自动探测，更新时保留原值。"
 [flag_queue_gpus_per_slot]
-other = "每槽位的 GPU 数量。首次启用按槽位均分，向下取整。"
+other = "每槽位的 GPU 数量。需探测到显卡或用 --gpus 指定卡池。默认按槽位均分，向下取整。"
 [flag_queue_idle_shutdown]
 other = "队列持续空闲达到该时长后自动关机（0s 禁用）。"
 [flag_queue_limit]

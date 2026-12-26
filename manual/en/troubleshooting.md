@@ -11,11 +11,19 @@ Keep the original response and ID. `loaf status ID --json` checks one job. `loaf
 | `reason=NOT_SUBMITTED` | Sync or copying failed before launch or enqueue. Fix the cause and submit explicitly. When the local save succeeded the key is available again. Check the original ID with `status ID --local`. Preparations stay out of the history list. |
 | `submission=preparing` alone | Preparation may still be in progress. Check the original caller. This alone cannot establish that a new attempt is safe. |
 | `JOB_KEY_EXISTS` | Follow `error.existing_run_id`. A different key would create a different task. |
+| `JOB_KEY_NOT_FOUND` | Check the original project and local state. If you saved the ID, query it directly. A missing local key cannot rule out a launch. |
 | `submission=uncertain`, `SUBMISSION_UNKNOWN` or `QUEUE_ENQUEUE_UNCONFIRMED` | Query the original ID. A disconnect or missing row cannot prove the remote rejected the request. Never resubmit automatically. |
 | `WAIT_TIMEOUT`, lost connection or canceled observer | Repeat `wait ID` with your download flags. A command in `next_actions` may already include them. |
 | `succeeded` with a download error | Check `pull.missing_paths` and the destination. Retry only `loaf pull ID`. If you used `--into`, keep the same parent. |
 | `state_error` | Keep the returned facts and ID. Check local disk space and permissions before relying on saved state. |
 | `failed` | Read `exit_code`, `reason` and `log_tail`. Use `loaf logs ID` for more. A dispatch failure can precede any process or log. |
+
+### PROJECT_MISMATCH
+
+Leave the remote directory intact. Check the original submission response before deciding whether to retry.
+
+- **`error.stage=sync` and `data.reason=NOT_SUBMITTED`.** No launch or enqueue request was sent. Choose another storage base as shown below and submit explicitly. Reuse the job key only after a successful local save.
+- **`error.stage=observe` or `data.submission=uncertain`.** The job may already have started. Check the saved machine and path with `loaf status ID --local --json`. Restore access to the original binding and query `loaf status ID --json`. Do not resubmit or change keys.
 
 ## Lost contact during an operation
 
@@ -31,8 +39,8 @@ Keep the original response and ID. `loaf status ID --json` checks one job. `loaf
 - **Input.** Check `loaf help run --json` and `error.issues`. The installed command determines valid flags. For a missing executable, check the noninteractive PATH or pass an absolute path. Run adds a project virtual environment when present.
 - **SSH.** Check the saved host, user and port with `loaf machine show lab`. Verify rsync at both ends. Confirm a new static host through `loaf ssh --target lab` after checking its fingerprint. Investigate changed host keys before editing `known_hosts`.
 - **Source size.** For `SYNC_TOO_LARGE` during source sync, check `error.detail` for up to five of the largest files. Use `loaf sync --dry-run --allow-large --json` to list the full selection locally. [Exclude large inputs or upload them separately](configuration.md). For an explicit upload, preview that upload with `--dry-run --allow-large`.
-- **Project directory.** For `PROJECT_BUSY` let the other transfer finish. For `PROJECT_MISMATCH` or `PROJECT_UNOWNED` leave the directory intact. Use a separate storage base, for example `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'`, then `--target fresh`.
-- **Queue.** Inspect `loaf queue`. Resume paused dispatch with `loaf queue resume`. For `QUEUE_INVALID_SLOTS` check that slots times GPUs per slot fits the pool. On `QUEUE_IDENTITY_MISMATCH` confirm the actual host before [recovering a clone](async.md).
+- **Project directory.** For `PROJECT_BUSY` let the other transfer finish. For a sync conflict or `PROJECT_UNOWNED`, preserve the existing files. To use a new base on a static SSH host, run `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` and select `--target fresh` for new work.
+- **Queue.** Inspect `loaf queue`. Resume paused dispatch with `loaf queue resume`. For `QUEUE_CAPACITY_BUSY`, check waiting and reserved jobs and let conflicting work finish before changing capacity or disabling the queue. For `QUEUE_INVALID_SLOTS` check that slots times GPUs per slot fits the pool. On `QUEUE_IDENTITY_MISMATCH` confirm the actual host before [recovering a clone](async.md).
 - **Machine loss.** `HOST_REBOOTED` means the old process has gone. `SUPERVISOR_LOST_CHILD_ALIVE` means work still exists. Stop the original ID if authorized. Even forced cleanup refuses a verified live group.
 - **Cleanup.** For `CLEAN_UNCONFIRMED` inspect the original ID before an authorized same-ID retry. `clean ID --force --dry-run` previews cleanup of a lost record. When the host cannot be reached, local cleanup cannot prove remote deletion. Preserve a copy of anything you still need.
 

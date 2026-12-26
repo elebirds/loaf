@@ -19,6 +19,8 @@
 
 按 `error.code` 和 `error.stage` 判断分支。消息、提示和详情可能随语言变化。允许出现新字段或省略可选值。`next_actions[].command` 是以 `loaf` 开头的参数数组，直接按数组传参，保留每个参数的边界。执行前检查 `requires_confirmation` 和现有授权，建议命令本身不代表已获许可。
 
+遇到 [`PROJECT_MISMATCH`](troubleshooting.md#project_mismatch) 时还要看 `data.reason` 和 `data.submission`。只有提交进程可以确认 `NOT_SUBMITTED`，查询报错不能证明可以安全重提。
+
 ## 根据帮助组装命令
 
 在 `loaf help run --json` 中查看 `data.arguments` 和 `data.flags`。逐项检查 `type`、`repeatable`，以及可能出现的 `list_format`、`requires` 和 `conflicts_with`。`default` 是内置默认值，`config_key` 指出可修改它的配置项。`data.examples` 是参数数组的列表，使用时保留参数边界。用 `loaf run --dry-run --json -- python3 train.py` 预览当前项目的实际设置。

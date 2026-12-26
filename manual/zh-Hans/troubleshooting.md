@@ -11,11 +11,19 @@
 | `reason=NOT_SUBMITTED` | 同步或复制失败，启动或入队请求尚未发出。修复原因后可主动重提。本地保存成功时原键可复用，可用 `status ID --local` 查看旧 ID 的失败结论。未提交的记录不进历史列表 |
 | 只有 `submission=preparing` | 准备可能仍在进行。查看原提交进程，单凭此字段无法认定重试安全 |
 | `JOB_KEY_EXISTS` | 跟进 `error.existing_run_id`。换键会创建另一项任务 |
+| `JOB_KEY_NOT_FOUND` | 核对提交时的项目和本地状态库。有原 ID 时直接按 ID 查。本地找不到键，仍有可能已启动任务 |
 | `submission=uncertain`、`SUBMISSION_UNKNOWN` 或 `QUEUE_ENQUEUE_UNCONFIRMED` | 查原 ID。断线或没有查到记录都不能证明远端拒绝接收，切勿自动重提 |
 | `WAIT_TIMEOUT`、断线或中断观察 | 带原下载参数重试 `wait ID`。`next_actions` 里可能已有完整命令 |
 | `succeeded` 但下载失败 | 检查 `pull.missing_paths` 和目标目录。只重试 `loaf pull ID`，若之前用了 `--into`，沿用原父目录 |
 | `state_error` | 保存这次返回的事实和 ID，检查本地磁盘空间和权限后再依赖本地记录 |
 | `failed` | 看 `exit_code`、`reason` 和 `log_tail`，需要更多信息时用 `loaf logs ID`。派发阶段就失败的任务可能没有进程或日志 |
+
+### PROJECT_MISMATCH
+
+保留远端目录，先看原提交回执，再判断能否重试。
+
+- **`error.stage=sync` 且 `data.reason=NOT_SUBMITTED`**。启动或入队请求尚未发出。可按下方说明更换存储根，再主动提交。本地保存成功后才能复用任务键。
+- **`error.stage=observe` 或 `data.submission=uncertain`**。任务可能已经启动。用 `loaf status ID --local --json` 核对原机器和路径，恢复对原绑定的访问后用 `loaf status ID --json` 复查。不要重提或换键。
 
 ## 操作中途断线
 
@@ -31,8 +39,8 @@
 - **输入。** 查 `loaf help run --json` 和 `error.issues`，参数以本机安装版本为准。找不到程序时检查非交互 SSH 的 PATH，或使用绝对路径。`run` 还会使用已有的项目虚拟环境。
 - **连接。** 用 `loaf machine show lab` 核对主机、用户名和端口，确认两端都有 rsync。首次连接静态主机时，核对指纹后可通过 `loaf ssh --target lab` 确认。若主机密钥发生变化，查清原因后再修改 `known_hosts`。
 - **源码体积。** 源码同步遇到 `SYNC_TOO_LARGE` 时先看 `error.detail` 列出的最大文件（最多五个）。用 `loaf sync --dry-run --allow-large --json` 在本地查看完整清单，再[排除大文件或单独上传](configuration.md)。若是 `upload` 超限，给原上传命令加 `--dry-run --allow-large` 预览。
-- **项目目录。** `PROJECT_BUSY` 时等其他传输结束。`PROJECT_MISMATCH` 或 `PROJECT_UNOWNED` 时保留原目录。可用 `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` 换存储根，再指定 `--target fresh`。
-- **队列。** 用 `loaf queue` 查看，用 `loaf queue resume` 恢复派发。`QUEUE_INVALID_SLOTS` 时核对槽位数乘以每槽卡数是否超过卡池容量。遇到 `QUEUE_IDENTITY_MISMATCH`，先确认主机身份再[处理克隆队列](async.md)。
+- **项目目录。** `PROJECT_BUSY` 时等其他传输结束。同步目录冲突或出现 `PROJECT_UNOWNED` 时保留原文件。静态 SSH 主机可用 `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` 更换存储根，新任务再指定 `--target fresh`。
+- **队列。** 用 `loaf queue` 查看，用 `loaf queue resume` 恢复派发。`QUEUE_CAPACITY_BUSY` 时核对排队和占位任务，等冲突的任务结束再调整容量或关闭队列。`QUEUE_INVALID_SLOTS` 时核对槽位数乘以每槽卡数是否超过卡池容量。遇到 `QUEUE_IDENTITY_MISMATCH`，先确认主机身份再[处理克隆队列](async.md)。
 - **主机丢失。** `HOST_REBOOTED` 表明旧进程已经消失。`SUPERVISOR_LOST_CHILD_ALIVE` 表明仍有工作进程，获授权后按原 ID 停止。即使强制清理也会拒绝删除已确认仍在运行的进程组。
 - **删除。** 遇到 `CLEAN_UNCONFIRMED`，先核对原 ID，再按授权重试同一 ID。`clean ID --force --dry-run` 可预览丢失记录的清理范围。主机不可达时，本地清理无法证明远端已删除。先保存仍需要的文件。
 

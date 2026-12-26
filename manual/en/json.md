@@ -19,6 +19,8 @@ Use `loaf help run --json` to discover the installed flags, types and examples. 
 
 Branch on `error.code` and `error.stage`. Messages, hints and details may be localized. Allow extra fields and missing optional values. Pass `next_actions[].command` directly as argv, including the leading `loaf`. Check `requires_confirmation` and authority before acting. Suggestions never grant permission.
 
+For [`PROJECT_MISMATCH`](troubleshooting.md#project_mismatch), check `data.reason` and `data.submission` too. Only the submitting process can confirm `NOT_SUBMITTED`. An observation error cannot establish that a retry is safe.
+
 ## Build a command from help
 
 In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag check `type`, `repeatable` and any `list_format`, `requires` and `conflicts_with`. `default` is built in. `config_key` identifies a setting that can change it. Use `data.examples` as argv arrays, preserving argument boundaries. For the actual project, preview with `loaf run --dry-run --json -- python3 train.py`.

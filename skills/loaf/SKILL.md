@@ -32,7 +32,10 @@ Read `data` even on errors. Exit 0 means the CLI operation worked. Check `data.s
 | `failed`, `lost` or `stopped` | Report `reason`, `exit_code` and available `log_tail`. Use `loaf logs ID --json` for more. |
 | Wait timed out or observation failed | Continue with the same ID and download options. Inspect `next_actions[].command` as argv. |
 | `JOB_KEY_EXISTS` or uncertain submission | Check `loaf status ID --json` with `error.existing_run_id` or the saved ID. With only a key, use `loaf status --job-key KEY --json` in the original project. Never replay an uncertain submission. |
-| `NOT_SUBMITTED` | Fix the sync error. A successful local save frees the key for an explicit retry. A bare `preparing` record gives no such assurance. For `PROJECT_MISMATCH` preserve the other project's directory and follow the [recovery guide](../../manual/en/troubleshooting.md). |
+| `JOB_KEY_NOT_FOUND` | Check the submitting project and local state. Use the original ID if available. A missing key cannot prove that nothing started. |
+| `NOT_SUBMITTED` | Fix the sync error. A successful local save frees the key for an explicit retry. A bare `preparing` record gives no such assurance. |
+| [`PROJECT_MISMATCH`](../../manual/en/troubleshooting.md#project_mismatch) | Preserve the remote directory. For `sync` with `NOT_SUBMITTED`, choose a fresh base. For `observe` or uncertain submission, inspect `loaf status ID --local --json` and recover the original binding. Never resubmit on that evidence. |
+| `QUEUE_CAPACITY_BUSY` | Inspect `loaf queue --target gpu --json`. Let conflicting work finish before changing capacity or disabling the queue. |
 
 Canceling a wait leaves the job alone. Stop one authorized job with `loaf stop ID --json`. Preview cleanup with `loaf clean ID --dry-run --json`. Require explicit approval before deletion or machine shutdown.
 

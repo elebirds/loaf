@@ -14,7 +14,9 @@ loaf check
 
 `--ssh` also accepts a quoted command such as `'ssh -p 2222 user@host'`. Set the storage base with `machine add --remote-dir '~/projects'`. A saved machine is available to all local projects. Each project remembers its own choice. Use `--target lab` for a single call.
 
-`loaf check` probes the OS, tools and resources. It also searches common installation directories, so a detected tool may need its absolute path in `exec` or `run`. Add `--runner` to verify or install the embedded helper. Ordinary runs handle this automatically. For a rented machine see [Cloud](cloud.md).
+`loaf check` reports the OS, tools, CPU, RAM, available disk space and GPU readings, including process counts when available. It also searches common installation directories, so a detected tool may need its absolute path in `exec` or `run`. Add `--runner` to verify or install the embedded helper. Ordinary runs handle this automatically. For a rented machine see [Cloud](cloud.md).
+
+Use `loaf machine add -i` for guided input or paste an SSH command with an identity file path, port, jump host or `-F` config. Inspect the saved destination with `loaf machine show lab`. To update an existing alias, repeat `machine add` with `--replace`.
 
 ## Connect your editor
 
@@ -61,7 +63,7 @@ python3 verify.py loaf-results/ID
 
 ## Follow one job
 
-Keep the full ID from `run`. In the same local state you can use it from any directory, even if the machine alias changes.
+Keep the full ID from `run`. With the same local state, `status ID`, `logs`, `wait`, `pull`, `stop` and `clean` follow that ID from any directory, even if the alias changes. For power operations see [Power by run ID](cloud.md#power-by-run-id).
 
 ```bash
 loaf status
@@ -76,6 +78,8 @@ loaf wait ID --timeout 30m --pull --into ./results
 - `wait` has no deadline unless you set `--timeout`. On timeout or disconnect, repeat the wait for that ID. Limit execution on the server with `run --max-runtime 2h`.
 - Optional `run --job-key baseline` prevents a second submission with that key in this project. Recover the ID with `status --job-key baseline`. See [recovery](troubleshooting.md) for a failed submission.
 
+The remote log rotates at 256 MiB and keeps one previous file. For a permanent training record, write metrics to a file under `outputs/`. If a saved failure has no log tail, try `loaf status ID --refresh` while the machine is still available.
+
 ## Collect, stop or delete
 
 ```bash
@@ -85,11 +89,15 @@ loaf stop ID --grace 30s
 loaf clean ID --dry-run
 ```
 
-`pull` copies the output paths saved at submission, defaulting to `outputs/`, into the original project's `loaf-results/ID/`. `--into` selects a different parent relative to the caller. Each ID keeps its own directory. Repeat `--path` to select literal work-relative paths. Symlink targets must stay inside the working copy. Missing paths can leave a partial download. Retry the download alone.
+`pull` copies the output paths saved at submission, defaulting to `outputs/`, into the original project's `loaf-results/ID/`. `--into` selects a different parent relative to the caller. Each ID keeps its own directory. Repeat `--path` to select literal work-relative paths. Symlink targets must stay inside the working copy. Absolute links such as a framework's `latest` pointer are allowed if they resolve inside the copy. Special files are rejected. If the project has moved, supply `--into`. Use `--checksum` for files whose contents may have changed without a size or timestamp change.
+
+`OUTPUT_MISSING` leaves successful downloads in place. Check `downloaded_paths` and `missing_paths` before retrying the download alone. For a literal comma or space in a file name, use `loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'`. Loaf does not expand wildcards.
 
 `stop` cancels one waiting job or terminates its verified process group. After the grace period (default 10 seconds, range 0–5 minutes), remaining processes can be killed. It leaves the machine on.
 
 Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves shared data, caches and downloads. Use `--force` only after reviewing [lost or unreachable runs](troubleshooting.md).
+
+You can preview several IDs together with `loaf clean ID_A ID_B --dry-run --json`. Check `path` and `eligible` for each row. Cleaning an unstarted preparation or a canceled queue entry also prevents a delayed launch. For unattended deletion, use `-y` only after approval of those exact IDs.
 
 ## Construct arguments without guessing
 
@@ -101,4 +109,4 @@ loaf help run --json
 
 The first `--json` belongs to Loaf. Every token after `--` belongs to the remote program, including the second `--json` and any quoted empty argument. Invoke a shell explicitly for expansion or pipes. Repeat `-e` and `--path` for literal values. GPU lists and cloud filters support CSV. Use durations with units such as `30m`.
 
-For scripts, read the [JSON contract](json.md).
+Bare `loaf` and `loaf cloud` show offline help. `-i` enables prompts for the current command in a terminal. It never grants approval. Queries such as `loaf queue` still return once. For scripts, read the [JSON contract](json.md).

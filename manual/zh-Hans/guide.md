@@ -14,7 +14,9 @@ loaf check
 
 `--ssh` 也可以接带引号的命令，如 `'ssh -p 2222 user@host'`。添加机器时用 `--remote-dir '~/projects'` 指定存储根目录。本地所有项目都能使用已保存的机器，各自记住默认选择。临时切换时加 `--target lab`。
 
-`loaf check` 检查系统、工具和资源。它还会查找常见安装目录，检测到的工具在 `exec` 或 `run` 中可能需要用绝对路径调用。加 `--runner` 可校验并按需安装内置程序。普通提交会自动处理这些步骤。需要租卡时看[云资源](cloud.md)。
+`loaf check` 报告系统、工具、CPU、内存、可用磁盘空间和每张显卡的读数，能获取进程数时也会列出。它还会查找常见安装目录，检测到的工具在 `exec` 或 `run` 中可能需要用绝对路径调用。加 `--runner` 可校验并按需安装内置程序。普通提交会自动处理这些步骤。需要租卡时看[云资源](cloud.md)。
+
+可用 `loaf machine add -i` 交互填写，也可粘贴带密钥文件路径、端口、跳板机或 `-F` 配置文件的 SSH 命令。用 `loaf machine show lab` 核对保存的地址。需要更新别名时，重新执行 `machine add` 并加 `--replace`。
 
 ## 在编辑器中连接远端机器
 
@@ -61,7 +63,7 @@ python3 verify.py loaf-results/ID
 
 ## 跟进一个任务
 
-记下 `run` 返回的完整 ID。共用同一本地状态库时，在任何目录都能跟进，机器别名改绑也不会改变原任务的位置。
+记下 `run` 返回的完整 ID。共用同一本地状态库时，`status ID`、`logs`、`wait`、`pull`、`stop`、`clean` 都能在任意目录按 ID 跟进，机器别名改绑也不会改变原任务的位置。开关机另见[按任务 ID 开关原机](cloud.md#按任务-id-开关原机)。
 
 ```bash
 loaf status
@@ -76,6 +78,8 @@ loaf wait ID --timeout 30m --pull --into ./results
 - `wait` 默认一直等。设置 `--timeout` 后若超时，或中途断线，用原 ID 续等。要限制远端实际运行时间，用 `run --max-runtime 2h`。
 - 可用 `run --job-key baseline` 防止在同一项目内重复提交，用 `status --job-key baseline` 找回 ID。提交失败时看[故障恢复](troubleshooting.md)。
 
+远端日志文件达到 256 MiB 时轮转，只保留上一份。需要长期留存的训练指标请写进 `outputs/`。本地保存的失败结果缺少日志尾部时，趁机器仍可访问，执行 `loaf status ID --refresh` 重新获取。
+
 ## 下载、停止或删除
 
 ```bash
@@ -85,11 +89,15 @@ loaf stop ID --grace 30s
 loaf clean ID --dry-run
 ```
 
-`pull` 按提交时保存的路径下载，默认将 `outputs/` 放到原项目的 `loaf-results/ID/`。用 `--into` 改父目录，相对路径从调用处计算，仍按 ID 分开存放。重复传 `--path` 选择工作副本内的具体路径。软链接的目标必须在副本内。部分文件缺失时，其他文件可能已经下载，只需重试下载。
+`pull` 按提交时保存的路径下载，默认将 `outputs/` 放到原项目的 `loaf-results/ID/`。用 `--into` 改父目录，相对路径从调用处计算，仍按 ID 分开存放。重复传 `--path` 选择工作副本内的具体路径。软链接的目标必须在副本内。框架生成的 `latest` 等绝对链接只要解析后仍在副本内就能下载，特殊文件会被拒绝。原项目已移动时可用 `--into` 指定新位置。若内容可能变化而大小和修改时间不变，加 `--checksum`。
+
+出现 `OUTPUT_MISSING` 时，已下载的文件会保留。先核对 `downloaded_paths` 和 `missing_paths`，再单独重试下载。文件名可以包含逗号或空格，例如 `loaf pull ID --path 'outputs/a,b.csv' --path 'outputs/seed 1.pt'`。Loaf 不展开通配符。
 
 `stop` 取消等待中的任务，或终止核验过的进程组。宽限期默认 10 秒，可设为 0 秒至 5 分钟，到期后可能强制结束剩余进程。机器保持开机。
 
 核对预览后再执行 `loaf clean ID -i`。它会永久删除该任务在远端的工作副本、日志和产物，保留共享目录、缓存和本地下载。遇到丢失或不可达的任务，先看[故障恢复](troubleshooting.md)再决定是否用 `--force`。
+
+用 `loaf clean ID_A ID_B --dry-run --json` 可以一次预览多个任务。逐项核对 `path` 和 `eligible`。清理未启动的准备记录或已取消的排队任务时，Loaf 还会阻止迟到的启动请求。自动化程序仅在这些具体 ID 的删除已获授权时使用 `-y`。
 
 ## 准确构造参数
 
@@ -101,4 +109,4 @@ loaf help run --json
 
 第一个 `--json` 属于 Loaf。`--` 后的参数全部原样交给远端程序，包括第二个 `--json` 和带引号的空字符串。需要变量展开或管道时显式调用 shell。`-e` 和 `--path` 可重复传入，GPU 列表和云资源筛选支持 CSV。时长带单位，如 `30m`。
 
-编写脚本时查阅 [JSON 约定](json.md)。
+直接运行 `loaf` 或 `loaf cloud` 会显示离线帮助。`-i` 仅允许当前命令在终端提问，不代表已授权。`loaf queue` 等查询仍会在返回结果后退出。编写脚本时查阅 [JSON 约定](json.md)。

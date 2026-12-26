@@ -17,13 +17,32 @@
 | `state_error` | 保存这次返回的事实和 ID，检查本地磁盘空间和权限后再依赖本地记录 |
 | `failed` | 看 `exit_code`、`reason` 和 `log_tail`，需要更多信息时用 `loaf logs ID`。派发阶段就失败的任务可能没有进程或日志 |
 
+## 操作中途断线
+
+| 错误 | 先核对什么 |
+| --- | --- |
+| `STOP_UNCONFIRMED` 或 `QUEUE_CANCEL_UNCONFIRMED` | 用 `loaf status ID --refresh --json` 复查。派发前取消会返回 `stopped` 和 `QUEUE_CANCELED`。若任务已启动，先确认当前状态再决定是否再次停止 |
+| `QUEUE_CONTROL_UNCONFIRMED` | 在同一台机器上用 `loaf queue --target lab --json` 核对容量、暂停状态和关机计时，再决定是否修改 |
+| `EXEC_UNCONFIRMED` | 前台命令没有任务 ID。先看远端文件或进程，响应丢失时命令可能已经执行 |
+| `CLOUD_UNCONFIRMED` | 保存请求 ID，[核对原操作](cloud.md#核对原请求) |
+
 ## 定位原因
 
 - **输入。** 查 `loaf help run --json` 和 `error.issues`，参数以本机安装版本为准。找不到程序时检查非交互 SSH 的 PATH，或使用绝对路径。`run` 还会使用已有的项目虚拟环境。
-- **连接。** 执行 `loaf check --target lab --trace --json`。用原生 SSH 核对主机、密钥、端口和主机信任，确认两端都有 rsync。Windows 检查[配套的 MSYS2 工具](installation.md)。未确认的 `exec` 可能已经执行。
-- **源码。** `SYNC_TOO_LARGE` 时检查 `loaf sync --dry-run`，将大文件移到[共享目录](configuration.md)。`PROJECT_BUSY` 时等其他传输结束。`PROJECT_MISMATCH` 或 `PROJECT_UNOWNED` 时保留原目录。可用 `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` 换存储根，再指定 `--target fresh`。
+- **连接。** 用 `loaf machine show lab` 核对主机、用户名和端口，确认两端都有 rsync。首次连接静态主机时，核对指纹后可通过 `loaf ssh --target lab` 确认。若主机密钥发生变化，查清原因后再修改 `known_hosts`。
+- **源码。** `SYNC_TOO_LARGE` 时先看 `error.detail` 列出的最大文件（最多五个），再用 `loaf sync --dry-run` 检查选择范围，将大文件移到[共享目录](configuration.md)。`PROJECT_BUSY` 时等其他传输结束。`PROJECT_MISMATCH` 或 `PROJECT_UNOWNED` 时保留原目录。可用 `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` 换存储根，再指定 `--target fresh`。
 - **队列。** 用 `loaf queue` 查看，用 `loaf queue resume` 恢复派发。`QUEUE_INVALID_SLOTS` 时核对槽位数乘以每槽卡数是否超过卡池容量。遇到 `QUEUE_IDENTITY_MISMATCH`，先确认主机身份再[处理克隆队列](async.md)。
 - **主机丢失。** `HOST_REBOOTED` 表明旧进程已经消失。`SUPERVISOR_LOST_CHILD_ALIVE` 表明仍有工作进程，获授权后按原 ID 停止。即使强制清理也会拒绝删除已确认仍在运行的进程组。
 - **删除。** 遇到 `CLEAN_UNCONFIRMED`，先核对原 ID，再按授权重试同一 ID。`clean ID --force --dry-run` 可预览丢失记录的清理范围。主机不可达时，本地清理无法证明远端已删除。先保存仍需要的文件。
 
-付费操作要保留请求 ID，按[云资源](cloud.md)说明核对。状态格式不兼容时看[升级](upgrading.md)。
+## SSH 时间花在哪里
+
+```bash
+loaf check --target lab --trace --json
+```
+
+普通 `check` 不会在远端安装程序。用 `error.stage` 定位失败环节，查看 `trace.stages` 中各阶段的耗时。阶段可能重叠，总耗时看 `trace.total_millis`。`read_retries` 和 `reconnects` 分别记录读重试与重连次数。跟踪信息省略命令和凭据，分享前仍需检查机器报告的其他字段。
+
+读取或下载遇到临时连接故障时，Loaf 最多重试一次。源码同步、提交、前台执行、停止和删除均不会自动重放。`logs -f` 断开后，用 `loaf logs ID -n 30` 重新取日志尾部。流式命令和原生 SSH 命令不支持跟踪。
+
+原生 Windows 每次独立连接，`masters_established=0` 属于正常情况。混用 SSH 工具时核对 [MSYS2 根目录](installation.md)。遇到 `UNSAFE_PATH`，检查保留名称、末尾的空格和点、大小写冲突和软链接。状态与凭据文件保存在本地 NTFS 盘并限制访问权限，修复权限时保留原文件。WSL 的状态和凭据独立保存。状态格式不兼容时看[升级](upgrading.md)。

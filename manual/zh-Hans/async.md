@@ -16,6 +16,8 @@ loaf queue enable --target gpu
 loaf run --target gpu --job-key baseline --json -- python3 train.py
 ```
 
+入队时，Loaf 已经复制选中的代码，保存了命令和环境变量设置。之后修改本地代码只影响新提交的任务。`data/`、`.venv/` 等共享目录仍指向实时内容，先完成上传或依赖更新，再提交需要它们的任务。
+
 任务被接收后，宿主保存原会话和 `data.run_id`。使用同一本地状态库，从统一目录为每个 ID 启动一个后台进程。
 
 ```bash
@@ -36,9 +38,11 @@ loaf wait ID --pull --into ./results --json
 
 队列管理默认操作已选机器，也可用 `--target` 指定。暂停期间普通任务仍会入队。`run --priority 10` 会排在优先级较低的等待任务之前。默认优先级为 0，同级按远端入队顺序派发。已经占位的任务不会被抢占。
 
-`run --direct` 只为本次运行绕过队列。`exec`、原生 SSH 和其他远端用户的进程也可能使用同一张卡。Loaf 无法限制队列以外的程序。
+即使显式传入 `--priority 0` 也需要启用队列，且不能与 `--direct` 合用。无法确认队列是否启用时，Loaf 会中止提交。`run --direct` 只为本次运行绕过队列。`exec`、原生 SSH 和其他远端用户的进程也可能使用同一张卡。Loaf 无法限制队列以外的程序。
 
-仅在队列卡住时考虑 `queue reset`。原机上它会拒绝仍有活进程或启动情况不明的重置，保留等待任务。在克隆机上它会关闭继承的未完成请求。重置会清除队列通知配置。先看[故障恢复](troubleshooting.md)。
+任务在程序启动前就可能占用槽位。要确认是否已运行，用 `loaf status ID --refresh`。没有任务且未设置空闲关机时，调度进程空闲五分钟后正常退出。若重启后仍有任务等待，用 `loaf queue resume` 恢复派发。
+
+在克隆机上，查询队列不会改变机器绑定。只有既无等待任务又无占位任务时，`queue enable` 才能接管复制来的队列。仅在需要恢复队列时考虑 `queue reset`。原机上它会拒绝仍有活进程或启动情况不明的重置，保留等待任务。在克隆机上它会关闭继承的未完成请求。重置会清除队列通知配置。先看[故障恢复](troubleshooting.md)。
 
 ## 使用多张显卡
 
@@ -51,7 +55,7 @@ loaf queue enable --target gpu --idle-shutdown 0s
 
 - 首次启用或关闭后重新启用，默认一个槽位，通过 `nvidia-smi` 探测显卡，按槽位均分并向下取整。没有显卡时只限制并发数。
 - 槽位数为 1–64。GPU 编号不可重复，所有槽位需要的卡数不能超过卡池容量。排队任务由队列设置 `CUDA_VISIBLE_DEVICES`，请从 `run.env` 和 `-e` 移除该变量。更换卡池或每槽卡数前，先等已占用的槽位释放。
-- `queue list --limit N` 默认最多列出 100 条，上限 1000。`position` 只计算等待中的任务。`status` 仍用于查看本地历史。
+- `queue list --limit N` 默认最多列出 100 条，上限 1000。`position` 是从 1 开始的等待顺序，`slot_index` 是从 0 开始的槽位编号。`status` 仍用于查看本地历史。
 
 ## 关机需要单独授权
 
@@ -63,7 +67,16 @@ loaf queue enable --target gpu --idle-shutdown 0s
 | 下载后尝试关闭支持的云实例 | `wait ID --pull --auto-stop` |
 | 到点强制关闭 AutoDL 实例，可能中断其他工作 | [平台定时](cloud.md) |
 
-单任务自动关机适用于成功、失败或达到运行时限。前台直跑可为下载延迟关机，断线后远端兜底关机仍可能生效。若跳过关机，先检查 `auto_stop` 和其他工作。空闲关机会检查其他 Loaf 活动，无法覆盖外部程序，也不能保证离线客户端已取回结果。
+- `--max-runtime` 从程序启动计时，排队时间不计入。到期返回 `stopped` 和 `MAX_RUNTIME_EXCEEDED`。单独设置运行时限不会关机。
+- `run --auto-stop` 只适用于直跑。成功、失败和达到运行时限都会触发，手动停止、取消排队和任务丢失不会触发。后台提交由远端执行关机。前台等待云任务或自动下载时，远端兜底关机会留出 60 秒，断线后仍可能生效。
+- `wait ID --pull --auto-stop` 要求任务绑定支持关机的云实例。取消等待或等待超时，本次等待不会发起关机。任务成功时要先完成要求的下载。此前设置的定时仍需单独核对。
+- 若 `auto_stop.status` 为 `skipped`，保留任务结果和已下载文件。查看 `auto_stop.error`，区分仍有其他工作（`QUEUE_NOT_IDLE`、`MACHINE_NOT_IDLE`）和无法核实（`QUEUE_STATUS_UNAVAILABLE`、`SHUTDOWN_UNVERIFIED`）。先检查原机再决定下一步。
+
+队列空闲关机还会检查直跑任务和进行中的项目传输。它无法覆盖外部程序，也不会等离线客户端回来下载。
+
+### 销毁磁盘前
+
+先等任务结束或停止任务，再下载需要的文件。本地历史、已保存的结果状态、任务键、云请求收据和已下载文件会保留。磁盘上的任务控制记录、队列、共享数据、日志和产物会一起消失。即使本地仍显示 `succeeded`，也无法据此恢复文件。
 
 ## 可选 HTTP 通知
 
@@ -77,6 +90,12 @@ bearer_env = "LOAF_HOOK_TOKEN"
 
 每次运行读取当前通知配置。队列在首次启用时保存空闲关机通知配置。要修改它，等队列空闲后关闭，更新配置文件，再按所需容量和计时重新启用。`wait` 不发送通知。
 
-远端保存结果后通过 JSON POST 发送 `run.completed`，包含 `run_id`、`status`、`occurred_at` 和可用的 `exit_code`。队列在最后一次空闲检查前发送 `queue.idle_shutdown`，是否已关机需另行核实。
+远端保存结果后通过 JSON POST 发送 `run.completed`，包含 `run_id`、`status`、`occurred_at` 和可用的 `exit_code`。队列在最后一次空闲检查前发送 `queue.idle_shutdown`，可选字段 `auto_stopped` 表示准备关机，是否已关机需另行核实。
+
+一次成功任务发出的通知示例如下。
+
+```json
+{"event":"run.completed","run_id":"r_0123456789abcdef01234567","target":"lab","status":"succeeded","exit_code":0,"occurred_at":"2026-01-01T00:00:02Z"}
+```
 
 投递超时为 10 秒，不跟随重定向，失败不影响任务结果。派发前失败可能没有通知。载荷可能包含任务键和失败日志，程序应避免打印秘密信息。Bearer 认证要求 HTTPS。回环地址以外的明文 HTTP 需要显式设置 `allow_insecure_http = true`。

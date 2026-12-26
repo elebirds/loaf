@@ -17,13 +17,32 @@ Keep the original response and ID. `loaf status ID --json` checks one job. `loaf
 | `state_error` | Keep the returned facts and ID. Check local disk space and permissions before relying on saved state. |
 | `failed` | Read `exit_code`, `reason` and `log_tail`. Use `loaf logs ID` for more. A dispatch failure can precede any process or log. |
 
+## Lost contact during an operation
+
+| Error | Check before acting |
+| --- | --- |
+| `STOP_UNCONFIRMED` or `QUEUE_CANCEL_UNCONFIRMED` | Check `loaf status ID --refresh --json`. Cancellation before dispatch reports `stopped` with `QUEUE_CANCELED`. If the job started, check its actual state before another stop. |
+| `QUEUE_CONTROL_UNCONFIRMED` | Read `loaf queue --target lab --json` on the same machine. Check capacity, pause state and timer before another edit. |
+| `EXEC_UNCONFIRMED` | Foreground execution has no run ID. Inspect the remote files or process first. A lost connection can hide a command that already ran. |
+| `CLOUD_UNCONFIRMED` | Keep the request ID and [reconcile the original operation](cloud.md#recover-the-same-request). |
+
 ## Fix the cause
 
 - **Input.** Check `loaf help run --json` and `error.issues`. The installed command determines valid flags. For a missing executable, check the noninteractive PATH or pass an absolute path. Run adds a project virtual environment when present.
-- **SSH.** Run `loaf check --target lab --trace --json`. Check the saved host, key, port and trust decision with native SSH. Verify rsync at both ends. For Windows, check the [paired MSYS2 tools](installation.md). An unconfirmed `exec` may already have run.
-- **Source.** For `SYNC_TOO_LARGE` inspect `loaf sync --dry-run` and [move large assets](configuration.md). For `PROJECT_BUSY` let the other transfer finish. For `PROJECT_MISMATCH` or `PROJECT_UNOWNED` leave the directory intact. Use a separate storage base, for example `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'`, then `--target fresh`.
+- **SSH.** Check the saved host, user and port with `loaf machine show lab`. Verify rsync at both ends. Confirm a new static host through `loaf ssh --target lab` after checking its fingerprint. Investigate changed host keys before editing `known_hosts`.
+- **Source.** For `SYNC_TOO_LARGE` check up to five largest files in `error.detail`, inspect `loaf sync --dry-run` and [move large assets](configuration.md). For `PROJECT_BUSY` let the other transfer finish. For `PROJECT_MISMATCH` or `PROJECT_UNOWNED` leave the directory intact. Use a separate storage base, for example `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'`, then `--target fresh`.
 - **Queue.** Inspect `loaf queue`. Resume paused dispatch with `loaf queue resume`. For `QUEUE_INVALID_SLOTS` check that slots times GPUs per slot fits the pool. On `QUEUE_IDENTITY_MISMATCH` confirm the actual host before [recovering a clone](async.md).
 - **Machine loss.** `HOST_REBOOTED` means the old process has gone. `SUPERVISOR_LOST_CHILD_ALIVE` means work still exists. Stop the original ID if authorized. Even forced cleanup refuses a verified live group.
 - **Cleanup.** For `CLEAN_UNCONFIRMED` inspect the original ID before an authorized same-ID retry. `clean ID --force --dry-run` previews cleanup of a lost record. When the host cannot be reached, local cleanup cannot prove remote deletion. Preserve a copy of anything you still need.
 
-For a paid operation, keep the request ID and follow [cloud recovery](cloud.md). For incompatible state, see [upgrades](upgrading.md).
+## Find where SSH time went
+
+```bash
+loaf check --target lab --trace --json
+```
+
+Plain `check` leaves the remote installation alone. Look at `error.stage` for the failing step and `trace.stages` for timings. Stages may overlap, so use `trace.total_millis` for elapsed time. `read_retries` and `reconnects` count extra attempts. The trace omits commands and credentials. Check the rest of the machine report before sharing it.
+
+A transient read or download may get one retry. Source sync, launch, foreground execution, stop and deletion are never replayed automatically. After `logs -f` disconnects, use `loaf logs ID -n 30` for a fresh tail. Trace is unavailable on streaming and native SSH commands.
+
+Native Windows uses separate connections, so `masters_established=0` is expected. For mixed SSH tools, check the [MSYS2 root](installation.md). For `UNSAFE_PATH` check reserved names, trailing spaces or dots, case collisions and symlinks. Keep state and credentials on local NTFS with private permissions. Preserve the files while fixing access. WSL uses its own state and credentials. For incompatible state, see [upgrades](upgrading.md).

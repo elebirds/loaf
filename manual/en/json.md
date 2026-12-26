@@ -17,7 +17,11 @@ Use `loaf help run --json` to discover the installed flags, types and examples. 
 | 2 | Input or configuration error. Inspect `error.argument`, `reason`, `location`, `issues` and `help_command` when present. |
 | 3 | A mutation is unconfirmed. Keep the original ID and [resolve it](troubleshooting.md) before any further action. |
 
-Branch on `error.code` and `error.stage`. Messages, hints and details may be localized. Allow extra fields and missing optional values. Treat `next_actions[].command` as argv. Check `requires_confirmation` and authority before acting. Suggestions never grant permission.
+Branch on `error.code` and `error.stage`. Messages, hints and details may be localized. Allow extra fields and missing optional values. Pass `next_actions[].command` directly as argv, including the leading `loaf`. Check `requires_confirmation` and authority before acting. Suggestions never grant permission.
+
+## Build a command from help
+
+In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag check `type`, `repeatable` and any `list_format`, `requires` and `conflicts_with`. `default` is built in. `config_key` identifies a setting that can change it. Use `data.examples` as argv arrays, preserving argument boundaries. For the actual project, preview with `loaf run --dry-run --json -- python3 train.py`.
 
 ## Run identity and outcome
 
@@ -28,6 +32,7 @@ Branch on `error.code` and `error.stage`. Messages, hints and details may be loc
 | `run_id`, `target`, `remote_dir`, `version`, optional `job_key` | Save the full ID. The recorded location follows the original machine. |
 | `submission` | `preparing` is provisional. `not_submitted` records a failed sync before submission. `uncertain` needs reconciliation. `queued` confirms admission and `submitted` confirms launch acceptance. |
 | `status` | `queued`, `starting`, `running` or an intermediate phase can still change. Terminal results include `succeeded`, `failed`, `stopped` and `lost`. `unknown` alone says nothing about whether execution started. |
+| `queue` | When present, `queue.state` describes admission and dispatch. A reserved slot alone cannot confirm program start. |
 | `reason`, `phase`, `exit_code`, `signal` | Inspect failures and stops. `exit_code` can be null. `NOT_SUBMITTED` plus a successful local save allows explicit key reuse. |
 | `created_at`, `observed_at`, `completed_at`, `duration_millis` | Distinguish saved observations from current state. |
 | `query_error`, `last_query_failure`, `state_error` | Current observation error, previous query failure or local write failure. Preserve verified facts. |
@@ -35,6 +40,10 @@ Branch on `error.code` and `error.stage`. Messages, hints and details may be loc
 | `log`, `log_tail` | Finite log chunk or available failure tail (up to 60 lines and 32 KiB). History omits logs. |
 | `pull`, `auto_stop`, `shutdown` | Separate download, conditional shutdown and provider timer results. Inspect each requested effect. |
 | `cleaned_at`, `cleanup_pending` | Remote payload availability can change independently of the outcome. |
+
+Save the command yourself if needed. A run receipt has no `command`, `metadata` or `run_mode`. The preview includes `args` and lists environment names only.
+
+For `run --pull` and `wait ID --pull`, read `data.pull.destination`. For `pull ID`, read `data.destination`. On `OUTPUT_MISSING` compare `downloaded_paths` and `missing_paths` at the same level. A missing `changed_files` means there is no confirmed change count. Zero means no changes.
 
 A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its suggested command. Reuse the same working directory for relative destinations. A failed download after success suggests only `pull`. Recheck shutdown authority separately.
 
@@ -46,21 +55,34 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 | --- | --- |
 | `status` | `source=local`, `runs[]`, `total`, `limit`, `truncated`. Admission without a later observation can show `submission=queued` with `status=unknown`. |
 | `status ID --local` | Run plus `project_root`, `project_id`, `outputs`, `client_version`, `compatible` and saved destination or instance. |
-| `queue` | Machine alias `target`, `status` with capacity and counts, optional `has_more` and `requests[]`. Each row includes `run_id`, `project_id`, `state`, `priority` and `sequence`. `project_name` and `job_key` come from matching local runs. `position` is for waiting work, `slot_index` and `gpu_ids` for allocations. |
+| `queue` | Machine alias `target`, `status` object with `slots`, `reserved`, `queued`, `paused`, `coordinator_running` and optional `gpus`, `gpus_per_slot` and `idle_shutdown_millis`, optional `has_more` and `requests[]`. Each row includes `run_id`, `project_id`, `state`, `priority` and `sequence`. `project_name` and `job_key` come from matching local runs. `position` is for waiting work, `slot_index` and `gpu_ids` for allocations. |
 | `run --dry-run` | `target`, `args`, `source.files` (count), `source.bytes`, `outputs`, `wait` and optional settings including `environment_keys`. |
-| `sync`, `upload` | `selected_files`, `selected_bytes`, optional `changed_files`. Sync preview includes `files`. Upload names `local_path` and `shared_dir`. |
+| `sync`, `upload` | `selected_files`, `selected_bytes`, optional `changed_files`. Sync preview includes `selection_source`, `policy`, `excluded[]` and `files[]`. Upload names `local_path` and `shared_dir`. |
 | `pull ID` | `destination`, `paths`, `downloaded_paths`, `missing_paths`, optional `changed_files`. Automatic downloads nest these under `pull`. |
 | `clean` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, `cleaned` and optional `forced` or `error_code`. |
-| `machine`, `check` | Saved `targets` and project selection, or `report` with tool, disk and resource readings. |
+| `machine` | Saved `targets` and `project` selection. `machine ssh-config` returns `content` and `written`. |
+| `check` | `report.remote_tools`, `report.disk_available_bytes` and `report.resources`. Missing `gpus[].process_count` means unknown. An observed zero means no processes were reported. |
 
-## Streams and cloud results
+## Read a stream
 
-Read one versioned object per line through `end` or `error`. EOF alone cannot confirm completion. Native `ssh` and `forward` reject JSON.
+Read one versioned object per line and inspect `data.type` through `end` or `error`. A failure can be the only line. EOF alone cannot confirm completion. Native `ssh` and `forward` reject JSON.
 
-- `exec --json` emits `chunk` records with `stream`, byte `offset`, `encoding` (`utf-8` or `base64`) and `data`. Track stdout and stderr separately.
-- `logs ID -f --json` puts chunks in `data.run.log` with byte offsets and truncation information.
+- `exec --json` emits `chunk` records with `stream`, byte `offset`, `encoding` (`utf-8` or `base64`) and `data`. Each chunk carries up to 32 KiB of original bytes. Count decoded bytes separately for stdout and stderr.
+- `logs ID -f --json` puts chunks of up to 256 KiB in `data.run.log` with byte offsets and truncation information.
 - `cloud search --watch 10m --json` emits `change` with `observation` or `heartbeat`. Finite search returns `matches` and optional `rejected_summary` and `rejected`.
+
+## Cloud results
 
 Cloud operations can include top-level `context` with account, product, stage, request and instance IDs. `--progress=json --json` on acquire, bind, start or stop sends progress to **stderr**. Use the final stdout result for decisions.
 
-`cloud list` returns `instances[]` and `complete`. `cloud info` returns an instance with `instance.id`, `status` and optional prices, capacity and deadlines. Missing price, stock or `shutdown_known` means unknown. Binding can return `target`, `instance`, `request` and `ssh_key_authorized`. Check a resize's `disk` and `status` separately from `restart.status`. Keep each request ID, including a timer's `shutdown.request_id`. See [Cloud](cloud.md).
+| Command | Where to look in `data` |
+| --- | --- |
+| `cloud search` | `matches[]`, `examined` and `complete` describe coverage. One offer can count under several reasons in `rejected_summary`. Use `--show-rejected` for `rejected` by offer ID. |
+| `cloud list`, `cloud info` | List returns `instances[]` and `complete`. Info returns one object with `instance.id`, `status` and `observed_at`. Check `idle_gpus`, `hourly_price` and `storage_daily_price` when available. |
+| `cloud acquire --dry-run` | `plan`, `sources` and `pending_checks`. A preview cannot confirm stock or price. |
+| `cloud acquire`, `cloud bind` | On binding, check `target`, `instance.id`, `status` and optional `request`, `ssh_key_authorized` and `source_release`. Earlier failures may return a receipt directly. |
+| `cloud requests [ID]` | `requests[]` or a single receipt. Save `request_id`, `operation`, `status` and any `instance.id` or `operation_id` for [recovery](cloud.md#recover-the-same-request). |
+| `cloud resize` | `disk.current_gb`, `disk.target_gb`, `disk.storage_daily_price` and `disk.restart_required`. Check the expansion's `status` separately from `restart.status`. |
+| `cloud keepalive` | `pings`, `elapsed_ms`, `reason` and optional `last` and `release_receipt`. |
+
+Missing stock or price means unknown. AutoDL compute prices are decimal CNY amounts for the whole instance per hour. Storage is quoted per day. In `cloud info`, `shutdown_known=true` without `shutdown_at` means no timer. An absent `shutdown_known` leaves the timer unknown. Save the schedule's `shutdown.request_id` separately from the creation or start receipt.

@@ -10,23 +10,31 @@ Check `loaf help cloud acquire --json` for the installed contract. Pin the accou
 ## Choose an operation
 
 - Existing AutoDL instance. Read `loaf cloud info gpu --json`. If stopped and short of GPUs, use an approved `cloud start gpu --wait-gpu 2h --max-compute-hourly-price 3.00 --wait 2m`. The first wait is for stock, the second for power. Use `--run ID` to follow a run's original instance. Maintenance startup with `--no-gpu` also needs approval.
-- New rental. Find IDs with `cloud catalog gpu`, `cloud catalog region` and `cloud catalog image`. Search once or watch inventory with `cloud search --watch 10m --json` (NDJSON). Replace the example limits and image with the user's choices.
+- New rental. Find IDs with `cloud catalog gpu`, `cloud catalog region` and `cloud catalog image`. Search once or watch inventory with `cloud search --watch 10m --json` (NDJSON). Watching continues after a match and never places an order. Use `--show-rejected` to diagnose an empty search. Replace the example limits and image with the user's choices.
 
 ```bash
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wait 30m --dry-run --json
 ```
 
-A preview is offline. Remove `--dry-run` and add `-y` only for an authorized order. Each invocation can rent one instance. Compute caps apply to the whole instance per hour. Paid storage has a separate daily cap and can keep billing while stopped.
+A preview is offline. Remove `--dry-run` and add `-y` only for an authorized order. Each invocation can rent one instance. Acquisition leaves workload submission to the caller. Compute caps apply to the whole instance per hour. Paid storage has a separate daily cap and can keep billing while stopped.
 
-- Clone a stopped source with `cloud acquire gpu-copy --clone-from gpu`. Use `--replace` only to rebind an alias. Omit `--release-source` unless destruction is approved.
+- Clone a stopped source with `cloud acquire gpu-copy --clone-from gpu`. Use `--replace` only to rebind an alias after copying and SSH readiness. The alias can still point to the old instance during recovery. Omit `--release-source` unless destruction is approved.
 - Quote total disk capacity with `loaf cloud resize gpu --data-disk 200GB --quote --json`. Pin the quoted instance and daily limit for a purchase. Check `restart.status` separately.
-- Colab uses `api` with a quota project or `tun` with OAuth. Keep the selected backend. Check `cloud catalog gpu` and CCU limits. Use bounded foreground `cloud keepalive ALIAS --for 30m`. Release only with approval.
+- Colab uses `api` with a quota project or `tun` with OAuth. Keep the selected backend. Check `cloud catalog gpu` and CCU limits. Use bounded foreground `cloud keepalive ALIAS --for 30m`. Colab uses a short-lived HTTPS proxy and cannot run SSH commands. `--release-on-exit` needs explicit destruction approval.
+
+## Power and timer checks
+
+- For `cloud start --run ID` or `cloud stop --run ID`, read `loaf status ID --local --json` and return to `data.project_root`. Omit the alias, account and product. Check other users and external work and retrieve needed outputs before shutting down. Never bypass a refused shutdown by stopping the alias.
+- On AutoDL Standard, `cloud stop INSTANCE` without a timer option powers off immediately. To edit the provider deadline use exactly one of `--after`, `--at`, `--extend` or `--cancel-schedule`. Verify `cloud info` even after launch or timer failure. The instance may keep billing or the timer may still interrupt downloads.
+- Save `shutdown.request_id` separately. Reconcile a pending timer, resize, power change or release with its own `cloud reconcile REQUEST`. Resume binding with the acquisition request.
 
 ## Recover the original operation
 
 Save request and instance IDs, including on failure. On exit 3 or `CLOUD_UNCONFIRMED` inspect `loaf cloud requests REQUEST --json`. Use `error.blocking_request_id` when present. Check provider state, then `cloud reconcile REQUEST --instance INSTANCE` if needed. Never repeat a purchase or declare `--no-instance` without verification and permission.
 
-For a created instance, continue with `loaf cloud bind --request REQUEST --json`. Acquisition leaves workload submission to the caller. Colab exposes a proxy, while AutoDL supports SSH. Before powering off or releasing an instance, check other users and retrieve needed outputs. `loaf stop ID` affects only one run.
+For a created instance you intend to keep, continue with `loaf cloud bind --request REQUEST --json`. Before an approved release, retrieve needed outputs and confirm the instance ID, account and product from the receipt. `loaf stop ID` affects only one run. Removing an alias leaves the instance in place.
+
+For native AutoDL access, check `ssh_key_authorized` and the matching local private key. Preview `loaf machine ssh-config` before exporting with `loaf machine ssh-config --write --json`.
 
 [Cloud guide](../../manual/en/cloud.md) · [Run Skill](../loaf/SKILL.md)

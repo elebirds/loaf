@@ -22,11 +22,14 @@ func TestLiteralRunArgsAndLocalHistory(t *testing.T) {
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || accepted.Data.ID == "" {
         t.Fatal(code, out, stderr)
     }
+    if accepted.Data.WorkDir != accepted.Data.RemoteDir+"/runs/"+accepted.Data.ID+"/work" {
+        t.Fatal(out)
+    }
     if len(remote.req.Args) != 3 || remote.req.Args[1] != "--name" {
         t.Fatal(remote.req)
     }
     if code, list := psResult(t, o, "status"); code != 0 || list.Source != "local" ||
-        len(list.Runs) != 1 || list.Runs[0].ID != accepted.Data.ID || list.Runs[0].Status != "unknown" {
+        len(list.Runs) != 1 || list.Runs[0].ID != accepted.Data.ID || list.Runs[0].WorkDir != "" || list.Runs[0].Status != "unknown" {
         t.Fatal(code, list)
     }
     if code, out, stderr := run(t, o, "status", "--target", "absent", "--json"); code != 0 || stderr != "" || !strings.Contains(out, `"runs":[]`) {
@@ -87,7 +90,7 @@ func TestOfflineInspectionSurvivesVersionAndAliasChangesWithoutSSH(t *testing.T)
         var r struct {
             Data execution.LocalDetails `json:"data"`
         }
-        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Data.Version != old.Version || r.Data.ClientVersion != wire.Version || r.Data.Compatible || r.Data.Status != "unknown" || r.Data.Instance == nil || r.Data.Instance.ID != "instance-original" || strings.Contains(out, "must-not-show") {
+        if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Data.Version != old.Version || r.Data.ClientVersion != wire.Version || r.Data.Compatible || r.Data.WorkDir != "" || r.Data.Status != "unknown" || r.Data.Instance == nil || r.Data.Instance.ID != "instance-original" || strings.Contains(out, "must-not-show") {
             t.Fatal(code, out, stderr)
         }
         code, out, stderr = run(t, o, "status", old.ID, "--local", "--lang", lang)
@@ -178,12 +181,16 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
         t.Fatal(err)
     }
     id := refs[2].ID
+    work := refs[2].RemoteDir + "/runs/" + id + "/work"
+    if code, out, stderr := run(t, o, "status", id, "--local"); code != 0 || stderr != "" || !strings.Contains(out, work) {
+        t.Fatal(code, out, stderr)
+    }
     puller := &fakePuller{}
     o.Puller = puller
     code, out, stderr := run(t, o, "status", id, "--local", "--json")
     var offline struct{ Data execution.LocalDetails }
     if code != 0 || stderr != "" || remote.calls != 0 || json.Unmarshal([]byte(out), &offline) != nil ||
-        offline.Data.ProjectRoot != origin || offline.Data.ProjectID != refs[2].ProjectID || offline.Data.ID != id {
+        offline.Data.WorkDir != work || offline.Data.ProjectRoot != origin || offline.Data.ProjectID != refs[2].ProjectID || offline.Data.ID != id {
         t.Fatal(code, out, stderr)
     }
     code, out, stderr = run(t, o, "status", id, "--json")
@@ -191,7 +198,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
         Data    execution.View
         Actions []nextAction `json:"next_actions"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &status) != nil || status.Data.ID != id ||
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &status) != nil || status.Data.ID != id || status.Data.WorkDir != work ||
         len(status.Actions) != 1 || strings.Join(status.Actions[0].Command, " ") != "loaf pull "+id {
         t.Fatal(code, out, stderr)
     }

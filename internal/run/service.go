@@ -99,6 +99,7 @@ type View struct {
     JobKey           string                `json:"job_key,omitempty"`
     Target           string                `json:"target"`
     RemoteDir        string                `json:"remote_dir"`
+    WorkDir          string                `json:"work_dir,omitempty"`
     Status           string                `json:"status"`
     Submission       string                `json:"submission,omitempty"`
     Queue            *queue.Request        `json:"queue,omitempty"`
@@ -166,6 +167,7 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
         JobKey:     ref.JobKey,
         Target:     ref.Target,
         RemoteDir:  ref.RemoteDir,
+        WorkDir:    ref.WorkDir(),
         CreatedAt:  ref.CreatedAt,
         Status:     "unknown",
         Submission: ref.Submission,

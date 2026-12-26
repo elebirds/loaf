@@ -72,7 +72,7 @@ loaf logs ID -f
 loaf wait ID --timeout 30m --pull
 ```
 
-- Bare `status` lists this project's local history, newest first. Filter with `--target` or `--limit` (default 20, range 1–1000). `status ID --local` includes the original root and binding.
+- Bare `status` lists this project's local history, newest first. Filter with `--target` or `--limit` (default 20, range 1–1000). `status ID --local` shows the original root, binding and planned remote working directory offline. It does not check file availability.
 - `status ID` and ordinary `wait ID` reuse a confirmed terminal result. Use `status ID --refresh` to ask the machine again. Logs and files still require access to the machine.
 - `logs ID` reads up to 100 lines by default. Use `-n 30` for less. Interrupting follow or wait leaves the run alone.
 - `wait` has no deadline unless you set `--timeout`. On timeout or disconnect, repeat the wait for that ID. Limit execution on the server with `run --max-runtime 2h`.

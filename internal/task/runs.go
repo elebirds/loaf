@@ -67,6 +67,15 @@ func ValidRun(ref RunRef) bool {
         validSubmission
 }
 
+// WorkDir is the planned Linux working directory. Only a remote check can
+// confirm the files exist.
+func (ref RunRef) WorkDir() string {
+    if ref.Cleanup != nil || !path.IsAbs(ref.RemoteDir) || !wire.CompatibleVersion(wire.Version, ref.Version) {
+        return ""
+    }
+    return path.Join(ref.RemoteDir, "runs", ref.ID, "work")
+}
+
 // Visible reports whether a run should appear in history and explicit wait or pull selections.
 func (ref RunRef) Visible() bool {
     return ref.Submission != "preparing" && ref.Submission != "not_submitted"

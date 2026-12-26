@@ -21,6 +21,9 @@ func printLocalDetails(out io.Writer, v execution.LocalDetails, l *i18n.Localize
         fmt.Fprintln(out, l.Text("inspect_destination", map[string]any{"Destination": v.Destination}))
     }
     fmt.Fprintln(out, l.Text("inspect_location", map[string]any{"Root": v.ProjectRoot, "Remote": v.RemoteDir}))
+    if v.WorkDir != "" {
+        fmt.Fprintln(out, l.Text("inspect_work_dir", map[string]any{"Path": v.WorkDir}))
+    }
     fmt.Fprintln(out, l.Text("inspect_outputs", map[string]any{"Paths": v.Outputs}))
     if !v.Compatible {
         fmt.Fprintln(out, l.Text("inspect_use_version", map[string]any{"Version": v.Version}))

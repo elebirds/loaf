@@ -1268,6 +1268,9 @@ other = "任务版本：{{.Version}}；当前 CLI：{{.Client}}。"
 [inspect_location]
 other = "项目：{{.Root}}；远端目录：{{.Remote}}。"
 
+[inspect_work_dir]
+other = "远端工作目录  {{.Path}}"
+
 [inspect_outputs]
 other = "保存的输出路径：{{.Paths}}。"
 

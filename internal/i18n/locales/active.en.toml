@@ -1268,6 +1268,9 @@ other = "Task version: {{.Version}}; current CLI: {{.Client}}."
 [inspect_location]
 other = "Project: {{.Root}}; remote directory: {{.Remote}}."
 
+[inspect_work_dir]
+other = "Remote work directory  {{.Path}}"
+
 [inspect_outputs]
 other = "Saved output paths: {{.Paths}}."
 

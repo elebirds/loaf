@@ -32,6 +32,7 @@ In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag
 | Field | How to use it |
 | --- | --- |
 | `run_id`, `target`, `remote_dir`, `version`, optional `job_key` | Save the full ID. The recorded location follows the original machine. |
+| `work_dir` | Planned absolute working directory inside the project at `remote_dir`. Omitted in history, during or after cleanup and for unknown layouts. Its presence does not confirm execution or file availability. |
 | `submission` | `preparing` is provisional. `not_submitted` records a failed sync before submission. `uncertain` needs reconciliation. `queued` confirms admission and `submitted` confirms launch acceptance. |
 | `status` | `queued`, `starting`, `running` or an intermediate phase can still change. Terminal results include `succeeded`, `failed`, `stopped` and `lost`. `unknown` alone says nothing about whether execution started. |
 | `queue` | When present, `queue.state` describes admission and dispatch. A reserved slot alone cannot confirm program start. |

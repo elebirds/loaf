@@ -72,7 +72,7 @@ loaf logs ID -f
 loaf wait ID --timeout 30m --pull
 ```
 
-- `status` 按时间倒序列出本项目的本地历史。可按 `--target` 筛选，`--limit` 默认 20，范围 1–1000。`status ID --local` 还会显示原目录和绑定。
+- `status` 按时间倒序列出本项目的本地历史。可按 `--target` 筛选，`--limit` 默认 20，范围 1–1000。`status ID --local` 离线显示原目录、绑定和预定的远端工作目录，不检查文件是否存在。
 - `status ID` 和普通的 `wait ID` 复用已确认的终态。要向机器复查，用 `status ID --refresh`。日志和文件仍需联网读取。
 - `logs ID` 默认取末尾 100 行，可用 `-n 30` 缩短。中断跟踪或等待不会停掉任务。
 - `wait` 默认一直等。设置 `--timeout` 后若超时，或中途断线，用原 ID 续等。要限制远端实际运行时间，用 `run --max-runtime 2h`。

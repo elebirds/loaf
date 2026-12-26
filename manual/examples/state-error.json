@@ -6,6 +6,7 @@
     "version": "example-build",
     "target": "lab",
     "remote_dir": "/home/researcher/projects/example",
+    "work_dir": "/home/researcher/projects/example/runs/r_0123456789abcdef01234567/work",
     "status": "succeeded",
     "submission": "submitted",
     "phase": "command",

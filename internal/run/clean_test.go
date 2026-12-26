@@ -98,7 +98,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     remote.lost = true
     result, err := service.Clean(context.Background(), preview, true)
     var f *fault.Error
-    if !errors.As(err, &f) || f.Code != "CLEAN_UNCONFIRMED" || result.Cleaned || !result.Run.CleanupPending || result.Run.Status != "failed" || *result.Run.ExitCode != 7 {
+    if !errors.As(err, &f) || f.Code != "CLEAN_UNCONFIRMED" || result.Cleaned || !result.Run.CleanupPending || result.Run.WorkDir != "" || result.Run.Status != "failed" || *result.Run.ExitCode != 7 {
         t.Fatal(result, err)
     }
     latest, err := service.Runs.Index.Run(ref.ProjectID, ref.ID)
@@ -120,7 +120,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     }
     latest, _ = service.Runs.Index.Run(ref.ProjectID, ref.ID)
     observed, err := service.Runs.Observe(context.Background(), latest, time.Minute, 100, true)
-    if err != nil || observed.CleanedAt == nil || observed.Status != "failed" || remote.queries != 1 {
+    if err != nil || observed.CleanedAt == nil || observed.WorkDir != "" || observed.Status != "failed" || remote.queries != 1 {
         t.Fatal(observed, err)
     }
     for _, operation := range []func() error{

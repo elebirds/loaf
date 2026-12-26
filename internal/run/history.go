@@ -33,7 +33,7 @@ func (s Service) History(projectID, target string, limit int) (History, error) {
         if err != nil {
             return result, err
         }
-        v.LogTail = ""
+        v.LogTail, v.WorkDir = "", ""
         result.Runs = append(result.Runs, v)
     }
     return result, nil

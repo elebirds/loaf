@@ -32,6 +32,7 @@
 | 字段 | 读法 |
 | --- | --- |
 | `run_id`、`target`、`remote_dir`、`version`、可选 `job_key` | 保存完整 ID，后续操作沿用任务原有的机器和目录 |
+| `work_dir` | 任务在远端项目目录 `remote_dir` 下的预定工作目录绝对路径。历史列表、清理中、已清理或目录布局未知时省略。此字段不能证明任务已运行或文件存在。 |
 | `submission` | `preparing` 表示尚在准备，`not_submitted` 表示提交前同步失败，`uncertain` 需要核实，`queued` 确认已入队，`submitted` 确认启动已被接受 |
 | `status` | `queued`、`starting`、`running` 等中间状态可能变化。终态包括 `succeeded`、`failed`、`stopped`、`lost`。仅有 `unknown` 无法判断是否启动 |
 | `queue` | 存在时用 `queue.state` 查看入队和派发进度。仅有槽位分配还不能确认程序已启动 |

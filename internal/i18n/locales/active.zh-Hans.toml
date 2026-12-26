@@ -721,7 +721,7 @@ other = "分页查看此账号的实例"
 other = "查看实例信息，不暴露凭据"
 
 [cloud_credentials_short]
-other = "获取当前 SSH 连接信息，默认隐藏密码"
+other = "查看 SSH 或 Colab 代理连接信息，默认隐藏密码和令牌"
 
 [cloud_start_short]
 other = "按别名、实例 ID 或原任务开机，可等待原机 GPU"
@@ -754,10 +754,10 @@ other = "已授权本机默认的 SSH 公钥。"
 other = "指定前台监测时长，如 10m，最长 24h。加 --json 输出 NDJSON。"
 
 [cloud_acquire_short]
-other = "租用最多一台实例并接入 SSH 机器"
+other = "每次最多租用一台 AutoDL 实例或一个 Colab 运行时并绑定别名"
 
 [cloud_bind_short]
-other = "绑定已有实例并验证 SSH 身份认证"
+other = "绑定已有实例，验证 AutoDL 的 SSH 连接或 Colab 代理"
 
 [cloud_requests_short]
 other = "查看本地租用及开关机操作凭据"
@@ -1024,7 +1024,7 @@ other = "<请求ID>"
 other = "显式替换已有云账号引用"
 
 [cloud_login_short]
-other = "通过 AutoDL 主账号或子账号密码登录"
+other = "登录 AutoDL 主账号、子账号或 Google Colab"
 
 [cloud_logout_short]
 other = "清除所选账号保存的会话和登录摘要"

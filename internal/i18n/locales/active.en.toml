@@ -721,7 +721,7 @@ other = "List this account’s instances with bounded pagination"
 other = "Inspect an instance without exposing secrets"
 
 [cloud_credentials_short]
-other = "Fetch current SSH connection details; redact passwords by default"
+other = "Show SSH or Colab proxy details with passwords and tokens hidden by default"
 
 [cloud_start_short]
 other = "Start an instance by alias, ID or original run, optionally waiting for GPUs"
@@ -754,10 +754,10 @@ other = "Authorized your default local SSH public key."
 other = "Monitor inventory for a duration up to 24h (e.g. 10m). Use --json for NDJSON."
 
 [cloud_acquire_short]
-other = "Acquire at most one instance and bind its SSH target"
+other = "Rent up to one AutoDL instance or Colab runtime and bind its alias"
 
 [cloud_bind_short]
-other = "Bind an existing instance and verify SSH authentication"
+other = "Bind an existing instance and check AutoDL SSH or the Colab proxy"
 
 [cloud_requests_short]
 other = "Inspect local allocation and power-operation receipts"
@@ -1024,7 +1024,7 @@ other = "<request-id>"
 other = "Replace an existing cloud account reference explicitly"
 
 [cloud_login_short]
-other = "Log in with an AutoDL main or subaccount password"
+other = "Sign in to an AutoDL main account, subaccount or Google Colab"
 
 [cloud_logout_short]
 other = "Clear the selected saved session and login digest"

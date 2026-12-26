@@ -306,6 +306,20 @@ func (p *powerProviderFixture) Release(_ context.Context, r cloud.Ref) error {
     return nil
 }
 
+func TestCloudPowerExamplesRequireConfirmation(t *testing.T) {
+    o, base := uxFixture(t)
+    l, _ := i18n.New("en", nil)
+    provider := &powerProviderFixture{uxCloud: base}
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
+    for _, action := range []string{"start", "stop", "release"} {
+        o.Interactive, o.In = true, strings.NewReader("no\n")
+        code, out, stderr := runHelpExample(t, o, "cloud", action)
+        if code == 0 || !strings.Contains(stderr, l.Text("cloud_ui_type_yes")) || len(provider.released) != 0 {
+            t.Fatal(action, code, out, stderr)
+        }
+    }
+}
+
 func TestCloudStartRecoveryReleaseConsentAndPoolPreview(t *testing.T) {
     o, base := uxFixture(t)
     provider := &powerProviderFixture{uxCloud: base}

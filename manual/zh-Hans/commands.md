@@ -2,7 +2,7 @@
 
 [首页](../../README.zh-Hans.md) · [使用指南](guide.md) · [English](../en/commands.md)
 
-用 `loaf help run --json` 查看参数、默认值和示例。把 `run` 换成要查的命令。下表中的名称和 ID 仅供示例。`-i` 仅启用交互。执行[云操作](cloud.md)或删除前先确认授权。另见[配置](configuration.md)与 [JSON 结果](json.md)。
+用 `loaf help run --json` 查看参数、默认值和示例。把 `run` 换成要查的命令，示例中的名称和 ID 换成自己的。`-i` 只启用终端交互，不代表授权，不能与 `--json` 合用。执行[云操作](cloud.md)或删除前先确认授权。另见[配置](configuration.md)与 [JSON 结果](json.md)。
 
 ## 全局选项
 
@@ -26,7 +26,7 @@
 | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止或取消一个任务。 |
 | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |
 | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
-| `loaf clean r_example --dry-run` | 清理已结束任务的远端数据。 |
+| `loaf clean r_0123456789abcdef01234567 --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf sync --dry-run` | 将当前工作源码同步到受管远端缓存。 |
 | `loaf upload ./data data --dry-run` | 将文件或目录内容上传到已声明的共享目录，不套用源码排除规则。 |
 | `loaf queue` | 管理单机共享队列。 |
@@ -62,18 +62,18 @@
 
 | 调用示例 | 用途 |
 | --- | --- |
-| `loaf cloud login main` | 通过 AutoDL 主账号或子账号密码登录 |
+| `loaf cloud login --prompt main --default` | 登录 AutoDL 主账号、子账号或 Google Colab |
 | `loaf cloud list` | 分页查看此账号的实例 |
 | `loaf cloud info instance-id` | 查看实例信息，不暴露凭据 |
-| `loaf cloud start instance-id` | 按别名、实例 ID 或原任务开机，可等待原机 GPU |
+| `loaf cloud start instance-id -i` | 按别名、实例 ID 或原任务开机，可等待原机 GPU |
 | `loaf cloud restart gpu --wait 3m -i` | 检查 Loaf 活动后重启运行中的普通实例 |
-| `loaf cloud stop instance-id` | 立即关机、管理定时关机，或按已结束任务核验原实例后关机 |
+| `loaf cloud stop instance-id -i` | 立即关机、管理定时关机，或按已结束任务核验原实例后关机 |
 | `loaf cloud resize gpu --data-disk 200GB --quote` | 查询普通实例数据盘报价或扩至指定总容量 |
-| `loaf cloud release instance-id` | 永久释放（销毁）一台云实例。 |
+| `loaf cloud release instance-id -i` | 永久释放（销毁）一台云实例。 |
 | `loaf cloud keepalive gpu --for 30m` | 为 Colab 运行时执行显式限时的前台保活循环 |
 | `loaf cloud search` | 只读查库存和报价，加 --watch 持续监测，绝不下单 |
-| `loaf cloud acquire` | 租用最多一台实例并接入 SSH 机器 |
-| `loaf cloud bind gpu --instance instance-id` | 绑定已有实例并验证 SSH 身份认证 |
+| `loaf cloud acquire -i` | 每次最多租用一台 AutoDL 实例或一个 Colab 运行时并绑定别名 |
+| `loaf cloud bind gpu --instance instance-id` | 绑定已有实例，验证 AutoDL 的 SSH 连接或 Colab 代理 |
 
 ### 高级云命令
 
@@ -86,9 +86,9 @@
 | `loaf cloud profile list` | 列出个人和项目资源模板。 |
 | `loaf cloud profile show train` | 查看模板的有效资源条件。 |
 | `loaf cloud profile save train` | 离线保存生效的资源偏好 |
-| `loaf cloud profile remove train --yes` | 删除个人资源模板 |
+| `loaf cloud profile remove train -i` | 删除个人资源模板 |
 | `loaf cloud logout main` | 清除所选账号保存的会话和登录摘要 |
-| `loaf cloud credentials instance-id` | 获取当前 SSH 连接信息，默认隐藏密码 |
+| `loaf cloud credentials instance-id` | 查看 SSH 或 Colab 代理连接信息，默认隐藏密码和令牌 |
 | `loaf cloud requests` | 查看本地租用及开关机操作凭据 |
 | `loaf cloud reconcile request-id --instance instance-id` | 核对未确认请求，不重放创建或开关机操作 |
 | `loaf cloud account` | 管理用户私有的云账号凭据引用 |

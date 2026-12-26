@@ -28,9 +28,13 @@ loaf cloud start gpu --wait-gpu 2h --max-compute-hourly-price 3.00 --wait 2m -i
 - `--wait-gpu` 在原机等卡。省略或设为 `0s` 只试一次。限时最多 24 小时，也可用 `forever`。等卡需用 `-i` 确认报价或给出价格上限。请换成自己的预算。取数据时可单独用 `--no-gpu` 无卡开机，与等卡选项互斥。
 - `--wait` 控制平台受理开机后观察多久，默认 `0s`，最长 `30m`。中断观察不会撤销已受理的开机。另用 `loaf check --target gpu` 核对 SSH 是否就绪。
 
+普通实例带卡开机遇到 `NO_STOCK`，可在已授权的预算内用 `--wait-gpu` 等原机有卡。克隆会另开一台计费实例。
+
 ### 按任务 ID 开关原机
 
-在任意目录执行 `loaf status RUN_ID --local --json`，再回到 `data.project_root` 指向的原项目，执行 `loaf cloud start --run RUN_ID -i` 或 `loaf cloud stop --run RUN_ID -i`。省略别名、账号和产品。即使别名已改绑，命令仍按任务保存的实例操作。关机前会核对任务结果、机器是否重启过和当前是否空闲。被拒绝时先查原因，改用别名关机可能关错机器。
+在任意目录执行 `loaf status RUN_ID --local --json`，再回到 `data.project_root` 指向的原项目，执行 `loaf cloud start --run RUN_ID -i` 或 `loaf cloud stop --run RUN_ID -i`。省略别名、账号和产品。即使别名已改绑，命令仍按任务保存的实例操作。
+
+关机前会核对任务结果、机器是否重启过和当前是否空闲。`RUN_BOOT_CHANGED` 表示无法确认机器仍处于任务运行时的那次开机。遇到这个错误或 `RUN_NOT_ELIGIBLE`、`MACHINE_NOT_IDLE`、`SHUTDOWN_UNVERIFIED` 时，先核对原实例和当前任务。不要改用别名绕过关机检查。
 
 ## 只查库存
 
@@ -55,6 +59,8 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wai
 ```
 
 `--dry-run` 不调用平台。获得下单授权后移除它并加 `-y`。核对整机每小时算力价格上限，单位为人民币，付费存储另设每日上限。
+
+`PRICE_LIMIT_EXCEEDED` 表示报价超过上限，`PRICE_UNVERIFIABLE` 表示无法核实价格。先核对实时报价和计费单位，未经授权不要放宽价格限制。
 
 `--wait 0s` 只试一次，指定时长可以限时，`--wait forever` 持续等卡，必须设置价格上限。中断等待不会关闭已创建的实例。没收到结果时，先[核对原请求](#核对原请求)再决定下一步。
 
@@ -112,7 +118,7 @@ loaf cloud resize gpu --data-disk 200GB -i
 | 关闭整台机器 | `loaf cloud stop gpu -i` |
 | 按已完成任务操作原机 | `loaf cloud stop --run RUN_ID -i`，关机前检查 Loaf 活动 |
 | 为普通按量实例设置截止时间 | 租用、开机或直跑时加 `--shutdown-after 6h`，或用 `--shutdown-at` 指定带时区的 RFC 3339 时间，精确到分钟 |
-| 调整已有定时 | 在 `cloud stop gpu` 后加 `--after 3h`、`--at TIMESTAMP`、`--extend 1h`、`--cancel-schedule` 中的一项 |
+| 调整已有定时 | `loaf cloud stop gpu --after 3h -i`。也可将 `--after 3h` 换成 `--at TIMESTAMP`、`--extend 1h` 或 `--cancel-schedule` |
 | 永久销毁实例 | 先备份结果并确认实例 ID，再执行 `loaf cloud release INSTANCE -i` |
 
 **不带定时选项的 `cloud stop` 会立即关机。** 编辑定时时省略 `--run` 和 `--wait`。`--after` 从现在起算，至少两分钟，按整分钟填写。`--at` 替换截止时间，`--extend` 在原截止时间上追加，`--cancel-schedule` 只移除平台定时。租用、开机和运行任务时不会自动推迟已有的更早定时。
@@ -144,4 +150,4 @@ loaf cloud login ultra --provider colab --from-colab-cli
 
 以 `ultra` 为例，先用 `loaf cloud catalog gpu --account ultra` 查看可用卡型。用 `loaf cloud acquire notebook --account ultra --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --wait 30m --dry-run --json` 预览。消耗算力单位前需获得授权。默认每 60 秒查询，最短 30 秒。遇到配额、账号或前置条件错误，先解决原因再尝试。
 
-Colab 绑定短期 HTTPS 代理，暂不支持 SSH 执行或导出。代理令牌需保密。`cloud info notebook` 查询内核，`cloud keepalive notebook --for 30m` 限时前台保活，`cloud release notebook` 用于授权后销毁。`--release-on-exit` 授权在保活结束时销毁运行时，先保存结果。Colab 没有关机保盘模式。
+Colab 绑定短期 HTTPS 代理，暂不支持 SSH 执行或导出。代理令牌需保密。`cloud info notebook` 查询内核，`cloud keepalive notebook --for 30m` 限时前台保活，`cloud release notebook -i` 用于授权后销毁。`--release-on-exit` 授权在保活结束时销毁运行时，先保存结果。Colab 没有关机保盘模式。

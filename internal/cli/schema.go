@@ -30,7 +30,7 @@ type grammar struct {
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
     SSH         struct{}       `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
-    Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_example --dry-run"`
+    Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_0123456789abcdef01234567 --dry-run"`
     Sync        syncCommand    `cmd:"" group:"experiments" help:"sync_short" example:"loaf sync --dry-run"`
     Upload      uploadCommand  `cmd:"" group:"experiments" help:"upload_short" example:"loaf upload ./data data --dry-run"`
     Cloud       cloudCommand   `cmd:"" group:"resources" help:"cloud_short" example:"loaf cloud"`
@@ -182,19 +182,19 @@ type cloudCommand struct {
     Profile         profileCommand        `cmd:"" group:"cloud_advanced" help:"cloud_profile_short" example:"loaf cloud profile"`
     Account         *string               `help:"cloud_flag_account" config:"cloud.default_account"`
     Product         *string               `help:"cloud_flag_product" config:"resources.product"`
-    Login           loginCommand          `cmd:"" group:"cloud_lifecycle" help:"cloud_login_short" example:"loaf cloud login main"`
+    Login           loginCommand          `cmd:"" group:"cloud_lifecycle" help:"cloud_login_short" example:"loaf cloud login --prompt main --default"`
     Logout          requiredName          `cmd:"" group:"cloud_advanced" help:"cloud_logout_short" example:"loaf cloud logout main"`
     List            cloudListCommand      `cmd:"" group:"cloud_lifecycle" help:"cloud_list_short" example:"loaf cloud list"`
     Info            cloudInstanceCommand  `cmd:"" group:"cloud_lifecycle" help:"cloud_info_short" example:"loaf cloud info instance-id"`
     Credentials     credentialsCommand    `cmd:"" group:"cloud_advanced" help:"cloud_credentials_short" example:"loaf cloud credentials instance-id"`
-    Start           cloudStartCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id"`
+    Start           cloudStartCommand     `cmd:"" group:"cloud_lifecycle" help:"cloud_start_short" example:"loaf cloud start instance-id -i"`
     Restart         cloudRestartCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_restart_short" example:"loaf cloud restart gpu --wait 3m -i"`
-    Stop            cloudStopCommand      `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id"`
+    Stop            cloudStopCommand      `cmd:"" group:"cloud_lifecycle" help:"cloud_stop_short" example:"loaf cloud stop instance-id -i"`
     Resize          cloudResizeCommand    `cmd:"" group:"cloud_lifecycle" help:"cloud_resize_short" example:"loaf cloud resize gpu --data-disk 200GB --quote"`
-    Release         cloudReleaseCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id"`
+    Release         cloudReleaseCommand   `cmd:"" group:"cloud_lifecycle" help:"cloud_release_short" example:"loaf cloud release instance-id -i"`
     KeepAlive       cloudKeepAliveCommand `cmd:"" name:"keepalive" group:"cloud_lifecycle" help:"cloud_keepalive_short" example:"loaf cloud keepalive gpu --for 30m"`
     Search          searchCommand         `cmd:"" group:"cloud_lifecycle" help:"cloud_search_short" example:"loaf cloud search"`
-    Acquire         acquireCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire"`
+    Acquire         acquireCommand        `cmd:"" group:"cloud_lifecycle" help:"cloud_acquire_short" example:"loaf cloud acquire -i"`
     Bind            bindCommand           `cmd:"" group:"cloud_lifecycle" help:"cloud_bind_short" example:"loaf cloud bind gpu --instance instance-id"`
     Requests        optionalID            `cmd:"" group:"cloud_advanced" help:"cloud_requests_short" example:"loaf cloud requests"`
     Reconcile       reconcileCommand      `cmd:"" group:"cloud_advanced" help:"cloud_reconcile_short" example:"loaf cloud reconcile request-id --instance instance-id"`
@@ -376,7 +376,7 @@ type profileCommand struct {
     List   struct{}             `cmd:"" default:"1" help:"cloud_profile_list_short" example:"loaf cloud profile list"`
     Show   requiredName         `cmd:"" help:"cloud_profile_show_short" example:"loaf cloud profile show train"`
     Save   profileSaveCommand   `cmd:"" help:"cloud_profile_save_short" example:"loaf cloud profile save train"`
-    Remove profileRemoveCommand `cmd:"" help:"cloud_profile_remove_short" example:"loaf cloud profile remove train --yes"`
+    Remove profileRemoveCommand `cmd:"" help:"cloud_profile_remove_short" example:"loaf cloud profile remove train -i"`
 }
 
 type profileSaveCommand struct {

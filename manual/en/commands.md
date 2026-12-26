@@ -2,7 +2,7 @@
 
 [Home](../../README.md) · [Guide](guide.md) · [简体中文](../zh-Hans/commands.md)
 
-Use `loaf help run --json` for flags, defaults and examples. Replace `run` with the command you need. Names and IDs below are examples. `-i` enables prompts only. Check authorization before [cloud operations](cloud.md) or deletion. See [configuration](configuration.md) and [JSON results](json.md).
+Use `loaf help run --json` for flags, defaults and examples. Replace `run` with the command you need. Substitute your own names and IDs. `-i` enables terminal prompts, grants no approval and conflicts with `--json`. Check authorization before [cloud operations](cloud.md) or deletion. See [configuration](configuration.md) and [JSON results](json.md).
 
 ## Global options
 
@@ -26,7 +26,7 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf stop r_0123456789abcdef01234567` | Stop or cancel one run by ID. |
 | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
 | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
-| `loaf clean r_example --dry-run` | Remove completed tasks' remote data. |
+| `loaf clean r_0123456789abcdef01234567 --dry-run` | Remove completed tasks' remote data. |
 | `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
 | `loaf upload ./data data --dry-run` | Upload a file or directory contents to a declared shared directory without source filters. |
 | `loaf queue` | Manage the shared machine queue. |
@@ -62,18 +62,18 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 
 | Example | Purpose |
 | --- | --- |
-| `loaf cloud login main` | Log in with an AutoDL main or subaccount password |
+| `loaf cloud login --prompt main --default` | Sign in to an AutoDL main account, subaccount or Google Colab |
 | `loaf cloud list` | List this account’s instances with bounded pagination |
 | `loaf cloud info instance-id` | Inspect an instance without exposing secrets |
-| `loaf cloud start instance-id` | Start an instance by alias, ID or original run, optionally waiting for GPUs |
+| `loaf cloud start instance-id -i` | Start an instance by alias, ID or original run, optionally waiting for GPUs |
 | `loaf cloud restart gpu --wait 3m -i` | Restart a running Standard instance after checking Loaf activity |
-| `loaf cloud stop instance-id` | Stop now, edit a shutdown schedule, or stop a finished run's original instance |
+| `loaf cloud stop instance-id -i` | Stop now, edit a shutdown schedule, or stop a finished run's original instance |
 | `loaf cloud resize gpu --data-disk 200GB --quote` | Quote or expand a Standard instance's data disk to a total capacity |
-| `loaf cloud release instance-id` | Permanently release (destroy) a cloud instance. |
+| `loaf cloud release instance-id -i` | Permanently release (destroy) a cloud instance. |
 | `loaf cloud keepalive gpu --for 30m` | Run an explicit, time-bounded foreground keep-alive loop for a Colab runtime |
 | `loaf cloud search` | Check GPU offers once or monitor them with --watch, without renting |
-| `loaf cloud acquire` | Acquire at most one instance and bind its SSH target |
-| `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and verify SSH authentication |
+| `loaf cloud acquire -i` | Rent up to one AutoDL instance or Colab runtime and bind its alias |
+| `loaf cloud bind gpu --instance instance-id` | Bind an existing instance and check AutoDL SSH or the Colab proxy |
 
 ### Advanced cloud commands
 
@@ -86,9 +86,9 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf cloud profile list` | List personal and project templates. |
 | `loaf cloud profile show train` | Show effective template requirements. |
 | `loaf cloud profile save train` | Save effective resource preferences without renting |
-| `loaf cloud profile remove train --yes` | Remove a personal resource profile |
+| `loaf cloud profile remove train -i` | Remove a personal resource profile |
 | `loaf cloud logout main` | Clear the selected saved session and login digest |
-| `loaf cloud credentials instance-id` | Fetch current SSH connection details; redact passwords by default |
+| `loaf cloud credentials instance-id` | Show SSH or Colab proxy details with passwords and tokens hidden by default |
 | `loaf cloud requests` | Inspect local allocation and power-operation receipts |
 | `loaf cloud reconcile request-id --instance instance-id` | Resolve an uncertain request without replaying its mutation |
 | `loaf cloud account` | Manage user-owned account credential references |

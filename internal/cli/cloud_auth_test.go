@@ -31,6 +31,16 @@ func authFixture(t *testing.T) (testOptions, *int) {
     return o, calls
 }
 
+func TestCloudLoginExamplePromptsForFirstLogin(t *testing.T) {
+    o, calls := authFixture(t)
+    o.Interactive, o.In = true, strings.NewReader("student@master\n")
+    o.ReadPassword = func(context.Context) ([]byte, error) { return []byte(" raw password "), nil }
+    code, out, stderr := runHelpExample(t, o, "cloud", "login")
+    if code != 0 || *calls != 1 {
+        t.Fatal(code, out, stderr, *calls)
+    }
+}
+
 func TestCloudLoginStoreSelectionRememberedReloginAndLogout(t *testing.T) {
     o, calls := authFixture(t)
     o.In = strings.NewReader(" raw password \n")

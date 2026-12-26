@@ -28,9 +28,13 @@ On a stopped Standard pay-as-you-go instance, these two waits cover different st
 - `--wait-gpu` waits for stock on this host. Omit it or set `0s` to try once. For a wait of up to 24 hours or `forever`, confirm the quote with `-i` or provide a price cap. Replace the example cap with your own. A separate maintenance start with `--no-gpu` can help recover data and conflicts with GPU waiting.
 - `--wait` observes power after acceptance (default `0s`, maximum `30m`). Canceling observation leaves an accepted start in effect. Verify SSH separately with `loaf check --target gpu`.
 
+If a Standard GPU start returns `NO_STOCK`, use `--wait-gpu` on the original instance within the approved budget. Cloning creates a separate billable instance.
+
 ### Power by run ID
 
-Use `loaf status RUN_ID --local --json` from any directory, then return to `data.project_root` for `loaf cloud start --run RUN_ID -i` or `loaf cloud stop --run RUN_ID -i`. Omit the alias, account and product. These commands follow the saved instance even if the alias moved. Stop requires an eligible result, the same boot and an idle machine. Investigate a refusal before acting. Stopping by alias can shut down a different machine.
+Use `loaf status RUN_ID --local --json` from any directory, then return to `data.project_root` for `loaf cloud start --run RUN_ID -i` or `loaf cloud stop --run RUN_ID -i`. Omit the alias, account and product. These commands follow the saved instance even if the alias moved.
+
+Shutdown requires an eligible run result, the same boot and an idle machine. `RUN_BOOT_CHANGED` means Loaf could not verify the same boot. For this error, `RUN_NOT_ELIGIBLE`, `MACHINE_NOT_IDLE` or `SHUTDOWN_UNVERIFIED`, check the original instance and current work. Never bypass the refusal by stopping the alias.
 
 ## Search without buying
 
@@ -55,6 +59,8 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wai
 ```
 
 `--dry-run` performs no provider calls. For an approved purchase, remove it and add `-y`. Confirm the hourly compute cap in CNY for the whole instance and any separate daily disk cap.
+
+`PRICE_LIMIT_EXCEEDED` means the quote exceeds the cap. `PRICE_UNVERIFIABLE` means Loaf cannot verify the price. Check the current quote and billing unit. Keep the approved limits in place unless the user authorizes a change.
 
 `--wait 0s` tries once, a duration sets a limit, and `--wait forever` requires a price cap. Interrupting the wait leaves any instance already created in place. If you missed the response, [check the request](#recover-the-same-request) before trying again.
 
@@ -112,7 +118,7 @@ A running Standard pay-as-you-go instance may need a restart to apply growth. Re
 | Power off the whole machine | `loaf cloud stop gpu -i` |
 | Check the original host after a finished run | `loaf cloud stop --run RUN_ID -i` checks Loaf activity before shutdown |
 | Set a Standard pay-as-you-go deadline | `--shutdown-after 6h` or `--shutdown-at` with a zoned RFC 3339 minute on acquire, start or direct Run |
-| Edit an existing schedule | `cloud stop gpu` plus exactly one of `--after 3h`, `--at TIMESTAMP`, `--extend 1h` or `--cancel-schedule` |
+| Edit an existing schedule | `loaf cloud stop gpu --after 3h -i`. You can replace `--after 3h` with `--at TIMESTAMP`, `--extend 1h` or `--cancel-schedule`. |
 | Permanently destroy the instance | Back up results and confirm the exact instance before `loaf cloud release INSTANCE -i` |
 
 **Without a timer option, `cloud stop` powers off now.** When editing a timer omit `--run` and `--wait`. `--after` counts from now (at least two whole minutes), `--at` replaces the deadline, `--extend` adds to the existing deadline and `--cancel-schedule` removes only the provider timer. Acquisition, start and run refuse to postpone an earlier deadline implicitly.
@@ -144,4 +150,4 @@ loaf cloud login ultra --provider colab --from-colab-cli
 
 For the `ultra` account, inspect `loaf cloud catalog gpu --account ultra`. Preview `loaf cloud acquire notebook --account ultra --pool 'H100,G4,A100,L4' --colab-high-mem --min-ccu-balance 50 --wait 30m --dry-run --json`. Obtain approval before using compute units. Polling defaults to 60 seconds with a 30-second minimum. Resolve quota, account and precondition errors before trying again.
 
-Colab binds a short-lived HTTPS proxy. SSH execution and export are unavailable. Keep proxy tokens private. Use `cloud info notebook` to inspect kernels, `cloud keepalive notebook --for 30m` for bounded foreground keepalive and `cloud release notebook` for authorized destruction. `--release-on-exit` authorizes destruction when keepalive ends. Save results first. There is no powered-off disk retention mode.
+Colab binds a short-lived HTTPS proxy. SSH execution and export are unavailable. Keep proxy tokens private. Use `cloud info notebook` to inspect kernels, `cloud keepalive notebook --for 30m` for bounded foreground keepalive and `cloud release notebook -i` for authorized destruction. `--release-on-exit` authorizes destruction when keepalive ends. Save results first. There is no powered-off disk retention mode.

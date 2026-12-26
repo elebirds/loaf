@@ -5,11 +5,11 @@ description: Find AutoDL GPU capacity or Google Colab runtimes and manage author
 
 # Loaf cloud operations
 
-Check `loaf help cloud acquire --json` for the installed contract. Pin the account, product and instance or purchase conditions. Explicit approval must cover the operation, costs and wait duration. Only then use `-y --json`. Obtain separate authority for restart, shutdown, source release or destruction. Keep credentials and proxy tokens out of transcripts.
+Check `loaf help cloud acquire --json` for the installed contract. Terminal examples with `-i` require human interaction and conflict with `--json`. Pin the account, product and instance or purchase conditions. Explicit approval must cover the operation, costs and wait duration. Only then use `-y --json`. Obtain separate authority for restart, shutdown, source release or destruction. Keep credentials and proxy tokens out of transcripts.
 
 ## Choose an operation
 
-- Existing AutoDL instance. Read `loaf cloud info gpu --json`. If stopped and short of GPUs, use an approved `cloud start gpu --wait-gpu 2h --max-compute-hourly-price 3.00 --wait 2m`. The first wait is for stock, the second for power. Use `--run ID` to follow a run's original instance. Maintenance startup with `--no-gpu` also needs approval.
+- Existing AutoDL instance. Read `loaf cloud info gpu --json`. For `NO_STOCK` on a stopped Standard instance, wait on the original host within the approved budget. In `loaf cloud start gpu --wait-gpu 2h --max-compute-hourly-price 3.00 --wait 2m -i`, the first wait is for stock, the second for power. Use the approved cap and duration. Use `--run ID` to follow a run's original instance. Maintenance startup with `--no-gpu` also needs approval.
 - New rental. Find IDs with `cloud catalog gpu`, `cloud catalog region` and `cloud catalog image`. Search once or watch inventory with `cloud search --watch 10m --json` (NDJSON). Watching continues after a match and never places an order. Use `--show-rejected` to diagnose an empty search. Replace the example limits and image with the user's choices.
 
 ```bash
@@ -17,7 +17,7 @@ loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wait 30m --dry-run --json
 ```
 
-A preview is offline. Remove `--dry-run` and add `-y` only for an authorized order. Each invocation can rent one instance. Acquisition leaves workload submission to the caller. Compute caps apply to the whole instance per hour. Paid storage has a separate daily cap and can keep billing while stopped.
+A preview is offline. Remove `--dry-run` and add `-y` only for an authorized order. Each invocation can rent one instance. Acquisition leaves workload submission to the caller. Compute caps apply to the whole instance per hour. Paid storage has a separate daily cap and can keep billing while stopped. For `PRICE_LIMIT_EXCEEDED` or `PRICE_UNVERIFIABLE`, recheck the quote and keep the approved caps.
 
 - Clone a stopped source with `cloud acquire gpu-copy --clone-from gpu`. Use `--replace` only to rebind an alias after copying and SSH readiness. The alias can still point to the old instance during recovery. Omit `--release-source` unless destruction is approved.
 - Quote total disk capacity with `loaf cloud resize gpu --data-disk 200GB --quote --json`. Pin the quoted instance and daily limit for a purchase. Check `restart.status` separately.
@@ -25,7 +25,7 @@ A preview is offline. Remove `--dry-run` and add `-y` only for an authorized ord
 
 ## Power and timer checks
 
-- For `cloud start --run ID` or `cloud stop --run ID`, read `loaf status ID --local --json` and return to `data.project_root`. Omit the alias, account and product. Check other users and external work and retrieve needed outputs before shutting down. Never bypass a refused shutdown by stopping the alias.
+- For `cloud start --run ID` or `cloud stop --run ID`, read `loaf status ID --local --json` and return to `data.project_root`. Omit the alias, account and product. Check other users and external work and retrieve needed outputs before shutting down. `RUN_BOOT_CHANGED` means the original boot could not be verified. Never bypass a refused shutdown by stopping the alias.
 - On AutoDL Standard, `cloud stop INSTANCE` without a timer option powers off immediately. To edit the provider deadline use exactly one of `--after`, `--at`, `--extend` or `--cancel-schedule`. Verify `cloud info` even after launch or timer failure. The instance may keep billing or the timer may still interrupt downloads.
 - Save `shutdown.request_id` separately. Reconcile a pending timer, resize, power change or release with its own `cloud reconcile REQUEST`. Resume binding with the acquisition request.
 

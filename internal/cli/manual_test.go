@@ -62,11 +62,11 @@ func TestCommandReferenceAndExamples(t *testing.T) {
         var out strings.Builder
         if lang == "en" {
             out.WriteString("# Commands and minimal calls\n\n[Home](../../README.md) · [Guide](guide.md) · [简体中文](../zh-Hans/commands.md)\n\n")
-            out.WriteString("Use `loaf help run --json` for flags, defaults and examples. Replace `run` with the command you need. Names and IDs below are examples. `-i` enables prompts only. Check authorization before [cloud operations](cloud.md) or deletion. See [configuration](configuration.md) and [JSON results](json.md).\n\n")
+            out.WriteString("Use `loaf help run --json` for flags, defaults and examples. Replace `run` with the command you need. Substitute your own names and IDs. `-i` enables terminal prompts, grants no approval and conflicts with `--json`. Check authorization before [cloud operations](cloud.md) or deletion. See [configuration](configuration.md) and [JSON results](json.md).\n\n")
             out.WriteString("## Global options\n\n| Option | Type | Purpose |\n| --- | --- | --- |\n")
         } else {
             out.WriteString("# 命令与最简用法\n\n[首页](../../README.zh-Hans.md) · [使用指南](guide.md) · [English](../en/commands.md)\n\n")
-            out.WriteString("用 `loaf help run --json` 查看参数、默认值和示例。把 `run` 换成要查的命令。下表中的名称和 ID 仅供示例。`-i` 仅启用交互。执行[云操作](cloud.md)或删除前先确认授权。另见[配置](configuration.md)与 [JSON 结果](json.md)。\n\n")
+            out.WriteString("用 `loaf help run --json` 查看参数、默认值和示例。把 `run` 换成要查的命令，示例中的名称和 ID 换成自己的。`-i` 只启用终端交互，不代表授权，不能与 `--json` 合用。执行[云操作](cloud.md)或删除前先确认授权。另见[配置](configuration.md)与 [JSON 结果](json.md)。\n\n")
             out.WriteString("## 全局选项\n\n| 选项 | 类型 | 用途 |\n| --- | --- | --- |\n")
         }
         for _, flag := range helpData(parser.Model.Node, l).Flags {

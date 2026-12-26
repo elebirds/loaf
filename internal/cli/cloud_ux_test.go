@@ -204,7 +204,7 @@ func TestCloudUXHumanWizardSelectsActualHostAndNeverConfirmsImplicitly(t *testin
                 answers[len(answers)-1] = "yes"
             }
             o.In = strings.NewReader(strings.Join(answers, "\n") + "\n")
-            code, out, stderr := run(t, o, "-i", "cloud", "acquire")
+            code, out, stderr := runHelpExample(t, o, "cloud", "acquire")
             if accept {
                 if code != 0 || p.creates != 1 || p.picked != "cheap" {
                     t.Fatal(code, out, stderr, p.creates, p.picked)

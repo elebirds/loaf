@@ -61,6 +61,24 @@ func TestWaitCompletesWhenQueueDispatchFailedBeforeRunExisted(t *testing.T) {
     }
 }
 
+func TestDispatchFailureCannotReplaceExecutionOrProveAnUncertainLaunch(t *testing.T) {
+    ref := waitRef()
+    q := &queue.Request{State: "completed", ReasonCode: "HOST_REBOUND"}
+    r := &wire.RunRecord{Status: "starting", Phase: "prepared"}
+    if got := observedView(ref, r, q); got.Status != "failed" || got.Reason != q.ReasonCode {
+        t.Fatal(got)
+    }
+    r.Status, r.Phase, r.Reason = "lost", "command", "HOST_REBOOTED"
+    if got := observedView(ref, r, q); got.Status != "lost" || got.Reason != r.Reason {
+        t.Fatal(got)
+    }
+    q.State = "unconfirmed"
+    r.Status, r.Phase = "starting", "prepared"
+    if got := observedView(ref, r, q); got.Status != "unknown" {
+        t.Fatal(got)
+    }
+}
+
 func TestObserveLifecycleDoesNotObserveRunWhileDispatching(t *testing.T) {
     for _, tc := range []struct {
         name   string

@@ -98,11 +98,11 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
     if err != nil {
         return result, cleanupFault(errorCode(err), err)
     }
-    result.Run = view(ref, record)
     if !matching(ref, record) {
         return result, cleanupFault("BAD_FORMAT", nil)
     }
-    if wire.Summary(record).Valid() || (record.SupervisorPID == 0 && (record.Phase == "copying" || record.Phase == "prepared")) {
+    result.Run = observedView(ref, record, result.Run.Queue)
+    if wire.Summary(record).Valid() || record.Preparing() {
         result.Eligible = true
         return result, nil
     }

@@ -271,6 +271,41 @@ func TestQueuePriorityAcrossProjects(t *testing.T) {
     wait(t, 5*time.Second, func() bool { return len(queueCLI(t, a, "list").Requests) == 0 })
 }
 
+func TestDispatchFailureReleasesSlotAcrossProjects(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    a, b := stopProject(t, f), stopProject(t, f)
+    queueCLI(t, a, "enable", "--gpus", "0")
+    for _, reason := range []string{"UNSAFE_PATH", "WRITE_FAILED"} {
+        sourceFile(t, a, "loaf.toml", "shared_dirs = ['"+reason+"']\n")
+        queueCLI(t, a, "pause")
+        first := runCLI(t, a, "run", "--json", "--", "true")
+        second := runCLI(t, b, "run", "--json", "--", "true")
+        // Block either the worktree link or its shared directory before launch.
+        if reason == "UNSAFE_PATH" {
+            f.shell(`touch "$1/runs/$2/work/$3"`, first.RemoteDir, first.ID, reason)
+        } else {
+            f.shell(`mkdir -p "$1/shared" && touch "$1/shared/$2"`, first.RemoteDir, reason)
+        }
+        queueCLI(t, a, "resume")
+        failed := runCLI(t, a, "wait", first.ID, "--timeout", "10s", "--json")
+        if failed.Status != "failed" || failed.Reason != reason || failed.QueueState() != "completed" || failed.Submission != "queued" {
+            t.Fatalf("expected rejected dispatch %s, got %+v", reason, failed)
+        }
+        if next := runCLI(t, b, "wait", second.ID, "--timeout", "10s", "--json"); next.Status != "succeeded" {
+            t.Fatalf("second project did not get the slot: %+v", next)
+        }
+        if code, out := cli(t, a, "clean", first.ID, "--yes", "--json"); code != 0 {
+            t.Fatal(string(out))
+        }
+        if after := runCLI(t, a, "status", first.ID, "--json"); after.Status != "failed" || after.Reason != reason {
+            t.Fatalf("cleanup lost dispatch failure: %+v", after)
+        }
+    }
+}
+
 func TestQueueFIFOAndLifecycle(t *testing.T) {
     if os.Getenv("LOAF_INTEGRATION") != "1" {
         t.Skip("run bash scripts/integration.sh")

@@ -406,7 +406,7 @@ func matching(ref task.RunRef, r *wire.RunRecord) bool {
     if r == nil || r.FormatVersion != wire.FormatVersion || r.Request.Version != ref.Version || r.Request.RunID != ref.ID || r.Request.ProjectID != ref.ProjectID || r.Request.Root != ref.RemoteDir {
         return false
     }
-    return ref.QueueTargetID == r.Request.QueueTargetID || r.Request.QueueTargetID == "" && r.SupervisorPID == 0 && !wire.Terminal(r.Status) && (r.Phase == "copying" || r.Phase == "prepared")
+    return ref.QueueTargetID == r.Request.QueueTargetID || r.Request.QueueTargetID == "" && r.Preparing()
 }
 
 func accepted(ref task.RunRef, r *wire.RunRecord) bool {
@@ -571,6 +571,19 @@ func queueRejection(ref task.RunRef, admission *queue.Request, now time.Time) (V
     return result, true
 }
 
+// A rejected dispatch can leave its original source copy behind. An actual
+// execution (including a lost or stopped process) owns its own outcome.
+func observedView(ref task.RunRef, record *wire.RunRecord, admission *queue.Request) View {
+    if record.Preparing() {
+        if failed, ok := queueRejection(ref, admission, time.Now().UTC()); ok {
+            return failed
+        }
+    }
+    result := view(ref, record)
+    result.Queue = admission
+    return result
+}
+
 func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, lifecycle, refresh bool) (result View, resultErr error) {
     if err := currentVersion(ref); err != nil {
         return view(ref, nil), err
@@ -615,7 +628,9 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         if err != nil || !dispatchReady(admission) {
             return result, err
         }
-        if !deadline.IsZero() {
+        if admission.State == "completed" {
+            remainingWait = 0
+        } else if !deadline.IsZero() {
             remainingWait = max(0, time.Until(deadline))
         }
     }
@@ -640,11 +655,12 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
             break
         }
     }
-    result = view(bound, nil)
     if matching(ref, observed.Record) {
-        result = view(bound, observed.Record)
+        result = observedView(bound, observed.Record, admission)
+    } else {
+        result = view(bound, nil)
+        result.Queue = admission
     }
-    result.Queue = admission
     if err != nil {
         if lifecycle && observed.Record == nil {
             if failed, ok := s.missingQueuedRun(ctx, ref, admission, err, batch); ok {
@@ -779,8 +795,7 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, tail int, batch bo
         if !matching(ref, event.Record) {
             return errors.New("BAD_RESPONSE")
         }
-        next := view(bound, event.Record)
-        next.Queue = admission
+        next := observedView(bound, event.Record, admission)
         next.Log = &event.Log
         next.markObserved(time.Now().UTC())
         streamedTail = appendFailureTail(streamedTail, event.Log.Text)

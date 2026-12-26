@@ -786,6 +786,11 @@ func (queueRuns) Launch(ctx context.Context, e queuestate.Entry) coordinator.Out
         return coordinator.Outcome{}
     }
     r, err := Handle(queuedExecution(e, "launch"))
+    // A synchronous write failure while still preparing (e.g. shared dirs)
+    // precedes cmd.Start. A later status read cannot establish that fact.
+    if err != nil && err.Error() == "WRITE_FAILED" && r != nil && r.Preparing() {
+        return coordinator.Outcome{Terminal: true, Code: err.Error()}
+    }
     return queueOutcomeWithError(e, r, err)
 }
 

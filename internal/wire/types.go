@@ -75,6 +75,12 @@ type RunRecord struct {
     StopGraceMillis *int64     `json:"stop_grace_millis,omitempty"`
 }
 
+// Preparing reports a source copy with no execution owner. A snapshot alone
+// cannot rule out a launch in flight.
+func (r *RunRecord) Preparing() bool {
+    return r.SupervisorPID == 0 && r.ChildPID == 0 && !Terminal(r.Status) && (r.Phase == "copying" || r.Phase == "prepared")
+}
+
 // Error is machine-readable; only the local CLI chooses explanatory language.
 type Error struct {
     Code string `json:"code"`

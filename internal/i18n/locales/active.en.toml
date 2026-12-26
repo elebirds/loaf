@@ -1370,6 +1370,18 @@ other = "Use --pull to download outputs with --into."
 [pull_into_invalid]
 other = "Give --into a nonempty directory path without line breaks or NUL."
 
+[flag_on_run]
+other = "Use a saved run’s original machine for this project once. Conflicts with --target."
+
+[run_target_conflict]
+other = "Choose either --on-run or --target."
+
+[run_preview_on_run]
+other = "Use the saved machine of {{.ID}}. Loaf will verify it before syncing."
+
+[run_binding_mismatch]
+other = "Could not verify the original machine for {{.ID}}. No new run was submitted. Check loaf status {{.ID}} --local."
+
 [flag_run_dry]
 other = "Preview the local submission plan."
 

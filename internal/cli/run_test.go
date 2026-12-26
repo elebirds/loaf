@@ -522,3 +522,82 @@ func TestLostLaunchAndLaterMismatchDoNotAuthorizeRetry(t *testing.T) {
         }
     }
 }
+
+func TestOnRunVerifiesOriginalMachineAndKeepsCurrentProject(t *testing.T) {
+    o, remote, refs := psFixture(t)
+    origin := refs[0]
+    o.CWD = t.TempDir()
+    for _, args := range [][]string{{"machine", "add", "other", "--ssh", "another"}, {"machine", "use", "other"}} {
+        if code, out, stderr := run(t, o, args...); code != 0 {
+            t.Fatal(code, out, stderr)
+        }
+    }
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[run]\ncommand='evaluate'\n[outputs]\npaths=['scores']\n"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    root, _, err := config.Discover(t.Context(), o.CWD)
+    if err != nil {
+        t.Fatal(err)
+    }
+    current, err := o.State.Existing(root)
+    if err != nil {
+        t.Fatal(err)
+    }
+    var calls []string
+    o.Runs.Check = checkStub(func(_ context.Context, target config.Target, dir string, _ bool) (ssh.Report, error) {
+        if target.Destination != "original" || dir != "~/projects/"+current.ID {
+            t.Fatal(target, dir)
+        }
+        calls = append(calls, "check")
+        return ssh.Report{Arch: "aarch64", RemoteDir: "/projects/" + current.ID}, nil
+    })
+    mismatch := true
+    o.Runs.Remote = remoteStub{control: func(_ context.Context, target config.Target, _ string, req wire.Request, _ bool) (*wire.RunRecord, error) {
+        if target.Destination != "original" {
+            t.Fatal(target)
+        }
+        calls = append(calls, req.Action)
+        if req.Action == "status" {
+            if req.RunID != origin.ID || req.Root != origin.RemoteDir || req.ProjectID != origin.ProjectID {
+                t.Fatal(req)
+            }
+            if mismatch {
+                req.ProjectID = "another-project"
+            }
+        } else if req.ProjectID != current.ID || req.Root != "/projects/"+current.ID || !slices.Contains(req.Args, "evaluate") || !slices.Equal(req.Outputs, []string{"scores"}) {
+            t.Fatal(req)
+        }
+        return remote.record(req), nil
+    }}
+    args := []string{"run", "--on-run", origin.ID, "--json"}
+    code, out, stderr := run(t, o, append(args, "--dry-run")...)
+    var preview struct{ Data execution.RunPreview }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &preview) != nil || preview.Data.OnRun != origin.ID || preview.Data.Target != origin.Target || strings.Contains(out, "original") || len(calls) != 0 {
+        t.Fatal(code, out, stderr, calls)
+    }
+    if code, out, stderr := run(t, o, "run", "--on-run=", "--json"); code != 2 || stderr != "" || len(calls) != 0 {
+        t.Fatal(code, out, stderr, calls)
+    }
+    if code, out, stderr := run(t, o, append(args, "--target", origin.Target)...); code != 2 || stderr != "" || !strings.Contains(out, "conflicting_arguments") || len(calls) != 0 {
+        t.Fatal(code, out, stderr, calls)
+    }
+    if code, out, stderr := run(t, o, args...); code != 1 || stderr != "" || !strings.Contains(out, "RUN_BINDING_MISMATCH") || !slices.Equal(calls, []string{"check", "status"}) {
+        t.Fatal(code, out, stderr, calls)
+    }
+    if list, err := o.State.Runs(current.ID); err != nil || len(list) != 0 {
+        t.Fatal(list, err)
+    }
+    calls, mismatch = nil, false
+    code, out, stderr = run(t, o, args...)
+    var result struct{ Data execution.View }
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || result.Data.ID == origin.ID || !slices.Equal(calls, []string{"check", "status", "launch"}) {
+        t.Fatal(code, out, stderr, calls)
+    }
+    saved, err := o.State.Run(current.ID, result.Data.ID)
+    if err != nil || saved.Connection.Destination != "original" || saved.Target != origin.Target {
+        t.Fatal(saved, err)
+    }
+    if after, err := o.State.Existing(root); err != nil || after.Target != "other" {
+        t.Fatal(after, err)
+    }
+}

@@ -7,6 +7,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/wire"
 )
 
@@ -65,6 +66,27 @@ func ValidRun(ref RunRef) bool {
         ref.Version != "" && !ref.CreatedAt.IsZero() &&
         (ref.Cleanup == nil || ref.Cleanup.Valid()) &&
         validSubmission
+}
+
+// CheckPayload rejects incompatible or reclaimed runs before remote file access.
+func (ref RunRef) CheckPayload() error {
+    if !wire.CompatibleVersion(wire.Version, ref.Version) {
+        f := fault.New("VERSION_MISMATCH", "runner_version_mismatch", map[string]any{"Expected": wire.Version, "Actual": ref.Version})
+        f.Hint = "runner_version_hint"
+        return f
+    }
+    if ref.Cleanup != nil {
+        code, message := "CLEAN_UNCONFIRMED", "clean_unconfirmed"
+        if ref.Cleanup.CleanedAt != nil {
+            code, message = "RUN_CLEANED", "clean_run_cleaned"
+        }
+        f := fault.New(code, message, nil)
+        if ref.Cleanup.CleanedAt == nil {
+            f.Hint = "clean_retry"
+        }
+        return f
+    }
+    return nil
 }
 
 // WorkDir is the planned Linux working directory. Only a remote check can

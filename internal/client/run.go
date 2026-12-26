@@ -19,6 +19,7 @@ import (
 type RunInput struct {
     Shutdown   *cloud.ShutdownPlan
     Target     *string
+    OnRun      *string
     Wait       bool
     MaxRuntime *string
     Args       []string
@@ -76,6 +77,12 @@ func resolveWebhook(global config.NotifySettings, flagURL *string, lookup func(s
 
 // Run plans locally, submits once, then optionally observes and pulls that same binding.
 func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (RunResult, error) {
+    if in.OnRun != nil && *in.OnRun == "" {
+        return RunResult{}, fault.Invalid("--on-run", "invalid_value", "run_id_arg")
+    }
+    if in.OnRun != nil && in.Target != nil {
+        return RunResult{}, fault.Invalid("--on-run/--target", "conflicting_arguments", "run_target_conflict")
+    }
     if in.Direct && in.Priority != nil {
         return RunResult{}, fault.Invalid("--priority", "conflicting_arguments", "run_priority_direct")
     }
@@ -135,9 +142,26 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     if err != nil {
         return RunResult{}, err
     }
-    submit.Target, submit.Connection, err = config.Resolve(value(in.Target), submit.Project, c.Settings)
-    if err != nil {
-        return RunResult{}, err
+    if in.OnRun != nil {
+        ref, _, err := c.State.LookupRun(*in.OnRun)
+        if err != nil {
+            return RunResult{}, err
+        }
+        if !ref.Visible() {
+            return RunResult{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+        }
+        if err := ref.CheckPayload(); err != nil {
+            return RunResult{}, err
+        }
+        if !config.ValidRemotePath(ref.Connection.RemoteBase) {
+            return RunResult{}, fault.New("BAD_CONFIG", "invalid_target", nil)
+        }
+        submit.Target, submit.Connection, submit.OnRun = ref.Target, ref.Connection, &ref
+    } else {
+        submit.Target, submit.Connection, err = config.Resolve(value(in.Target), submit.Project, c.Settings)
+        if err != nil {
+            return RunResult{}, err
+        }
     }
     if in.Shutdown != nil {
         if submit.Connection.Cloud == nil {
@@ -259,6 +283,7 @@ func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview 
         Shutdown:         in.Shutdown,
         DryRun:           true,
         Target:           submit.Target,
+        OnRun:            value(in.OnRun),
         Direct:           in.Direct,
         Priority:         in.Priority,
         Args:             spec.Args,

@@ -44,7 +44,7 @@ In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag
 | `pull`, `auto_stop`, `shutdown` | Separate download, conditional shutdown and provider timer results. Inspect each requested effect. |
 | `cleaned_at`, `cleanup_pending` | Remote payload availability can change independently of the outcome. |
 
-Save the command yourself if needed. A run receipt has no `command`, `metadata` or `run_mode`. The preview includes `args` and lists environment names only.
+Save the command yourself if needed. A run receipt has no `command`, `metadata` or `run_mode`. The preview includes `args` and lists environment names only. With `--on-run ID`, the offline preview includes `on_run` and the original target label. The live submission verifies the saved binding.
 
 For `run --pull` and `wait ID --pull`, read `data.pull.destination`. For `pull ID`, read `data.destination`. On `OUTPUT_MISSING` compare `downloaded_paths` and `missing_paths` at the same level. A missing `changed_files` means there is no confirmed change count. Zero means no changes.
 

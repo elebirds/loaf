@@ -91,6 +91,7 @@ type uploadCommand struct {
 }
 
 type runCommand struct {
+    OnRun         *string        `help:"flag_on_run" value-type:"run-id" conflicts-with:"--target" ux-group:"common"`
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
     DryRun        bool           `help:"flag_run_dry"`

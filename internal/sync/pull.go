@@ -76,26 +76,6 @@ func OutputPaths(paths []string) ([]string, error) {
     return result, nil
 }
 
-func checkOutputRun(ref task.RunRef) error {
-    if !wire.CompatibleVersion(wire.Version, ref.Version) {
-        f := fault.New("VERSION_MISMATCH", "runner_version_mismatch", map[string]any{"Expected": wire.Version, "Actual": ref.Version})
-        f.Hint = "runner_version_hint"
-        return f
-    }
-    if ref.Cleanup != nil {
-        code, message := "CLEAN_UNCONFIRMED", "clean_unconfirmed"
-        if ref.Cleanup.CleanedAt != nil {
-            code, message = "RUN_CLEANED", "clean_run_cleaned"
-        }
-        f := fault.New(code, message, nil)
-        if ref.Cleanup.CleanedAt == nil {
-            f.Hint = "clean_retry"
-        }
-        return f
-    }
-    return nil
-}
-
 func (s PullService) selectOutputs(ctx context.Context, ref task.RunRef, req wire.Request, batch bool) (runner string, selected wire.OutputSelection, err error) {
     preflight, cancel := context.WithTimeout(ctx, 30*time.Second)
     arch, err := s.Remote.RunnerArch(preflight, ref.Connection, batch)
@@ -120,7 +100,7 @@ func (s PullService) selectOutputs(ctx context.Context, ref task.RunRef, req wir
 
 // Path checks a single file on the original machine without starting rsync.
 func (s PullService) Path(ctx context.Context, ref task.RunRef, name string, batch bool) (string, error) {
-    if err := checkOutputRun(ref); err != nil {
+    if err := ref.CheckPayload(); err != nil {
         return "", err
     }
     if !wire.ValidOutputPath(name) {
@@ -145,7 +125,7 @@ func (s PullService) Path(ctx context.Context, ref task.RunRef, name string, bat
 // partial failure. It never waits for training or mutates its records/locator.
 func (s PullService) Pull(ctx context.Context, ref task.RunRef, destination string, paths []string, policy config.PullPolicy, batch bool) (result PullResult, err error) {
     result = PullResult{RunID: ref.ID, Target: ref.Target, Destination: destination, Paths: []string{}, DownloadedPaths: []string{}, MissingPaths: []string{}, Policy: policy}
-    if err := checkOutputRun(ref); err != nil {
+    if err := ref.CheckPayload(); err != nil {
         return result, err
     }
     defer func() {

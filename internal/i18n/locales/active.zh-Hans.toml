@@ -1370,6 +1370,18 @@ other = "使用 --into 指定下载目录时，请同时指定 --pull。"
 [pull_into_invalid]
 other = "--into 需要非空目录路径，不能包含换行或 NUL。"
 
+[flag_on_run]
+other = "本次将当前项目提交到指定任务的原机器，不能和 --target 同用。"
+
+[run_target_conflict]
+other = "--on-run 和 --target 只能选一个。"
+
+[run_preview_on_run]
+other = "使用任务 {{.ID}} 的原机器，实际同步前会验证绑定。"
+
+[run_binding_mismatch]
+other = "无法验证任务 {{.ID}} 的原机器，没有提交新任务。请用 loaf status {{.ID}} --local 核对原绑定。"
+
 [flag_run_dry]
 other = "预览本地提交计划。"
 

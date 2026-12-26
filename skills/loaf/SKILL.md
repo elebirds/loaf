@@ -23,7 +23,7 @@ Save the session and full `data.run_id` as soon as submission returns. From the 
 
 Use `loaf queue --target gpu --json` for live machine work. Match `requests[]` by run ID. Bare `status` shows local project history. A key is scoped to the original project. A full ID works across directories in the same local state for status, logs, wait, path, pull, stop and clean. `wait ID --timeout 30m` limits observation. `run --max-runtime 2h` limits actual execution.
 
-Use `loaf path ID outputs/best.pt --json` for a checked remote `data.path` without a download. The offline `data.work_dir` in `status ID --local --json` only reports a planned location.
+Use `loaf path ID outputs/best.pt --json` for a checked remote `data.path` without a download. To evaluate it from another project, pass that path as one argument to `loaf run --on-run ID --json -- python3 evaluate.py --model PATH`. Keep the training run until evaluation finishes. The offline `data.work_dir` in `status ID --local --json` only reports a planned location.
 
 Read `data` even on errors. Exit 0 means the CLI operation worked. Check `data.status` separately.
 

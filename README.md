@@ -95,6 +95,8 @@ loaf run --target lab --priority 0 --job-key baseline --json -- python3 train.py
 
 After acceptance the host saves each session's `data.run_id` and the agent can pause. Using the same local state, the host runs `loaf wait ID --pull --json` in the background for each ID. Results go back to the original project and the host resumes only the matching session. This needs no model polling or public webhook. See the [queue guide](manual/en/async.md) for GPU assignment, priority and idle shutdown.
 
+Evaluate a checkpoint from another checkout without downloading it. Use [`loaf path` and `run --on-run`](manual/en/guide.md#reuse-a-remote-file-across-projects) with the training ID.
+
 ## Documentation
 
 Commands and JSON can change during 0.x. Before replacing a client that still manages active work, read [upgrading](manual/en/upgrading.md).

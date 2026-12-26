@@ -44,7 +44,7 @@
 | `pull`、`auto_stop`、`shutdown` | 分别查看下载、条件关机和平台定时的结果 |
 | `cleaned_at`、`cleanup_pending` | 即使任务结果不变，远端文件也可能已被清理 |
 
-需要记录命令时请自行保存。运行回执没有 `command`、`metadata` 或 `run_mode`。预览提供 `args`，环境变量只列名称。
+需要记录命令时请自行保存。运行回执没有 `command`、`metadata` 或 `run_mode`。预览提供 `args`，环境变量只列名称。使用 `--on-run ID` 时，离线预览包含 `on_run` 和原机器别名，实际提交时再验证绑定。
 
 `run --pull` 和 `wait ID --pull` 的下载目录看 `data.pull.destination`，单独 `pull ID` 看 `data.destination`。遇到 `OUTPUT_MISSING`，对照同层的 `downloaded_paths` 和 `missing_paths`。缺少 `changed_files` 代表没有已确认的变更数量，明确返回 0 才代表没有变化。
 

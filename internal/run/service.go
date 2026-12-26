@@ -70,6 +70,7 @@ type SubmitInput struct {
     Execution           ExecutionSpec
     Target              string
     Connection          config.Target
+    OnRun               *task.RunRef
     Plan                sources.Plan
     Batch               bool
     JobKey              string
@@ -274,6 +275,27 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     report, runner, err := s.Preflight(ctx, in.Connection, path.Join(in.Connection.RemoteBase, in.Project.ID), in.Batch)
     if err != nil {
         return View{}, err
+    }
+    if original := in.OnRun; original != nil {
+        // A saved SSH alias can now resolve to another host. Verify the original
+        // record on this connection before sending source or claiming a new ID.
+        if s.Remote == nil {
+            return View{}, fault.New("SSH_FAILED", "ssh_missing", nil)
+        }
+        check, cancel := context.WithTimeout(ctx, 20*time.Second)
+        query := request(*original, 0, nil)
+        query.Action = "status"
+        record, err := s.Remote.Control(check, in.Connection, runner, query, in.Batch)
+        cancel()
+        if err != nil || !matching(*original, record) {
+            code := "RUN_BINDING_MISMATCH"
+            if err != nil {
+                code = errorCode(err)
+            }
+            failure := fault.Wrap(code, "run_binding_mismatch", err)
+            failure.Params = map[string]any{"ID": original.ID}
+            return View{}, fault.At(failure, "preflight")
+        }
     }
     var id [12]byte
     if _, err := rand.Read(id[:]); err != nil {

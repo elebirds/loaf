@@ -95,6 +95,8 @@ loaf run --target lab --priority 0 --job-key baseline --json -- python3 train.py
 
 任务被接收后，宿主保存每个会话和 `data.run_id` 的对应关系，Agent 就可以休眠。宿主用同一本地状态库为每个 ID 在后台运行 `loaf wait ID --pull --json`。每份结果回到原项目，谁先结束就恢复谁的会话。模型无需轮询，也无需公网 Webhook。分卡、优先级和空闲关机见[队列指南](manual/zh-Hans/async.md)。
 
+在另一个项目里评测模型时，用训练任务 ID 配合 [`loaf path` 和 `run --on-run`](manual/zh-Hans/guide.md#跨项目复用远端文件) 在原机上直接读取权重，省去下载和重新上传。
+
 ## 文档
 
 0.x 期间命令和 JSON 可能直接变更。替换仍在管理任务的旧程序前，请先读[升级说明](manual/zh-Hans/upgrading.md)。

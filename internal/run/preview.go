@@ -8,6 +8,7 @@ type RunPreview struct {
     Shutdown         *cloud.ShutdownPlan `json:"shutdown,omitempty"`
     DryRun           bool                `json:"dry_run"`
     Target           string              `json:"target"`
+    OnRun            string              `json:"on_run,omitempty"`
     Direct           bool                `json:"direct,omitempty"`
     Priority         *int                `json:"priority,omitempty"`
     Args             []string            `json:"args"`

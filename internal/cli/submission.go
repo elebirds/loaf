@@ -19,6 +19,7 @@ func (c *invocation) run(ctx context.Context) (any, error) {
     result, err := c.app.Projects.Run(ctx, client.RunInput{
         Shutdown:   shutdown,
         Target:     c.grammar.Target,
+        OnRun:      v.OnRun,
         Wait:       v.Wait,
         MaxRuntime: v.MaxRuntime,
         Args:       args,

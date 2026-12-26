@@ -80,9 +80,18 @@ loaf wait ID --timeout 30m --pull
 
 The remote log rotates at 256 MiB and keeps one previous file. For a permanent training record, write metrics to a file under `outputs/`. If a saved failure has no log tail, try `loaf status ID --refresh` while the machine is still available.
 
-## Locate a remote file
+## Reuse a remote file across projects
 
 `loaf path ID outputs/best.pt` prints the absolute path of a file on the original machine without downloading it. It checks the run and the file over SSH. Use a literal path relative to the run’s working directory. Links must resolve to regular files inside that directory. A live file can still change. Check the outcome with `wait ID` before using a finished model and keep the run until all readers finish.
+
+After training succeeds, switch to your evaluation project and replace `ID` with the training run ID.
+
+```bash
+model=$(loaf path ID outputs/best.pt) &&
+    loaf run --on-run ID -- python3 evaluate.py --model "$model"
+```
+
+`--on-run ID` selects the original machine once, even if you replaced its alias. Loaf verifies the original run there before sending code. The evaluation gets a new ID, the current project's files, environment settings, job keys and output rules, and the machine's current queue. Your default target stays unchanged. Use either `--target` or `--on-run`. A cleaned run can no longer verify the binding.
 
 ## Collect, stop or delete
 

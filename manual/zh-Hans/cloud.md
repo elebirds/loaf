@@ -39,13 +39,19 @@ loaf cloud search --gpu-model 'RTX 4090' --watch 10m --json
 
 ## 租一台实例
 
-用 `loaf cloud acquire -i` 逐步选择并确认。自动化时先确定别名和镜像，离线预览计划。
+用 `loaf cloud acquire -i` 选择新建或克隆，再选卡型、数量、地区、预算和等卡时间。新建时还可选择镜像和机器别名。确认下单前，Loaf 会显示等价命令，也可以把这些选择存为个人模板。已确定的条件可以直接写成参数，其余部分由 Loaf 提问。
+
+自动化时先确定别名和镜像，离线预览计划。
 
 ```bash
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wait 30m --dry-run --json
 ```
 
-`--dry-run` 不调用平台。获得下单授权后移除它并加 `-y`。核对整机每小时算力价格上限，单位为人民币，付费存储另设每日上限。`--wait 0s` 只试一次，指定时长可以限时，`forever` 会等到成功、中断或出错。AutoDL 默认每 2 秒查询，最短 1 秒，遇到限流会退避。用 `--offer OFFER_ID` 固定单一候选。可用 `--webhook URL` 让前台命令发送租用成功或失败通知。
+`--dry-run` 不调用平台。获得下单授权后移除它并加 `-y`。核对整机每小时算力价格上限，单位为人民币，付费存储另设每日上限。
+
+`--wait 0s` 只试一次，指定时长可以限时，`--wait forever` 持续等卡，必须设置价格上限。中断等待不会关闭已创建的实例。没收到结果时，先[核对原请求](#核对原请求)再决定下一步。
+
+AutoDL 默认每 2 秒查询，最短 1 秒，遇到限流会退避。用 `--offer OFFER_ID` 固定单一候选。可用 `--webhook URL` 让前台命令发送租用成功或失败通知。
 
 ### 复用条件
 
@@ -75,7 +81,7 @@ loaf check
 loaf ssh
 ```
 
-首次绑定 AutoDL 时，若可写，优先使用 `/root/autodl-tmp/loaf/projects`，并尝试安装本机默认公钥。用 `machine ssh-config --write` 接入原生客户端，确认本机有对应私钥。保持 `cloud credentials` 的默认脱敏设置。
+首次绑定 AutoDL 时，若可写，优先使用 `/root/autodl-tmp/loaf/projects`，并尝试安装本机默认公钥。原生 SSH 和 IDE 的接入步骤见[在编辑器中连接远端机器](guide.md#在编辑器中连接远端机器)。保持 `cloud credentials` 的默认脱敏设置。
 
 `loaf cloud acquire gpu-copy --clone-from gpu -i` 从已关机实例克隆，沿用源账号、区域、镜像和磁盘约束，默认等卡 30 分钟。`--replace` 在复制完成且 SSH 就绪后才切换现有别名。旧任务保留原绑定。`--release-source` 会在成功后永久销毁源实例，需单独授权。
 

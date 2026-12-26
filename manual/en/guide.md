@@ -16,6 +16,19 @@ loaf check
 
 `loaf check` probes the OS, tools and resources. It also searches common installation directories, so a detected tool may need its absolute path in `exec` or `run`. Add `--runner` to verify or install the embedded helper. Ordinary runs handle this automatically. For a rented machine see [Cloud](cloud.md).
 
+## Connect your editor
+
+Preview the saved machines, then export their aliases if you want to use native `ssh`, `scp`, VS Code Remote SSH or Cursor.
+
+```bash
+loaf machine ssh-config
+loaf machine ssh-config --write
+```
+
+The second command writes `~/.ssh/config.d/loaf` and adds an Include to `~/.ssh/config`. Select the alias in your editor. For an AutoDL alias such as `gpu`, try `ssh gpu` in your terminal first. Loaf resolves the instance's current host and port through an SSH proxy. Native clients still need the private key corresponding to the authorized public key.
+
+`loaf machine remove lab` removes the alias and its managed block while retaining saved runs and remote files.
+
 ## Inspect the machine or run local code
 
 | Need | Command | Effect |
@@ -30,6 +43,21 @@ loaf check
 `exec --cwd DIR` selects a remote working directory. Exec and Run start with the noninteractive SSH PATH. Run also uses the [project environment](configuration.md). Put setup steps in the entry script. Run `loaf run -- bash train.sh` to use the local script you just edited.
 
 The first submission can take longer while the runner and project files transfer. Later calls update a cache. Each run uses its own copy, so editing a local file and submitting again leaves the previous copy alone. Concurrent submissions to one project wait for the copy in progress. For ordering across projects, enable a [machine queue](async.md).
+
+### Try the bundled projects
+
+From the source tree or extracted package, open [examples/script](../../examples/script). Its `loaf.toml` runs `train.sh` with `EXPERIMENT_NAME=baseline`. Override that value for one run and check `outputs/experiment.txt` in the download.
+
+```bash
+loaf run --target lab --pull -e EXPERIMENT_NAME=trial
+```
+
+For a GPU with PyTorch and CUDA installed, open [examples/torch](../../examples/torch). Train on generated data, then replace `ID` with the returned run ID. The local verifier uses only the Python standard library to check the downloaded model against the remote predictions.
+
+```bash
+loaf run --target lab --pull
+python3 verify.py loaf-results/ID
+```
 
 ## Follow one job
 
@@ -72,7 +100,5 @@ loaf help run --json
 ```
 
 The first `--json` belongs to Loaf. Every token after `--` belongs to the remote program, including the second `--json` and any quoted empty argument. Invoke a shell explicitly for expansion or pipes. Repeat `-e` and `--path` for literal values. GPU lists and cloud filters support CSV. Use durations with units such as `30m`.
-
-`loaf machine ssh-config` previews the OpenSSH blocks for IDEs. `--write` updates `~/.ssh/config.d/loaf` and its Include. `machine remove NAME` removes the alias and its managed block while retaining saved runs and remote files.
 
 For scripts, read the [JSON contract](json.md).

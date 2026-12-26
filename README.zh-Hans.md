@@ -1,18 +1,41 @@
 # Loaf
 
+**Code here. Run anywhere.**
+
+[![CI](https://github.com/elebirds/loaf/actions/workflows/ci.yml/badge.svg)](https://github.com/elebirds/loaf/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/elebirds/loaf?include_prereleases)](https://github.com/elebirds/loaf/releases)
+[![MIT License](https://img.shields.io/github/license/elebirds/loaf)](LICENSE)
+
 [English](README.md) · [安装](manual/zh-Hans/installation.md) · [命令参考](manual/zh-Hans/commands.md) · [发行版](https://github.com/elebirds/loaf/releases)
 
-在本地写代码，交给远端 Linux 机器运行，再把结果取回来。Loaf 复用 OpenSSH 和 rsync，给每个任务独立的工作副本、日志和 ID。提交成功后合上电脑，远端任务照常运行。
+Loaf 是一款轻量、本地优先的远程计算命令行工具，面向开发者、科研人员和 Coding Agent。在熟悉的编辑器里写代码，把计算交给实验室服务器或云 GPU。提交成功后就能合上电脑，回来时凭同一个任务 ID 看日志、取结果。
 
-## 用已有的 SSH 机器试跑
+## 为什么是 Loaf
 
-macOS、Linux 或 WSL2 可用下列命令安装最新稳定版。Windows、源码构建与指定版本见[安装说明](manual/zh-Hans/installation.md)。当前分支可能包含尚未发布的改动。
+- **AutoDL 没卡时，让 Loaf 替你等。** 可以等原实例有卡再开机，也可以按卡型和价格上限抢一台新机器。租到后可用原生 SSH、VS Code 或 Cursor 连接。
+- **几个项目，一张显卡。** 启用队列后，多个 Agent 可以从各自的项目提交任务，轮流使用同一张卡。多卡机器也能按槽位分卡。
+- **隔离代码，复用环境和数据。** 每次运行都有独立的代码副本。修改脚本再提交，不会影响正在跑的任务。用 `shared_dirs` 在同一项目的多次运行间复用 `.venv` 和数据集。
+- **沿用已有的 SSH 环境。** Loaf 用 OpenSSH 和 rsync 增量同步，默认过滤常见敏感文件并限制大文件上传。客户端自带 Linux 运行程序，无需另行部署常驻服务。
+
+## 安装
+
+**macOS、Linux 或 WSL2**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 ```
 
-从源码或解压后的发行包目录开始，把 `lab-gpu` 换成能连通的 SSH 主机。[CPU 示例](examples/cpu)执行一段 shell 脚本，下载后可以在 `loaf-results/<任务 ID>/outputs/result.txt` 读到 `result=42`。
+**原生 Windows x64（预览版）· PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
+```
+
+安装脚本默认安装最新稳定版。当前分支可能包含尚未发布的改动。指定版本、Windows 依赖和源码构建见[安装说明](manual/zh-Hans/installation.md)。
+
+## 用已有的 SSH 机器试跑
+
+进入 Loaf 的安装目录（macOS 和 Linux 默认为 `~/.local/share/loaf/cli`）或源码根目录，把 `lab-gpu` 换成可以通过 SSH 登录的 Linux 主机，运行[无需 GPU 的示例](examples/cpu)。
 
 ```bash
 cd examples/cpu
@@ -21,9 +44,23 @@ loaf machine use lab
 loaf run --pull
 ```
 
+成功后，打开 `loaf-results/<任务 ID>/outputs/result.txt` 就能看到 `result=42`。还可以试试[带环境变量的脚本](examples/script)和 [PyTorch 训练与本地验证](manual/zh-Hans/guide.md#试跑随包示例)。
+
+## 在 AutoDL 上抢卡
+
+原实例缺卡时，可以[等原机有卡再开机](manual/zh-Hans/cloud.md#等原机-gpu-开机)，保留原来的环境和数据。需要新机器时，可以按优先级给不同卡型设整机时价上限。下面的例子优先选每小时不超过 2.6 元的 RTX 4090，其次选不超过 2.2 元的 RTX 4090D。
+
+```bash
+loaf cloud login --prompt main --default
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2'
+loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --wait 30m -i
+```
+
+`search` 只查库存。`acquire` 会提示你选镜像并确认费用，确认后最多等卡 30 分钟。机器就绪后用 `loaf ssh --target gpu` 登录，或[接入编辑器](manual/zh-Hans/guide.md#在编辑器中连接远端机器)。
+
 ## 运行自己的项目
 
-进入项目目录，选中刚才保存的机器。让程序把结果写到 `outputs/`。
+进入项目目录，选中已保存的机器。使用上面的 AutoDL 实例时把 `lab` 换成 `gpu`。让程序把结果写到 `outputs/`。
 
 ```bash
 loaf machine use lab
@@ -38,7 +75,27 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
-多个项目共用一张卡时，执行一次 `loaf queue enable --target lab`。使用该远端 SSH 用户的各个项目提交普通任务后，就会轮流运行。宿主可以给每个会话挂一个 `loaf wait ID --pull --json`，谁先完成就恢复谁。
+## 交给 Coding Agent
+
+短任务用一条命令提交并等待，成功后自动下载结果。读 `data.status` 判断任务结果，失败时 `data.log_tail` 最多附带 60 行可用日志。
+
+```bash
+loaf run --target lab --pull --json -- python3 train.py
+```
+
+### 两个项目共用一张显卡
+
+对同一台机器的同一远端用户执行一次 `loaf queue enable --target lab`。每个 Agent 在自己的项目中提交长任务，拿到 `data.run_id` 后就可以休眠。`--job-key` 在项目内防止重复提交，两个项目可以各用一次 `baseline`。
+
+```bash
+loaf run --target lab --job-key baseline --json -- python3 train.py
+```
+
+宿主保存每个会话和任务 ID 的对应关系，用同一本地状态库为每个 ID 在后台运行 `loaf wait ID --pull --json`。每份结果回到原项目，谁先结束就恢复谁的会话。模型无需轮询，也无需公网 Webhook。分卡、优先级和空闲关机见[队列指南](manual/zh-Hans/async.md)。
+
+## 文档
+
+0.x 期间命令和 JSON 可能直接变更。替换仍在管理任务的旧程序前，请先读[升级说明](manual/zh-Hans/upgrading.md)。
 
 | 想做什么 | 去哪里看 |
 | --- | --- |
@@ -47,4 +104,4 @@ loaf wait ID --pull
 | 复用数据、环境和启动命令 | [配置](manual/zh-Hans/configuration.md) |
 | 共享显卡、接收通知、空闲关机 | [队列与通知](manual/zh-Hans/async.md) |
 | 编写自动化程序 | [JSON](manual/zh-Hans/json.md) · [任务 Skill](skills/loaf/SKILL.md) · [云资源 Skill](skills/loaf-cloud/SKILL.md) |
-| 开发或更新 Loaf | [开发](manual/zh-Hans/development.md) · [升级](manual/zh-Hans/upgrading.md) · [MIT 许可证](LICENSE) |
+| 参与开发 | [构建和测试](manual/zh-Hans/development.md) · [MIT 许可证](LICENSE) |

@@ -39,13 +39,19 @@ A single search returns once. A watch continues through matches until its deadli
 
 ## Rent one instance
 
-Use `loaf cloud acquire -i` for guided selection and confirmation. For automation, choose a target alias and image, then preview the plan offline.
+Use `loaf cloud acquire -i` to choose a new machine or a clone, GPU count, region, budget and wait time. For a new machine, choose the image and alias. Before you confirm the order, Loaf shows the equivalent command and can save your choices as a personal profile. You can supply some choices as flags and let Loaf ask for the rest.
+
+For automation, choose a target alias and image, then preview the plan offline.
 
 ```bash
 loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wait 30m --dry-run --json
 ```
 
-`--dry-run` performs no provider calls. For an approved purchase, remove it and add `-y`. Confirm the hourly compute cap in CNY for the whole instance and any separate daily disk cap. `--wait 0s` tries once, a duration sets a limit, and `forever` keeps waiting until success, interruption or an error. AutoDL polling defaults to 2 seconds, minimum 1 second, with backoff. Use `--offer OFFER_ID` to pin a single candidate. An optional `--webhook URL` reports acquisition success or failure from the foreground process.
+`--dry-run` performs no provider calls. For an approved purchase, remove it and add `-y`. Confirm the hourly compute cap in CNY for the whole instance and any separate daily disk cap.
+
+`--wait 0s` tries once, a duration sets a limit, and `--wait forever` requires a price cap. Interrupting the wait leaves any instance already created in place. If you missed the response, [check the request](#recover-the-same-request) before trying again.
+
+AutoDL polling defaults to 2 seconds, minimum 1 second, with backoff. Use `--offer OFFER_ID` to pin a single candidate. An optional `--webhook URL` reports acquisition success or failure from the foreground process.
 
 ### Reuse a plan
 
@@ -75,7 +81,7 @@ loaf check
 loaf ssh
 ```
 
-AutoDL prefers a writable `/root/autodl-tmp/loaf/projects` on first binding and attempts to install your default public key. Use `machine ssh-config --write` for native clients. Check the associated private key locally. Keep `cloud credentials` output redacted.
+AutoDL prefers a writable `/root/autodl-tmp/loaf/projects` on first binding and attempts to install your default public key. See [Connect your editor](guide.md#connect-your-editor) for native SSH and IDE access. Keep `cloud credentials` output redacted.
 
 `loaf cloud acquire gpu-copy --clone-from gpu -i` requests a copy of a stopped source. Source account, region, image and disk constraints apply. Default stock waiting for cloning is 30 minutes. `--replace` switches an existing alias only after copying and SSH readiness. Saved runs keep the original binding. `--release-source` permanently destroys the source after success and needs separate approval.
 

@@ -1,18 +1,41 @@
 # Loaf
 
+**Code here. Run anywhere.**
+
+[![CI](https://github.com/elebirds/loaf/actions/workflows/ci.yml/badge.svg)](https://github.com/elebirds/loaf/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/elebirds/loaf?include_prereleases)](https://github.com/elebirds/loaf/releases)
+[![MIT License](https://img.shields.io/github/license/elebirds/loaf)](LICENSE)
+
 [简体中文](README.zh-Hans.md) · [Install](manual/en/installation.md) · [Commands](manual/en/commands.md) · [Releases](https://github.com/elebirds/loaf/releases)
 
-Edit locally, run on a Linux machine, and bring the results back. Loaf uses OpenSSH and rsync. Each run gets its own working copy, log and ID. Close your laptop after submission and the remote process keeps running.
+Loaf is a lightweight, local-first remote compute CLI for developers, researchers and coding agents. Keep your editor on your laptop and run your code on a lab server or cloud GPU. Close your laptop after submission, then come back to the same run ID for logs and results.
 
-## Try it on an SSH machine
+## Why Loaf
 
-Install the latest stable release on macOS, Linux or WSL2. See [installation](manual/en/installation.md) for Windows, source builds and version selection. This branch may be ahead of the release.
+- **Let Loaf wait for an AutoDL GPU.** Wait for a card on your original instance or rent a new machine within your budget. Connect with native SSH, VS Code or Cursor.
+- **Share one GPU across projects.** Enable the queue once and let agents submit from their own directories. Jobs take turns on one card or split across slots on a multi-GPU machine.
+- **Keep runs isolated and reuse your environment.** Each run gets its own copy of the code. Edit and resubmit without changing a running job. Use `shared_dirs` to reuse a project's `.venv` and datasets across runs.
+- **Use the SSH setup you already have.** Loaf syncs changes with OpenSSH and rsync, filters common secret files and limits large uploads by default. The CLI bundles the Linux runner, so there's no daemon to install.
+
+## Install
+
+**macOS, Linux or WSL2**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 ```
 
-From the source tree or extracted package, replace `lab-gpu` with a working SSH host. The [CPU example](examples/cpu) runs a shell script and writes `result=42` to `loaf-results/<run-id>/outputs/result.txt`.
+**Native Windows x64 (preview) · PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
+```
+
+The installer selects the latest stable release. This branch may be ahead of it. See [installation](manual/en/installation.md) for version selection, Windows dependencies and source builds.
+
+## Try it on an SSH machine
+
+Start in the installation directory (`~/.local/share/loaf/cli` by default on macOS and Linux) or the source tree. Replace `lab-gpu` with a Linux host you can reach over SSH and run the [CPU example](examples/cpu).
 
 ```bash
 cd examples/cpu
@@ -21,9 +44,23 @@ loaf machine use lab
 loaf run --pull
 ```
 
+Look for `result=42` in `loaf-results/<run-id>/outputs/result.txt`. You can also try a [script with environment variables](examples/script) or [train a PyTorch model and verify it locally](manual/en/guide.md#try-the-bundled-projects).
+
+## Get a GPU on AutoDL
+
+If your existing instance is out of stock, [wait for a GPU on the original host](manual/en/cloud.md#wait-for-gpus-on-the-original-standard-host) to keep your environment and data. For a new rental, set a whole-instance hourly cap for each model in order of preference. This example prefers an RTX 4090 at up to ¥2.60, then an RTX 4090D at up to ¥2.20.
+
+```bash
+loaf cloud login --prompt main --default
+loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2'
+loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --wait 30m -i
+```
+
+`search` only checks stock. `acquire` prompts you to choose an image and confirm the cost, then waits up to 30 minutes for stock. Once ready, use `loaf ssh --target gpu` or [connect your editor](manual/en/guide.md#connect-your-editor).
+
 ## Run your own project
 
-From your project directory, select the saved machine. Have your program write results under `outputs/`.
+From your project directory, select the saved machine. For the AutoDL example above, replace `lab` with `gpu`. Have your program write results under `outputs/`.
 
 ```bash
 loaf machine use lab
@@ -38,7 +75,27 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
-For multiple projects on one GPU, run `loaf queue enable --target lab` once. Ordinary runs from all projects using that remote SSH user will take turns. An agent host can start one `loaf wait ID --pull --json` per session and resume each session when its result arrives.
+## Work with a coding agent
+
+For a short job, submit, wait and download successful outputs in one call. Check `data.status` for the outcome. On failure, `data.log_tail` includes up to 60 lines of available logs.
+
+```bash
+loaf run --target lab --pull --json -- python3 train.py
+```
+
+### Two projects on one GPU
+
+Run `loaf queue enable --target lab` once for the machine and remote SSH user. Each agent submits from its own project and can pause as soon as it gets `data.run_id`. A job key prevents duplicate submissions within one project, so both projects can use `baseline`.
+
+```bash
+loaf run --target lab --job-key baseline --json -- python3 train.py
+```
+
+The host pairs each session with its run ID. Using the same local state, it runs `loaf wait ID --pull --json` in the background for each ID. Results go back to the original project and the host resumes only the matching session. This needs no model polling or public webhook. See the [queue guide](manual/en/async.md) for GPU assignment, priority and idle shutdown.
+
+## Documentation
+
+Commands and JSON can change during 0.x. Before replacing a client that still manages active work, read [upgrading](manual/en/upgrading.md).
 
 | I want to… | Start here |
 | --- | --- |
@@ -47,4 +104,4 @@ For multiple projects on one GPU, run `loaf queue enable --target lab` once. Ord
 | Reuse a dataset, environment or command | [Configuration](manual/en/configuration.md) |
 | Share GPUs, send notifications or shut down when idle | [Queues and webhooks](manual/en/async.md) |
 | Automate the CLI | [JSON](manual/en/json.md) · [Run Skill](skills/loaf/SKILL.md) · [Cloud Skill](skills/loaf-cloud/SKILL.md) |
-| Change or update Loaf | [Development](manual/en/development.md) · [Upgrades](manual/en/upgrading.md) · [MIT license](LICENSE) |
+| Contribute to Loaf | [Build and test](manual/en/development.md) · [MIT license](LICENSE) |

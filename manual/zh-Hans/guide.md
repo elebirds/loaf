@@ -16,6 +16,19 @@ loaf check
 
 `loaf check` 检查系统、工具和资源。它还会查找常见安装目录，检测到的工具在 `exec` 或 `run` 中可能需要用绝对路径调用。加 `--runner` 可校验并按需安装内置程序。普通提交会自动处理这些步骤。需要租卡时看[云资源](cloud.md)。
 
+## 在编辑器中连接远端机器
+
+要在原生 `ssh`、`scp`、VS Code Remote SSH 或 Cursor 中使用已保存的机器，先预览配置，确认后再导出。
+
+```bash
+loaf machine ssh-config
+loaf machine ssh-config --write
+```
+
+第二条命令写入 `~/.ssh/config.d/loaf`，并在 `~/.ssh/config` 中加入 Include。在编辑器中选择对应别名即可。以 AutoDL 别名 `gpu` 为例，可以先在终端试一下 `ssh gpu`。Loaf 通过 SSH 代理解析实例当前的地址和端口。原生客户端仍需使用与已授权公钥匹配的私钥。
+
+`loaf machine remove lab` 移除别名和受管配置块，保留原有任务和远端文件。
+
 ## 查机器还是跑本地代码
 
 | 想做什么 | 命令 | 会发生什么 |
@@ -30,6 +43,21 @@ loaf check
 用 `exec --cwd DIR` 选择远端目录。`exec` 和 `run` 都从非交互 SSH 的 PATH 开始，`run` 再应用[项目环境](configuration.md)。把环境准备写在入口脚本里，用 `loaf run -- bash train.sh` 就能运行刚改过的本地脚本。
 
 第一次提交需要传输内置程序和项目文件，后续只更新远端缓存。每次运行都有独立副本，再次提交不会改写旧任务的代码。同一项目并发提交会等待前一次同步和复制完成。要让多个项目轮流使用机器，启用[机器队列](async.md)。
+
+### 试跑随包示例
+
+进入源码或发行包的 [examples/script](../../examples/script) 目录。这里的 `loaf.toml` 默认用 `EXPERIMENT_NAME=baseline` 运行 `train.sh`。下面的命令只为这次运行改名，下载后可以在 `outputs/experiment.txt` 中看到 `trial`。
+
+```bash
+loaf run --target lab --pull -e EXPERIMENT_NAME=trial
+```
+
+远端有 PyTorch 和 CUDA 时，进入 [examples/torch](../../examples/torch) 目录，用自动生成的数据训练一个小模型。将第二条命令中的 `ID` 换成返回的任务 ID。本地验证脚本只用 Python 标准库，就能检查下载的模型能否复现远端预测。
+
+```bash
+loaf run --target lab --pull
+python3 verify.py loaf-results/ID
+```
 
 ## 跟进一个任务
 
@@ -72,7 +100,5 @@ loaf help run --json
 ```
 
 第一个 `--json` 属于 Loaf。`--` 后的参数全部原样交给远端程序，包括第二个 `--json` 和带引号的空字符串。需要变量展开或管道时显式调用 shell。`-e` 和 `--path` 可重复传入，GPU 列表和云资源筛选支持 CSV。时长带单位，如 `30m`。
-
-`loaf machine ssh-config` 可预览给 IDE 使用的 OpenSSH 配置。加 `--write` 更新 `~/.ssh/config.d/loaf` 和对应的 Include。`machine remove NAME` 移除别名与受管配置块，保留原有任务和远端文件。
 
 编写脚本时查阅 [JSON 约定](json.md)。

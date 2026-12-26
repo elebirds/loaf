@@ -18,7 +18,9 @@ On native Windows, use PowerShell.
 irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
-The installer checks the archive checksum and adds the package to your user PATH. Open a new terminal and run `loaf version --json`. Running the installer again replaces the old executable without a backup. Read [upgrading](upgrading.md) first if you have active work.
+The installer checks the archive checksum and adds the package to your user PATH. Open a new terminal and run `loaf version --json`. Use the README, `manual/en/`, `examples/` and `skills/` in that installation. The repository's default branch can be ahead of the release. To use its commands, [build from the same checkout](development.md).
+
+Running the installer again replaces the old executable without a backup. Read [upgrading](upgrading.md) first if you have active work.
 
 - To select an exact release, including an RC, replace the final `| sh` with `| LOAF_VERSION=TAG sh` using a published tag. In PowerShell set `$env:LOAF_VERSION = 'TAG'` before installing.
 - Set `LOAF_INSTALL_DIR` to an absolute path for a separate installation. Set `LOAF_NO_MODIFY_PATH=1` to manage PATH yourself.

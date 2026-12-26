@@ -18,7 +18,9 @@ curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
-安装程序校验下载包并把安装目录加入用户 PATH。打开新终端，执行 `loaf version --json` 确认版本。再次安装会替换旧程序，不保留备份。还有任务在运行时先看[升级说明](upgrading.md)。
+安装程序校验下载包并把安装目录加入用户 PATH。打开新终端，执行 `loaf version --json` 确认版本。使用安装目录里的 README、`manual/zh-Hans/`、`examples/` 和 `skills/`。仓库默认分支可能包含未发布的命令，要使用这些命令请[从同一份源码构建](development.md)。
+
+再次安装会替换旧程序，不保留备份。还有任务在运行时先看[升级说明](upgrading.md)。
 
 - 指定版本或安装 RC 时，将命令末尾的 `| sh` 改成 `| LOAF_VERSION=TAG sh`，用已发布的标签替换 TAG。PowerShell 在安装前设置 `$env:LOAF_VERSION = 'TAG'`。
 - 设置绝对路径 `LOAF_INSTALL_DIR` 可另选安装目录。设置 `LOAF_NO_MODIFY_PATH=1` 可自行管理 PATH。

@@ -31,7 +31,9 @@ curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
-安装脚本默认安装最新稳定版。当前分支可能包含尚未发布的改动。指定版本、Windows 依赖和源码构建见[安装说明](manual/zh-Hans/installation.md)。
+安装脚本默认安装最新稳定版。用 `loaf version --json` 确认版本，按可执行文件同目录下的 README、示例和手册操作。要跟随当前分支的示例，请[从源码构建](manual/zh-Hans/development.md)。安装路径和 Windows 依赖见[安装说明](manual/zh-Hans/installation.md)。
+
+> **使用 v0.2.1 时**，自己的项目可用 `run --wait 30m --pull` 等待最多 30 分钟并下载结果。共享显卡时，启用队列后每次提交还需加 `--queue`。[v0.2.1](https://github.com/elebirds/loaf/blob/v0.2.1/manual/zh-Hans/async.md) 的普通 `run` 默认直接运行。
 
 ## 用已有的 SSH 机器试跑
 
@@ -85,13 +87,13 @@ loaf run --target lab --pull --json -- python3 train.py
 
 ### 两个项目共用一张显卡
 
-对同一台机器的同一远端用户执行一次 `loaf queue enable --target lab`。每个 Agent 在自己的项目中提交长任务，拿到 `data.run_id` 后就可以休眠。`--job-key` 在项目内防止重复提交，两个项目可以各用一次 `baseline`。
+对同一台机器的同一远端用户执行一次 `loaf queue enable --target lab`。每个 Agent 在自己的项目中提交长任务。显式传入 `--priority 0` 保持默认优先级，未启用队列时会拒绝提交。`--job-key` 在项目内防止重复提交，两个项目可以各用一次 `baseline`。
 
 ```bash
-loaf run --target lab --job-key baseline --json -- python3 train.py
+loaf run --target lab --priority 0 --job-key baseline --json -- python3 train.py
 ```
 
-宿主保存每个会话和任务 ID 的对应关系，用同一本地状态库为每个 ID 在后台运行 `loaf wait ID --pull --json`。每份结果回到原项目，谁先结束就恢复谁的会话。模型无需轮询，也无需公网 Webhook。分卡、优先级和空闲关机见[队列指南](manual/zh-Hans/async.md)。
+任务被接收后，宿主保存每个会话和 `data.run_id` 的对应关系，Agent 就可以休眠。宿主用同一本地状态库为每个 ID 在后台运行 `loaf wait ID --pull --json`。每份结果回到原项目，谁先结束就恢复谁的会话。模型无需轮询，也无需公网 Webhook。分卡、优先级和空闲关机见[队列指南](manual/zh-Hans/async.md)。
 
 ## 文档
 

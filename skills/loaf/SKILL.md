@@ -5,7 +5,7 @@ description: Run local code on an SSH machine with Loaf, share a GPU, observe a 
 
 # Loaf runs
 
-Use `loaf help run --json` to check the installed flags. Put Loaf flags before `--` and pass the program and each argument separately. Use `--json` for automation. Never supply credentials in argv.
+Check `loaf help run --json` against the installed client. If it lists `--queue` or a duration for `--wait`, use that installation's bundled Skill and manuals. On v0.2.1 plain runs default to direct execution and `--pull` requires a positive wait. Put Loaf flags before `--` and pass the program and each argument separately. Use `--json` for automation. Never supply credentials in argv.
 
 ## Choose the shortest path
 
@@ -13,7 +13,7 @@ For a new machine, save a working SSH destination with `loaf machine add gpu --s
 
 - Inspect the machine with `loaf check --target gpu --json`. For an immediate command use `loaf exec --target gpu --json -- nvidia-smi`. Exec streams NDJSON, starts in the remote home and skips sync, queue and project environment.
 - Run local code with `loaf run --target gpu --pull --json -- python3 train.py`. This syncs, waits and retrieves `outputs/` on success. The project can supply `run.command` and `outputs.paths`. Use `loaf sync --dry-run --json` to inspect selected files.
-- For a long run, submit once with `loaf run --target gpu --job-key KEY --json -- python3 train.py`. Choose a nonsecret key unique to this job in this project. An enabled queue applies automatically. Respect its GPU assignment and avoid `--direct` on a shared GPU.
+- For a long run, submit once with `loaf run --target gpu --job-key KEY --json -- python3 train.py`. Choose a nonsecret key unique to this job in this project. An enabled queue applies automatically. On a shared GPU, add `--priority 0` before `--` to require the queue. Never fall back to `--direct` on that GPU.
 
 Put environment setup in a project script such as `loaf run --target gpu -- bash train.sh`. For large inputs declare `data` in `shared_dirs` outside the output paths. Finish `loaf upload ./prepared-data data --target gpu --json` before submitting readers. Queued code has its own copy, but updates to shared data and environments affect other runs.
 

@@ -4,16 +4,16 @@
 
 ## 多个项目共用一张显卡
 
-针对这台机器和远端 SSH 用户启用一次队列。默认一个槽位，一次只运行一个任务。
+针对这台机器和远端 SSH 用户启用一次队列。新队列默认一个槽位，一次只运行一个任务。如果 `loaf version --json` 显示 v0.2.1，请按[该版队列指南](https://github.com/elebirds/loaf/blob/v0.2.1/manual/zh-Hans/async.md)使用 `run --queue`。
 
 ```bash
 loaf queue enable --target gpu
 ```
 
-每个项目在自己的目录里提交。指向同一远端用户的不同机器别名共用容量。
+每个项目在自己的目录里提交。指向同一远端用户的不同机器别名共用容量。队列启用后，普通 `run` 会自动入队。下面显式指定默认优先级，确保队列关闭时拒绝提交，避免多个任务直接抢占显卡。
 
 ```bash
-loaf run --target gpu --job-key baseline --json -- python3 train.py
+loaf run --target gpu --priority 0 --job-key baseline --json -- python3 train.py
 ```
 
 入队时，Loaf 已经复制选中的代码，保存了命令和环境变量设置。之后修改本地代码只影响新提交的任务。`data/`、`.venv/` 等共享目录仍指向实时内容，先完成上传或依赖更新，再提交需要它们的任务。
@@ -38,7 +38,7 @@ loaf wait ID --pull --into ./results --json
 
 队列管理默认操作已选机器，也可用 `--target` 指定。暂停期间普通任务仍会入队。`run --priority 10` 会排在优先级较低的等待任务之前。默认优先级为 0，同级按远端入队顺序派发。已经占位的任务不会被抢占。
 
-即使显式传入 `--priority 0` 也需要启用队列，且不能与 `--direct` 合用。无法确认队列是否启用时，Loaf 会中止提交。`run --direct` 只为本次运行绕过队列。`exec`、原生 SSH 和其他远端用户的进程也可能使用同一张卡。Loaf 无法限制队列以外的程序。
+`--priority` 不能与 `--direct` 合用。无法确认队列是否启用时，Loaf 会中止提交。`run --direct` 只为本次运行绕过队列。`exec`、原生 SSH 和其他远端用户的进程也可能使用同一张卡。Loaf 无法限制队列以外的程序。
 
 任务在程序启动前就可能占用槽位。要确认是否已运行，用 `loaf status ID --refresh`。没有任务且未设置空闲关机时，调度进程空闲五分钟后正常退出。若重启后仍有任务等待，用 `loaf queue resume` 恢复派发。
 

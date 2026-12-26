@@ -31,7 +31,9 @@ curl -fsSL https://raw.githubusercontent.com/elebirds/loaf/main/install.sh | sh
 irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
-The installer selects the latest stable release. This branch may be ahead of it. See [installation](manual/en/installation.md) for version selection, Windows dependencies and source builds.
+The installer selects the latest stable release. Run `loaf version --json` and use the README, examples and manuals next to that executable. To follow this branch exactly, [build it from source](manual/en/development.md). See [installation](manual/en/installation.md) for paths and Windows dependencies.
+
+> **Using v0.2.1?** In your own project, use `run --wait 30m --pull` to wait up to 30 minutes for results. For a shared GPU, pass `--queue` on each run after enabling the queue. Plain `run` defaults to direct execution in [v0.2.1](https://github.com/elebirds/loaf/blob/v0.2.1/manual/en/async.md).
 
 ## Try it on an SSH machine
 
@@ -85,13 +87,13 @@ loaf run --target lab --pull --json -- python3 train.py
 
 ### Two projects on one GPU
 
-Run `loaf queue enable --target lab` once for the machine and remote SSH user. Each agent submits from its own project and can pause as soon as it gets `data.run_id`. A job key prevents duplicate submissions within one project, so both projects can use `baseline`.
+Run `loaf queue enable --target lab` once for the machine and remote SSH user. Each agent submits from its own project. Explicit `--priority 0` keeps the default priority and requires a queue. A job key prevents duplicate submissions within one project, so both projects can use `baseline`.
 
 ```bash
-loaf run --target lab --job-key baseline --json -- python3 train.py
+loaf run --target lab --priority 0 --job-key baseline --json -- python3 train.py
 ```
 
-The host pairs each session with its run ID. Using the same local state, it runs `loaf wait ID --pull --json` in the background for each ID. Results go back to the original project and the host resumes only the matching session. This needs no model polling or public webhook. See the [queue guide](manual/en/async.md) for GPU assignment, priority and idle shutdown.
+After acceptance the host saves each session's `data.run_id` and the agent can pause. Using the same local state, the host runs `loaf wait ID --pull --json` in the background for each ID. Results go back to the original project and the host resumes only the matching session. This needs no model polling or public webhook. See the [queue guide](manual/en/async.md) for GPU assignment, priority and idle shutdown.
 
 ## Documentation
 

@@ -4,16 +4,16 @@
 
 ## Share one GPU across projects
 
-Enable the queue once for the machine and remote SSH user. One slot is enough to run one job at a time.
+Enable the queue once for the machine and remote SSH user. A new queue defaults to one slot. If `loaf version --json` reports v0.2.1, follow the [v0.2.1 queue guide](https://github.com/elebirds/loaf/blob/v0.2.1/manual/en/async.md) and use `run --queue`.
 
 ```bash
 loaf queue enable --target gpu
 ```
 
-Submit from each project. Different aliases for the same remote user share capacity.
+Submit from each project. Aliases for the same remote user share capacity. Ordinary runs use an enabled queue automatically. The example requires queuing by setting the default priority explicitly, so a disabled queue cannot lead to a direct launch.
 
 ```bash
-loaf run --target gpu --job-key baseline --json -- python3 train.py
+loaf run --target gpu --priority 0 --job-key baseline --json -- python3 train.py
 ```
 
 By the time a job enters the queue, Loaf has copied the selected code and saved its command and environment overrides. Later edits on your laptop affect future submissions. Shared directories such as `data/` and `.venv/` stay live. Finish uploads or package updates before submitting jobs that need them.
@@ -38,7 +38,7 @@ The model can pause while this command runs. The host stays available to collect
 
 The control commands use the selected machine unless given `--target`. A run uses the queue even when dispatch is paused. `run --priority 10` moves ahead of waiting jobs with lower priorities. Default priority is 0. Ties follow remote admission order. Existing reservations keep their slots.
 
-Even `--priority 0` requires an enabled queue and conflicts with `--direct`. If Loaf cannot determine whether a queue is enabled, it stops the submission. `run --direct` deliberately bypasses the queue once. Exec, native SSH and other remote users can also compete for the same GPU. The queue cannot enforce exclusivity outside Loaf.
+`--priority` conflicts with `--direct`. If Loaf cannot determine whether a queue is enabled, it stops the submission. `run --direct` deliberately bypasses the queue once. Exec, native SSH and other remote users can also compete for the same GPU. The queue cannot enforce exclusivity outside Loaf.
 
 A reservation occupies a slot before the program starts. Use `loaf status ID --refresh` to check execution. With no work or idle shutdown timer, the Coordinator normally exits after five idle minutes. If a reboot leaves work waiting, use `loaf queue resume`.
 

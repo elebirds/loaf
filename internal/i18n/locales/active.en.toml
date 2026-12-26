@@ -2846,7 +2846,7 @@ other = "Coordinator stopped. Run loaf queue resume on this target to restart di
 other = "Use --limit to list more active and waiting runs."
 
 [flag_run_priority]
-other = "Queue priority (integer, default 0). Higher values run first. Ties use arrival order."
+other = "Queue priority (integer, default 0). Setting it requires a queue, even for 0. Higher values run first. Ties use arrival order."
 
 [run_priority_direct]
 other = "--priority and --direct cannot be used together."

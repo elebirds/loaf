@@ -2846,7 +2846,7 @@ other = "调度进程已停止。在这台机器上执行 loaf queue resume 恢�
 other = "用 --limit 查看更多占用槽位或等待中的任务。"
 
 [flag_run_priority]
-other = "队列优先级，整数，默认 0。数值越大越先派发，同级按入队顺序。"
+other = "队列优先级，整数，默认 0。显式指定时必须启用队列，即使值为 0。数值越大越先派发，同级按入队顺序。"
 
 [run_priority_direct]
 other = "--priority 不能与 --direct 同时使用。"

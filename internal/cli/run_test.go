@@ -27,16 +27,17 @@ import (
 func TestFinishedCloudRunSuggestsConfirmedShutdownByID(t *testing.T) {
     v := execution.View{ID: "r_000000000000000000000001", Status: "succeeded", Target: "gpu"}
     v.Ref.Connection.Cloud = &cloud.Binding{}
-    actions, err := runNextActions(v, false)
+    p := &presenter{}
+    actions, err := p.runNextActions(v, nil)
     if err != nil || len(actions) != 2 || actions[0].Kind != "pull" || actions[1].Kind != "stop_instance" || !actions[1].RequiresConfirmation ||
         !slices.Equal(actions[1].Command, []string{"loaf", "cloud", "stop", "--run", v.ID}) {
         t.Fatal(actions, err)
     }
-    if actions, err := runNextActions(v, true); err != nil || len(actions) != 1 || actions[0].Kind != "pull" {
+    if actions, err := (&presenter{outsideProject: true}).runNextActions(v, nil); err != nil || len(actions) != 1 || actions[0].Kind != "pull" {
         t.Fatal(actions, err)
     }
     v.Status = "stopped"
-    if actions, err := runNextActions(v, false); err != nil || len(actions) != 1 || actions[0].Kind != "logs" {
+    if actions, err := p.runNextActions(v, nil); err != nil || len(actions) != 1 || actions[0].Kind != "logs" {
         t.Fatal(actions, err)
     }
 }
@@ -64,7 +65,7 @@ func TestRunNextActionsMatchAvailabilityAndSubmission(t *testing.T) {
     } {
         t.Run(tc.name, func(t *testing.T) {
             tc.view.ID = id
-            actions, err := runNextActions(tc.view, false)
+            actions, err := (&presenter{}).runNextActions(tc.view, nil)
             if err != nil || len(actions) != len(tc.want) {
                 t.Fatal(actions, err)
             }
@@ -174,7 +175,8 @@ func TestRunEnvironmentsReachLaunchWithoutAppearingInResults(t *testing.T) {
 
 func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
     o, remote := runFixture(t)
-    args := []string{"run", "--job-key=pilot/1"}
+    o.Runs.Observations = o.State
+    args := []string{"run", "--wait", "--job-key=pilot/1"}
     if code, out, diagnostic := run(t, o, slices.Concat(args, []string{"--json", "--", "original"})...); code != 0 || diagnostic != "" {
         t.Fatal(code, out, diagnostic)
     }
@@ -188,6 +190,7 @@ func TestRunJobKeyConflictPointsToOriginalRun(t *testing.T) {
         }
         if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil ||
             result.Error.Code != "JOB_KEY_EXISTS" || result.Error.ExistingRunID != id || result.Data.ID != id ||
+            result.Data.Status != "failed" || result.Data.ExitCode == nil || *result.Data.ExitCode != 7 ||
             len(result.NextActions) != 1 || !slices.Equal(remote.req.Args, []string{"original"}) {
             t.Fatal(code, out, stderr, remote.req)
         }
@@ -508,12 +511,14 @@ func TestLostLaunchAndLaterMismatchDoNotAuthorizeRetry(t *testing.T) {
         len(lost.Actions) != 1 || strings.Join(lost.Actions[0].Command, " ") != "loaf status "+lost.Data.ID || strings.Contains(out, "NOT_SUBMITTED") {
         t.Fatal(calls, code, out, stderr)
     }
-    code, out, stderr = run(t, o, "status", lost.Data.ID, "--json")
-    var checked response
-    if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &checked) != nil || checked.Error.Code != "PROJECT_MISMATCH" ||
-        checked.Error.Stage != "observe" || checked.Data.Submission != "uncertain" || checked.Data.QueryError != "PROJECT_MISMATCH" ||
-        strings.Contains(out, "SSH") || strings.Contains(out, "NOT_SUBMITTED") || strings.Contains(out, "new key") ||
-        len(checked.Actions) != 1 || strings.Join(checked.Actions[0].Command, " ") != "loaf status "+lost.Data.ID+" --local" {
-        t.Fatal(code, out, stderr)
+    for _, args := range [][]string{{"status", lost.Data.ID, "--json"}, {"wait", lost.Data.ID, "--pull", "--json"}} {
+        code, out, stderr = run(t, o, args...)
+        var checked response
+        if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &checked) != nil || checked.Error.Code != "PROJECT_MISMATCH" ||
+            checked.Error.Stage != "observe" || checked.Data.Submission != "uncertain" || checked.Data.QueryError != "PROJECT_MISMATCH" ||
+            strings.Contains(out, "SSH") || strings.Contains(out, "NOT_SUBMITTED") || strings.Contains(out, "new key") ||
+            len(checked.Actions) != 1 || strings.Join(checked.Actions[0].Command, " ") != "loaf status "+lost.Data.ID+" --local" {
+            t.Fatal(code, out, stderr)
+        }
     }
 }

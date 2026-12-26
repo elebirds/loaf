@@ -303,12 +303,8 @@ func (p *presenter) finish(data any, err error) int {
         }
     } else if isRun && p.command == "run" && view != nil && run.Reason == "NOT_SUBMITTED" {
         p.runSyncFailure(run, view)
-    } else if isRun && view != nil && run.TimedOut != nil && run.CleanedAt == nil && !run.CleanupPending &&
-        (*run.TimedOut || run.QueryError != "" || view.Code == "OBSERVATION_CANCELED" ||
-            (p.wait.Pull && run.Status == "succeeded" && run.AutoStop == nil && run.StateError == "")) {
-        p.nextActions, actionErr = p.resumeWait(run)
     } else if isRun && (p.command == "run" || p.command == "status" || p.command == "wait") {
-        p.nextActions, actionErr = runNextActions(run, p.outsideProject || p.command == "wait")
+        p.nextActions, actionErr = p.runNextActions(run, view)
     }
     if err == nil && actionErr != nil {
         err, view = actionErr, p.error(actionErr)

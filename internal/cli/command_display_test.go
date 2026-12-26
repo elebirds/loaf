@@ -198,7 +198,7 @@ func TestNextActionCopiesPublicArgvWithoutApproval(t *testing.T) {
 
 func TestGeneratedNextActionsRoundTrip(t *testing.T) {
     for _, status := range []string{"running", "queued", "succeeded", "failed", "stopped", "lost", "unknown"} {
-        actions, err := runNextActions(execution.View{ID: "r_fixture", Status: status}, false)
+        actions, err := (&presenter{}).runNextActions(execution.View{ID: "r_fixture", Status: status}, nil)
         if err != nil || len(actions) == 0 {
             t.Fatal(status, actions, err)
         }

@@ -316,7 +316,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             // Another submitter won the key between planning and the insert.
             id, _ := f.Params["RunID"].(string)
             if existing, lookupErr := s.Index.Run(ref.ProjectID, id); lookupErr == nil {
-                return SavedView(existing), err
+                return s.JobKeyConflict(existing)
             }
         }
         return View{}, err

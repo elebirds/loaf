@@ -536,9 +536,15 @@ func TestRunWaitHandlesQueueCancellation(t *testing.T) {
                 _, _ = remote.store.Cancel(ctx, entries[0].Request, entries[0].Execution)
             }
         }
-        res, err := q.Projects.Run(ctx, RunInput{Wait: true}, nil)
+        in := RunInput{Wait: true, JobKey: new("cancel")}
+        res, err := q.Projects.Run(ctx, in, nil)
         if err != nil || res.Run == nil || res.Run.Status != "stopped" || res.Run.Reason != "QUEUE_CANCELED" {
             t.Fatalf("expected QUEUE_CANCELED, got res=%+v err=%v", res.Run, err)
+        }
+        calls := len(remote.targets)
+        duplicate, err := q.Projects.Run(ctx, in, nil)
+        if err == nil || duplicate.Run == nil || duplicate.Run.ID != res.Run.ID || !duplicate.Run.QueueCanceled() || len(remote.targets) != calls {
+            t.Fatalf("key conflict did not preserve the local cancellation: %+v %v", duplicate, err)
         }
     })
 

@@ -40,6 +40,13 @@ func (s Service) localView(ref task.RunRef) (View, error) {
     return v, nil
 }
 
+// JobKeyConflict reports the original run using only the local observation.
+func (s Service) JobKeyConflict(ref task.RunRef) (View, error) {
+    v, err := s.localView(ref)
+    stateErr := recordStateError(&v, err)
+    return v, errors.Join(task.JobKeyExists(ref.ID), stateErr)
+}
+
 // remember persists confirmed remote observations and query failures independently.
 func (s Service) remember(ctx context.Context, ref task.RunRef, v View, queryErr error) error {
     if s.Observations == nil || v.ID == "" || ref.Cleanup != nil {

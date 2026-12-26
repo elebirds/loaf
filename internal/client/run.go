@@ -104,8 +104,8 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
             return RunResult{}, err
         }
         if ref.ID != "" {
-            existing := execution.SavedView(ref)
-            return RunResult{Run: &existing}, task.JobKeyExists(ref.ID)
+            existing, conflict := (execution.Service{Observations: c.State}).JobKeyConflict(ref)
+            return RunResult{Run: &existing}, conflict
         }
     }
     submit.Execution, err = execution.ResolveExecution(file, in.Args, in.Env...)

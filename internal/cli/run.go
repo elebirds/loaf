@@ -166,12 +166,12 @@ func (p *presenter) resumeWait(v execution.View) ([]nextAction, error) {
 // runNextActions gives humans and Agents the same explicit-ID continuation.
 // Availability is separate from execution status: a successful but reclaimed
 // task must not suggest pulling files that are no longer there.
-func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) {
+func (p *presenter) runNextActions(v execution.View, failure *errorView) ([]nextAction, error) {
     if v.ID == "" || v.Reason == "NOT_SUBMITTED" || v.CleanedAt != nil || v.CleanupPending || v.QueueCanceled() {
         return nil, nil
     }
     var shutdown []nextAction
-    if !omitCloudStop && v.Submission != "uncertain" && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
+    if !p.outsideProject && p.command != "wait" && v.Submission != "uncertain" && v.Ref.Connection.Cloud != nil && v.AutoStop == nil && v.QueryError == "" && wire.AutoStopEligible(v.Status, v.Reason) {
         next, err := newNextAction("stop_instance", []string{"loaf", "cloud", "stop", "--run", v.ID}, true)
         if err != nil {
             return nil, err
@@ -181,6 +181,10 @@ func runNextActions(v execution.View, omitCloudStop bool) ([]nextAction, error) 
     kind, argv := "status", []string{"loaf", "status", v.ID}
     if v.QueryError == "PROJECT_MISMATCH" {
         argv = append(argv, "--local")
+    } else if failure != nil && v.TimedOut != nil &&
+        (*v.TimedOut || v.QueryError != "" || failure.Code == "OBSERVATION_CANCELED" ||
+            p.wait.Pull && v.Status == "succeeded" && v.AutoStop == nil && v.StateError == "") {
+        return p.resumeWait(v)
     } else if v.Submission == "uncertain" {
         kind = "query"
     } else if v.Status == "queued" || (v.QueueState() != "" && v.Status == "unknown") {

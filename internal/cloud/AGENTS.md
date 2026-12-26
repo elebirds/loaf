@@ -24,11 +24,14 @@ authorization.
 
 - Keep account, authentication, product and instance distinct. Use the selected
   credential store and API. Never substitute another store, product or auth
-  backend. Keep secrets out of TOML and output. Bound HTTP responses, verify
-  TLS, restrict redirects and keep raw provider errors private.
+  backend. Resolve existing receipts and runs with their saved identities even
+  after defaults change or an alias is rebound. Keep secrets out of TOML and
+  output. Bound HTTP responses, verify TLS, restrict redirects and keep raw
+  provider errors private.
 - Persist intent before paid or destructive mutations. Requote the selected
-  offer just before creation. Only confirmed no-stock rejection permits another
-  allocation attempt within the plan. A read retry must never replay a mutation.
+  offer just before creation without rescanning the inventory. Only confirmed
+  no-stock rejection permits another allocation attempt within the plan.
+  A read retry must never replay a mutation.
   Keep ambiguous requests and block duplicate purchases. On readiness failure
   return the original instance, request and `cloud bind --request` continuation.
 - A clone retains source principal, region, image and disk constraints and

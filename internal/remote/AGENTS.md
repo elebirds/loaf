@@ -15,6 +15,8 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 - Only a sender that failed sync or copy before dispatch can save
   `not_submitted` and release its job key atomically. Keep the original ID.
   Observers cannot infer that outcome from `preparing` or a missing record.
+  Both `preparing` and `not_submitted` remain inspectable by ID with
+  `status ID --local` but stay out of history, wait and pull.
 - Save `uncertain` before sending launch or enqueue. Record acceptance as
   `submitted` or `queued`. Resolve lost responses by observing the same ID.
   Queries never launch, dispatch or rebind work.
@@ -44,10 +46,13 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 ## Observe and stop safely
 
 - The Supervisor owns the process group. Block on `cmd.Wait()` and wake for
-  stop via `SIGUSR1`. Forward external TERM and INT to the group. Rotate
-  `output.log` once at 256 MiB. Persist eligible completion and finish webhook
-  delivery before authorized auto-stop. Preserve delayed shutdown handling
-  for foreground downloads.
+  stop via `SIGUSR1`. Avoid polling SQLite for stop requests. Forward external
+  TERM and INT to the group. Rotate `output.log` once at 256 MiB.
+- Only success, failure and a stop for `MAX_RUNTIME_EXCEEDED` qualify for
+  authorized auto-stop. Persist the outcome and finish webhook delivery first.
+  A foreground submission delays remote shutdown for downloads or cloud power
+  control. If its download fails or cloud shutdown is skipped, try to disarm
+  that submission's fallback.
 - `stop` cancels queued work, records intent before command start or signals a
   verified Supervisor. Check locks, boot ID, ownership and process start time.
   Verify session and UID before stopping an orphan group. Check the full

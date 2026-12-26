@@ -138,6 +138,24 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     }
 }
 
+func TestPendingCleanupCannotConfirmNoStart(t *testing.T) {
+    service, ref, remote, store := cleanupFixture(t)
+    remote.summary = wire.RunSummary{Status: "starting", Phase: "prepared", CreatedAt: ref.CreatedAt}
+    preview, err := service.Preview(t.Context(), ref, true, false, false)
+    if err != nil {
+        t.Fatal(err)
+    }
+    remote.lost = true
+    pending, err := service.Clean(t.Context(), preview, true)
+    if err == nil || !pending.Run.CleanupPending || pending.Run.Status != "unknown" {
+        t.Fatal(pending, err)
+    }
+    saved, err := store.Run(ref.ProjectID, ref.ID)
+    if err != nil || saved.Cleanup == nil || saved.Cleanup.NoStartAt != nil {
+        t.Fatal(saved, err)
+    }
+}
+
 func TestRejectedCleanupDoesNotHideAvailableRunData(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
     preview, err := service.Preview(context.Background(), ref, true, false, false)

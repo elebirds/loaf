@@ -56,11 +56,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
     if err := currentVersion(ref); err != nil {
         return result, err
     }
-    if ref.Cleanup != nil {
-        result.Eligible = true
-        return result, nil
-    }
-    if force {
+    if ref.Cleanup != nil || force {
         result.Eligible = true
         return result, nil
     }
@@ -85,7 +81,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         if err != nil {
             return result, cleanupFault(errorCode(err), err)
         }
-        result.Run.Queue = admission
+        result.Run = queueSnapshot(ref, admission, time.Now().UTC())
         if admission.State == "canceled" {
             result.Eligible = true
             return result, nil
@@ -142,27 +138,23 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
             return preview, cleanupFault("CLEAN_CANCELED", ctx.Err())
         }
         if preview.Forced && canFallbackForcedClean(err) {
-            return s.recordForcedLocalClean(ctx, ref)
+            return s.recordForcedLocalClean(ctx, preview.Ref)
         }
         return preview, cleanupFault(errorCode(err), err)
     }
     if ctx.Err() != nil {
         return preview, cleanupFault("CLEAN_CANCELED", ctx.Err())
     }
-    now := time.Now().UTC()
-    hadPending := ref.Cleanup != nil
-    cleanup := ref.Cleanup
-    if cleanup == nil {
-        summary := summaryView(preview.Run)
-        cleanup = &task.RunCleanup{RequestedAt: now, Forced: preview.Forced, Summary: summary}
-        if !summary.Valid() && !preview.Forced {
-            cleanup.NoStartAt = &now
+    if ref.Cleanup == nil {
+        pending := &task.RunCleanup{RequestedAt: time.Now().UTC(), Forced: preview.Forced}
+        if summary := summaryView(preview.Run); summary.Valid() {
+            pending.Summary = summary
         }
+        if err := s.Index.RecordCleanup(ctx, ref, pending); err != nil {
+            return preview, err
+        }
+        ref.Cleanup = pending
     }
-    if err := s.Index.RecordCleanup(ctx, ref, cleanup); err != nil {
-        return preview, err
-    }
-    ref.Cleanup = cleanup
     result = cleanResult(ref)
     result.Eligible = true
     result.Forced = preview.Forced
@@ -177,12 +169,12 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
     }
     receipt, err := s.Remote.Clean(ctx, ref.Connection, runner, req, batch)
     if err != nil && preview.Forced && receipt == nil && ctx.Err() == nil && canFallbackForcedClean(err) {
-        return s.recordForcedLocalClean(ctx, ref)
+        return s.recordForcedLocalClean(ctx, preview.Ref)
     }
     if receipt != nil && !validCleanup(ref, receipt) {
         return result, cleanupFault("CLEAN_UNCONFIRMED", fault.New("BAD_RESPONSE", "clean_failed", nil))
     }
-    if !hadPending && receipt == nil && err != nil && definiteCleanRefusal(errorCode(err)) {
+    if preview.Ref.Cleanup == nil && receipt == nil && err != nil && definiteCleanRefusal(errorCode(err)) {
         saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
         saveErr := s.Index.RecordCleanup(saved, ref, nil)
         cancel()
@@ -195,75 +187,44 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
     if receipt == nil || receipt.CleanedAt == nil || err != nil {
         return result, cleanupFault("CLEAN_UNCONFIRMED", err)
     }
-    cleanup = &task.RunCleanup{
-        RequestedAt: cleanup.RequestedAt,
-        NoStartAt:   receipt.NoStartAt,
-        CleanedAt:   receipt.CleanedAt,
-        Forced:      receipt.Forced || preview.Forced,
-        Summary:     receipt.Summary,
+    cleanup := *ref.Cleanup
+    cleanup.CleanedAt, cleanup.NoStartAt = receipt.CleanedAt, receipt.NoStartAt
+    cleanup.Forced = receipt.Forced || preview.Forced
+    if receipt.Summary.Valid() {
+        cleanup.Summary = receipt.Summary
     }
-    saved, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-    saveErr := s.Index.RecordCleanup(saved, ref, cleanup)
-    cancelSave()
-    if saveErr != nil {
-        return result, cleanupFault("CLEAN_UNCONFIRMED", saveErr)
-    }
-    ref.Cleanup = cleanup
-    result = cleanResult(ref)
-    result.Eligible = true
-    result.Forced = cleanup.Forced
-    return result, nil
+    return s.finishCleanup(ctx, result, &cleanup)
 }
 
 func (s CleanupService) recordForcedLocalClean(ctx context.Context, ref task.RunRef) (CleanResult, error) {
-    now := time.Now().UTC()
-    cleanup := &task.RunCleanup{
-        RequestedAt: now,
-        CleanedAt:   &now,
-        Forced:      true,
-        Summary: wire.RunSummary{
-            Status:      "lost",
-            CreatedAt:   ref.CreatedAt,
-            CompletedAt: &now,
-            Reason:      "FORCE_CLEANED",
-        },
-    }
-    if s.Runs != nil && s.Runs.Observations != nil {
-        obs, err := s.Runs.Observations.RunObservation(ref.ProjectID, ref.ID)
-        if err != nil {
-            return cleanResult(ref), cleanupFault("CLEAN_UNCONFIRMED", err)
-        }
-        if last := obs.Last; last != nil && wire.Terminal(last.Status) {
-            completed := last.CompletedAt
-            if completed == nil {
-                completed = &last.ObservedAt
-                if completed.IsZero() {
-                    completed = &now
-                }
-            }
-            cleanup.Summary = wire.RunSummary{
-                Status:          last.Status,
-                Phase:           last.Phase,
-                CreatedAt:       ref.CreatedAt,
-                CompletedAt:     completed,
-                ExitCode:        last.ExitCode,
-                Signal:          last.Signal,
-                Reason:          last.Reason,
-                StopGraceMillis: last.StopGraceMillis,
-            }
-        }
-    }
-    saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-    err := s.Index.RecordCleanup(saved, ref, cleanup)
-    cancel()
+    last, err := s.Runs.localView(ref)
     if err != nil {
         return cleanResult(ref), cleanupFault("CLEAN_UNCONFIRMED", err)
     }
+    now := time.Now().UTC()
+    summary := summaryView(last)
+    if !wire.Terminal(last.Status) {
+        summary = wire.RunSummary{Status: "lost", Reason: "FORCE_CLEANED", CreatedAt: ref.CreatedAt}
+    } else if summary.CompletedAt == nil && !last.ObservedAt.IsZero() {
+        summary.CompletedAt = &last.ObservedAt
+    }
+    if summary.CompletedAt == nil {
+        summary.CompletedAt = &now
+    }
+    return s.finishCleanup(ctx, cleanResult(ref), &task.RunCleanup{RequestedAt: now, CleanedAt: &now, Forced: true, Summary: summary})
+}
+
+func (s CleanupService) finishCleanup(ctx context.Context, result CleanResult, cleanup *task.RunCleanup) (CleanResult, error) {
+    saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+    defer cancel()
+    ref := result.Ref
+    if err := s.Index.RecordCleanup(saved, ref, cleanup); err != nil {
+        return result, cleanupFault("CLEAN_UNCONFIRMED", err)
+    }
     ref.Cleanup = cleanup
-    res := cleanResult(ref)
-    res.Eligible = true
-    res.Forced = true
-    return res, nil
+    result = cleanResult(ref)
+    result.Eligible, result.Forced = true, cleanup.Forced
+    return result, nil
 }
 
 func summaryView(v View) wire.RunSummary {

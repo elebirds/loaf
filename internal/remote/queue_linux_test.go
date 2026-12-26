@@ -176,7 +176,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     }
     cleanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: request.ProjectID, RunID: request.RunID}
     receipt, err := Clean(ctx, cleanReq)
-    if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil {
+    if err != nil || receipt == nil || receipt.NoStartAt == nil || receipt.CleanedAt == nil || receipt.Summary.Status != "" {
         t.Fatalf("receipt=%+v err=%v", receipt, err)
     }
     if _, err = os.Stat(dir); !os.IsNotExist(err) {

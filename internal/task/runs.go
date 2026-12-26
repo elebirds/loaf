@@ -46,10 +46,8 @@ func (c RunCleanup) Valid() bool {
     if c.NoStartAt != nil {
         return !c.NoStartAt.IsZero() && (c.CleanedAt == nil || !c.CleanedAt.IsZero())
     }
-    if c.Forced {
-        return true
-    }
-    return c.Summary.Valid()
+    // A pending request alone proves neither deletion nor cancellation.
+    return c.Forced || c.Summary.Valid() || c.CleanedAt == nil && c.Summary == (wire.RunSummary{})
 }
 
 var projectIDPattern = regexp.MustCompile(`^p_[0-9a-f]{24}$`)

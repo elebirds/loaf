@@ -249,23 +249,16 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
         }
         defer closeLock(control)
 
+        receipt = &wire.CleanupReceipt{
+            FormatVersion: 1, Version: req.Version, Root: root, ProjectID: req.ProjectID, RunID: req.RunID,
+            Forced: req.Force, Device: uint64(stat.Dev), Inode: stat.Ino,
+        }
         record, err := read(dir)
         if err != nil {
             if !req.Force {
                 return nil, err
             }
-            now := time.Now().UTC()
-            receipt = &wire.CleanupReceipt{
-                FormatVersion: 1,
-                Version:       req.Version,
-                Root:          root,
-                ProjectID:     req.ProjectID,
-                RunID:         req.RunID,
-                Forced:        true,
-                Device:        uint64(stat.Dev),
-                Inode:         stat.Ino,
-                NoStartAt:     &now,
-            }
+            receipt.NoStartAt = new(time.Now().UTC())
         } else {
             if record.Request.FormatVersion != wire.FormatVersion || record.Request.Root != root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
                 return nil, errors.New("BAD_FORMAT")
@@ -287,25 +280,12 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
             if loss != "" {
                 markRunLost(dir, record, loss)
             }
-            summary := wire.Summary(record)
-            unstarted := (record.Phase == "copying" || record.Phase == "prepared") && record.SupervisorPID == 0 && record.ChildPID == 0
-            if !summary.Valid() && !unstarted && !req.Force {
+            if summary := wire.Summary(record); summary.Valid() {
+                receipt.Summary = summary
+            } else if (record.Phase == "copying" || record.Phase == "prepared") && record.SupervisorPID == 0 && record.ChildPID == 0 {
+                receipt.NoStartAt = new(time.Now().UTC())
+            } else if !req.Force {
                 return nil, errors.New("CLEAN_NOT_TERMINAL")
-            }
-            now := time.Now().UTC()
-            receipt = &wire.CleanupReceipt{
-                FormatVersion: 1,
-                Version:       req.Version,
-                Root:          root,
-                ProjectID:     req.ProjectID,
-                RunID:         req.RunID,
-                Summary:       summary,
-                Forced:        req.Force,
-                Device:        uint64(stat.Dev),
-                Inode:         stat.Ino,
-            }
-            if unstarted && !summary.Valid() {
-                receipt.NoStartAt = &now
             }
         }
     }

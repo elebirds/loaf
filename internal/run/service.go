@@ -178,13 +178,12 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
     }
     if ref.Cleanup != nil {
         summary := ref.Cleanup.Summary
-        if summary.Status != "" {
-            v.Status, v.Phase = summary.Status, summary.Phase
-            if !summary.CreatedAt.IsZero() {
-                v.CreatedAt = summary.CreatedAt
-            }
+        if summary.Valid() {
+            v.Status, v.Phase, v.CreatedAt = summary.Status, summary.Phase, summary.CreatedAt
             v.CompletedAt, v.ExitCode = summary.CompletedAt, summary.ExitCode
             v.Signal, v.Reason, v.StopGraceMillis = summary.Signal, summary.Reason, summary.StopGraceMillis
+        } else if ref.Cleanup.CleanedAt == nil {
+            v.Status = "unknown"
         } else if ref.Cleanup.NoStartAt != nil {
             v.Status = "stopped"
             v.Reason = "CANCELED_BEFORE_START"
@@ -516,7 +515,9 @@ func queueSnapshot(ref task.RunRef, admission *queue.Request, now time.Time) Vie
         v.Status = "queued"
     case "canceled":
         v.Status, v.Reason = "stopped", "QUEUE_CANCELED"
-        if !admission.UpdatedAt.IsZero() {
+        if admission.UpdatedAt.IsZero() {
+            v.CompletedAt = &now
+        } else {
             v.CompletedAt = &admission.UpdatedAt
         }
         v.markObserved(now)

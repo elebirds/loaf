@@ -360,6 +360,10 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
         }
     }
     clean(canceledRun.ID)
+    after := runCLI(t, projA, "wait", canceledRun.ID, "--timeout", "2s", "--json")
+    if after.CleanedAt == nil || after.Status != "stopped" || after.Reason != canceled.Reason {
+        t.Fatalf("cleanup changed the cancellation outcome: %+v", after)
+    }
 
     attempts := make(map[string]*time.Time)
     f.shell(`touch "$HOME/fifo-release"`)

@@ -20,12 +20,7 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     if ref.QueueTargetID != "" && ref.Submission != "submitted" && s.Queue != nil {
         canceled, err := s.Queue.CancelQueuedRun(ctx, ref, batch)
         if err == nil && canceled != nil && canceled.State == "canceled" {
-            result.Queue = canceled
-            result.Status = "stopped"
-            result.Reason = "QUEUE_CANCELED"
-            now := time.Now().UTC()
-            result.CompletedAt = &now
-            result.markObserved(now)
+            result = queueSnapshot(ref, canceled, time.Now().UTC())
             if remErr := s.remember(ctx, ref, result, nil); remErr != nil {
                 return result, recordStateError(&result, remErr)
             }

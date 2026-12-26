@@ -12,12 +12,26 @@ loaf version --json
 
 构建脚本嵌入两种架构的 Linux 运行程序，在 `dist/` 生成客户端、压缩包和校验文件。单独运行 `go install` 会缺少运行程序。用 `VERSION` 指定构建版本，或用 `LOAF_BUILD_TARGETS='linux/amd64 darwin/arm64 windows/amd64'` 跨平台打包。
 
+## Loaf 负责什么
+
+日常提交只需一次 `loaf run`。它检查机器、部署运行程序、同步项目、准备独立副本并提交命令。直跑无需调度进程或数据库服务。队列与 Webhook 按需启用。
+
+宿主保存任务 ID 与会话的对应关系，决定何时唤醒 Agent。项目代码负责实验逻辑和重试。工作流编排、抢占和多机调度留给外部工具。
+
 ## 沿一次提交读代码
 
 1. `cmd/loaf` 组装依赖。`internal/cli` 解析参数、按需收集交互输入并按语言呈现结果。`internal/client` 为项目、机器、队列和云资源操作接入本机配置与传输工具。
 2. `internal/run` 固定本次任务的目标、命令和产物路径。`internal/sync` 选择文件。`internal/ssh` 用 OpenSSH 和 rsync 连接 `loaf-runner`。`internal/remote` 从接收文件到 `cache/` 开始持有项目锁，直到完成 `runs/<id>/work` 的独立副本。
 3. 直跑任务交给 Supervisor。启用机器队列后，Coordinator 先在 SQLite 中预留容量，再用原 ID 派发。每个 Supervisor 管理一个进程组，先保存结果再发送终态通知。
 4. 本机用原 ID [查询或等待](guide.md)。等待进程可以离开，任务继续运行。提交、执行、查询和保存结果的区别见 [JSON 约定](json.md)。
+
+任务 ID、任务键和原始绑定见 `internal/task`，配置读取见 `internal/config`。队列接口在 `internal/queue`，入队与占位记录在 `internal/state/queue`。`cmd/loaf-runner` 分发 Linux 控制请求，启动 Supervisor 和 Coordinator。
+
+## 远端运行程序如何安装和复用
+
+普通 `loaf check` 只探测机器。发送代码前可用 `loaf check --runner` 验证部署。首次使用时，Loaf 通过 SSH 传输内嵌的压缩包，检查解压后的长度，以原子操作将程序放到 `~/.local/share/loaf/bin/<version>/loaf-runner`，再核验版本。仅在远端明确报告缺少 gzip 时才改传未压缩的程序。
+
+后续提交用一次 SSH 探测检查依赖和已安装的版本。更新程序不会重启正在工作的 Supervisor。同步文件与启动任务分别执行。
 
 ## 持久化状态
 

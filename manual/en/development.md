@@ -12,12 +12,26 @@ loaf version --json
 
 The build embeds both Linux runners and writes the client, archives and checksums to `dist/`. A plain `go install` omits the runners. Override `VERSION` for a specific build identity or set `LOAF_BUILD_TARGETS='linux/amd64 darwin/arm64 windows/amd64'` to cross-package.
 
+## What belongs in Loaf
+
+Keep the ordinary path to one `loaf run`. It checks the machine, deploys the runner, syncs the project, prepares an isolated copy and submits the command. Direct runs need neither a Coordinator nor a database service. Queuing and webhooks are optional.
+
+The host maps run IDs to sessions and decides when to wake an agent. Project code owns experiment logic and retries. Keep workflow graphs, preemption and multi-node scheduling outside Loaf.
+
 ## Follow one run through the code
 
 1. `cmd/loaf` wires dependencies. `internal/cli` parses flags, collects optional inline input and renders results in the selected language. `internal/client` connects project, machine, queue and cloud operations to local configuration and transports.
 2. `internal/run` freezes a run's target, command and output paths. `internal/sync` selects files. `internal/ssh` uses OpenSSH and rsync to reach `loaf-runner`. Remote code in `internal/remote` holds the project lock from receipt into `cache/` through the independent copy at `runs/<id>/work`.
 3. Direct launches go to a Supervisor. An enabled machine queue first reserves capacity in SQLite, then its Coordinator dispatches the original ID. Each Supervisor owns a process group and records the outcome before any terminal webhook.
 4. The local client follows that ID through [status and wait](guide.md). A waiting process may exit while work continues. See [JSON results](json.md) for submission, execution, query and save outcomes.
+
+For saved run IDs, job keys and bindings start in `internal/task`. Configuration lives in `internal/config`. Queue contracts live in `internal/queue` and the admission ledger in `internal/state/queue`. `cmd/loaf-runner` dispatches Linux control requests and starts Supervisors and Coordinators.
+
+## How the remote runner gets there
+
+Plain `loaf check` only probes the host. Use `loaf check --runner` to test deployment before sending code. On first use Loaf streams the embedded runner over SSH, checks the decompressed length, publishes it atomically at `~/.local/share/loaf/bin/<version>/loaf-runner` and verifies the version. Only an explicit report that gzip is missing triggers an uncompressed upload.
+
+Later submissions check prerequisites and the installed version in one SSH probe. Updating the executable leaves active Supervisors running. File sync and launch are separate operations.
 
 ## Persistent state
 

@@ -2,7 +2,7 @@
 
 [Home](../../README.md) · [Commands](commands.md) · [简体中文](../zh-Hans/installation.md)
 
-Use macOS or Linux (amd64 or arm64), WSL2, or native Windows x64 (preview). The client needs OpenSSH and rsync. The remote host needs Linux amd64 or arm64, an SSH server and rsync. Loaf brings its own Linux runner.
+Use macOS or Linux (amd64 or arm64), WSL2, or native Windows x64 (preview). The client needs OpenSSH and rsync. The remote host needs Linux amd64 or arm64, an SSH server and rsync. Loaf brings its own Linux runner. Installing the release package in your home directory needs neither Go nor administrator privileges.
 
 ## Install the latest stable release
 
@@ -25,9 +25,9 @@ The installer checks the archive checksum and adds the package to your user PATH
 
 ## Windows transport
 
-In WSL2 Ubuntu, install `sudo apt install openssh-client rsync` and use the Linux client and home directory throughout.
+In WSL2 Ubuntu, install `sudo apt install openssh-client rsync` and use the Linux client and home directory throughout. WSL2 and native Windows keep separate histories. Use the client that submitted the run to follow its ID.
 
-For native Windows keep projects, state and downloads on local NTFS. Install [MSYS2](https://www.msys2.org/), update it with `pacman -Syu` and run `pacman -S --needed openssh rsync` in its shell. In PowerShell set `$env:LOAF_MSYS2_ROOT = 'C:\msys64'` or put that installation's `rsync.exe` on PATH. Loaf uses the adjacent `ssh.exe` and `cygpath.exe`. Each operation opens its own connection. Use forward slashes in SSH config. Downloads reject reserved names and case collisions. Symlinks need local privileges.
+For native Windows keep projects, state and downloads on local NTFS. Install [MSYS2](https://www.msys2.org/), update it with `pacman -Syu` and run `pacman -S --needed openssh rsync` in its shell. In PowerShell set `$env:LOAF_MSYS2_ROOT = 'C:\msys64'` or add that installation's `usr/bin` to PATH. `LOAF_MSYS2_ROOT` points to the installation root. Loaf uses the adjacent `ssh.exe` and `cygpath.exe`. Each operation opens its own connection. Use forward slashes in SSH config. Downloads reject reserved names and case collisions. Symlinks need local privileges.
 
 ## Files on this computer
 
@@ -38,6 +38,8 @@ For native Windows keep projects, state and downloads on local NTFS. Install [MS
 | Local history and receipts | `~/.local/state/loaf` | `%LOCALAPPDATA%\loaf` |
 
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` override the respective parent directories. Loaf appends `loaf` to each.
+
+The package includes two optional guides for coding agents. Point the agent at [`skills/loaf/SKILL.md`](../../skills/loaf/SKILL.md) for running and retrieving work, or [`skills/loaf-cloud/SKILL.md`](../../skills/loaf-cloud/SKILL.md) for renting and managing instances. Both paths are relative to the executable's directory.
 
 ## Install manually
 

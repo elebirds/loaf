@@ -282,7 +282,7 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
             }
             if summary := wire.Summary(record); summary.Valid() {
                 receipt.Summary = summary
-            } else if record.Preparing() {
+            } else if record.PreparationOnly() {
                 receipt.NoStartAt = new(time.Now().UTC())
             } else if !req.Force {
                 return nil, errors.New("CLEAN_NOT_TERMINAL")

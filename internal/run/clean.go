@@ -102,7 +102,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
         return result, cleanupFault("BAD_FORMAT", nil)
     }
     result.Run = observedView(ref, record, result.Run.Queue)
-    if wire.Summary(record).Valid() || record.Preparing() {
+    if wire.Summary(record).Valid() || record.PreparationOnly() {
         result.Eligible = true
         return result, nil
     }

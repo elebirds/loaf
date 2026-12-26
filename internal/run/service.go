@@ -406,7 +406,7 @@ func matching(ref task.RunRef, r *wire.RunRecord) bool {
     if r == nil || r.FormatVersion != wire.FormatVersion || r.Request.Version != ref.Version || r.Request.RunID != ref.ID || r.Request.ProjectID != ref.ProjectID || r.Request.Root != ref.RemoteDir {
         return false
     }
-    return ref.QueueTargetID == r.Request.QueueTargetID || r.Request.QueueTargetID == "" && r.Preparing()
+    return ref.QueueTargetID == r.Request.QueueTargetID || r.Request.QueueTargetID == "" && !wire.Terminal(r.Status) && r.PreparationOnly()
 }
 
 func accepted(ref task.RunRef, r *wire.RunRecord) bool {
@@ -576,7 +576,7 @@ func queueRejection(ref task.RunRef, admission *queue.Request, now time.Time) (V
 // A rejected dispatch can leave its original source copy behind. An actual
 // execution (including a lost or stopped process) owns its own outcome.
 func observedView(ref task.RunRef, record *wire.RunRecord, admission *queue.Request) View {
-    if record.Preparing() {
+    if record.PreparationOnly() && !wire.Terminal(record.Status) {
         if failed, ok := queueRejection(ref, admission, time.Now().UTC()); ok {
             return failed
         }

@@ -92,7 +92,7 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
     }
     timeout, cancel := context.WithTimeout(ctx, 20*time.Second)
     defer cancel()
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     req.Action = "status"
     record, err := s.Runs.Remote.Control(timeout, ref.Connection, runner, req, batch)
     if err != nil {

@@ -22,7 +22,7 @@ const (
 )
 
 func validateObservation(req wire.Request) error {
-    if req.WaitMillis < 0 || req.WaitMillis > 86400000 || req.Tail < 0 || req.Tail > 10000 {
+    if req.WaitMillis < 0 || req.WaitMillis > 86400000 || req.Tail != nil && (*req.Tail < 0 || *req.Tail > 10000) {
         return errors.New("BAD_REQUEST")
     }
     return nil
@@ -45,7 +45,7 @@ func observationStatus(req wire.Request) (*wire.RunRecord, error) {
 }
 
 // Observe waits for at most the caller's budget, then returns one bounded tail.
-// Failed/lost runs automatically attach a 60-line tail when req.Tail == 0.
+// Only a status query with no explicit line count includes a failure summary.
 func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
     var result wire.Observation
     if err := validateObservation(req); err != nil {
@@ -67,12 +67,14 @@ func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
         case <-time.After(150 * time.Millisecond):
         }
     }
-    tail, limit := req.Tail, logLimit
-    if tail == 0 {
-        if result.Record.Status != "failed" && result.Record.Status != "lost" {
+    tail, limit := failureTailLines, failureTailMaxBytes
+    if req.Tail != nil {
+        tail, limit = *req.Tail, logLimit
+        if tail == 0 {
             return result, nil
         }
-        tail, limit = failureTailLines, failureTailMaxBytes
+    } else if result.Record.Status != "failed" && result.Record.Status != "lost" {
+        return result, nil
     }
     root, err := resolveSafeRoot(req.Root)
     if err != nil {
@@ -93,6 +95,10 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
     if req.WaitMillis > 0 {
         deadline = start.Add(time.Duration(req.WaitMillis) * time.Millisecond)
     }
+    tail := 0
+    if req.Tail != nil {
+        tail = *req.Tail
+    }
     var offset *int64
     encoder := json.NewEncoder(out)
     lastPhase, lastStatus := "", ""
@@ -109,7 +115,7 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
             }
             dir = filepath.Join(root, "runs", req.RunID)
         }
-        chunk, err := readLogFile(dir, req.Tail, offset, logLimit)
+        chunk, err := readLogFile(dir, tail, offset, logLimit)
         if err != nil {
             return err
         }
@@ -127,7 +133,7 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
         ended := terminal(record.Status) || record.Status == "unknown" || (record.SupervisorPID == 0 && !awaitingOwner)
         expired := !deadline.IsZero() && !now.Before(deadline)
         if ended || expired {
-            final, err := readLogFile(dir, req.Tail, offset, logLimit)
+            final, err := readLogFile(dir, tail, offset, logLimit)
             if err != nil {
                 return err
             }

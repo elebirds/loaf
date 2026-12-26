@@ -220,7 +220,7 @@ func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *test
     }
 
     // ~/ root resolution works across Outputs, Observe, and Follow.
-    tildeReq := wire.Request{FormatVersion: 1, Version: wire.Version, Root: "~/proj", ProjectID: "project", RunID: "r1", Outputs: []string{"outputs"}, Tail: 10}
+    tildeReq := wire.Request{FormatVersion: 1, Version: wire.Version, Root: "~/proj", ProjectID: "project", RunID: "r1", Outputs: []string{"outputs"}, Tail: new(10)}
     if sel, err := Outputs(context.Background(), tildeReq); err != nil || len(sel.Available) != 1 {
         t.Fatalf("Outputs with ~/ root failed: %+v err=%v", sel, err)
     }

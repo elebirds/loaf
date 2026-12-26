@@ -85,7 +85,7 @@ func (c *Projects) PS(ctx context.Context, in PSInput) (PSResult, error) {
             }
             return PSResult{Details: &detail}, nil
         }
-        observed, err := service.ObserveCached(ctx, ref, 0, 0, in.Policy.Batch, in.Refresh)
+        observed, err := service.ObserveCached(ctx, ref, 0, in.Policy.Batch, in.Refresh)
         observed.Log = nil
         result := PSResult{View: &observed}
         if in.ID != "" && ref.Connection.Cloud != nil {

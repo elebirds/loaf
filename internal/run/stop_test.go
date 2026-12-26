@@ -69,7 +69,7 @@ func TestStopConfirmationAndBoundPolicy(t *testing.T) {
                 t.Fatal(err)
             }
             ref := started.Ref
-            req := request(ref, 0, 0)
+            req := request(ref, 0, nil)
             req.Env = map[string]string{"PRIVATE_TOKEN": "secret-value"}
             remote := &stopRemote{accepted: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", SupervisorPID: 123, StopGraceMillis: tc.acceptedGrace}, final: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "stopped", Signal: "terminated"}}
             if tc.lost {
@@ -106,7 +106,7 @@ func TestStopUnconfirmedDoesNotReplay(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            req := request(started.Ref, 0, 0)
+            req := request(started.Ref, 0, nil)
             remote := &stopRemote{accepted: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", SupervisorPID: 123}, final: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", SupervisorPID: 123}}
             ctx, cancel := context.WithCancel(context.Background())
             defer cancel()
@@ -152,7 +152,7 @@ func TestStopBadRequestAndRetainedNaturalExit(t *testing.T) {
     }
     code := 7
     remote.controlErr = nil
-    remote.accepted = &wire.RunRecord{FormatVersion: 1, Request: request(started.Ref, 0, 0), Status: "failed", ExitCode: &code}
+    remote.accepted = &wire.RunRecord{FormatVersion: 1, Request: request(started.Ref, 0, nil), Status: "failed", ExitCode: &code}
     got, err := service.Stop(context.Background(), started.Ref, nil, true)
     if err != nil || got.Status != "failed" || got.ExitCode == nil || *got.ExitCode != code || remote.observations != 0 {
         t.Fatal("natural terminal result changed", got, err, remote)
@@ -167,7 +167,7 @@ func TestStopFallbackRetainsQueryAndStateFailures(t *testing.T) {
     }
     grace := int64(1000)
     remote := &stopRemote{
-        accepted:   &wire.RunRecord{FormatVersion: 1, Request: request(started.Ref, 0, 0), Status: "running", SupervisorPID: 123, StopGraceMillis: &grace},
+        accepted:   &wire.RunRecord{FormatVersion: 1, Request: request(started.Ref, 0, nil), Status: "running", SupervisorPID: 123, StopGraceMillis: &grace},
         observeErr: fault.New("SSH_FAILED", "ssh_failed", nil),
     }
     service.Remote = remote
@@ -195,7 +195,7 @@ func TestFormalUpgradeStopConfirmsUncertainRunWithoutRebinding(t *testing.T) {
         verifications++
         return "/current/compatible/helper", nil
     }
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     remote := &stopRemote{
         accepted: &wire.RunRecord{FormatVersion: 1, Request: req, Status: "running", SupervisorPID: 123},
         final:    &wire.RunRecord{FormatVersion: 1, Request: req, Status: "stopped", Phase: "command"},
@@ -219,7 +219,7 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
         t.Fatal(err)
     }
     ref := started.Ref
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     exitCode := 1
     calls := 0
     service.Remote = remoteStub{observe: func(_ context.Context, _ config.Target, _ string, r wire.Request, _ bool) (wire.Observation, error) {
@@ -241,7 +241,7 @@ func TestObserveSlicesLongWaitAndCachesFailureLogTail(t *testing.T) {
     if err != nil || calls != 2 || got.Status != "failed" || !strings.Contains(got.LogTail, "CUDA out of memory") {
         t.Fatalf("long wait observe failed: calls=%d got=%+v err=%v", calls, got, err)
     }
-    cached, err := service.ObserveCached(context.Background(), ref, 0, 0, true, false)
+    cached, err := service.ObserveCached(context.Background(), ref, 0, true, false)
     if err != nil || calls != 2 || cached.Status != "failed" || cached.Reason != "OOM" || !strings.Contains(cached.LogTail, "CUDA out of memory") {
         t.Fatalf("cached failed observation dropped log_tail or queried remote: calls=%d got=%+v err=%v", calls, cached, err)
     }

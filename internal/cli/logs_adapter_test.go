@@ -160,7 +160,7 @@ func TestUXEDirectFullInvocationNeverPrompts(t *testing.T) {
                 args = append(args, "--json")
             }
             code, out, stderr := run(t, o, args...)
-            if code != 0 || len(remote.requests) != 1 || remote.requests[0].RunID != id || remote.requests[0].Tail != 50 || remote.controls != 0 {
+            if code != 0 || len(remote.requests) != 1 || remote.requests[0].RunID != id || remote.requests[0].Tail == nil || *remote.requests[0].Tail != 50 || remote.controls != 0 {
                 t.Fatal(code, out, stderr, remote.requests)
             }
             if mode == "json" {

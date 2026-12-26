@@ -254,7 +254,7 @@ func TestBoundObservationWithIdenticalTimestamps(t *testing.T) {
     if err != nil || result.Target != "lab" || result.Status != "failed" {
         t.Fatal(result, err)
     }
-    if request(actual, time.Nanosecond, 100).WaitMillis != 1 {
+    if request(actual, time.Nanosecond, nil).WaitMillis != 1 {
         t.Fatal("positive wait became an unbounded follow")
     }
 }
@@ -320,7 +320,7 @@ func TestFollowPromotesQueuedRunToSubmitted(t *testing.T) {
         t.Fatal(err)
     }
     attempted := now.Add(time.Second)
-    req := request(ref, 0, 100)
+    req := request(ref, 0, nil)
     req.QueueTargetID = ref.QueueTargetID
     req.AttemptedAt = &attempted
     service.Remote = remoteStub{follow: followEvents([]wire.LogEvent{{
@@ -355,7 +355,7 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
                 t.Fatal(err)
             }
             started := &wire.RunRecord{
-                FormatVersion: wire.FormatVersion, Request: request(submitted.Ref, 0, 100), Status: "running", Phase: "command", SupervisorPID: 123,
+                FormatVersion: wire.FormatVersion, Request: request(submitted.Ref, 0, nil), Status: "running", Phase: "command", SupervisorPID: 123,
             }
             ended := *started
             ended.Status = tc.status
@@ -370,7 +370,7 @@ func TestFollowRetainsFailureTailAcrossChunksAndEmptyEnd(t *testing.T) {
             }
             // No Remote is needed for the subsequent terminal status query.
             service.Remote = nil
-            cached, err := service.ObserveCached(t.Context(), submitted.Ref, 0, 0, true, false)
+            cached, err := service.ObserveCached(t.Context(), submitted.Ref, 0, true, false)
             if err != nil || cached.Status != tc.status || cached.LogTail != tc.want {
                 t.Fatalf("status cache lost the streamed tail: status=%s, bytes=%d, err=%v", cached.Status, len(cached.LogTail), err)
             }
@@ -386,7 +386,7 @@ func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
         t.Fatalf("unobserved duration: %+v %v", started, err)
     }
     created := started.Ref.CreatedAt
-    record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: request(started.Ref, 0, 0), Status: "running", SupervisorPID: 123, CreatedAt: created}
+    record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: request(started.Ref, 0, nil), Status: "running", SupervisorPID: 123, CreatedAt: created}
     log := strings.Repeat("old\n", 40) + strings.Repeat("new\n", 60)
     s.Remote = remoteStub{observe: func(context.Context, config.Target, string, wire.Request, bool) (wire.Observation, error) {
         return wire.Observation{Record: record, Log: wire.LogChunk{Text: log}}, nil
@@ -400,14 +400,14 @@ func TestObservedDurationAndSingleCappedFailureLog(t *testing.T) {
         t.Fatal("offline status lost the dated observation", saved, err)
     }
     record.Status, record.CompletedAt = "failed", new(created.Add(20*time.Millisecond))
-    if current, err := s.ObserveCached(t.Context(), started.Ref, 0, 0, true, false); err != nil || current.Status != "failed" {
+    if current, err := s.ObserveCached(t.Context(), started.Ref, 0, true, false); err != nil || current.Status != "failed" {
         t.Fatal("saved running state suppressed a fresh query", current, err)
     }
     v, err = s.Observe(t.Context(), started.Ref, 0, 100, true)
     if err != nil || v.DurationMillis == nil || *v.DurationMillis != 20 || v.Log == nil || v.LogTail != "" {
         t.Fatalf("explicit logs repeated failure tail or changed duration: %+v %v", v, err)
     }
-    cached, err := s.ObserveCached(t.Context(), started.Ref, 0, 0, true, false)
+    cached, err := s.ObserveCached(t.Context(), started.Ref, 0, true, false)
     if err != nil || cached.LogTail != strings.Repeat("new\n", 60) || cached.Log != nil || cached.DurationMillis == nil || *cached.DurationMillis != 20 {
         t.Fatalf("cached projection: duration=%v log bytes=%d err=%v", cached.DurationMillis, len(cached.LogTail), err)
     }

@@ -39,7 +39,7 @@ In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag
 | `created_at`, `observed_at`, `completed_at`, `duration_millis` | Distinguish saved observations from current state. |
 | `query_error`, `last_query_failure`, `state_error` | Current observation error, previous query failure or local write failure. Preserve verified facts. |
 | `timed_out` | Only the observer reached its deadline. Resume the same ID. |
-| `log`, `log_tail` | Finite log chunk or available failure tail (up to 60 lines and 32 KiB). History omits logs. |
+| `log`, `log_tail` | Finite log chunk or failure summary (up to 60 lines and 32 KiB). `logs ID -n 0` returns no log text. Short reads preserve the cached summary. History omits logs. |
 | `pull`, `auto_stop`, `shutdown` | Separate download, conditional shutdown and provider timer results. Inspect each requested effect. |
 | `cleaned_at`, `cleanup_pending` | Remote payload availability can change independently of the outcome. |
 

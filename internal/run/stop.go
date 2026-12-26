@@ -35,7 +35,7 @@ func (s Service) Stop(ctx context.Context, ref task.RunRef, grace *time.Duration
     if prepareErr != nil {
         return result, prepareErr
     }
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     req.Action = "stop"
     if grace != nil {
         if *grace < 0 || *grace > wire.MaxStopGrace {

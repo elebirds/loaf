@@ -146,7 +146,7 @@ func TestObserveConfirmsOnlyBoundQueuedAdmissionAndRealAttempt(t *testing.T) {
                 t.Fatal(err)
             }
             attempted := time.Now().UTC().Add(-time.Minute)
-            req := request(ref, 0, 100)
+            req := request(ref, 0, nil)
             req.QueueTargetID, req.AttemptedAt = ref.QueueTargetID, &attempted
             record := &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: req, Status: "running", Phase: "command", SupervisorPID: 123}
             switch mode {

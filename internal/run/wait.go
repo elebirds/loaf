@@ -34,7 +34,7 @@ func (s Service) Wait(ctx context.Context, ref task.RunRef, opts WaitOptions) (V
         wait = maxObserveSlice
     }
     for {
-        result, err := s.ObserveCached(waiting, ref, wait, 0, opts.Batch, opts.Refresh)
+        result, err := s.ObserveCached(waiting, ref, wait, opts.Batch, opts.Refresh)
         result.TimedOut = new(false)
         if waitComplete(result) {
             return result, err

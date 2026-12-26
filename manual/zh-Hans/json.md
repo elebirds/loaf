@@ -39,7 +39,7 @@
 | `created_at`、`observed_at`、`completed_at`、`duration_millis` | 区分历史观测与当前状态 |
 | `query_error`、`last_query_failure`、`state_error` | 分别表示当前观测错误、上次查询失败和本地写入失败。仍要保留已确认的事实 |
 | `timed_out` | 本地等待到期，用原 ID 续等 |
-| `log`、`log_tail` | 有限日志块或可用的失败日志尾部，后者最多 60 行、32 KiB。历史列表省略日志 |
+| `log`、`log_tail` | 有限日志块或失败摘要，后者最多 60 行、32 KiB。`logs ID -n 0` 不返回日志正文。只读几行不会截短已缓存的摘要。历史列表省略日志 |
 | `pull`、`auto_stop`、`shutdown` | 分别查看下载、条件关机和平台定时的结果 |
 | `cleaned_at`、`cleanup_pending` | 即使任务结果不变，远端文件也可能已被清理 |
 

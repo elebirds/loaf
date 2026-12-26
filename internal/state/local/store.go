@@ -12,6 +12,7 @@ import (
     "path/filepath"
     "reflect"
     "slices"
+    "strings"
     "time"
 
     "github.com/elebirds/loaf/internal/config"
@@ -348,7 +349,8 @@ func (s *Store) SaveRunObservation(ctx context.Context, projectID, id string, ne
     }
     if next.Last != nil && (old.Last == nil || next.Last.ObservedAt.After(old.Last.ObservedAt)) {
         if old.Last == nil || !wire.Terminal(old.Last.Status) || sameOutcome(old.Last, next.Last) {
-            if old.Last != nil && next.Last.LogTail == "" && old.Last.LogTail != "" {
+            // A shorter logs query must not discard a fuller failure summary.
+            if old.Last != nil && old.Last.LogTail != "" && strings.HasSuffix(old.Last.LogTail, next.Last.LogTail) {
                 merged := *next.Last
                 merged.LogTail = old.Last.LogTail
                 old.Last = &merged

@@ -16,7 +16,7 @@ import (
 
 func TestBoundedLogTailsAndFinalStream(t *testing.T) {
     root := managedRoot(t)
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "logs", Tail: 2}
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "logs", Tail: new(2)}
     dir, err := runPath(req)
     if err != nil {
         t.Fatal(err)
@@ -82,7 +82,7 @@ func TestFollowWaitsForSupervisorStartup(t *testing.T) {
             root := managedRoot(t)
             req := wire.Request{
                 FormatVersion: wire.FormatVersion, Version: wire.Version,
-                Action: "status", Root: root, ProjectID: "project", RunID: "startup", Tail: 2, WaitMillis: 2000,
+                Action: "status", Root: root, ProjectID: "project", RunID: "startup", Tail: new(2), WaitMillis: 2000,
             }
             dir := filepath.Join(root, "runs", req.RunID)
             if err := os.Mkdir(dir, 0700); err != nil {
@@ -160,7 +160,7 @@ func TestQueryDoesNotCreateDirectoriesOrRewriteUnknownRecords(t *testing.T) {
 
 func TestCappedLogWriterRotationAndFailureTail(t *testing.T) {
     root := managedRoot(t)
-    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "rotated", Tail: 0}
+    req := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "rotated"}
     dir, err := runPath(req)
     if err != nil {
         t.Fatal(err)
@@ -224,7 +224,7 @@ func TestCappedLogWriterRotationAndFailureTail(t *testing.T) {
         t.Fatalf("tail missing final line: %q", tail)
     }
 
-    // Observe with Tail==0 auto-attaches failure tail for failed/lost runs, but not succeeded.
+    // Omitted and explicit zero tails differ for failed runs.
     code := 1
     if err := seedRecord(dir, &wire.RunRecord{FormatVersion: 1, Request: req, Status: "failed", ExitCode: &code}); err != nil {
         t.Fatal(err)
@@ -233,13 +233,18 @@ func TestCappedLogWriterRotationAndFailureTail(t *testing.T) {
     if err != nil || obs.Log.Text != tail {
         t.Fatalf("observe failed auto-tail mismatch: err=%v len=%d want=%d", err, len(obs.Log.Text), len(tail))
     }
+    req.Tail = new(0)
+    if empty, err := Observe(t.Context(), req); err != nil || empty.Log.Text != "" {
+        t.Fatalf("zero lines returned a failure summary: %+v %v", empty.Log, err)
+    }
+    req.Tail = nil
     zero := 0
     if err := seedRecord(dir, &wire.RunRecord{FormatVersion: 1, Request: req, Status: "succeeded", ExitCode: &zero}); err != nil {
         t.Fatal(err)
     }
     obsOK, err := Observe(context.Background(), req)
     if err != nil || obsOK.Log.Text != "" {
-        t.Fatalf("observe succeeded should not attach tail when Tail=0: %+v %v", obsOK.Log, err)
+        t.Fatalf("successful observation returned a failure summary: %+v %v", obsOK.Log, err)
     }
 
     // Failure tail respects failureTailMaxBytes cap for giant lines.

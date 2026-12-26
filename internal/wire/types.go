@@ -43,7 +43,7 @@ type Request struct {
     Env                      map[string]string `json:"env,omitempty"`
     SharedDirs               []string          `json:"shared_dirs,omitempty"`
     WaitMillis               int64             `json:"wait_millis,omitempty"`
-    Tail                     int               `json:"tail,omitempty"`
+    Tail                     *int              `json:"tail,omitempty"`
     GraceMillis              *int64            `json:"grace_millis,omitempty"`
     Outputs                  []string          `json:"outputs,omitempty"`
     DestinationFS            *OutputFilesystem `json:"destination_filesystem,omitempty"`

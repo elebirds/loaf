@@ -366,7 +366,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
             return view(ref, record), remoteFault(err)
         }
         recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-        query := request(ref, 0, 0)
+        query := request(ref, 0, nil)
         query.Action = "status"
         recovered, recoveryErr := s.Remote.Control(recovery, ref.Connection, ref.Runner, query, true)
         cancel()
@@ -434,7 +434,7 @@ func (s Service) confirmObservation(ctx context.Context, v *View, r *wire.RunRec
     return recordStateError(v, s.Index.SaveRun(saved, ref))
 }
 
-func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {
+func request(ref task.RunRef, wait time.Duration, tail *int) wire.Request {
     return wire.Request{FormatVersion: wire.FormatVersion, Version: ref.Version, Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, WaitMillis: int64((wait + time.Millisecond - 1) / time.Millisecond), Tail: tail}
 }
 
@@ -442,7 +442,7 @@ func request(ref task.RunRef, wait time.Duration, tail int) wire.Request {
 func (s Service) CancelAutoStop(ctx context.Context, ref task.RunRef, batch bool) error {
     ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
     defer cancel()
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     req.Action = wire.ActionCancelAutoStop
     _, err := s.Remote.Control(ctx, ref.Connection, ref.Runner, req, batch)
     return err
@@ -450,18 +450,20 @@ func (s Service) CancelAutoStop(ctx context.Context, ref task.RunRef, batch bool
 
 // Observe queries a bound locator without reading today's target configuration.
 func (s Service) Observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
-    return s.observe(ctx, ref, wait, tail, batch, false, true)
+    if tail == 0 {
+        return s.observe(ctx, ref, wait, nil, batch, false, true)
+    }
+    return s.observe(ctx, ref, wait, &tail, batch, false, true)
 }
 
-// ObserveLifecycle follows admission until there is a Run to observe, a durable
-// no-start, or no observation budget left.
+// ObserveLifecycle requests a finite log tail, including an explicit zero.
 func (s Service) ObserveLifecycle(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch bool) (View, error) {
-    return s.observe(ctx, ref, wait, tail, batch, true, true)
+    return s.observe(ctx, ref, wait, &tail, batch, true, true)
 }
 
 // ObserveCached returns locally confirmed terminal outcomes without SSH unless refresh is true.
-func (s Service) ObserveCached(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, refresh bool) (View, error) {
-    return s.observe(ctx, ref, wait, tail, batch, true, refresh)
+func (s Service) ObserveCached(ctx context.Context, ref task.RunRef, wait time.Duration, batch, refresh bool) (View, error) {
+    return s.observe(ctx, ref, wait, nil, batch, true, refresh)
 }
 
 // awaitDispatch asks the remote runner to wait in bounded slices. A reserved
@@ -584,14 +586,14 @@ func observedView(ref task.RunRef, record *wire.RunRecord, admission *queue.Requ
     return result
 }
 
-func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail int, batch, lifecycle, refresh bool) (result View, resultErr error) {
+func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duration, tail *int, batch, lifecycle, refresh bool) (result View, resultErr error) {
     if err := currentVersion(ref); err != nil {
         return view(ref, nil), err
     }
     if ref.Cleanup != nil || ref.Submission == "not_submitted" {
         return view(ref, nil), nil
     }
-    if !refresh && tail == 0 {
+    if !refresh && tail == nil {
         if cached, err := s.localView(ref); err == nil && wire.Terminal(cached.Status) {
             return cached, nil
         }
@@ -686,7 +688,7 @@ func (s Service) observe(ctx context.Context, ref task.RunRef, wait time.Duratio
         return result, queryErr
     }
     result.markObserved(time.Now().UTC())
-    if tail > 0 {
+    if tail != nil {
         result.Log = &observed.Log
     } else if result.Status == "failed" || result.Status == "lost" {
         result.LogTail = appendFailureTail("", observed.Log.Text)
@@ -786,7 +788,7 @@ func (s Service) Follow(ctx context.Context, ref task.RunRef, tail int, batch bo
             return last, nil
         }
     }
-    req := request(ref, 0, tail)
+    req := request(ref, 0, &tail)
     var localErr error
     err = s.Remote.Follow(ctx, ref.Connection, ref.Runner, req, batch, func(event wire.LogEvent) error {
         if event.Record != nil && !wire.CompatibleVersion(wire.Version, event.Record.Request.Version) {
@@ -870,7 +872,7 @@ func (s Service) CheckShutdown(ctx context.Context, ref task.RunRef, batch bool)
     if ref.Cleanup != nil || s.Remote == nil {
         return fault.New("SHUTDOWN_UNVERIFIED", "cloud_shutdown_unverified", nil)
     }
-    req := request(ref, 0, 0)
+    req := request(ref, 0, nil)
     req.Action = wire.ActionCheckShutdown
     r, err := s.Remote.Control(ctx, ref.Connection, ref.Runner, req, batch)
     if err != nil {

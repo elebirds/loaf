@@ -50,6 +50,16 @@ func TestLocalStatusTraceAndLogsFollow(t *testing.T) {
     if tailView.Log == nil || tailView.Log.Text != lastLine {
         t.Fatal("tail did not limit to last line", tailView)
     }
+    empty := runCLI(t, project, "logs", accepted.Data.ID, "-n", "0", "--json")
+    if empty.LogTail != "" || empty.Log == nil || empty.Log.Text != "" {
+        t.Fatal("zero lines returned log contents", empty)
+    }
+    if cached := runCLI(t, project, "status", accepted.Data.ID, "--json"); cached.LogTail != expected {
+        t.Fatal("short log reads truncated the cached failure", cached)
+    }
+    if text, err := stopCLICommand(t.Context(), project, "logs", accepted.Data.ID, "-n", "0").Output(); err != nil || len(text) != 0 {
+        t.Fatalf("zero lines printed %q, err=%v", text, err)
+    }
     ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
     defer cancel()
     cmd := stopCLICommand(ctx, project, "logs", accepted.Data.ID, "-f", "--json")

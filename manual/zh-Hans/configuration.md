@@ -65,7 +65,9 @@ loaf run --dry-run --json
 - 源码同步会跳过声明的产物、共享目录、默认下载目录 `loaf-results/` 和私有状态。若在项目内自定义下载目录，例如从项目根目录使用 `--into ./results`，请在 `[sync].exclude` 中加入 `"results/"`。
 - 即使 Git 已跟踪，`.git`、`loaf.toml`、`.env`、`.env.*`、`.ssh/`、常见 SSH 私钥文件名、`*.pem` 和 `*.key` 也会排除。文件内容中的秘密信息仍需自行检查。
 
-示例中的单文件 50 MiB、总计 200 MiB 是默认上限。`--allow-large` 只对本次传输放宽体积限制。需要按内容比较时加 `--checksum`，默认比较大小和修改时间。
+默认上限为单文件 50 MiB、总计 200 MiB。`--allow-large` 只对本次传输放宽体积限制。
+
+`run` 默认按内容比较源码，同一秒内的等长修改也会同步。`run --checksum=false` 改用较快的大小和修改时间比较。单独执行 `sync`、`upload` 和 `pull` 时默认用后者，可加 `--checksum` 按内容比较。
 
 ### 共享数据只传一次
 

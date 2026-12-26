@@ -100,7 +100,7 @@ type runCommand struct {
     Wait          bool           `help:"flag_wait" ux-group:"common"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
     Pull          bool           `help:"flag_run_pull" ux-group:"common"`
-    Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
+    Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"true" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
     AutoStop      bool           `help:"flag_auto_stop" ux-group:"advanced"`
     Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`

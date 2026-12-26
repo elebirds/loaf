@@ -9,6 +9,7 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "strconv"
     "strings"
     "sync"
     "testing"
@@ -46,6 +47,24 @@ func fixtureProjectDir(t *testing.T, project string) string {
         t.Fatal(string(out))
     }
     return "/home/researcher/.local/share/loaf/projects/" + reply.Data.ID
+}
+
+func TestRunUsesSameSizeEditsWithinOneSecond(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    project := stopProject(t, newFixture(t))
+    stamp := time.Now().Truncate(time.Second)
+    for _, code := range []int{1, 2} {
+        sourceFile(t, project, "version.sh", "exit "+strconv.Itoa(code))
+        if err := os.Chtimes(filepath.Join(project, "version.sh"), stamp, stamp); err != nil {
+            t.Fatal(err)
+        }
+        got := runCLI(t, project, "run", "--wait", "--json", "--", "sh", "version.sh")
+        if got.ExitCode == nil || *got.ExitCode != code {
+            t.Fatalf("expected script to exit %d, got %+v", code, got)
+        }
+    }
 }
 
 func TestProjectRunWaitAndRecovery(t *testing.T) {

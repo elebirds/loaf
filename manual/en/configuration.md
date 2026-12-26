@@ -65,7 +65,9 @@ Inspect `data.excluded` in `loaf sync --dry-run --json`. Look for the path or an
 - Source sync skips declared outputs, shared directories, the default `loaf-results/` and private state. For a custom download folder inside the project, such as `--into ./results` from the project root, add `"results/"` to `[sync].exclude`.
 - Even tracked files matching `.git`, `loaf.toml`, `.env`, `.env.*`, `.ssh/`, standard SSH private key names, `*.pem` or `*.key` are excluded. Check file contents for secrets yourself.
 
-The example shows the default 50 MiB per file and 200 MiB total limits. `--allow-large` bypasses the size guard for one transfer. `--checksum` compares contents instead of relying on size and modification time.
+The default limits are 50 MiB per file and 200 MiB total. `--allow-large` bypasses them for one transfer.
+
+`run` compares source contents by default so even same-size edits within one second reach the next run. `run --checksum=false` uses the faster size and modification time check. Standalone `sync`, `upload` and `pull` use that faster check by default and accept `--checksum` to compare contents.
 
 ### Upload shared inputs once
 

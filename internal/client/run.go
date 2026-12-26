@@ -126,6 +126,10 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     }
     // Rounding a positive submillisecond duration down would disable the limit.
     submit.MaxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
+    // Rapid edits can leave both size and rsync's whole-second mtime unchanged.
+    if in.Checksum == nil {
+        in.Checksum = new(true)
+    }
     syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
     policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
     if err != nil {

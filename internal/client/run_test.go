@@ -36,7 +36,11 @@ func TestRunPreviewResolvesAbsentAndZeroWithoutWritingState(t *testing.T) {
     settings := config.Global{Targets: map[string]config.Target{"project": {Destination: "machine", RemoteBase: "~/projects"}, "flag": {Destination: "other", RemoteBase: "~/projects"}}}
     app := New(Dependencies{Config: store, State: state, CWD: root}, settings)
     result, err := app.Projects.Run(t.Context(), RunInput{Target: new("flag"), DryRun: true}, nil)
-    if err != nil || result.Preview == nil || result.Run != nil || result.Preview.Wait || result.Preview.Target != "flag" {
+    if err != nil || result.Preview == nil || result.Run != nil || result.Preview.Wait || result.Preview.Target != "flag" || !result.Preview.Source.Checksum {
+        t.Fatal(result, err)
+    }
+    result, err = app.Projects.Run(t.Context(), RunInput{Target: new("flag"), DryRun: true, Checksum: new(false)}, nil)
+    if err != nil || result.Preview == nil || result.Preview.Source.Checksum {
         t.Fatal(result, err)
     }
     if _, err := os.Stat(state.Path); !errors.Is(err, os.ErrNotExist) {

@@ -1370,6 +1370,12 @@ other = "Use --pull to download outputs with --into."
 [pull_into_invalid]
 other = "Give --into a nonempty directory path without line breaks or NUL."
 
+[flag_run_quiet]
+other = "Print only the accepted run ID on stdout for a detached submission."
+
+[run_quiet_conflict]
+other = "Use -q only for detached runs without --json, --dry-run, --wait or --pull."
+
 [flag_on_run]
 other = "Use a saved run’s original machine for this project once. Conflicts with --target."
 

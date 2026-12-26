@@ -46,6 +46,14 @@ The second command writes `~/.ssh/config.d/loaf` and adds an Include to `~/.ssh/
 
 The first submission can take longer while the runner and project files transfer. Later calls update a cache. Each run uses its own copy, so editing a local file and submitting again leaves the previous copy alone. Concurrent submissions to one project wait for the copy in progress. For ordering across projects, enable a [machine queue](async.md).
 
+### Capture a run ID in a script
+
+```bash
+id=$(loaf run -q -- python3 train.py) && loaf wait "$id" --json
+```
+
+`-q` (`--quiet`) prints just the ID and a newline once the queue or runner accepts a detached submission. Progress goes to stderr. A failed submission leaves stdout empty and reports any known ID on stderr. Check that ID before retrying. For structured recovery, use `run --json`. Combining `-q` with `--json`, `--wait`, `--pull` or `--dry-run` is an input error.
+
 ### Try the bundled projects
 
 From the source tree or extracted package, open [examples/script](../../examples/script). Its `loaf.toml` runs `train.sh` with `EXPERIMENT_NAME=baseline`. Override that value for one run and check `outputs/experiment.txt` in the download.

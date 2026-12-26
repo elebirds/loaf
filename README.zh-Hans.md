@@ -70,7 +70,7 @@ loaf exec -- nvidia-smi
 loaf run -- python3 train.py
 ```
 
-记下返回的完整 ID。只要使用同一本地状态库，从任何目录都能继续。
+记下返回的完整 ID。写脚本时，可以把最后一行换成 `id=$(loaf run -q -- python3 train.py)`。只要使用同一本地状态库，从任何目录都能继续。
 
 ```bash
 loaf logs ID -f

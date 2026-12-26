@@ -70,7 +70,7 @@ loaf exec -- nvidia-smi
 loaf run -- python3 train.py
 ```
 
-Save the returned ID. Use it from any directory with the same local state.
+Save the returned ID. In a shell script, replace the last line with `id=$(loaf run -q -- python3 train.py)`. Use it from any directory with the same local state.
 
 ```bash
 loaf logs ID -f

@@ -601,3 +601,66 @@ func TestOnRunVerifiesOriginalMachineAndKeepsCurrentProject(t *testing.T) {
         t.Fatal(after, err)
     }
 }
+
+type rejectAcceptedSave struct{ execution.RunIndex }
+
+func (i rejectAcceptedSave) SaveRun(ctx context.Context, ref task.RunRef) error {
+    if ref.Submission == "submitted" {
+        return fault.New("BAD_CONFIG", "run_state", nil)
+    }
+    return i.RunIndex.SaveRun(ctx, ref)
+}
+
+func TestQuietRunReturnsOnlyAcceptedIDs(t *testing.T) {
+    o, remote := runFixture(t)
+    for _, flag := range []string{"--dry-run", "--pull", "--wait", "--json"} {
+        code, out, stderr := run(t, o, "run", "-q", flag, "--", "true")
+        if code != 2 || remote.req.Action != "" {
+            t.Fatal(flag, code, out, stderr)
+        }
+        if flag == "--json" {
+            if reply := decodeTestEnvelope(t, out); stderr != "" || reply.Error == nil || reply.Error.Reason != "conflicting_arguments" {
+                t.Fatal(out, stderr)
+            }
+        } else if out != "" || !strings.Contains(stderr, "-q") {
+            t.Fatal(out, stderr)
+        }
+    }
+    code, out, stderr := run(t, o, "run", "-q", "--trace", "--job-key", "train", "--", "train", "-q", "--json")
+    id := remote.req.RunID
+    if code != 0 || id == "" || out != id+"\n" || stderr == "" || !slices.Equal(remote.req.Args, []string{"train", "-q", "--json"}) {
+        t.Fatal(code, out, stderr, remote.req)
+    }
+    code, out, stderr = run(t, o, "run", "--quiet", "--job-key", "train", "--", "duplicate")
+    if code != 1 || out != "" || !strings.Contains(stderr, "loaf status "+id) || remote.req.RunID != id {
+        t.Fatal(code, out, stderr)
+    }
+    o.Runs.Index = rejectAcceptedSave{o.State}
+    code, out, stderr = run(t, o, "run", "-q", "--", "train")
+    if code != 2 || out != "" || remote.req.RunID == id || !strings.Contains(stderr, remote.req.RunID) || !strings.Contains(stderr, "local state save failed") || !strings.Contains(stderr, "exit=7") {
+        t.Fatal(code, out, stderr)
+    }
+}
+
+func TestQuietRunKeepsUnconfirmedIDAndRecoveryOnStderr(t *testing.T) {
+    o, _ := runFixture(t)
+    var actions []string
+    var id string
+    o.Runs.Remote = remoteStub{control: func(_ context.Context, _ config.Target, _ string, req wire.Request, _ bool) (*wire.RunRecord, error) {
+        if id != "" && id != req.RunID {
+            t.Fatal(id, req.RunID)
+        }
+        id = req.RunID
+        actions = append(actions, req.Action)
+        return nil, context.DeadlineExceeded
+    }}
+    code, out, stderr := run(t, o, "run", "-q", "--", "train")
+    if code != 3 || out != "" || id == "" || !strings.Contains(stderr, "loaf status "+id) || !slices.Equal(actions, []string{"launch", "status"}) {
+        t.Fatal(code, out, stderr, actions)
+    }
+    o.Runs.Send = runSender{err: fault.New("PROJECT_MISMATCH", "sync_mismatch", nil)}
+    code, out, stderr = run(t, o, "run", "-q", "--", "train")
+    if code != 1 || out != "" || !strings.Contains(stderr, "No launch request") || !strings.Contains(stderr, "r_") || len(actions) != 2 {
+        t.Fatal(code, out, stderr, actions)
+    }
+}

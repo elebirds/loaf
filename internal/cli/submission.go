@@ -4,10 +4,14 @@ import (
     "context"
 
     "github.com/elebirds/loaf/internal/client"
+    "github.com/elebirds/loaf/internal/fault"
 )
 
 func (c *invocation) run(ctx context.Context) (any, error) {
     v := c.grammar.Run
+    if v.Quiet && (c.output.json || v.DryRun || v.Wait || v.Pull) {
+        return nil, fault.Invalid("--quiet", "conflicting_arguments", "run_quiet_conflict")
+    }
     args, err := commandArgs(v.Argv, false)
     if err != nil {
         return nil, err

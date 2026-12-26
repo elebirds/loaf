@@ -134,6 +134,7 @@ func Execute(ctx context.Context, args []string, o Options) int {
     p.wait = model.Wait
     if p.command == "run" {
         p.wait.Pull = model.Run.Pull
+        p.quiet = model.Run.Quiet
     }
     if parsed.path == "version" {
         info, _ := debug.ReadBuildInfo()
@@ -177,6 +178,7 @@ type presenter struct {
     outsideProject bool
     command        string
     json           bool
+    quiet          bool
     out, err       io.Writer
     locale         *i18n.Localizer
     trace          *ssh.Trace
@@ -293,8 +295,11 @@ func (p *presenter) finishStream(data any, err error) int {
 
 // finish presents one finite result; native streams have no result to repeat.
 func (p *presenter) finish(data any, err error) int {
-    view := p.error(err)
     run, isRun := data.(execution.View)
+    if p.quiet && err == nil && (run.ID == "" || run.Submission != "submitted" && run.Submission != "queued") {
+        err = fault.New("SUBMISSION_UNKNOWN", "submission_unknown", nil)
+    }
+    view := p.error(err)
     var actionErr error
     if view != nil && view.ExistingRunID != "" {
         action, err := newNextAction("status", []string{"loaf", "status", view.ExistingRunID}, false)
@@ -317,6 +322,20 @@ func (p *presenter) finish(data any, err error) int {
     }
     if trace := p.trace.Snapshot(); trace != nil {
         printTrace(p.err, *trace, p.locale)
+    }
+    if p.quiet {
+        if view == nil {
+            if run.Shutdown != nil {
+                fmt.Fprintln(p.err, timerResult(p.locale, *run.Shutdown))
+            }
+            _, writeErr := fmt.Fprintln(p.out, run.ID)
+            if writeErr == nil {
+                return 0
+            }
+            view = p.error(writeErr)
+        }
+        // Keep the run facts and recovery commands out of shell substitutions.
+        p.out = p.err
     }
     if handled, renderErr := p.finishCloud(data, view); handled {
         if p.writeErr != nil {

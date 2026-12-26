@@ -515,3 +515,102 @@ func queueCLI(t *testing.T, project string, args ...string) queue.Result {
     }
     return response.Data
 }
+
+// A training agent can disconnect after submission. A separate evaluation
+// checkout needs only its IDs and the same local state, even after an alias change.
+func TestQueuedCheckpointReuseAcrossProjects(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    home, train, eval := stopProject(t, f), t.TempDir(), t.TempDir()
+    ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+    defer cancel()
+    invoke := func(dir string, args ...string) string {
+        t.Helper()
+        cmd := stopCLICommand(ctx, home, args...)
+        cmd.Dir = dir
+        out, err := cmd.Output()
+        if err != nil {
+            if exit, ok := err.(*exec.ExitError); ok {
+                t.Fatalf("%v: %v %s %s", args, err, out, exit.Stderr)
+            }
+            t.Fatal(err)
+        }
+        return string(out)
+    }
+    queueCLI(t, home, "enable", "--slots", "1", "--gpus", "0")
+    queueCLI(t, home, "pause")
+    const model = "outputs/best model.pt"
+    ids := map[string]string{}
+    for _, key := range []string{"a", "b"} {
+        sourceFile(t, train, "seed", strings.ToUpper(key))
+        sourceFile(t, train, "train.sh", `set -eu
+mkdir -p outputs
+echo train >> "$HOME/starts"
+printf 'weights-%s' "`+key+`$(cat seed)" > 'outputs/best model.pt'
+printf 'metrics-%s' "$(cat seed)" > outputs/metrics`)
+        out := invoke(train, "run", "-q", "--target", "lab", "--job-key", key, "--", "sh", "train.sh")
+        id := strings.TrimSuffix(out, "\n")
+        if len(id) != 26 || !strings.HasPrefix(id, "r_") || out != id+"\n" {
+            t.Fatalf("unexpected receipt %q", out)
+        }
+        ids[key] = id
+    }
+    if ids["a"] == ids["b"] || queueCLI(t, home, "list").Status.Queued != 2 {
+        t.Fatal(ids)
+    }
+    if code, out := cli(t, home, "path", ids["a"], "train.sh", "--json"); code != 1 || !bytes.Contains(out, []byte("OUTPUT_UNCONFIRMED")) {
+        t.Fatal(code, string(out))
+    }
+    queueCLI(t, home, "resume")
+    if code, out := cli(t, home, "machine", "add", "lab", "--replace", "--ssh", "ssh -p 9 nobody@127.0.0.1", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    sourceFile(t, eval, "loaf.toml", "[outputs]\npaths=['scores']\n")
+    sourceFile(t, eval, "eval.sh", `set -eu
+test "$CUDA_VISIBLE_DEVICES" = 0
+echo eval >> "$HOME/starts"
+mkdir scores
+sed 's/^weights-/score-/' "$1" > scores/result`)
+    for _, key := range []string{"a", "b"} {
+        id := ids[key]
+        finished := runCLI(t, home, "wait", id, "--timeout", "20s", "--json")
+        if finished.Status != "succeeded" || finished.WorkDir != finished.RemoteDir+"/runs/"+id+"/work" {
+            t.Fatal(finished)
+        }
+        metrics := pullCLI(t, home, 0, id, "--path", "outputs/metrics", "--json")
+        want := key + strings.ToUpper(key)
+        if b, err := os.ReadFile(filepath.Join(metrics.Destination, "outputs", "metrics")); err != nil || string(b) != "metrics-"+strings.ToUpper(key) {
+            t.Fatal(string(b), err)
+        }
+        file := invoke(eval, "path", id, model)
+        if file != finished.WorkDir+"/"+model+"\n" {
+            t.Fatal(file)
+        }
+        out := invoke(eval, "run", "--on-run", id, "--job-key", key, "--priority", "0", "--pull", "--json", "--", "sh", "eval.sh", strings.TrimSuffix(file, "\n"))
+        var result struct{ Data execution.View }
+        if json.Unmarshal([]byte(out), &result) != nil || result.Data.Status != "succeeded" || result.Data.Pull == nil || result.Data.ID == id || result.Data.RemoteDir == finished.RemoteDir {
+            t.Fatal(out)
+        }
+        if b, err := os.ReadFile(filepath.Join(result.Data.Pull.Destination, "scores", "result")); err != nil || string(b) != "score-"+want {
+            t.Fatal(string(b), err)
+        }
+        if _, err := os.Stat(filepath.Join(metrics.Destination, model)); !os.IsNotExist(err) {
+            t.Fatal("downloaded weights", err)
+        }
+    }
+    f.shell(`test "$(grep -c train "$HOME/starts")" -eq 2 && test "$(grep -c eval "$HOME/starts")" -eq 2`)
+    if code, out := cli(t, home, "clean", ids["a"], "--yes", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    if code, out := cli(t, home, "path", ids["a"], model, "--json"); code != 1 || !bytes.Contains(out, []byte("RUN_CLEANED")) {
+        t.Fatal(code, string(out))
+    }
+    if code, out := cli(t, home, "run", "--on-run", ids["a"], "--json", "--", "true"); code != 1 || !bytes.Contains(out, []byte("RUN_CLEANED")) {
+        t.Fatal(code, string(out))
+    }
+    if got := invoke(eval, "path", ids["b"], model); !strings.Contains(got, ids["b"]) {
+        t.Fatal(got)
+    }
+}

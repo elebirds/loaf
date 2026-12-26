@@ -46,6 +46,14 @@ loaf machine ssh-config --write
 
 第一次提交需要传输内置程序和项目文件，后续只更新远端缓存。每次运行都有独立副本，再次提交不会改写旧任务的代码。同一项目并发提交会等待前一次同步和复制完成。要让多个项目轮流使用机器，启用[机器队列](async.md)。
 
+### 在脚本中获取任务 ID
+
+```bash
+id=$(loaf run -q -- python3 train.py) && loaf wait "$id" --json
+```
+
+后台提交时，`-q`（`--quiet`）会在队列或运行器确认接收后，只向标准输出写一行任务 ID。进度写入标准错误。提交失败时标准输出为空，已知 ID 和恢复提示写入标准错误。重试前先查原 ID。需要结构化错误信息时用 `run --json`。`-q` 不能与 `--json`、`--wait`、`--pull` 或 `--dry-run` 同用。
+
 ### 试跑随包示例
 
 进入源码或发行包的 [examples/script](../../examples/script) 目录。这里的 `loaf.toml` 默认用 `EXPERIMENT_NAME=baseline` 运行 `train.sh`。下面的命令只为这次运行改名，下载后可以在 `outputs/experiment.txt` 中看到 `trial`。

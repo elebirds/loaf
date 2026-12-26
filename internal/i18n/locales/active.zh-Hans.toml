@@ -1370,6 +1370,12 @@ other = "使用 --into 指定下载目录时，请同时指定 --pull。"
 [pull_into_invalid]
 other = "--into 需要非空目录路径，不能包含换行或 NUL。"
 
+[flag_run_quiet]
+other = "后台提交成功时，标准输出只写已接收的任务 ID。"
+
+[run_quiet_conflict]
+other = "-q 仅适用于后台提交，不能与 --json、--dry-run、--wait 或 --pull 同用。"
+
 [flag_on_run]
 other = "本次将当前项目提交到指定任务的原机器，不能和 --target 同用。"
 

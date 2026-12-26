@@ -19,6 +19,8 @@ Put environment setup in a project script such as `loaf run --target gpu -- bash
 
 ## Hand off a long run
 
+For shell scripts needing just an accepted ID, use `id=$(loaf run -q -- python3 train.py)` and check the exit code. For structured recovery, choose `--json` at submission time. Never repeat a submission to obtain a different output format.
+
 Save the session and full `data.run_id` as soon as submission returns. From the same local state, let the host wait in the background with `loaf wait ID --pull --json`. Results go to the original project's `loaf-results/ID/`. Suspend model work. Resume only the matching session. The host must remain available to download files. No model polling is needed.
 
 Use `loaf queue --target gpu --json` for live machine work. Match `requests[]` by run ID. Bare `status` shows local project history. A key is scoped to the original project. A full ID works across directories in the same local state for status, logs, wait, path, pull, stop and clean. `wait ID --timeout 30m` limits observation. `run --max-runtime 2h` limits actual execution.

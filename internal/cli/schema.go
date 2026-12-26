@@ -91,6 +91,7 @@ type uploadCommand struct {
 }
 
 type runCommand struct {
+    Quiet         bool           `short:"q" help:"flag_run_quiet" conflicts-with:"--json --dry-run --wait --pull" ux-group:"common"`
     OnRun         *string        `help:"flag_on_run" value-type:"run-id" conflicts-with:"--target" ux-group:"common"`
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
     ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`

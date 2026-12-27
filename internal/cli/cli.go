@@ -46,14 +46,13 @@ type errorView struct {
     Message           string          `json:"message"`
     Hint              string          `json:"hint,omitempty"`
     Detail            string          `json:"detail,omitempty"`
-    ProviderCode      string          `json:"provider_code,omitempty"`
     AuthStage         string          `json:"auth_stage,omitempty"`
-    HTTPStatus        int             `json:"http_status,omitempty"`
     Stage             string          `json:"stage,omitempty"`
     ExpectedVersion   string          `json:"expected_version,omitempty"`
     ActualVersion     string          `json:"actual_version,omitempty"`
     BlockingRequestID string          `json:"blocking_request_id,omitempty"`
     ExistingRunID     string          `json:"existing_run_id,omitempty"`
+    cloud.ProviderDiagnostic
 }
 
 type envelope struct {
@@ -225,8 +224,14 @@ func (p *presenter) error(err error) *errorView {
             view.HelpCommand = append([]string{"loaf", "help"}, strings.Fields(p.command)...)
         }
     }
-    view.ProviderCode, _ = f.Params["ProviderCode"].(string)
-    view.HTTPStatus, _ = f.Params["HTTPStatus"].(int)
+    view.ProviderDiagnostic = cloud.Diagnostic(err)
+    // JSON also reports Loaf's fallback code for failures without a provider code.
+    if p.json && view.ProviderCode == "" {
+        view.ProviderCode, _ = f.Params["ProviderCode"].(string)
+    }
+    if view.HTTPStatus == 0 {
+        view.HTTPStatus, _ = f.Params["HTTPStatus"].(int)
+    }
     view.AuthStage, _ = f.Params["AuthStage"].(string)
     view.BlockingRequestID, _ = f.Params["BlockingRequestID"].(string)
     if f.Code == "JOB_KEY_EXISTS" {
@@ -362,6 +367,7 @@ func (p *presenter) finish(data any, err error) int {
     }
     if view != nil {
         fmt.Fprintln(p.err, view.Message)
+        printProviderDiagnostic(p.err, view.ProviderDiagnostic, p.locale)
         if view.Location != nil {
             location := view.Location.File
             if view.Location.Line > 0 {

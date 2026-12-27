@@ -134,6 +134,21 @@ func TestCloudAcquireBindsOneResourceAndUsesFrozenIdentity(t *testing.T) {
     }
 }
 
+func TestCloudInfoProviderCodeDoesNotClassifyTransport(t *testing.T) {
+    o, p := cloudFixture(t)
+    p.getError = &cloud.APIError{Code: "PROVIDER_REJECTED", RawCode: "TRANSPORT", RawMessage: "message from provider", HTTPStatus: 200}
+    code, out, diagnostic := run(t, o, "cloud", "info", "pro-existing", "--json")
+    var result envelope
+    if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error == nil ||
+        result.Error.Code != "CLOUD_FAILED" || result.Error.FailureKind != "cloud_api" || result.Error.ProviderCode != "TRANSPORT" {
+        t.Fatal(code, out, diagnostic)
+    }
+    code, out, diagnostic = run(t, o, "cloud", "info", "pro-existing")
+    if code != 1 || !strings.Contains(diagnostic, "message from provider") {
+        t.Fatal(code, out, diagnostic)
+    }
+}
+
 func TestCloudUnknownAcquisitionReturnsReceiptAndExitThree(t *testing.T) {
     o, p := cloudFixture(t)
     p.createError = &cloud.APIError{Code: "TRANSPORT", Unconfirmed: true}

@@ -281,12 +281,30 @@ type InventoryPage struct {
     ObservedAt time.Time `json:"observed_at"`
 }
 
-// APIError deliberately carries no response body, request token or password.
+// ProviderDiagnostic is the provider's explanation for the local caller.
+// Keep it separate from the codes used for retry and billing decisions.
+type ProviderDiagnostic struct {
+    ProviderCode    string `json:"provider_code,omitempty"`
+    ProviderMessage string `json:"provider_message,omitempty"`
+    HTTPStatus      int    `json:"http_status,omitempty"`
+}
+
+func Diagnostic(err error) ProviderDiagnostic {
+    var api *APIError
+    if !errors.As(err, &api) {
+        return ProviderDiagnostic{}
+    }
+    return ProviderDiagnostic{api.RawCode, api.RawMessage, api.HTTPStatus}
+}
+
+// APIError carries selected error fields, never the response body.
 // Only a confirmed mapped NoStock permits retrying an allocation. A proven
 // pre-mutation read failure can instead resume monitoring without replaying one.
 type APIError struct {
     BeforeMutation bool
     Code           string
+    RawCode        string
+    RawMessage     string
     AuthStage      string
     HTTPStatus     int
     RetryAfter     time.Duration

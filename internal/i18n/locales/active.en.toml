@@ -692,6 +692,9 @@ other = "The cloud operation is unconfirmed. A resource may exist or billing may
 [cloud_unrecognized_response]
 other = "The provider returned an unrecognized error. Loaf cannot confirm whether the operation took effect."
 
+[cloud_provider_error]
+other = "Provider error"
+
 [cloud_auth_required]
 other = "Cloud credentials are missing, expired or unauthorized. Reauthenticate with cloud login <account>, or check the explicit environment-token reference."
 

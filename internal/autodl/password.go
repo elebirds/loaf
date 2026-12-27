@@ -15,7 +15,7 @@ import (
 func loginError(err error) error {
     var api *cloud.APIError
     if errors.As(err, &api) && (api.Code == "PROVIDER_REJECTED" || api.Code == "AUTH_REQUIRED") {
-        return &cloud.APIError{Code: "AUTH_FAILED", HTTPStatus: api.HTTPStatus}
+        return &cloud.APIError{Code: "AUTH_FAILED", HTTPStatus: api.HTTPStatus, RawCode: api.RawCode, RawMessage: api.RawMessage}
     }
     return err
 }

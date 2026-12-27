@@ -241,6 +241,26 @@ func stockWaitLabel(l *i18n.Localizer, wait string) string {
     }
 }
 
+func printProviderDiagnostic(out io.Writer, d cloud.ProviderDiagnostic, l *i18n.Localizer) {
+    if d == (cloud.ProviderDiagnostic{}) {
+        return
+    }
+    parts := []string{l.Text("cloud_provider_error")}
+    if d.HTTPStatus != 0 {
+        parts = append(parts, fmt.Sprintf("HTTP %d", d.HTTPStatus))
+    }
+    for _, text := range []string{d.ProviderCode, d.ProviderMessage} {
+        if text == "" {
+            continue
+        }
+        if !displayableCommandWord(text) {
+            text = strconv.Quote(text)
+        }
+        parts = append(parts, text)
+    }
+    fmt.Fprintln(out, strings.Join(parts, " · "))
+}
+
 // finishCloud renders concise human results for mutating cloud lifecycle calls.
 func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     switch p.command {
@@ -276,6 +296,7 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         }
         var b strings.Builder
         fmt.Fprintln(&b, title)
+        printProviderDiagnostic(&b, e.ProviderDiagnostic, l)
         if p.cloudContext != nil {
             if scope := cloudScopeLine(l, p.cloudContext.Account, r.Product, p.cloudContext.Target); scope != "" {
                 fmt.Fprintln(&b, scope)
@@ -431,6 +452,9 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
     }
     var b strings.Builder
     fmt.Fprintln(&b, title)
+    if e != nil {
+        printProviderDiagnostic(&b, e.ProviderDiagnostic, l)
+    }
     if scope := cloudScopeLine(l, account, product, target); scope != "" {
         fmt.Fprintln(&b, scope)
     }
@@ -716,6 +740,7 @@ func printCloud(out io.Writer, data any, l *i18n.Localizer) bool {
         if r.ID != "" {
             fmt.Fprintf(out, "%s  %s  %s\n", r.ID, r.Operation, l.TextOrFallback("cloud_status_"+r.Status, r.Status))
         }
+        printProviderDiagnostic(out, r.ProviderDiagnostic, l)
         if r.Instance != nil {
             printCloud(out, *r.Instance, l)
         }

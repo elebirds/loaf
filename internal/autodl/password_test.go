@@ -115,7 +115,8 @@ func TestPasswordChallengeAndRejectionAreNeverReplayed(t *testing.T) {
     })
     _, err := f.Login(context.Background(), cloud.LoginInput{Username: "student@master", Digest: strings.Repeat("a", 40)})
     var api *cloud.APIError
-    if !errors.As(err, &api) || api.Code != "AUTH_FAILED" || calls != 1 || strings.Contains(err.Error(), "password-secret") {
+    if !errors.As(err, &api) || api.Code != "AUTH_FAILED" || calls != 1 || strings.Contains(err.Error(), "password-secret") ||
+        api.RawCode != "AccountPasswordIsWrong" || api.RawMessage != "password-secret" {
         t.Fatal(err, calls)
     }
 }

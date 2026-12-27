@@ -152,9 +152,11 @@ func TestCloudAcquireBindingFailureEndsWithOriginalRequest(t *testing.T) {
 
 type uncertainAcquisitionCloud struct{ *uxCloud }
 
+const orderMessage = "主机暂不可用 token=fixture\n\x1b[31m请稍后再试"
+
 func (p *uncertainAcquisitionCloud) Create(context.Context, cloud.Plan, *cloud.Offer) (cloud.Ref, error) {
     p.creates++
-    return cloud.Ref{}, &cloud.APIError{Code: "PROVIDER_REJECTED", HTTPStatus: 200, Unconfirmed: true}
+    return cloud.Ref{}, &cloud.APIError{Code: "PROVIDER_REJECTED", RawCode: "OrderFailed", RawMessage: orderMessage, HTTPStatus: 200, Unconfirmed: true}
 }
 
 func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
@@ -165,6 +167,7 @@ func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
     o.In = strings.NewReader("yes\n")
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--lang=en", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
     if code != 3 || provider.creates != 1 || !strings.Contains(out, "loaf cloud requests c_") || strings.Contains(diagnostic, "Try connecting again") ||
+        !strings.Contains(out, "Provider error · HTTP 200 · OrderFailed") || !strings.Contains(out, "token=fixture\\n\\x1b[31m") || strings.Contains(out, "\x1b[31m") ||
         !strings.Contains(out, "unrecognized") || !strings.Contains(out, "loaf cloud list --account main --product standard") {
         t.Fatal(code, out, diagnostic, provider.creates)
     }
@@ -182,7 +185,7 @@ func TestCloudAcquireBlockedByOlderRequestLinksDirectlyToIt(t *testing.T) {
     if code != 3 || diagnostic != "" || json.Unmarshal([]byte(out), &first) != nil ||
         first.Context == nil || first.Context.RequestID == "" || first.Error == nil || first.Error.Code != "CLOUD_UNCONFIRMED" ||
         first.Error.BlockingRequestID != "" || strings.Contains(out, "blocking_request_id") ||
-        first.Error.ProviderCode != "PROVIDER_REJECTED" || first.Error.HTTPStatus != 200 ||
+        first.Error.ProviderCode != "OrderFailed" || first.Error.ProviderMessage != orderMessage || first.Error.HTTPStatus != 200 ||
         !strings.Contains(first.Error.Message, "无法识别") || len(first.NextActions) != 2 {
         t.Fatal(code, out, diagnostic)
     }
@@ -208,8 +211,14 @@ func TestCloudAcquireBlockedByOlderRequestLinksDirectlyToIt(t *testing.T) {
         t.Fatal(code, out, diagnostic, provider.creates)
     }
     code, out, diagnostic = run(t, o, append(action.Command[1:], "--json")...)
-    if code != 0 || diagnostic != "" || !strings.Contains(out, `"status":"uncertain"`) {
+    var saved struct{ Data cloud.Receipt }
+    if code != 0 || diagnostic != "" || json.Unmarshal([]byte(out), &saved) != nil || saved.Data.Status != "uncertain" ||
+        saved.Data.ProviderDiagnostic != first.Error.ProviderDiagnostic {
         t.Fatal("recovery action did not read the original request", code, out, diagnostic)
+    }
+    code, out, diagnostic = run(t, o, "cloud", "requests", id, "--lang=zh-Hans")
+    if code != 0 || !strings.Contains(out, "平台错误 · HTTP 200 · OrderFailed") || !strings.Contains(out, "主机暂不可用") || provider.creates != 1 {
+        t.Fatal(code, out, diagnostic, provider.creates)
     }
 }
 
@@ -221,8 +230,12 @@ func TestCloudAcquireWebhookOverridesAndDisablesWithoutPrintingURL(t *testing.T)
     received := make(chan delivery, 4)
     server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
         var payload webhook.Payload
-        if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&payload) != nil {
+        var raw json.RawMessage
+        if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&raw) != nil || json.Unmarshal(raw, &payload) != nil {
             t.Error("expected POST with acquisition payload")
+        }
+        if strings.Contains(string(raw), "OrderFailed") || strings.Contains(string(raw), "token=fixture") {
+            t.Error("webhook included local provider diagnostics")
         }
         received <- delivery{r.URL.Path, payload}
         w.WriteHeader(http.StatusNoContent)
@@ -255,6 +268,16 @@ func TestCloudAcquireWebhookOverridesAndDisablesWithoutPrintingURL(t *testing.T)
     code, out, stderr = acquire("muted", "--webhook=")
     if code != 0 || stderr != "" || provider.creates != 2 || len(received) != 0 {
         t.Fatal(code, out, stderr, provider.creates)
+    }
+    o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) {
+        return &uncertainAcquisitionCloud{provider}, nil
+    }
+    code, out, stderr = acquire("failed", "--webhook", url)
+    if code != 3 || !strings.Contains(out, "OrderFailed") || len(received) != 1 {
+        t.Fatal(code, out, stderr)
+    }
+    if got := <-received; got.Event != "cloud.acquire.failed" || got.Reason != "CLOUD_UNCONFIRMED" {
+        t.Fatal(got)
     }
 }
 

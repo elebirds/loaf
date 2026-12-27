@@ -135,7 +135,7 @@ loaf cloud list --account ACCOUNT --product PRODUCT --limit 1000 --json
 loaf cloud reconcile REQUEST --instance INSTANCE --json
 ```
 
-- For AutoDL, `error.provider_code=PROVIDER_REJECTED` with `CLOUD_UNCONFIRMED` means Loaf received an unrecognized error. Billing may still have started. Use the original account and product, check `data.complete` and compare instance IDs. A missing instance in one listing cannot prove the order failed.
+- AutoDL can return a business error with HTTP 200. Check `error.provider_code` and `error.provider_message` or read the same fields under `data` in the saved receipt. If Loaf reports `CLOUD_UNCONFIRMED`, billing may still have started. Use the original account and product, check `data.complete` and compare instance IDs. A missing instance in one listing cannot prove the order failed.
 - An unresolved order can block another purchase on that account. An uncertain power or release request can block changes to that instance.
 - `created` reserves the alias until binding or release. Continue with `loaf cloud bind --request REQUEST --json`. For an authorized release use the receipt's instance ID, account and product. The old alias may point elsewhere. If someone already released it outside Loaf, `loaf cloud reconcile REQUEST --json` checks whether it still exists.
 - For a pending disk, power, timer or release operation, use its own `cloud reconcile REQUEST`. Verify the outcome before any further mutation.

@@ -20,9 +20,10 @@ import (
     "github.com/elebirds/loaf/internal/state/db"
 )
 
-// Receipt is a minimal write-ahead intent and current result. It contains no
-// token/password, raw API responses, training state machine, or event history.
+// Receipt keeps the intent and the last attempt's result, including any
+// provider diagnostic. It contains no response body or event history.
 type Receipt struct {
+    ProviderDiagnostic
     FormatVersion      int             `json:"format_version"`
     ID                 string          `json:"request_id"`
     Shutdown           *ShutdownResult `json:"shutdown,omitempty"`
@@ -133,6 +134,14 @@ func (s Receipts) New(r Receipt) (Receipt, error) {
     }
     r.ID, r.FormatVersion = "c_"+hex.EncodeToString(id[:]), 1
     return r, nil
+}
+
+// A retry has no provider response yet, even if the last attempt was rejected.
+func (s Receipts) beginAttempt(r *Receipt) error {
+    r.Attempts++
+    r.Status = "intent"
+    r.ProviderDiagnostic = ProviderDiagnostic{}
+    return s.Save(*r)
 }
 
 func isSettledReceiptStatus(status string) bool {

@@ -272,7 +272,7 @@ func (a *api) check(ref cloud.Ref) error {
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // request preserves ambiguity on every mutating transport or server failure.
-// It exposes only an allowlisted code, never arbitrary provider diagnostics.
+// Only recognized codes affect policy. The local caller also gets the original error.
 // When a saved session with a stored SHA-1 digest encounters 401/TokenExpired,
 // it refreshes once transparently and retries the rejected request once.
 func (a *api) request(ctx context.Context, method, path string, body any, mutation bool) (json.RawMessage, error) {
@@ -329,8 +329,10 @@ func (a *api) requestOnce(ctx context.Context, method, path string, body any, mu
         return nil, false, failure
     }
     var envelope struct {
-        Code string          `json:"code"`
-        Data json.RawMessage `json:"data"`
+        Code    string          `json:"code"`
+        Msg     json.RawMessage `json:"msg"`
+        Message json.RawMessage `json:"message"`
+        Data    json.RawMessage `json:"data"`
     }
     if json.Unmarshal(raw, &envelope) != nil {
         if response.StatusCode == 401 {
@@ -339,6 +341,14 @@ func (a *api) requestOnce(ctx context.Context, method, path string, body any, mu
             return nil, true, failure
         }
         return nil, false, failure
+    }
+    if envelope.Code != "Success" {
+        failure.RawCode = envelope.Code
+        // Optional diagnostic fields must never affect response classification.
+        _ = json.Unmarshal(envelope.Msg, &failure.RawMessage)
+        if failure.RawMessage == "" {
+            _ = json.Unmarshal(envelope.Message, &failure.RawMessage)
+        }
     }
     if response.StatusCode < 200 || response.StatusCode >= 300 {
         if response.StatusCode == 401 || response.StatusCode == 403 {
@@ -532,7 +542,7 @@ func (a *api) listedInstance(ctx context.Context, ref cloud.Ref) (object, error)
 func mapInstanceNotFound(err error) error {
     var api *cloud.APIError
     if errors.As(err, &api) && (api.HTTPStatus == http.StatusNotFound || api.Code == "INSTANCE_NOT_FOUND") {
-        return &cloud.APIError{Code: "INSTANCE_NOT_FOUND", HTTPStatus: api.HTTPStatus}
+        return &cloud.APIError{Code: "INSTANCE_NOT_FOUND", HTTPStatus: api.HTTPStatus, RawCode: api.RawCode, RawMessage: api.RawMessage}
     }
     return err
 }

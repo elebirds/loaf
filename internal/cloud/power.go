@@ -41,12 +41,11 @@ func (s *Service) applyInstance(r *Receipt, observeFor time.Duration, send func(
         }
     }
     r.Deadline = time.Now().UTC().Add(observeFor)
-    r.Status = "intent"
-    r.Attempts++
-    if err := s.Receipts.Save(*r); err != nil {
+    if err := s.Receipts.beginAttempt(r); err != nil {
         return err
     }
     err := send()
+    r.ProviderDiagnostic = Diagnostic(err)
     if err == nil && observeFor > 0 {
         r.Deadline = time.Now().UTC().Add(observeFor)
     }

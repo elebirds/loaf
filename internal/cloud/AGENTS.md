@@ -26,8 +26,10 @@ authorization.
   credential store and API. Never substitute another store, product or auth
   backend. Resolve existing receipts and runs with their saved identities even
   after defaults change or an alias is rebound. Keep secrets out of TOML and
-  output. Bound HTTP responses, verify TLS, restrict redirects and keep raw
-  provider errors private.
+  output. Bound HTTP responses, verify TLS and restrict redirects. Preserve
+  provider error codes and messages verbatim in local results and receipts.
+  Keep response bodies, headers and unrelated fields out of diagnostics.
+  Send only Loaf's error classification to webhooks.
 - Persist intent before paid or destructive mutations. Requote the selected
   offer just before creation without rescanning the inventory. Only confirmed
   no-stock rejection permits another allocation attempt within the plan.

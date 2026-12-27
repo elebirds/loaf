@@ -123,7 +123,11 @@ func TestAcquireRetriesOnlyConfirmedNoStock(t *testing.T) {
     }
     p.create = func() (Ref, error) {
         if p.creates == 1 {
-            return Ref{}, &APIError{Code: "NO_STOCK", NoStock: true, RetryAfter: 35 * time.Second}
+            return Ref{}, &APIError{Code: "NO_STOCK", RawCode: "NoStock", RawMessage: "sold out", HTTPStatus: 200, NoStock: true, RetryAfter: 35 * time.Second}
+        }
+        rows, err := s.Receipts.List()
+        if err != nil || len(rows) != 1 || rows[0].Status != "intent" || rows[0].ProviderDiagnostic != (ProviderDiagnostic{}) {
+            t.Fatal("new attempt retained the previous rejection", rows, err)
         }
         return Ref{Provider: "autodl", Product: "pro", Account: "demo", ID: "pro-only-one"}, nil
     }
@@ -135,8 +139,21 @@ func TestAcquireRetriesOnlyConfirmedNoStock(t *testing.T) {
         t.Fatal(err)
     }
     saved, _ := s.Receipts.Load(r.ID)
-    if saved.Status != "ready" {
+    if saved.Status != "ready" || saved.ProviderDiagnostic != (ProviderDiagnostic{}) {
         t.Fatal(saved)
+    }
+}
+
+func TestAcquireNoWaitPreservesRejection(t *testing.T) {
+    p := &fakeProvider{}
+    s, in := serviceFixture(t, p)
+    p.create = func() (Ref, error) {
+        return Ref{}, &APIError{Code: "NO_STOCK", NoStock: true, RawCode: "GPUStockNotEnough", RawMessage: "sold out", HTTPStatus: 200}
+    }
+    r, err := s.Acquire(t.Context(), in, nil)
+    if errorCode(err) != "NO_MATCH" || p.creates != 1 || r.Status != "no_stock" ||
+        r.ProviderCode != "GPUStockNotEnough" || r.ProviderDiagnostic != Diagnostic(err) {
+        t.Fatal(r, err, p.creates)
     }
 }
 
@@ -676,11 +693,15 @@ func TestPowerWithNoGPUAndNoStockCode(t *testing.T) {
         t.Fatalf("expected BAD_CONFIG for stop --no-gpu, got %v", err)
     }
     // Normal start hitting NO_STOCK returns fault code NO_STOCK and records no_stock receipt.
-    p.startErr = &APIError{Code: "NO_STOCK", NoStock: true}
+    p.startErr = &APIError{Code: "NO_STOCK", RawCode: "MachineGpuNumUpdateFailed", RawMessage: "库存不足", HTTPStatus: 200, NoStock: true}
     r, err = s.PowerWith(context.Background(), PowerInput{Binding: b, On: true})
     var f *fault.Error
     if !errors.As(err, &f) || f.Code != "NO_STOCK" || r.Status != "no_stock" {
         t.Fatalf("expected NO_STOCK fault and no_stock receipt, got r=%+v err=%v", r, err)
+    }
+    saved, err := s.Receipts.Load(r.ID)
+    if err != nil || saved.ProviderCode != "MachineGpuNumUpdateFailed" || saved.ProviderMessage != "库存不足" || saved.HTTPStatus != 200 {
+        t.Fatal(saved, err)
     }
 }
 

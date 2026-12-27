@@ -388,11 +388,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                                 }
                             }
                             model := candidateModel(cand)
-                            result.Attempts++
-                            result.Status = "intent"
                             result.OperationID = ""
                             result.Offer = selected
-                            if err := s.Receipts.Save(result); err != nil {
+                            if err := s.Receipts.beginAttempt(&result); err != nil {
                                 return err
                             }
                             if err := emitEvent(emit, Event{Type: "creating", RequestID: result.ID, GPUModel: model, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds()}); err != nil {
@@ -411,6 +409,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                                 return s.Receipts.Save(result)
                             }
                             ref, err := direct.CreateDirect(window, cand, result.ID, saveOp)
+                            result.ProviderDiagnostic = Diagnostic(err)
                             if err == nil {
                                 result.Instance = &ref
                                 result.Status = "created"
@@ -460,10 +459,8 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                         }
                         return nil
                     }
-                    result.Attempts++
-                    result.Status = "intent"
                     result.Offer = selected
-                    if err := s.Receipts.Save(result); err != nil {
+                    if err := s.Receipts.beginAttempt(&result); err != nil {
                         return err
                     }
                     if err := emitEvent(emit, Event{Type: "creating", RequestID: result.ID, PollCount: polls, Attempts: result.Attempts, ElapsedMS: time.Since(now).Milliseconds()}); err != nil {
@@ -480,6 +477,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     } else {
                         ref, err = p.Create(window, in.Plan, selected)
                     }
+                    result.ProviderDiagnostic = Diagnostic(err)
                     if err == nil {
                         result.Instance = &ref
                         result.Status = "created"
@@ -528,7 +526,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 if isDirect && readErr != nil {
                     return readErr
                 }
-                return fault.New("NO_MATCH", "cloud_no_match", nil)
+                return fault.Wrap("NO_MATCH", "cloud_no_match", readErr)
             }
             delay := pollDelayCapped(interval, failures, readErr, wait == UntilCanceled, maxBackoff)
             next := time.Now().Add(delay).UTC()
@@ -611,18 +609,17 @@ func (s *Service) Release(ctx context.Context, b Binding) (Receipt, error) {
             Settings:  b.Settings,
             CreatedAt: now,
             Deadline:  now,
-            Status:    "intent",
-            Attempts:  1,
             Instance:  &b.Ref,
         })
         if err != nil {
             return err
         }
-        if err := s.Receipts.Save(result); err != nil {
+        if err := s.Receipts.beginAttempt(&result); err != nil {
             return err
         }
         err = releaser.Release(ctx, b.Ref)
         if err != nil {
+            result.ProviderDiagnostic = Diagnostic(err)
             result.Status = "uncertain"
             var api *APIError
             if errors.As(err, &api) && !api.Unconfirmed {
@@ -706,6 +703,7 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
                 if status.Err != nil {
                     var api *APIError
                     if errors.As(status.Err, &api) && !api.Unconfirmed {
+                        r.ProviderDiagnostic = Diagnostic(status.Err)
                         r.Status = "rejected"
                         if api.NoStock {
                             r.Status = "no_stock"

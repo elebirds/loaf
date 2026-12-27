@@ -692,6 +692,9 @@ other = "云操作结果未确认，实例可能已经创建或开始计费。"
 [cloud_unrecognized_response]
 other = "平台返回了 Loaf 无法识别的错误，操作是否生效仍待核实。"
 
+[cloud_provider_error]
+other = "平台错误"
+
 [cloud_auth_required]
 other = "云凭据缺失、过期或权限不足。请用 cloud login <账号> 重新认证，或检查显式配置的环境令牌引用。"
 

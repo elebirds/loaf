@@ -135,7 +135,7 @@ loaf cloud list --account ACCOUNT --product PRODUCT --limit 1000 --json
 loaf cloud reconcile REQUEST --instance INSTANCE --json
 ```
 
-- AutoDL 返回 `CLOUD_UNCONFIRMED` 且 `error.provider_code=PROVIDER_REJECTED` 时，说明 Loaf 收到了无法识别的平台错误，仍有可能已开始计费。用原账号和产品查询，检查 `data.complete` 并比对实例 ID。单次列表中没有新实例不足以证明创建失败。
+- AutoDL 可能在 HTTP 200 响应中返回业务错误。查看 `error.provider_code` 和 `error.provider_message`，也可在原请求收据的 `data` 中查看同名字段。若 Loaf 报告 `CLOUD_UNCONFIRMED`，仍有可能已开始计费。用原账号和产品查询，检查 `data.complete` 并比对实例 ID。单次列表中没有新实例不足以证明创建失败。
 - 下单结果不明时，同一账号再次下单可能被阻止。电源或释放请求不明时，受影响的是该实例后续的变更。
 - `created` 表示实例已创建，绑定或释放前会保留这个别名。用 `loaf cloud bind --request REQUEST --json` 续连。若已获授权销毁，使用收据上的实例 ID、账号和产品，旧别名可能仍指向其他机器。若已在平台销毁，用 `loaf cloud reconcile REQUEST --json` 核实实例是否仍存在。
 - 磁盘、电源、定时或释放操作待确认时，对各自的请求执行 `cloud reconcile REQUEST`，核实后再做变更。

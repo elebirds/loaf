@@ -324,14 +324,16 @@ func TestFailuresDoNotExposeBodiesOrReplayMutations(t *testing.T) {
     for _, tc := range []struct {
         status               int
         body                 string
+        rawCode, rawMessage  string
         unconfirmed, noStock bool
     }{
-        {500, `{"code":"Success","data":"made"}`, true, false},
-        {200, `{"code":"Success","data":{}}`, true, false},
-        {200, `{"code":"SomethingUnexpected","msg":"fixture-token SSH-secret"}`, true, false},
-        {200, `{"code":"NoStock","data":null}`, false, true},
-        {200, `{"code":"MachineGpuNumUpdateFailed","data":null}`, false, true},
-        {401, `{"code":"InvalidToken","msg":"fixture-token"}`, false, false},
+        {500, `{"code":"Success","data":"made"}`, "", "", true, false},
+        {200, `{"code":"Success","data":{}}`, "", "", true, false},
+        {200, `{"code":"SomethingUnexpected","msg":" fixture-token SSH-secret ","message":"ignored","data":{"token":"private"}}`, "SomethingUnexpected", " fixture-token SSH-secret ", true, false},
+        {503, `{"code":"Busy","message":"稍后重试"}`, "Busy", "稍后重试", true, false},
+        {200, `{"code":"NoStock","msg":{"private":"object"}}`, "NoStock", "", false, true},
+        {200, `{"code":"MachineGpuNumUpdateFailed","msg":"库存不足"}`, "MachineGpuNumUpdateFailed", "库存不足", false, true},
+        {401, `{"code":"InvalidToken","msg":"fixture-token"}`, "InvalidToken", "fixture-token", false, false},
     } {
         calls := 0
         f := factory(t, func(*http.Request) *http.Response { calls++; return response(tc.status, tc.body) })
@@ -343,6 +345,10 @@ func TestFailuresDoNotExposeBodiesOrReplayMutations(t *testing.T) {
         var api *cloud.APIError
         if !errors.As(err, &api) || api.Unconfirmed != tc.unconfirmed || api.NoStock != tc.noStock || calls != 1 || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "fixture-token") {
             t.Fatal(tc, err, calls)
+        }
+        got := cloud.Diagnostic(cloud.Failure(err))
+        if got.ProviderCode != tc.rawCode || got.ProviderMessage != tc.rawMessage || got.HTTPStatus != api.HTTPStatus {
+            t.Fatal(tc, got)
         }
     }
 }

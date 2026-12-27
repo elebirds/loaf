@@ -138,7 +138,8 @@ func TestCloudUnknownAcquisitionReturnsReceiptAndExitThree(t *testing.T) {
     o, p := cloudFixture(t)
     p.createError = &cloud.APIError{Code: "TRANSPORT", Unconfirmed: true}
     code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec", "--cuda-from", "118", "--allow-unquoted", "--yes", "--json")
-    if code != 3 || diagnostic != "" || !strings.Contains(out, "CLOUD_UNCONFIRMED") || p.creates != 1 {
+    if code != 3 || diagnostic != "" || !strings.Contains(out, "CLOUD_UNCONFIRMED") || p.creates != 1 ||
+        !strings.Contains(out, `"provider_code":"TRANSPORT"`) || strings.Contains(out, "unrecognized") {
         t.Fatal(code, out, diagnostic)
     }
     var e struct{ Data cloud.Receipt }

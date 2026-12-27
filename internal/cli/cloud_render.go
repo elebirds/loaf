@@ -396,6 +396,9 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         }
     case receipt != nil && (receipt.Status == "uncertain" || receipt.Status == "intent"):
         title = l.Text("cloud_ui_result_uncertain")
+        if e != nil && e.Code == "CLOUD_UNCONFIRMED" {
+            title = e.Message
+        }
         body = l.Text("cloud_ui_check_console")
     case ref != nil:
         title = l.Text("cloud_ui_result_bind")

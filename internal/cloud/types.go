@@ -381,6 +381,9 @@ func Failure(err error) error {
         }
     }
     if f.Code == "CLOUD_UNCONFIRMED" {
+        if hasAPI && api.Unconfirmed && api.Code == "PROVIDER_REJECTED" {
+            f.Message = "cloud_unrecognized_response"
+        }
         f.Hint = "cloud_reconcile_hint"
     }
     return f

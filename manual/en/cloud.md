@@ -64,7 +64,7 @@ loaf cloud acquire gpu --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --image IMAGE --wai
 
 `--wait 0s` tries once, a duration sets a limit, and `--wait forever` requires a price cap. Interrupting the wait leaves any instance already created in place. If you missed the response, [check the request](#recover-the-same-request) before trying again.
 
-AutoDL polling defaults to 2 seconds, minimum 1 second, with backoff. To accept only one specific offer, use `--offer OFFER_ID --wait 0s` with a compute price cap. Loaf will not substitute another offer. With `--offer` or `--wait forever`, specifying disk capacity or expansion also requires `--max-storage-daily-price`.
+AutoDL polling defaults to 2 seconds, minimum 1 second, with backoff. For one specific offer, use `--offer OFFER_ID` with a compute price cap and omit `--wait`. Loaf tries that offer once. With `--offer` or `--wait forever`, specifying disk capacity or expansion also requires `--max-storage-daily-price`.
 
 Acquisition reports `cloud.acquire.ready` or `cloud.acquire.failed` from the foreground process using your [notification settings](async.md#optional-http-notifications). Use `--webhook URL` to select a destination or `--webhook ''` to skip notification for this call. A different URL never receives the saved endpoint's bearer token.
 
@@ -131,9 +131,11 @@ Keep the request, account, product and instance IDs. A lost response may mean bi
 
 ```bash
 loaf cloud requests REQUEST --json
+loaf cloud list --account ACCOUNT --product PRODUCT --limit 1000 --json
 loaf cloud reconcile REQUEST --instance INSTANCE --json
 ```
 
+- For AutoDL, `error.provider_code=PROVIDER_REJECTED` with `CLOUD_UNCONFIRMED` means Loaf received an unrecognized error. Billing may still have started. Use the original account and product, check `data.complete` and compare instance IDs. A missing instance in one listing cannot prove the order failed.
 - An unresolved order can block another purchase on that account. An uncertain power or release request can block changes to that instance.
 - `created` reserves the alias until binding or release. Continue with `loaf cloud bind --request REQUEST --json`. For an authorized release use the receipt's instance ID, account and product. The old alias may point elsewhere. If someone already released it outside Loaf, `loaf cloud reconcile REQUEST --json` checks whether it still exists.
 - For a pending disk, power, timer or release operation, use its own `cloud reconcile REQUEST`. Verify the outcome before any further mutation.

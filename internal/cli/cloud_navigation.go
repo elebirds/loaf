@@ -187,6 +187,9 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
             action("resume_binding", false, args...)
         } else {
             action("inspect_request", false, "cloud", "requests", context.RequestID)
+            if path == "cloud acquire" && receipt != nil && receipt.Status == "uncertain" && receipt.Instance == nil && receipt.Settings.Provider == "autodl" {
+                action("list_instances", false, "cloud", "list", "--account", receipt.Account, "--product", receipt.Plan.Product, "--limit", "1000")
+            }
         }
     } else if path != "cloud info" && context.InstanceID != "" && context.Stage != "released" && (f == nil || f.Code != "INSTANCE_RELEASED" && f.Code != "INSTANCE_NOT_FOUND") {
         args := []string{"cloud", "info", context.InstanceID, "--account", context.Account, "--product", context.Product}

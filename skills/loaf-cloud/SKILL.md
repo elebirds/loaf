@@ -31,7 +31,7 @@ A preview is offline. Remove `--dry-run` and add `-y` only for an authorized ord
 
 ## Recover the original operation
 
-Save request and instance IDs, including on failure. On exit 3 or `CLOUD_UNCONFIRMED` inspect `loaf cloud requests REQUEST --json`. Use `error.blocking_request_id` when present. Check provider state, then `cloud reconcile REQUEST --instance INSTANCE` if needed. Never repeat a purchase or declare `--no-instance` without verification and permission.
+Save request and instance IDs, including on failure. On exit 3 or `CLOUD_UNCONFIRMED` inspect `loaf cloud requests REQUEST --json`. Use `error.blocking_request_id` when present. For an uncertain AutoDL order, check the original account and product with the suggested `cloud list` command and `--json`. Check `data.complete` and compare instance IDs. If you identify the instance, use `cloud reconcile REQUEST --instance INSTANCE`. Never repeat a purchase or declare `--no-instance` without verification and permission.
 
 For a created instance you intend to keep, continue with `loaf cloud bind --request REQUEST --json`. Before an approved release, retrieve needed outputs and confirm the instance ID, account and product from the receipt. `loaf stop ID` affects only one run. Removing an alias leaves the instance in place.
 

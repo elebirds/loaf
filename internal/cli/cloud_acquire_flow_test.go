@@ -154,7 +154,7 @@ type uncertainAcquisitionCloud struct{ *uxCloud }
 
 func (p *uncertainAcquisitionCloud) Create(context.Context, cloud.Plan, *cloud.Offer) (cloud.Ref, error) {
     p.creates++
-    return cloud.Ref{}, &cloud.APIError{Code: "TRANSPORT", Unconfirmed: true}
+    return cloud.Ref{}, &cloud.APIError{Code: "PROVIDER_REJECTED", HTTPStatus: 200, Unconfirmed: true}
 }
 
 func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
@@ -163,8 +163,9 @@ func TestCloudAcquireUnconfirmedEndsWithoutAnotherPurchase(t *testing.T) {
     o.Cloud.Open = func(context.Context, string, cloud.Account, string) (cloud.Provider, error) { return provider, nil }
     o.Interactive = true
     o.In = strings.NewReader("yes\n")
-    code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
-    if code != 3 || provider.creates != 1 || !strings.Contains(out, "loaf cloud requests c_") || strings.Contains(diagnostic, "Try connecting again") {
+    code, out, diagnostic := run(t, o, "cloud", "acquire", "gpu", "-i", "--lang=en", "--image=base-1", "--max-compute-hourly-price=3", "--progress=none")
+    if code != 3 || provider.creates != 1 || !strings.Contains(out, "loaf cloud requests c_") || strings.Contains(diagnostic, "Try connecting again") ||
+        !strings.Contains(out, "unrecognized") || !strings.Contains(out, "loaf cloud list --account main --product standard") {
         t.Fatal(code, out, diagnostic, provider.creates)
     }
 }
@@ -176,12 +177,19 @@ func TestCloudAcquireBlockedByOlderRequestLinksDirectlyToIt(t *testing.T) {
     acquire := func(target string, flags ...string) (int, string, string) {
         return run(t, o, append([]string{"cloud", "acquire", target, "--image=base-1", "--yes", "--progress=none"}, flags...)...)
     }
-    code, out, diagnostic := acquire("original", "--json")
+    code, out, diagnostic := acquire("original", "--json", "--lang=zh-Hans")
     var first envelope
     if code != 3 || diagnostic != "" || json.Unmarshal([]byte(out), &first) != nil ||
         first.Context == nil || first.Context.RequestID == "" || first.Error == nil || first.Error.Code != "CLOUD_UNCONFIRMED" ||
-        first.Error.BlockingRequestID != "" || strings.Contains(out, "blocking_request_id") {
+        first.Error.BlockingRequestID != "" || strings.Contains(out, "blocking_request_id") ||
+        first.Error.ProviderCode != "PROVIDER_REJECTED" || first.Error.HTTPStatus != 200 ||
+        !strings.Contains(first.Error.Message, "无法识别") || len(first.NextActions) != 2 {
         t.Fatal(code, out, diagnostic)
+    }
+    list := first.NextActions[1]
+    if list.Kind != "list_instances" || list.RequiresConfirmation ||
+        !slices.Equal(list.Command, []string{"loaf", "cloud", "list", "--account", "main", "--product", "standard", "--limit", "1000"}) {
+        t.Fatal(list)
     }
     id := first.Context.RequestID
     code, out, diagnostic = acquire("different", "--json")

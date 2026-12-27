@@ -7,7 +7,6 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
-    "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/task"
     "github.com/elebirds/loaf/internal/wire"
 )
@@ -24,8 +23,7 @@ type CleanupRemote interface {
     Clean(context.Context, config.Target, string, wire.Request, bool) (*wire.CleanupReceipt, error)
 }
 
-// CleanupService unifies cleanup for terminal runs, canceled/queued runs, failed
-// preparations, and force-cleaned lost/dead-machine records.
+// CleanupService removes confirmed terminal runs or fences unstarted work.
 type CleanupService struct {
     Runs   *Service
     Index  CleanupIndex
@@ -39,7 +37,6 @@ type CleanResult struct {
     Path      string      `json:"path"`
     Eligible  bool        `json:"eligible"`
     Cleaned   bool        `json:"cleaned"`
-    Forced    bool        `json:"forced,omitempty"`
     ErrorCode string      `json:"error_code,omitempty"`
     Ref       task.RunRef `json:"-"`
 }
@@ -49,13 +46,12 @@ func cleanResult(ref task.RunRef) CleanResult {
 }
 
 // Preview checks cleanup eligibility without deleting remote files.
-func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, repair, force bool) (CleanResult, error) {
+func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, repair bool) (CleanResult, error) {
     result := cleanResult(ref)
-    result.Forced = force
     if err := currentVersion(ref); err != nil {
         return result, err
     }
-    if ref.Cleanup != nil || force {
+    if ref.Cleanup != nil {
         result.Eligible = true
         return result, nil
     }
@@ -109,12 +105,9 @@ func (s CleanupService) Preview(ctx context.Context, ref task.RunRef, batch, rep
 }
 
 // Clean removes remote data (or fences unstarted preparations) for one explicit run ID.
-// With force=true, if the remote machine is permanently gone/unreachable, the local
-// record is marked force-cleaned so dead cloud machines never wedge local history.
 func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bool) (CleanResult, error) {
     ref := preview.Ref
     result := cleanResult(ref)
-    result.Forced = preview.Forced
     if err := currentVersion(ref); err != nil {
         return result, err
     }
@@ -136,16 +129,13 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
         if ctx.Err() != nil {
             return preview, cleanupFault("CLEAN_CANCELED", ctx.Err())
         }
-        if preview.Forced && canFallbackForcedClean(err) {
-            return s.recordForcedLocalClean(ctx, preview.Ref)
-        }
         return preview, cleanupFault(errorCode(err), err)
     }
     if ctx.Err() != nil {
         return preview, cleanupFault("CLEAN_CANCELED", ctx.Err())
     }
     if ref.Cleanup == nil {
-        pending := &task.RunCleanup{RequestedAt: time.Now().UTC(), Forced: preview.Forced}
+        pending := &task.RunCleanup{RequestedAt: time.Now().UTC()}
         if summary := summaryView(preview.Run); summary.Valid() {
             pending.Summary = summary
         }
@@ -156,7 +146,6 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
     }
     result = cleanResult(ref)
     result.Eligible = true
-    result.Forced = preview.Forced
     req := wire.Request{
         FormatVersion: wire.FormatVersion,
         Version:       ref.Version,
@@ -164,12 +153,8 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
         ProjectID:     ref.ProjectID,
         RunID:         ref.ID,
         QueueTargetID: ref.QueueTargetID,
-        Force:         preview.Forced,
     }
     receipt, err := s.Remote.Clean(ctx, ref.Connection, runner, req, batch)
-    if err != nil && preview.Forced && receipt == nil && ctx.Err() == nil && canFallbackForcedClean(err) {
-        return s.recordForcedLocalClean(ctx, preview.Ref)
-    }
     if receipt != nil && !validCleanup(ref, receipt) {
         return result, cleanupFault("CLEAN_UNCONFIRMED", fault.New("BAD_RESPONSE", "clean_failed", nil))
     }
@@ -188,41 +173,17 @@ func (s CleanupService) Clean(ctx context.Context, preview CleanResult, batch bo
     }
     cleanup := *ref.Cleanup
     cleanup.CleanedAt, cleanup.NoStartAt = receipt.CleanedAt, receipt.NoStartAt
-    cleanup.Forced = receipt.Forced || preview.Forced
     if receipt.Summary.Valid() {
         cleanup.Summary = receipt.Summary
     }
-    return s.finishCleanup(ctx, result, &cleanup)
-}
-
-func (s CleanupService) recordForcedLocalClean(ctx context.Context, ref task.RunRef) (CleanResult, error) {
-    last, err := s.Runs.localView(ref)
-    if err != nil {
-        return cleanResult(ref), cleanupFault("CLEAN_UNCONFIRMED", err)
-    }
-    now := time.Now().UTC()
-    summary := summaryView(last)
-    if !wire.Terminal(last.Status) {
-        summary = wire.RunSummary{Status: "lost", Reason: "FORCE_CLEANED", CreatedAt: ref.CreatedAt}
-    } else if summary.CompletedAt == nil && !last.ObservedAt.IsZero() {
-        summary.CompletedAt = &last.ObservedAt
-    }
-    if summary.CompletedAt == nil {
-        summary.CompletedAt = &now
-    }
-    return s.finishCleanup(ctx, cleanResult(ref), &task.RunCleanup{RequestedAt: now, CleanedAt: &now, Forced: true, Summary: summary})
-}
-
-func (s CleanupService) finishCleanup(ctx context.Context, result CleanResult, cleanup *task.RunCleanup) (CleanResult, error) {
     saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
     defer cancel()
-    ref := result.Ref
-    if err := s.Index.RecordCleanup(saved, ref, cleanup); err != nil {
+    if err := s.Index.RecordCleanup(saved, ref, &cleanup); err != nil {
         return result, cleanupFault("CLEAN_UNCONFIRMED", err)
     }
-    ref.Cleanup = cleanup
+    ref.Cleanup = &cleanup
     result = cleanResult(ref)
-    result.Eligible, result.Forced = true, cleanup.Forced
+    result.Eligible = true
     return result, nil
 }
 
@@ -237,22 +198,7 @@ func validCleanup(ref task.RunRef, receipt *wire.CleanupReceipt) bool {
     if receipt.CleanedAt != nil && receipt.CleanedAt.IsZero() {
         return false
     }
-    return receipt.Summary.Valid() || receipt.NoStartAt != nil || receipt.Forced
-}
-
-func canFallbackForcedClean(err error) bool {
-    if err == nil || errors.Is(err, context.Canceled) {
-        return false
-    }
-    var remote *ssh.RemoteError
-    if errors.As(err, &remote) {
-        return false
-    }
-    switch errorCode(err) {
-    case "SSH_FAILED", "CLOUD_FAILED", "CLOUD_NOT_READY":
-        return true
-    }
-    return errors.Is(err, context.DeadlineExceeded)
+    return receipt.Summary.Valid() || receipt.NoStartAt != nil && !receipt.NoStartAt.IsZero()
 }
 
 func definiteCleanRefusal(code string) bool {

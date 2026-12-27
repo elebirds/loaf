@@ -16,16 +16,14 @@ import (
 
 type fakeCleaner struct {
     previews, cleans int
-    lastForce        bool
     failPreview      bool
     failClean        bool
     blockedID        string
     unconfirmedID    string
 }
 
-func (f *fakeCleaner) Preview(_ context.Context, ref task.RunRef, _, _, force bool) (execution.CleanResult, error) {
+func (f *fakeCleaner) Preview(_ context.Context, ref task.RunRef, _, _ bool) (execution.CleanResult, error) {
     f.previews++
-    f.lastForce = force
     result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: wire.RunDir(ref.RemoteDir, ref.ID), Eligible: true, Ref: ref}
     if f.failPreview || ref.ID == f.blockedID {
         result.Eligible = false
@@ -51,7 +49,7 @@ func TestCleanRequiresExplicitIDsAndNoninteractiveConsent(t *testing.T) {
     }
     cleaner := &fakeCleaner{}
     o.Cleaner = cleaner
-    for _, args := range [][]string{{"clean"}, {"clean", "--yes"}, {"clean", remote.req.RunID}, {"clean", remote.req.RunID, "--json"}, {"clean", remote.req.RunID, "--yes", "--target", "lab"}} {
+    for _, args := range [][]string{{"clean"}, {"clean", "--yes"}, {"clean", remote.req.RunID}, {"clean", remote.req.RunID, "--json"}, {"clean", remote.req.RunID, "--yes", "--target", "lab"}, {"clean", remote.req.RunID, "--yes", "--force"}} {
         code, out, stderr := run(t, o, append(args, "--json")...)
         if code != 2 || stderr != "" || !strings.Contains(out, `"code":"BAD_CONFIG"`) || cleaner.previews != 0 || cleaner.cleans != 0 {
             t.Fatal(args, code, out, stderr, cleaner)
@@ -70,8 +68,8 @@ func TestCleanRequiresExplicitIDsAndNoninteractiveConsent(t *testing.T) {
             t.Fatal(code, out, stderr)
         }
     }
-    code, out, stderr := run(t, o, "clean", remote.req.RunID, "--force", "-y", "--json")
-    if code != 0 || stderr != "" || !cleaner.lastForce || cleaner.cleans != 1 {
+    code, out, stderr := run(t, o, "clean", remote.req.RunID, "-y", "--json")
+    if code != 0 || stderr != "" || cleaner.cleans != 1 {
         t.Fatal(code, out, stderr, cleaner)
     }
 }

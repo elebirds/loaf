@@ -102,8 +102,7 @@ func closeLock(lock *os.File) {
     }
 }
 
-// Clean removes one explicitly identified run payload, handling terminal runs,
-// unstarted preparations (via durable no-start fence), and explicit --force.
+// Clean removes one terminal payload or durably prevents an unstarted run.
 func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) {
     if req.FormatVersion != wire.FormatVersion {
         return nil, errors.New("BAD_FORMAT")
@@ -164,7 +163,7 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
         }
         dir, err = runPath(req)
         if err != nil && err.Error() == "RUN_NOT_FOUND" {
-            return cleanNoStartFence(req)
+            return cleanMissingPayload(req)
         }
     }
     if err != nil {
@@ -208,17 +207,7 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
         if err.Error() != "RUN_NOT_FOUND" {
             return receipt, err
         }
-        if receipt != nil {
-            if receipt.CleanedAt != nil {
-                return receipt, nil
-            }
-            releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
-            now := time.Now().UTC()
-            receipt.CleanedAt = &now
-            return receipt, saveCleanup(root, receipt)
-        }
-        // Directory never created (e.g. failed before copyWork) -> durable no-start fence.
-        return cleanNoStartFence(req)
+        return cleanMissingPayload(req)
     }
     defer dataLock.Close()
 
@@ -249,45 +238,11 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
         }
         defer closeLock(control)
 
-        receipt = &wire.CleanupReceipt{
-            FormatVersion: 1, Version: req.Version, Root: root, ProjectID: req.ProjectID, RunID: req.RunID,
-            Forced: req.Force, Device: uint64(stat.Dev), Inode: stat.Ino,
-        }
-        record, err := read(dir)
+        receipt, err = newCleanupReceipt(req, dir, false)
         if err != nil {
-            if !req.Force {
-                return nil, err
-            }
-            receipt.NoStartAt = new(time.Now().UTC())
-        } else {
-            if record.Request.FormatVersion != wire.FormatVersion || record.Request.Root != root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
-                return nil, errors.New("BAD_FORMAT")
-            }
-            var dbStat unix.Stat_t
-            if unix.Lstat(remotestate.Path(root), &dbStat) != nil || dbStat.Uid != uint32(os.Geteuid()) {
-                return nil, errors.New("CLEAN_UNSAFE")
-            }
-            currentBoot, bootErr := readBootID()
-            if bootErr != nil {
-                return nil, errors.New("CLEAN_UNSAFE")
-            }
-            if !differentBoot(record, currentBoot) &&
-                (supervisorProcessAlive(record) || record.ChildPID > 0 && groupAlive(record.ChildPID)) {
-                return nil, errors.New("CLEAN_BUSY")
-            }
-            // Re-evaluate live status while holding the cleanup locks.
-            record, loss := checkLiveStatus(dir, record, true)
-            if loss != "" {
-                markRunLost(dir, record, loss)
-            }
-            if summary := wire.Summary(record); summary.Valid() {
-                receipt.Summary = summary
-            } else if record.PreparationOnly() {
-                receipt.NoStartAt = new(time.Now().UTC())
-            } else if !req.Force {
-                return nil, errors.New("CLEAN_NOT_TERMINAL")
-            }
+            return nil, err
         }
+        receipt.Device, receipt.Inode = uint64(stat.Dev), stat.Ino
     }
     if ctx.Err() != nil {
         return receipt, errors.New("CLEAN_UNCONFIRMED")
@@ -316,42 +271,68 @@ func Clean(ctx context.Context, req wire.Request) (*wire.CleanupReceipt, error) 
     return receipt, saveCleanup(root, receipt)
 }
 
-func cleanNoStartFence(req wire.Request) (*wire.CleanupReceipt, error) {
-    state, err := remotestate.Open(req.Root, false)
-    if err != nil {
-        return nil, err
-    }
-    existing, err := state.Cleanup(req.RunID)
-    state.Close()
-    if err != nil {
-        return nil, err
-    }
-    if existing != nil {
-        if existing.CleanedAt == nil {
-            now := time.Now().UTC()
-            existing.CleanedAt = &now
-            if err := saveCleanup(req.Root, existing); err != nil {
-                return existing, err
-            }
-            releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
-        }
-        return existing, nil
-    }
-    now := time.Now().UTC()
+// A missing directory alone cannot prove that a command never started.
+func newCleanupReceipt(req wire.Request, dir string, missing bool) (*wire.CleanupReceipt, error) {
     receipt := &wire.CleanupReceipt{
-        FormatVersion: 1,
-        Version:       req.Version,
-        Root:          req.Root,
-        ProjectID:     req.ProjectID,
-        RunID:         req.RunID,
-        NoStartAt:     &now,
-        CleanedAt:     &now,
-        Forced:        req.Force,
+        FormatVersion: 1, Version: req.Version, Root: req.Root, ProjectID: req.ProjectID, RunID: req.RunID,
     }
-    if err := saveCleanup(req.Root, receipt); err != nil {
-        return receipt, err
+    record, err := read(dir)
+    if err != nil {
+        if missing && err.Error() == "RUN_NOT_FOUND" {
+            receipt.NoStartAt = new(time.Now().UTC())
+            return receipt, nil
+        }
+        return nil, err
     }
-    releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
+    if record.Request.FormatVersion != wire.FormatVersion || record.Request.Root != req.Root || record.Request.RunID != req.RunID || record.Request.ProjectID != req.ProjectID {
+        return nil, errors.New("BAD_FORMAT")
+    }
+    var dbStat unix.Stat_t
+    if unix.Lstat(remotestate.Path(req.Root), &dbStat) != nil || dbStat.Uid != uint32(os.Geteuid()) {
+        return nil, errors.New("CLEAN_UNSAFE")
+    }
+    currentBoot, bootErr := readBootID()
+    if bootErr != nil {
+        return nil, errors.New("CLEAN_UNSAFE")
+    }
+    if !differentBoot(record, currentBoot) &&
+        (supervisorProcessAlive(record) || record.ChildPID > 0 && groupAlive(record.ChildPID)) {
+        return nil, errors.New("CLEAN_BUSY")
+    }
+    // Re-evaluate live status while holding the cleanup locks.
+    record, loss := checkLiveStatus(dir, record, true)
+    if loss != "" {
+        markRunLost(dir, record, loss)
+    }
+    if summary := wire.Summary(record); summary.Valid() {
+        receipt.Summary = summary
+    } else if record.PreparationOnly() {
+        receipt.NoStartAt = new(time.Now().UTC())
+    } else {
+        return nil, errors.New("CLEAN_NOT_TERMINAL")
+    }
+    return receipt, nil
+}
+
+func cleanMissingPayload(req wire.Request) (*wire.CleanupReceipt, error) {
+    dir := wire.RunDir(req.Root, req.RunID)
+    receipt, err := cleanupReceipt(req, dir)
+    if err != nil {
+        return nil, err
+    }
+    if receipt == nil {
+        receipt, err = newCleanupReceipt(req, dir, true)
+        if err != nil {
+            return nil, err
+        }
+    }
+    if receipt.CleanedAt == nil {
+        receipt.CleanedAt = new(time.Now().UTC())
+        if err := saveCleanup(req.Root, receipt); err != nil {
+            return receipt, err
+        }
+        releaseQueueSlotBestEffort(req.RunID, "RUN_CLEANED")
+    }
     return receipt, nil
 }
 

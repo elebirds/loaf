@@ -13,7 +13,6 @@ import (
 type CleanInput struct {
     IDs           []string
     PrepareRunner bool
-    Force         bool
     Policy        CallPolicy
 }
 
@@ -53,7 +52,7 @@ func (c *Projects) PrepareClean(ctx context.Context, in CleanInput) (CleanBatch,
             }
             continue
         }
-        item, err := c.Cleaner.Preview(ctx, ref, in.Policy.Batch, in.PrepareRunner, in.Force)
+        item, err := c.Cleaner.Preview(ctx, ref, in.Policy.Batch, in.PrepareRunner)
         if err != nil {
             item.Eligible = false
             item.ErrorCode = cleanErrorCode(err)

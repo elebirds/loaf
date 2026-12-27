@@ -15,7 +15,7 @@ This development build replaces `sync` and `upload` with [`push`](guide.md#debug
 3. Use a fresh remote project base for incompatible formats, for example `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'`. Changing the base leaves the machine queue in place. Check [storage paths](development.md) before switching.
 4. Keep valid TOML and credentials. Correct obsolete settings if validation rejects them. Moving database files between release series cannot convert them.
 
-For example, this build requires schema 6 for both remote projects and queues. Keep schema 5 projects with their original executable. After draining and disabling a development queue and verifying its Coordinator has exited, preserve the entire `queue-v2` directory under another name, including any SQLite WAL files. Start the new queue only after that.
+This build uses schema 7 for remote projects and schema 6 for queues. Keep earlier project databases with their original executable. After draining and disabling a development queue and verifying its Coordinator has exited, preserve the entire `queue-v2` directory under another name, including any SQLite WAL files. Start the new queue only after that.
 
 ## From one formal 1.x release to a newer one
 

@@ -34,7 +34,7 @@ type uxGCleaner struct {
     clean    func(execution.CleanResult) (execution.CleanResult, error)
 }
 
-func (c *uxGCleaner) Preview(_ context.Context, ref task.RunRef, _, prepare, _ bool) (execution.CleanResult, error) {
+func (c *uxGCleaner) Preview(_ context.Context, ref task.RunRef, _, prepare bool) (execution.CleanResult, error) {
     c.previews = append(c.previews, ref)
     c.repairs = append(c.repairs, prepare)
     result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", Submission: ref.Submission, CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: wire.RunDir(ref.RemoteDir, ref.ID), Eligible: true, Ref: ref}

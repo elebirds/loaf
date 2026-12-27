@@ -60,7 +60,7 @@ func TestPrivateReadOnlyAndUnknownSchema(t *testing.T) {
         t.Fatal(err)
     }
     defer db.Close()
-    for _, version := range []int{5, 99} {
+    for _, version := range []int{5, 6, 99} {
         if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
             t.Fatal(err)
         }

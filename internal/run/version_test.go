@@ -21,7 +21,7 @@ func TestMismatchedLocatorNeverDeploysOrExecutes(t *testing.T) {
         func() error { _, err := service.Runs.Observe(context.Background(), ref, 0, 0, true); return err },
         func() error { _, err := service.Runs.Follow(context.Background(), ref, 0, true, nil); return err },
         func() error { _, err := service.Runs.Stop(context.Background(), ref, nil, true); return err },
-        func() error { _, err := service.Preview(context.Background(), ref, true, false, false); return err },
+        func() error { _, err := service.Preview(context.Background(), ref, true, false); return err },
         func() error { _, err := service.Clean(context.Background(), cleanResult(ref), true); return err },
     } {
         err := operation()
@@ -72,7 +72,7 @@ func TestFormalUpgradeRetainsRunOriginAndCleanup(t *testing.T) {
         t.Fatal(details, err)
     }
     service.Runs.Remote = remote
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }

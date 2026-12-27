@@ -40,7 +40,7 @@ loaf version --json
 | 用途 | SQLite 文件 | 结构版本 |
 | --- | --- | --- |
 | 本机历史和云请求回执 | `<state>/stable-v1/state.db` 或 `<state>/state-v4/state.db` | 7 |
-| 远端项目归属和任务 | `<base>/.loaf/<project>/state.sqlite3` | 6 |
+| 远端项目归属和任务 | `<base>/.loaf/<project>/state.sqlite3` | 7 |
 | 远端 SSH 用户的机器队列 | `~/.local/share/loaf/` 下的 `queue-stable-v1/state.sqlite3` 或 `queue-v2/state.sqlite3` | 6 |
 
 `internal/state` 使用短事务。传输和进程存续期间使用文件锁。只读查询不会启动任务。

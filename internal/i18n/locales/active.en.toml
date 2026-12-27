@@ -2262,8 +2262,6 @@ other = "Log observation finished."
 [ux_e_outcome]
 other = "{{.ID}} · {{.Outcome}}"
 
-[clean_flag_force]
-other = "Force cleanup of lost or unknown runs whose supervisor is gone."
 [cloud_flag_no_gpu]
 other = "Start the instance in low-cost CPU-only mode without GPUs."
 [cloud_flag_pool]
@@ -2457,8 +2455,6 @@ other = "canceled while queued"
 [run_reason_MAX_RUNTIME_EXCEEDED]
 other = "maximum runtime exceeded"
 
-[run_reason_FORCE_CLEANED]
-other = "record force-cleaned locally"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "supervisor terminated before exit"

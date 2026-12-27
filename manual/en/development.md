@@ -40,7 +40,7 @@ The first path in each pair is for formal 1.x. The second is for development and
 | Owner | SQLite file | Schema |
 | --- | --- | --- |
 | Local history and cloud receipts | `<state>/stable-v1/state.db` or `<state>/state-v4/state.db` | 7 |
-| Remote project ownership and runs | `<base>/.loaf/<project>/state.sqlite3` | 6 |
+| Remote project ownership and runs | `<base>/.loaf/<project>/state.sqlite3` | 7 |
 | Remote SSH user's machine queue | Under `~/.local/share/loaf/` in `queue-stable-v1/state.sqlite3` or `queue-v2/state.sqlite3` | 6 |
 
 `internal/state` uses short transactions. File locks span transfers and process lifetimes. Read-only queries never start work.

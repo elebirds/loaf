@@ -161,7 +161,7 @@ Repeat `--path` to select literal work-relative paths. Symlink targets must stay
 
 `stop` cancels one waiting job or terminates its verified process group. After the grace period (default 10 seconds, range 0–5 minutes), remaining processes can be killed. It leaves the machine on.
 
-Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves the editable project, shared data, caches and downloads. Use `--force` only after reviewing [lost or unreachable runs](troubleshooting.md).
+Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves the editable project, shared data, caches and downloads. Only remote confirmation marks the run as cleaned. See [recovery](troubleshooting.md) if the machine is unreachable.
 
 You can preview several IDs together with `loaf clean ID_A ID_B --dry-run --json`. Check `path` and `eligible` for each row. Cleaning an unstarted preparation or a canceled queue entry also prevents a delayed launch. For unattended deletion, use `-y` only after approval of those exact IDs.
 

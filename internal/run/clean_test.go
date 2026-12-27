@@ -69,7 +69,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil || !preview.Eligible || preview.Cleaned || remote.queries != 1 || remote.arches != 0 || remote.deploys != 0 || remote.cleans != 0 {
         t.Fatal(preview, err, remote)
     }
@@ -82,7 +82,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
         t.Fatal("preview changed local state")
     }
     ref.Submission = "uncertain"
-    _, err = service.Preview(context.Background(), ref, true, false, false)
+    _, err = service.Preview(context.Background(), ref, true, false)
     var f *fault.Error
     if !errors.As(err, &f) || f.Code != "CLEAN_NOT_CONFIRMED" || remote.queries != 1 {
         t.Fatal(err, remote.queries)
@@ -91,7 +91,7 @@ func TestCleanupPreviewDoesNotDeployOrWriteAndRefusesUnconfirmed(t *testing.T) {
 
 func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -110,7 +110,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
         t.Fatal(err)
     }
     remote.lost = false
-    recovery, err := service.Preview(context.Background(), latest, true, false, false)
+    recovery, err := service.Preview(context.Background(), latest, true, false)
     if err != nil || remote.queries != 1 {
         t.Fatal(recovery, err, remote.queries)
     }
@@ -141,7 +141,7 @@ func TestCleanupLostConfirmationRetainsSameIDAndTerminalSummary(t *testing.T) {
 func TestPendingCleanupCannotConfirmNoStart(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
     remote.summary = wire.RunSummary{Status: "starting", Phase: "prepared", CreatedAt: ref.CreatedAt}
-    preview, err := service.Preview(t.Context(), ref, true, false, false)
+    preview, err := service.Preview(t.Context(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -158,7 +158,7 @@ func TestPendingCleanupCannotConfirmNoStart(t *testing.T) {
 
 func TestRejectedCleanupDoesNotHideAvailableRunData(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -207,7 +207,7 @@ func TestSuccessfulObservationConfirmsOnlyAcceptedUncertainLocator(t *testing.T)
 
 func TestRejectedRetryDoesNotEraseEarlierUnconfirmedCleanup(t *testing.T) {
     service, ref, remote, store := cleanupFixture(t)
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -216,7 +216,7 @@ func TestRejectedRetryDoesNotEraseEarlierUnconfirmedCleanup(t *testing.T) {
         t.Fatal("lost confirmation was reported as success")
     }
     latest, _ := service.Runs.Index.Run(ref.ProjectID, ref.ID)
-    preview, err = service.Preview(context.Background(), latest, true, false, false)
+    preview, err = service.Preview(context.Background(), latest, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -248,7 +248,7 @@ func (s *failedCleanupSave) RecordCleanup(ctx context.Context, ref task.RunRef, 
 func TestCleanupFinalSaveFailureKeepsPersistentUnconfirmedResult(t *testing.T) {
     service, ref, _, store := cleanupFixture(t)
     service.Index = &failedCleanupSave{CleanupIndex: store}
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil {
         t.Fatal(err)
     }
@@ -273,11 +273,11 @@ func TestCleanupPreviewRepairsOnlyWhenExplicitlyRequested(t *testing.T) {
         repairs++
         return "/verified/current/helper", nil
     }
-    preview, err := service.Preview(context.Background(), ref, true, false, false)
+    preview, err := service.Preview(context.Background(), ref, true, false)
     if err != nil || !preview.Eligible || repairs != 0 {
         t.Fatal(preview, err, repairs)
     }
-    ready, err := service.Preview(context.Background(), ref, true, true, false)
+    ready, err := service.Preview(context.Background(), ref, true, true)
     if err != nil || !ready.Eligible || repairs != 1 || ready.Ref.Runner != ref.Runner {
         t.Fatal(ready, err, repairs)
     }
@@ -287,29 +287,28 @@ func TestCleanupPreviewRepairsOnlyWhenExplicitlyRequested(t *testing.T) {
     }
 }
 
-type forceCleanRemote struct {
+type failingCleanRemote struct {
     Remote
     archErr       error
     cleanErr      error
     cancelOnClean context.CancelFunc
 }
 
-func (r *forceCleanRemote) RunnerArch(context.Context, config.Target, bool) (string, error) {
+func (r *failingCleanRemote) RunnerArch(context.Context, config.Target, bool) (string, error) {
     if r.archErr != nil {
         return "", r.archErr
     }
     return "aarch64", nil
 }
 
-func (r *forceCleanRemote) Clean(context.Context, config.Target, string, wire.Request, bool) (*wire.CleanupReceipt, error) {
+func (r *failingCleanRemote) Clean(context.Context, config.Target, string, wire.Request, bool) (*wire.CleanupReceipt, error) {
     if r.cancelOnClean != nil {
         r.cancelOnClean()
     }
     return nil, r.cleanErr
 }
 
-func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel(t *testing.T) {
-    // Refusals and cancellation must NEVER fall back to recordForcedLocalClean.
+func TestCleanupNeverClaimsDeletionOnRefusalDisconnectOrCancel(t *testing.T) {
     for _, tc := range []struct {
         name          string
         archErr       error
@@ -318,6 +317,9 @@ func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel
         cancelOnClean bool
         wantCode      string
     }{
+        {name: "unreachable", archErr: fault.New("SSH_FAILED", "ssh_failed", nil), wantCode: "SSH_FAILED"},
+        {name: "cloud_unavailable", archErr: fault.New("CLOUD_FAILED", "cloud_failed", nil), wantCode: "CLOUD_FAILED"},
+        {name: "disconnected", cleanErr: fault.New("SSH_FAILED", "ssh_failed", nil), wantCode: "CLEAN_UNCONFIRMED"},
         {name: "remote_clean_busy", cleanErr: &ssh.RemoteError{Code: "CLEAN_BUSY"}, wantCode: "CLEAN_BUSY"},
         {name: "remote_clean_unsafe", cleanErr: &ssh.RemoteError{Code: "CLEAN_UNSAFE"}, wantCode: "CLEAN_UNSAFE"},
         {name: "remote_version_mismatch", cleanErr: &ssh.RemoteError{Code: "VERSION_MISMATCH"}, wantCode: "VERSION_MISMATCH"},
@@ -331,13 +333,13 @@ func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel
             service, ref, _, store := cleanupFixture(t)
             ctx, cancel := context.WithCancel(context.Background())
             defer cancel()
-            remote := &forceCleanRemote{archErr: tc.archErr, cleanErr: tc.cleanErr}
+            remote := &failingCleanRemote{archErr: tc.archErr, cleanErr: tc.cleanErr}
             if tc.cancelOnClean {
                 remote.cancelOnClean = cancel
             }
             service.Remote = remote
-            preview, err := service.Preview(context.Background(), ref, true, false, true)
-            if err != nil || !preview.Eligible || !preview.Forced {
+            preview, err := service.Preview(context.Background(), ref, true, false)
+            if err != nil || !preview.Eligible {
                 t.Fatalf("preview=%+v err=%v", preview, err)
             }
             if tc.cancelBefore {
@@ -352,79 +354,8 @@ func TestForceCleanFallsBackOnlyOnUnreachableTransportAndNeverOnRefusalsOrCancel
             if err != nil {
                 t.Fatal(err)
             }
-            if saved.Cleanup != nil && saved.Cleanup.CleanedAt != nil {
-                t.Fatalf("force clean wrongly marked run cleaned locally: %+v", saved.Cleanup)
-            }
-        })
-    }
-
-    // Genuine transport/unreachable error with live context falls back to local forced clean.
-    for _, errVal := range []error{
-        fault.New("SSH_FAILED", "ssh_failed", nil),
-        fault.New("CLOUD_FAILED", "cloud_failed", nil),
-    } {
-        service, ref, _, store := cleanupFixture(t)
-        service.Runs.Observations = store
-        service.Remote = &forceCleanRemote{archErr: errVal}
-        preview, err := service.Preview(context.Background(), ref, true, false, true)
-        if err != nil {
-            t.Fatal(err)
-        }
-        res, err := service.Clean(context.Background(), preview, true)
-        if err != nil || !res.Cleaned || !res.Forced || res.Run.Status != "lost" || res.Run.Reason != "FORCE_CLEANED" {
-            t.Fatalf("expected forced local clean on %v, got res=%+v err=%v", errVal, res, err)
-        }
-        saved, err := store.Run(ref.ProjectID, ref.ID)
-        if err != nil || saved.Cleanup == nil || saved.Cleanup.CleanedAt == nil || !saved.Cleanup.Forced {
-            t.Fatalf("forced local clean not persisted: %+v err=%v", saved, err)
-        }
-    }
-}
-
-func TestForceCleanUnreachableRetainsConfirmedTerminalObservation(t *testing.T) {
-    for _, name := range []string{"completed", "observed", "cleaned"} {
-        t.Run(name, func(t *testing.T) {
-            ctx := context.Background()
-            service, ref, _, store := cleanupFixture(t)
-            service.Runs.Observations = store
-            service.Remote = &forceCleanRemote{archErr: fault.New("SSH_FAILED", "ssh_failed", nil)}
-            completed := ref.CreatedAt.Add(time.Second)
-            observed := completed.Add(time.Second)
-            last := &task.ObservedRun{
-                Status: "succeeded", Phase: "command", ExitCode: new(0),
-                CompletedAt: &completed, ObservedAt: observed,
-            }
-            wantTime := &completed
-            if name != "completed" {
-                last.Status, last.ExitCode, last.CompletedAt = "stopped", nil, nil
-                last.Signal, last.Reason, last.StopGraceMillis = "terminated", "MAX_RUNTIME_EXCEEDED", new(int64(10000))
-                wantTime = &observed
-            }
-            if name == "cleaned" {
-                last.ObservedAt = time.Time{}
-            }
-            if err := store.SaveRunObservation(ctx, ref.ProjectID, ref.ID, task.RunObservation{Last: last}); err != nil {
-                t.Fatal(err)
-            }
-            preview, err := service.Preview(ctx, ref, true, false, true)
-            if err != nil {
-                t.Fatal(err)
-            }
-            result, err := service.Clean(ctx, preview, true)
-            if err != nil || !result.Cleaned || !result.Forced || result.Run.CleanedAt == nil {
-                t.Fatalf("result=%+v err=%v", result, err)
-            }
-            if name == "cleaned" {
-                wantTime = result.Run.CleanedAt
-            }
-            want := wire.RunSummary{
-                Status: last.Status, Phase: last.Phase, CreatedAt: ref.CreatedAt, CompletedAt: wantTime,
-                ExitCode: last.ExitCode, Signal: last.Signal, Reason: last.Reason, StopGraceMillis: last.StopGraceMillis,
-            }
-            saved, err := store.Run(ref.ProjectID, ref.ID)
-            if err != nil || saved.Cleanup == nil || !saved.Cleanup.Forced || saved.Cleanup.CleanedAt == nil ||
-                !reflect.DeepEqual(saved.Cleanup.Summary, want) || !reflect.DeepEqual(summaryView(result.Run), want) {
-                t.Fatalf("saved=%+v result=%+v want=%+v err=%v", saved.Cleanup, result.Run, want, err)
+            if (saved.Cleanup != nil) != (tc.wantCode == "CLEAN_UNCONFIRMED") || saved.Cleanup != nil && saved.Cleanup.CleanedAt != nil {
+                t.Fatalf("clean wrongly marked run cleaned locally: %+v", saved.Cleanup)
             }
         })
     }

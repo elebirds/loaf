@@ -2262,8 +2262,6 @@ other = "日志观察结束。"
 [ux_e_outcome]
 other = "{{.ID}} · {{.Outcome}}"
 
-[clean_flag_force]
-other = "强制清理监督进程已消失的失联或未知状态任务。"
 [cloud_flag_no_gpu]
 other = "以低成本无卡模式启动实例（不分配 GPU，用于备份或拉取数据）。"
 [cloud_flag_pool]
@@ -2457,8 +2455,6 @@ other = "排队期间已取消"
 [run_reason_MAX_RUNTIME_EXCEEDED]
 other = "超过运行时限"
 
-[run_reason_FORCE_CLEANED]
-other = "已在本地强制清理记录"
 
 [run_reason_SUPERVISOR_TERMINATED]
 other = "监督进程在任务退出前终止"

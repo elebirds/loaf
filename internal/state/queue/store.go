@@ -739,7 +739,7 @@ func (s *Store) Fail(ctx context.Context, id, code string) (Entry, error) {
     return s.outcome(ctx, id, true, code)
 }
 
-// CompleteByRunID releases any held slot for a run that reached a terminal or forced-clean state.
+// CompleteByRunID releases any held slot for a run that ended or was fenced before launch.
 func (s *Store) CompleteByRunID(ctx context.Context, runID, reason string) error {
     _, err := s.database.ExecContext(ctx, `UPDATE queue_requests SET
         state=CASE WHEN attempted_at IS NULL THEN 'canceled' ELSE 'completed' END,

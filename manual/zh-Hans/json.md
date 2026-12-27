@@ -63,7 +63,7 @@
 | `push` | `selected_files`、`selected_bytes`，传输成功后还有 `remote_dir` 和 `changed_files`。计数只统计传到缓存或共享目录的文件，为零时刷新仍可能覆盖远端修改。源码预览附 `selection_source`、`policy`、`excluded[]` 和 `files[]`，推送源码时 `remote_dir` 指调试目录，上传数据时指目标共享目录，并附 `local_path` 和 `shared_dir` |
 | `path ID RELATIVE_PATH` | 成功时返回 `run_id` 和已检查的远端绝对路径 `path`。文件不存在时返回 `OUTPUT_MISSING`。 |
 | `pull ID` | `destination`、`paths`、`downloaded_paths`、`missing_paths` 和可选 `changed_files`。自动下载时放在 `pull` 下 |
-| `clean` | `dry_run` 和 `runs[]`，每项含 `run`、`path`、`eligible`、`cleaned` 及可选 `forced` 或 `error_code` |
+| `clean` | `dry_run` 和 `runs[]`，每项含 `run`、`path`、`eligible`、`cleaned` 及可选的 `error_code`。只有远端确认清理后才有 `cleaned=true`。 |
 | `machine` | 已保存的 `targets` 和项目选择 `project`。`machine ssh-config` 返回 `content` 和 `written` |
 | `check` | `report.remote_tools`、`report.disk_available_bytes` 与 `report.resources`。后者的 `gpus[].process_count` 缺失表示未知，明确为 0 才表示未检测到进程 |
 

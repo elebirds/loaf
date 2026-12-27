@@ -86,10 +86,10 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 - `clean` needs explicit IDs and confirmation. Record a tombstone and erase
   private payloads for terminal runs. Fence unstarted preparations and canceled
   admissions with durable `no_start_at` even for missing or empty roots.
-  Reject nonempty unowned roots. Require explicit `--force` for dead, lost or
-  unreachable records. Local cleanup cannot prove remote deletion.
-- Under the project lock rule out a live Supervisor and same-boot group even
-  with force. Remove only the private `runs/<id>` via `os.OpenRoot`. Preserve
+  Reject unowned payloads and uncertain outcomes. Only a matching remote
+  receipt confirms deletion. A missing directory alone cannot prove no start.
+- Under the project lock rule out a live Supervisor and same-boot group.
+  Remove only the private `runs/<id>` via `os.OpenRoot`. Preserve
   shared data, cache, neighbors and local downloads. Lost confirmation or
   partial deletion returns exit 3. Allow explicit retries with the same ID.
 - Use private SQLite files, one pooled `*sql.DB` per store, WAL/FULL and

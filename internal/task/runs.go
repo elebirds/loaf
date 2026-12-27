@@ -35,7 +35,6 @@ type RunCleanup struct {
     RequestedAt time.Time       `json:"requested_at"`
     NoStartAt   *time.Time      `json:"no_start_at,omitempty"`
     CleanedAt   *time.Time      `json:"cleaned_at,omitempty"`
-    Forced      bool            `json:"forced,omitempty"`
     Summary     wire.RunSummary `json:"summary"`
 }
 
@@ -48,7 +47,7 @@ func (c RunCleanup) Valid() bool {
         return !c.NoStartAt.IsZero() && (c.CleanedAt == nil || !c.CleanedAt.IsZero())
     }
     // A pending request alone proves neither deletion nor cancellation.
-    return c.Forced || c.Summary.Valid() || c.CleanedAt == nil && c.Summary == (wire.RunSummary{})
+    return c.Summary.Valid() || c.CleanedAt == nil && c.Summary == (wire.RunSummary{})
 }
 
 var projectIDPattern = regexp.MustCompile(`^p_[0-9a-f]{24}$`)

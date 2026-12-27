@@ -20,7 +20,7 @@ import (
     "modernc.org/sqlite"
 )
 
-const SchemaVersion = 6
+const SchemaVersion = 7
 const applicationID = 0x4c4f4152
 
 // Path returns the database path without touching the filesystem.
@@ -56,7 +56,6 @@ CREATE TABLE runs (
     stop_requested_grace INTEGER,
     no_start_at TEXT,
     cleaned_at TEXT,
-    cleanup_forced INTEGER NOT NULL DEFAULT 0,
     cleanup_root TEXT NOT NULL DEFAULT '',
     cleanup_project_id TEXT NOT NULL DEFAULT '',
     cleanup_summary TEXT,
@@ -64,7 +63,7 @@ CREATE TABLE runs (
     cleanup_inode TEXT NOT NULL DEFAULT '0'
 );
 PRAGMA application_id=1280262482;
-PRAGMA user_version=6;`
+PRAGMA user_version=7;`
 
 // Initialize claims an empty project directory. Existing projects are verified,
 // never imported or converted from another format.
@@ -433,9 +432,8 @@ func (s *Store) Cleanup(id string) (*wire.CleanupReceipt, error) {
     r := &wire.CleanupReceipt{FormatVersion: 1, RunID: id}
     var summary, cleaned, noStart sql.NullString
     var device, inode string
-    var forced bool
-    err := s.db.QueryRow("SELECT version,cleanup_root,cleanup_project_id,cleanup_summary,no_start_at,cleaned_at,cleanup_forced,cleanup_device,cleanup_inode FROM runs WHERE run_id=?", id).Scan(
-        &r.Version, &r.Root, &r.ProjectID, &summary, &noStart, &cleaned, &forced, &device, &inode,
+    err := s.db.QueryRow("SELECT version,cleanup_root,cleanup_project_id,cleanup_summary,no_start_at,cleaned_at,cleanup_device,cleanup_inode FROM runs WHERE run_id=?", id).Scan(
+        &r.Version, &r.Root, &r.ProjectID, &summary, &noStart, &cleaned, &device, &inode,
     )
     if errors.Is(err, sql.ErrNoRows) {
         return nil, nil
@@ -446,7 +444,6 @@ func (s *Store) Cleanup(id string) (*wire.CleanupReceipt, error) {
     if !summary.Valid && !noStart.Valid && !cleaned.Valid {
         return nil, nil
     }
-    r.Forced = forced
     if summary.Valid && summary.String != "" {
         if json.Unmarshal([]byte(summary.String), &r.Summary) != nil {
             return nil, errors.New("BAD_FORMAT")
@@ -489,22 +486,21 @@ func (s *Store) SaveCleanup(r *wire.CleanupReceipt) error {
         status = "fenced"
     }
     now := time.Now().UTC().Format(time.RFC3339Nano)
-    _, err = s.db.Exec(`INSERT INTO runs(run_id,version,format_version,request,status,phase,created_at,stop_requested_grace,no_start_at,cleaned_at,cleanup_forced,cleanup_root,cleanup_project_id,cleanup_summary,cleanup_device,cleanup_inode)
-        VALUES(?,?,?,NULL,?,?,?,NULL,?,?,?,?,?,?,?,?)
+    _, err = s.db.Exec(`INSERT INTO runs(run_id,version,format_version,request,status,phase,created_at,stop_requested_grace,no_start_at,cleaned_at,cleanup_root,cleanup_project_id,cleanup_summary,cleanup_device,cleanup_inode)
+        VALUES(?,?,?,NULL,?,?,?,NULL,?,?,?,?,?,?,?)
         ON CONFLICT(run_id) DO UPDATE SET
             request=NULL,
             status=CASE WHEN runs.status='cleaned' OR runs.cleaned_at IS NOT NULL THEN 'cleaned' ELSE excluded.status END,
             stop_requested_grace=NULL,
             no_start_at=COALESCE(runs.no_start_at,excluded.no_start_at),
             cleaned_at=COALESCE(runs.cleaned_at,excluded.cleaned_at),
-            cleanup_forced=MAX(runs.cleanup_forced,excluded.cleanup_forced),
             cleanup_root=CASE WHEN runs.cleanup_root='' THEN excluded.cleanup_root ELSE runs.cleanup_root END,
             cleanup_project_id=CASE WHEN runs.cleanup_project_id='' THEN excluded.cleanup_project_id ELSE runs.cleanup_project_id END,
             cleanup_summary=COALESCE(runs.cleanup_summary,excluded.cleanup_summary),
             cleanup_device=CASE WHEN runs.cleanup_device='0' THEN excluded.cleanup_device ELSE runs.cleanup_device END,
             cleanup_inode=CASE WHEN runs.cleanup_inode='0' THEN excluded.cleanup_inode ELSE runs.cleanup_inode END`,
         r.RunID, r.Version, wire.FormatVersion, status, "cleaned", now,
-        timeValue(r.NoStartAt), timeValue(r.CleanedAt), r.Forced, r.Root, r.ProjectID, string(summary), fmt.Sprint(r.Device), fmt.Sprint(r.Inode),
+        timeValue(r.NoStartAt), timeValue(r.CleanedAt), r.Root, r.ProjectID, string(summary), fmt.Sprint(r.Device), fmt.Sprint(r.Inode),
     )
     if err != nil {
         return errors.New("CLEAN_UNCONFIRMED")

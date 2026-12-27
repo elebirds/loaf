@@ -47,7 +47,6 @@ type Request struct {
     GraceMillis              *int64            `json:"grace_millis,omitempty"`
     Outputs                  []string          `json:"outputs,omitempty"`
     DestinationFS            *OutputFilesystem `json:"destination_filesystem,omitempty"`
-    Force                    bool              `json:"force,omitempty"`
     MaxRuntimeMillis         int64             `json:"max_runtime_millis,omitempty"`
     AutoStop                 bool              `json:"auto_stop,omitempty"`
     AutoStopDelayMillis      int64             `json:"auto_stop_delay_millis,omitempty"`

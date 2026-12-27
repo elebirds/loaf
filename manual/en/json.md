@@ -63,7 +63,7 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 | `push` | `selected_files`, `selected_bytes`, and on success `remote_dir` and `changed_files`. The count covers transfer to the cache or shared directory. A refresh can overwrite remote edits even when the count is zero. The source preview includes `selection_source`, `policy`, `excluded[]` and `files[]`. For sources, `remote_dir` identifies the editable project. For data uploads it identifies the destination shared directory and the response includes `local_path` and `shared_dir`. |
 | `path ID RELATIVE_PATH` | `run_id` and the checked absolute remote `path` on success. Missing files return `OUTPUT_MISSING`. |
 | `pull ID` | `destination`, `paths`, `downloaded_paths`, `missing_paths`, optional `changed_files`. Automatic downloads nest these under `pull`. |
-| `clean` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, `cleaned` and optional `forced` or `error_code`. |
+| `clean` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, `cleaned` and optional `error_code`. Only a confirmed remote cleanup sets `cleaned=true`. |
 | `machine` | Saved `targets` and `project` selection. `machine ssh-config` returns `content` and `written`. |
 | `check` | `report.remote_tools`, `report.disk_available_bytes` and `report.resources`. Missing `gpus[].process_count` means unknown. An observed zero means no processes were reported. |
 

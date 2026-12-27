@@ -101,7 +101,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
             return nil, fault.Invalid("--yes", "missing_argument", "clean_confirmation_required")
         }
         preview, err := c.app.Projects.PrepareClean(ctx, client.CleanInput{
-            IDs: g.Clean.IDs, PrepareRunner: !g.Clean.DryRun, Force: g.Clean.Force, Policy: c.policy,
+            IDs: g.Clean.IDs, PrepareRunner: !g.Clean.DryRun, Policy: c.policy,
         })
         if err != nil || g.Clean.DryRun {
             return preview, err

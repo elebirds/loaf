@@ -272,9 +272,9 @@ func TestStopOrphanChildGroupAfterSupervisorLoss(t *testing.T) {
         return observed.Status == "unknown" && observed.Reason == "SUPERVISOR_LOST_CHILD_ALIVE"
     })
 
-    code, out := cli(t, project, "clean", started.ID, "--force", "--yes", "--json")
-    if code != 1 || !bytes.Contains(out, []byte(`"code":"CLEAN_BUSY"`)) {
-        t.Fatalf("force clean did not protect the live group: exit=%d %s", code, out)
+    code, out := cli(t, project, "clean", started.ID, "--yes", "--json")
+    if code != 1 || !bytes.Contains(out, []byte(`"code":"CLEAN_NOT_TERMINAL"`)) {
+        t.Fatalf("clean did not protect the live group: exit=%d %s", code, out)
     }
     f.shell(`set -eu
 test -s "$1/runs/$2/work/worker.pid"

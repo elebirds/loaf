@@ -160,7 +160,6 @@ type forwardCommand struct {
 type cleanCommand struct {
     IDs    []string `arg:"" name:"run-id" sep:"none" help:"clean_ids_arg" value-type:"run-id"`
     DryRun bool     `help:"clean_flag_dry_run"`
-    Force  bool     `help:"clean_flag_force" ux-group:"advanced"`
     Yes    bool     `short:"y" help:"clean_flag_yes" ux-group:"advanced"`
 }
 

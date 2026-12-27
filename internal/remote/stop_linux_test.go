@@ -157,7 +157,6 @@ func TestLostSupervisorKeepsLiveGroupAndQueueSlot(t *testing.T) {
                 t.Fatalf("observed uncertainty overwrote the Run record: %+v %v", saved, err)
             }
             expectCode(t, reset(), "QUEUE_CAPACITY_BUSY")
-            req.Force = true
             _, err = Clean(ctx, req)
             expectCode(t, err, "CLEAN_BUSY")
             status, err := store.Status(ctx)

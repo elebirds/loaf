@@ -254,7 +254,7 @@ func TestCurrentVersionGateRejectsMismatchedRecordsWithoutMutation(t *testing.T)
     }
 }
 
-func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
+func TestCleanUnstartedFenceAndBootIDPIDReuseSafety(t *testing.T) {
     ctx := context.Background()
 
     t.Run("unstarted_prepared_writes_no_start_fence", func(t *testing.T) {
@@ -301,7 +301,18 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         expectCode(t, err, "PROJECT_UNOWNED")
     })
 
-    t.Run("force_cleans_unknown_and_orphan_dir", func(t *testing.T) {
+    t.Run("missing_payload_keeps_the_actual_outcome", func(t *testing.T) {
+        req, dir := cleanFixture(t)
+        if err := os.RemoveAll(dir); err != nil {
+            t.Fatal(err)
+        }
+        receipt, err := Clean(ctx, req)
+        if err != nil || receipt.NoStartAt != nil || receipt.Summary.Status != "failed" || *receipt.Summary.ExitCode != 7 {
+            t.Fatal(receipt, err)
+        }
+    })
+
+    t.Run("reject_unknown_and_orphan_dir", func(t *testing.T) {
         req, dir := cleanFixture(t)
         r, err := read(dir)
         if err != nil {
@@ -314,29 +325,24 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         }
         _, err = Clean(ctx, req)
         expectCode(t, err, "CLEAN_NOT_TERMINAL")
-        req.Force = true
-        receipt, err := Clean(ctx, req)
-        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
-            t.Fatalf("force clean unknown failed: receipt=%+v err=%v", receipt, err)
-        }
-        if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-            t.Fatal("force clean left run dir")
+        if _, err := os.Stat(filepath.Join(dir, "work")); err != nil {
+            t.Fatal(err)
         }
 
-        // Orphan directory with no SQLite record requires --force.
+        if err := os.RemoveAll(dir); err != nil {
+            t.Fatal(err)
+        }
+        _, err = Clean(ctx, req)
+        expectCode(t, err, "CLEAN_NOT_TERMINAL")
+
         root := managedRoot(t)
         orphanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "orphan"}
         orphanDir := wire.RunDir(root, "orphan")
         writeSource(t, orphanDir, "work/junk.txt", "junk")
         _, err = Clean(ctx, orphanReq)
         expectCode(t, err, "RUN_NOT_FOUND")
-        orphanReq.Force = true
-        receipt, err = Clean(ctx, orphanReq)
-        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
-            t.Fatalf("force clean orphan failed: receipt=%+v err=%v", receipt, err)
-        }
-        if _, err := os.Stat(orphanDir); !errors.Is(err, os.ErrNotExist) {
-            t.Fatal("force clean left orphan dir")
+        if b, err := os.ReadFile(filepath.Join(orphanDir, "work/junk.txt")); err != nil || string(b) != "junk" {
+            t.Fatal(string(b), err)
         }
     })
 
@@ -416,19 +422,16 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         }
         _, err = Clean(ctx, sameReq)
         expectCode(t, err, "CLEAN_BUSY")
-        sameReq.Force = true
-        _, err = Clean(ctx, sameReq)
-        expectCode(t, err, "CLEAN_BUSY")
         if !groupAlive(childPGID) {
-            t.Fatal("force-clean interfered with the live group")
+            t.Fatal("clean interfered with the live group")
         }
         if err := child.Process.Kill(); err != nil {
             t.Fatal(err)
         }
         _ = child.Wait()
         receipt, err = Clean(ctx, sameReq)
-        if err != nil || receipt == nil || !receipt.Forced || receipt.CleanedAt == nil {
-            t.Fatalf("force clean after child exit failed: receipt=%+v err=%v", receipt, err)
+        if err != nil || receipt == nil || receipt.Summary.Status != "lost" || receipt.CleanedAt == nil {
+            t.Fatalf("clean after child exit failed: receipt=%+v err=%v", receipt, err)
         }
     })
 

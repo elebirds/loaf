@@ -21,7 +21,7 @@ func TestHumanRenderingHandlesNewAndUnknownEnumsWithoutPanic(t *testing.T) {
         if err != nil {
             t.Fatal(err)
         }
-        for _, reason := range []string{"QUEUE_CANCELED", "FORCE_CLEANED", "SUPERVISOR_TERMINATED", "FUTURE_UNKNOWN_REASON"} {
+        for _, reason := range []string{"QUEUE_CANCELED", "SUPERVISOR_TERMINATED", "FUTURE_UNKNOWN_REASON"} {
             view := execution.View{
                 ID: "r_enum", Target: "lab", Status: "stopped", Submission: "submitted",
                 Phase: "future_phase", Reason: reason,

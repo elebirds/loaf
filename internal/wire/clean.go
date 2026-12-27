@@ -36,7 +36,6 @@ type CleanupReceipt struct {
     Summary       RunSummary `json:"summary"`
     NoStartAt     *time.Time `json:"no_start_at,omitempty"`
     CleanedAt     *time.Time `json:"cleaned_at,omitempty"`
-    Forced        bool       `json:"forced,omitempty"`
     Device        uint64     `json:"device"`
     Inode         uint64     `json:"inode"`
 }

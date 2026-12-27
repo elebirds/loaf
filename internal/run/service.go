@@ -191,10 +191,6 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
             v.Status = "stopped"
             v.Reason = "CANCELED_BEFORE_START"
             v.CompletedAt = ref.Cleanup.NoStartAt
-        } else if ref.Cleanup.Forced {
-            v.Status = "lost"
-            v.Reason = "FORCE_CLEANED"
-            v.CompletedAt = ref.Cleanup.CleanedAt
         }
         v.CleanedAt = ref.Cleanup.CleanedAt
         v.CleanupPending = v.CleanedAt == nil

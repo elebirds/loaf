@@ -43,8 +43,8 @@ Leave the remote directory intact. Check the original submission response before
 - **SSH working directory.** If `ssh` or `exec` rejects the project, use `loaf exec --cwd '' -- pwd` to enter home explicitly. Check access to the storage base, editable directory and private `.loaf/<project>/` directory. `UNSAFE_PATH` can indicate missing permissions or a symlink. For `PROJECT_UNOWNED` after a move or remount, restore the original directory and mount or select a fresh storage base. Keep old run files intact.
 - **`PUSH_FAILED`.** The editable project may have been partially refreshed. Check write access, free space and file or directory conflicts before pushing again. A failed refresh during `run --push` prevents launch and queue admission.
 - **Queue.** Inspect `loaf queue`. Resume paused dispatch with `loaf queue resume`. For `QUEUE_CAPACITY_BUSY`, check waiting and reserved jobs and let conflicting work finish before changing capacity or disabling the queue. For `QUEUE_INVALID_SLOTS` check that slots times GPUs per slot fits the pool. On `QUEUE_IDENTITY_MISMATCH` confirm the actual host before [recovering a clone](async.md).
-- **Machine loss.** `HOST_REBOOTED` means the old process has gone. `SUPERVISOR_LOST_CHILD_ALIVE` means work still exists. Stop the original ID if authorized. Even forced cleanup refuses a verified live group.
-- **Cleanup.** For `CLEAN_UNCONFIRMED` inspect the original ID before an authorized same-ID retry. `clean ID --force --dry-run` previews cleanup of a lost record. When the host cannot be reached, local cleanup cannot prove remote deletion. Preserve a copy of anything you still need.
+- **Machine loss.** `HOST_REBOOTED` means the old process has gone. `SUPERVISOR_LOST_CHILD_ALIVE` means work still exists. Stop the original ID if authorized. Cleanup refuses a live process group.
+- **Cleanup.** For `CLEAN_UNCONFIRMED` inspect the original ID before an authorized same-ID retry. Use `loaf clean ID --dry-run` for a confirmed `lost` run too. If the host is unreachable, restore access first. An unknown outcome blocks deletion.
 
 ## Find where SSH time went
 

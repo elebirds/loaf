@@ -33,7 +33,7 @@ type Synchronizer interface {
 
 // RunCleaner owns preview and revalidated cleanup operations.
 type RunCleaner interface {
-    Preview(context.Context, task.RunRef, bool, bool, bool) (execution.CleanResult, error)
+    Preview(context.Context, task.RunRef, bool, bool) (execution.CleanResult, error)
     Clean(context.Context, execution.CleanResult, bool) (execution.CleanResult, error)
 }
 

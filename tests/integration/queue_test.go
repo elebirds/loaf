@@ -80,11 +80,12 @@ printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     submit := func(project, name string) execution.View {
         t.Helper()
         sourceFile(t, project, "input.txt", name)
-        alias := "lab"
+        alias, key := "lab", name
         if name == "second" {
-            alias = "alias"
+            // The same key in another project must reach its own session.
+            alias, key = "alias", "first"
         }
-        out, err := commandFor(project, "run", "--target", alias, "--json", "--", "/bin/sh", "-c", program, "_", name).Output()
+        out, err := commandFor(project, "run", "--target", alias, "--priority", "0", "--job-key", key, "--json", "--", "/bin/sh", "-c", program, "_", name).Output()
         var reply struct{ Data execution.View }
         if err != nil || json.Unmarshal(out, &reply) != nil || reply.Data.Submission != "queued" || reply.Data.ID == "" {
             t.Fatalf("submit %s: %v %s", name, err, out)

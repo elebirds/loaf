@@ -17,7 +17,7 @@ import (
 func fixture(t *testing.T) (string, *wire.RunRecord) {
     t.Helper()
     root := t.TempDir()
-    if err := Initialize(root, "project"); err != nil {
+    if err := Initialize(root, "project", "1:2"); err != nil {
         t.Fatal(err)
     }
     return root, &wire.RunRecord{FormatVersion: wire.FormatVersion, Request: wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "run", Env: map[string]string{"TOKEN": "private"}}, Status: "starting", Phase: "copying", CreatedAt: time.Now().UTC()}
@@ -180,7 +180,7 @@ func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t 
     if err := os.WriteFile(filepath.Join(parent, "."+filepath.Base(root)+".lock"), nil, 0600); err != nil {
         t.Fatal(err)
     }
-    if err := Initialize(root, "project"); err != nil {
+    if err := Initialize(root, "project", "1:2"); err != nil {
         t.Fatalf("Initialize failed to recover stale staging artifacts: %v", err)
     }
     if _, err := os.Stat(stage); !os.IsNotExist(err) {

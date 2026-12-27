@@ -240,6 +240,27 @@ func TestProjectStateStaysOutsideTheEditableTree(t *testing.T) {
     expectCode(t, err, "BAD_FORMAT")
 }
 
+func TestMovedCheckoutCannotReceiveFilesOrSharedLinks(t *testing.T) {
+    root := filepath.Join(t.TempDir(), "vision")
+    if _, err := initProject(root, "project"); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Rename(root, root+".saved"); err != nil {
+        t.Fatal(err)
+    }
+    _, err := initProject(root, "project")
+    expectCode(t, err, "UNSAFE_PATH")
+    if err := os.Mkdir(root, 0700); err != nil {
+        t.Fatal("Loaf recreated the missing checkout", err)
+    }
+    _, err = initProject(root, "project")
+    expectCode(t, err, "PROJECT_UNOWNED")
+    expectCode(t, ensureSharedDirs(root, t.TempDir(), []string{"data"}), "PROJECT_UNOWNED")
+    if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+        t.Fatal("modified a replacement directory", entries, err)
+    }
+}
+
 func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
     root := managedRoot(t)
     err := updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {

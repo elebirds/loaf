@@ -68,7 +68,7 @@ PRAGMA user_version=6;`
 
 // Initialize claims an empty project directory. Existing projects are verified,
 // never imported or converted from another format.
-func Initialize(root, project string) error {
+func Initialize(root, project, directoryID string) error {
     name := filepath.Base(root)
     if strings.HasPrefix(name, ".") {
         return errors.New("UNSAFE_PATH")
@@ -87,7 +87,10 @@ func Initialize(root, project string) error {
             return err
         }
         defer s.Close()
-        return s.VerifyProject(project)
+        if err := s.VerifyProject(project); err != nil {
+            return err
+        }
+        return CheckCheckout(root, directoryID)
     }
     if _, err := os.Lstat(finalDir); !errors.Is(err, os.ErrNotExist) {
         return verify()
@@ -124,6 +127,9 @@ func Initialize(root, project string) error {
             _ = os.RemoveAll(stageDir)
         }
     }()
+    if err := writeCheckout(stageDir, directoryID, "-"); err != nil {
+        return errors.New("WRITE_FAILED")
+    }
     stageDB := filepath.Join(stageDir, "state.sqlite3")
     file, err := privatefs.Create(stageDB)
     if err != nil {
@@ -169,6 +175,34 @@ func Initialize(root, project string) error {
         return errors.New("WRITE_FAILED")
     }
     return nil
+}
+
+// The editable directory can be replaced independently of the database. Bind
+// writes to its original device and inode, while keeping old runs readable.
+func CheckCheckout(root, directoryID string) error {
+    name := filepath.Join(filepath.Dir(Path(root)), "checkout")
+    if err := privatefs.Check(name, false); err != nil {
+        return errors.New("UNSAFE_PATH")
+    }
+    data, err := os.ReadFile(name)
+    if err != nil {
+        return errors.New("UNSAFE_PATH")
+    }
+    id, _, ok := strings.Cut(string(data), " ")
+    if !ok || id != directoryID {
+        return errors.New("PROJECT_UNOWNED")
+    }
+    return nil
+}
+
+// MarkPushed lets a foreground SSH session check the full project ID without
+// opening SQLite. A dash means only a run or data upload has taken place.
+func MarkPushed(root, directoryID, project string) error {
+    return writeCheckout(filepath.Dir(Path(root)), directoryID, project)
+}
+
+func writeCheckout(dir, directoryID, owner string) error {
+    return privatefs.WriteFileAtomic(filepath.Join(dir, "checkout"), []byte(directoryID+" "+owner+"\n"))
 }
 
 // Open never creates a project or database, even for a writable connection.

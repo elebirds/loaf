@@ -258,7 +258,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     if code != 1 || !strings.Contains(string(out), `"code":"PROJECT_UNOWNED"`) {
         t.Fatal(code, string(out))
     }
-    f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$2"`, foreign, stateDir(foreign))
+    f.shell(`set -eu; test "$(cat "$1/user-data")" = original; test ! -e "$1/train.py"; test -f "$2/state.sqlite3"`, foreign, stateDir(foreign))
 }
 
 func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {

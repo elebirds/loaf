@@ -18,7 +18,7 @@ func stateDir(root string) string { return wire.ProjectStateDir(root) }
 func (f *fixture) managedRemote(root string) {
     f.t.Helper()
     local := f.t.TempDir()
-    if err := remotestate.Initialize(local, "project"); err != nil {
+    if err := remotestate.Initialize(local, "project", "1:2"); err != nil {
         f.t.Fatal(err)
     }
     database, err := sql.Open("sqlite", remotestate.Path(local))
@@ -29,7 +29,7 @@ func (f *fixture) managedRemote(root string) {
         f.t.Fatal(err)
     }
     database.Close()
-    f.shell(`umask 077; mkdir -p "$1" "$2/cache"`, root, stateDir(root))
+    f.shell(`set -eu; umask 077; mkdir -p "$1" "$2/cache"; stat -c '%d:%i -' "$1" > "$2/checkout"`, root, stateDir(root))
     remotePath := path.Join(stateDir(root), "state.sqlite3")
     command(f.t, "docker", "cp", remotestate.Path(local), f.id+":"+remotePath)
     command(f.t, "docker", "exec", f.id, "chown", "researcher:researcher", remotePath)

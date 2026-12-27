@@ -61,7 +61,7 @@ func TestFormalProjectRejectsDevelopmentWithoutConversion(t *testing.T) {
             t.Fatal("formal helper adopted RC project", write)
         }
     }
-    if err := Initialize(root, "project"); err == nil {
+    if err := Initialize(root, "project", "1:2"); err == nil {
         t.Fatal("Initialize converted a development root")
     }
     database, err := sql.Open("sqlite", Path(root))

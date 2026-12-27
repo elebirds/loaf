@@ -16,7 +16,6 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/filelock"
-    "github.com/elebirds/loaf/internal/privatefs"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
@@ -80,14 +79,18 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
         // Publish precisely this transfer before releasing the project lock.
         // Only the private cache is a mirror. Preserve remote-only files and
         // never follow a directory link in the editable tree.
+        checkout, directoryID, err := openCheckout(root)
+        if err != nil {
+            return err
+        }
+        defer checkout.Close()
         publish := []string{"-rltc", "--executability", "--safe-links",
-            "--exclude=/.loaf", "--", "./", root + "/"}
-        if err := receiveRsync(ctx, nil, io.Discard, diagnostic, cache, publish, lock); err != nil {
+            "--exclude=/.loaf", "--", cache + "/", "./"}
+        dir := fmt.Sprintf("/proc/self/fd/%d", checkout.Fd())
+        if err := receiveRsync(ctx, nil, io.Discard, diagnostic, dir, publish, lock); err != nil {
             return errors.New("PUSH_FAILED")
         }
-        // An ordinary run or data upload alone must not change the SSH cwd.
-        // Let the shell recognize this checkout without loading a runner.
-        if err := privatefs.WriteFileAtomic(filepath.Join(filepath.Dir(cache), "pushed"), []byte(args[2]+"\n")); err != nil {
+        if err := remotestate.MarkPushed(root, directoryID, args[2]); err != nil {
             return errors.New("PUSH_FAILED")
         }
         return nil
@@ -165,9 +168,9 @@ func uploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) error
         return err
     }
     defer lock.Close()
-    project, err := os.Open(root)
+    project, _, err := openCheckout(root)
     if err != nil {
-        return errors.New("WRITE_FAILED")
+        return err
     }
     defer project.Close()
     target, err := openSharedDirectory(project, shared)
@@ -336,12 +339,10 @@ func copyFileCoW(srcPath, dstPath string, mode fs.FileMode) error {
 // ensureSharedDirs mounts project directories in the run via relative links. Conflicting files,
 // non-empty directories, or different symlinks fail instead of being ignored.
 func ensureSharedDirs(projectRoot, workDir string, dirs []string) error {
-    if len(dirs) == 0 {
-        return nil
-    }
-    project, err := os.Open(projectRoot)
+    // A queued task may have waited while the checkout was moved.
+    project, _, err := openCheckout(projectRoot)
     if err != nil {
-        return errors.New("WRITE_FAILED")
+        return err
     }
     defer project.Close()
     for _, rel := range dirs {
@@ -451,16 +452,41 @@ func initProject(root, project string) (string, error) {
     if err != nil {
         return "", err
     }
-    if err := os.MkdirAll(root, 0700); err != nil {
-        return "", errors.New("WRITE_FAILED")
+    // Do not recreate a missing checkout beside an existing binding.
+    if _, err := os.Lstat(wire.ProjectStateDir(root)); errors.Is(err, os.ErrNotExist) {
+        if err := os.MkdirAll(root, 0700); err != nil {
+            return "", errors.New("WRITE_FAILED")
+        }
     }
-    if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+    var st unix.Stat_t
+    if unix.Lstat(root, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
         return "", errors.New("UNSAFE_PATH")
     }
-    if err := remotestate.Initialize(root, project); err != nil {
+    if err := remotestate.Initialize(root, project, checkoutID(st)); err != nil {
         return "", err
     }
     return root, nil
+}
+
+func checkoutID(st unix.Stat_t) string { return fmt.Sprintf("%d:%d", st.Dev, st.Ino) }
+
+// Pin the verified directory across the rsync invocation.
+func openCheckout(root string) (*os.File, string, error) {
+    dir, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+    if err != nil {
+        return nil, "", errors.New("UNSAFE_PATH")
+    }
+    var st unix.Stat_t
+    if unix.Fstat(int(dir.Fd()), &st) != nil {
+        dir.Close()
+        return nil, "", errors.New("UNSAFE_PATH")
+    }
+    id := checkoutID(st)
+    if err := remotestate.CheckCheckout(root, id); err != nil {
+        dir.Close()
+        return nil, "", err
+    }
+    return dir, id, nil
 }
 
 func lockProject(root string) (*activityLock, error) {

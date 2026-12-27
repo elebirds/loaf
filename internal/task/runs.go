@@ -95,7 +95,7 @@ func (ref RunRef) WorkDir() string {
     if ref.Cleanup != nil || !path.IsAbs(ref.RemoteDir) || !wire.CompatibleVersion(wire.Version, ref.Version) {
         return ""
     }
-    return path.Join(ref.RemoteDir, "runs", ref.ID, "work")
+    return path.Join(wire.RunDir(ref.RemoteDir, ref.ID), "work")
 }
 
 // Visible reports whether a run should appear in history and explicit wait or pull selections.

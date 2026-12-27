@@ -27,6 +27,7 @@ type RunInput struct {
     JobKey     *string
     Direct     bool
     Priority   *int
+    Push       bool
     Pull       bool
     AllowLarge *bool
     Checksum   *bool
@@ -86,7 +87,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     if in.Direct && in.Priority != nil {
         return RunResult{}, fault.Invalid("--priority", "conflicting_arguments", "run_priority_direct")
     }
-    submit := execution.SubmitInput{Batch: in.Policy.Batch, JobKey: value(in.JobKey), AutoStop: in.AutoStop, Priority: in.Priority}
+    submit := execution.SubmitInput{Batch: in.Policy.Batch, Push: in.Push, JobKey: value(in.JobKey), AutoStop: in.AutoStop, Priority: in.Priority}
     in.Wait = in.Wait || in.Pull
     root, file, err := config.Discover(ctx, c.CWD)
     if err != nil {
@@ -133,12 +134,7 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
     }
     // Rounding a positive submillisecond duration down would disable the limit.
     submit.MaxRuntimeMillis = (maxRuntime + time.Millisecond - 1).Milliseconds()
-    // Rapid edits can leave both size and rsync's whole-second mtime unchanged.
-    if in.Checksum == nil {
-        in.Checksum = new(true)
-    }
-    syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
-    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
+    policy, err := c.sourcePolicy(file.Sync, in.Checksum, in.AllowLarge)
     if err != nil {
         return RunResult{}, err
     }
@@ -187,6 +183,9 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
             err = projectSyncError(err)
         }
         result.Run = &submitted
+    }
+    if err == nil && in.Push {
+        progress(emit, Progress{Stage: "push_directory", Path: submitted.RemoteDir})
     }
     if err != nil || !in.Wait {
         return result, err
@@ -286,6 +285,7 @@ func previewRun(in RunInput, submit execution.SubmitInput) execution.RunPreview 
         Wait:             in.Wait,
         MaxRuntimeMillis: submit.MaxRuntimeMillis,
         Outputs:          spec.Outputs,
+        Push:             in.Push,
         Pull:             in.Pull,
         Source: execution.SourceSummary{
             Files: len(plan.Files), Bytes: plan.Bytes,

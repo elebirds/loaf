@@ -22,7 +22,7 @@ func TestLiteralRunArgsAndLocalHistory(t *testing.T) {
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &accepted) != nil || accepted.Data.ID == "" {
         t.Fatal(code, out, stderr)
     }
-    if accepted.Data.WorkDir != accepted.Data.RemoteDir+"/runs/"+accepted.Data.ID+"/work" {
+    if accepted.Data.WorkDir != wire.RunDir(accepted.Data.RemoteDir, accepted.Data.ID)+"/work" {
         t.Fatal(out)
     }
     if len(remote.req.Args) != 3 || remote.req.Args[1] != "--name" {
@@ -181,7 +181,7 @@ func TestFullRunIDFromUnrelatedDirectory(t *testing.T) {
         t.Fatal(err)
     }
     id := refs[2].ID
-    work := refs[2].RemoteDir + "/runs/" + id + "/work"
+    work := refs[2].WorkDir()
     if code, out, stderr := run(t, o, "status", id, "--local"); code != 0 || stderr != "" || !strings.Contains(out, work) {
         t.Fatal(code, out, stderr)
     }

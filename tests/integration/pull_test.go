@@ -81,13 +81,13 @@ func TestNativeOutputTransfer(t *testing.T) {
         }
     }
     // No project lock is held by output reads; source sync and stop can proceed.
-    f.shell(`ln -s /etc/passwd "$1/runs/run/work/outputs/escape"`, root)
+    f.shell(`ln -s /etc/passwd "$1/runs/run/work/outputs/escape"`, stateDir(root))
     _, err = f.client.Outputs(ctx, f.target, runner.Path, req, true)
     var failure *fault.Error
     if !errors.As(err, &failure) || failure.Code != "UNSAFE_PATH" {
         t.Fatal("accepted escaping output", err)
     }
-    f.shell(`rm "$1/runs/run/work/outputs/escape"; touch "$1/runs/run/work/release"`, root)
+    f.shell(`rm "$1/runs/run/work/outputs/escape"; touch "$1/runs/run/work/release"`, stateDir(root))
     req.Action = "status"
     wait(t, 5*time.Second, func() bool {
         record, err := f.client.Control(ctx, f.target, runner.Path, req, true)
@@ -137,7 +137,7 @@ func TestPublicPullWorkflow(t *testing.T) {
         if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
             t.Fatal("unsupported link was silently converted", code, string(out))
         }
-        f.shell(`rm "$1/runs/$2/work/outputs/latest"`, started.RemoteDir, started.ID)
+        f.shell(`rm "$1/runs/$2/work/outputs/latest"`, stateDir(started.RemoteDir), started.ID)
         changed--
     }
     first := pullCLI(t, project, 0, started.ID, "--json")
@@ -179,7 +179,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     if data, err := os.ReadFile(filepath.Join(literal.Destination, literalName)); err != nil || string(data) != "literal" {
         t.Fatal("interpreted a literal output path", string(data), err)
     }
-    f.shell(`cp -p "$1/runs/$2/work/checkpoints/model.bin" "$1/timestamp"; printf updated >"$1/runs/$2/work/checkpoints/model.bin"; touch -r "$1/timestamp" "$1/runs/$2/work/checkpoints/model.bin"`, started.RemoteDir, started.ID)
+    f.shell(`cp -p "$1/runs/$2/work/checkpoints/model.bin" "$1/timestamp"; printf updated >"$1/runs/$2/work/checkpoints/model.bin"; touch -r "$1/timestamp" "$1/runs/$2/work/checkpoints/model.bin"`, stateDir(started.RemoteDir), started.ID)
     quick := pullCLI(t, project, 0, started.ID, "--checksum=false", "--json")
     strict := pullCLI(t, project, 0, started.ID, "--checksum", "--json")
     if quick.ChangedFiles == nil || *quick.ChangedFiles != 0 || strict.ChangedFiles == nil || *strict.ChangedFiles != 1 {
@@ -194,7 +194,7 @@ func TestPublicPullWorkflow(t *testing.T) {
     if _, err := os.Stat(allMissing); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("all-missing download created a destination", err)
     }
-    f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, started.RemoteDir, started.ID)
+    f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, stateDir(started.RemoteDir), started.ID)
     unsafe := filepath.Join(project, "unsafe")
     code, out := cli(t, project, "pull", started.ID, "--path", "outputs", "--into", unsafe, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
@@ -203,13 +203,13 @@ func TestPublicPullWorkflow(t *testing.T) {
     if _, err := os.Stat(unsafe); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("unsafe source wrote a destination", err)
     }
-    f.shell(`rm "$1/runs/$2/work/outputs/escape"`, started.RemoteDir, started.ID)
-    f.shell(`mkdir "$1/runs/$2/work/outputs/unreadable"; chmod 000 "$1/runs/$2/work/outputs/unreadable"`, started.RemoteDir, started.ID)
+    f.shell(`rm "$1/runs/$2/work/outputs/escape"`, stateDir(started.RemoteDir), started.ID)
+    f.shell(`mkdir "$1/runs/$2/work/outputs/unreadable"; chmod 000 "$1/runs/$2/work/outputs/unreadable"`, stateDir(started.RemoteDir), started.ID)
     code, out = cli(t, project, "pull", started.ID, "--path", "outputs", "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"OUTPUT_READ_FAILED"`)) {
         t.Fatal("unreadable directory was not reported", code, string(out))
     }
-    f.shell(`chmod 700 "$1/runs/$2/work/outputs/unreadable"; rmdir "$1/runs/$2/work/outputs/unreadable"`, started.RemoteDir, started.ID)
+    f.shell(`chmod 700 "$1/runs/$2/work/outputs/unreadable"; rmdir "$1/runs/$2/work/outputs/unreadable"`, stateDir(started.RemoteDir), started.ID)
     outside := t.TempDir()
     local := filepath.Join(project, "linked-destination")
     if err := os.MkdirAll(filepath.Join(local, started.ID), 0700); err != nil {
@@ -297,7 +297,7 @@ func TestInterruptedPullDoesNotStopTrainingOrBlockSyncAndStop(t *testing.T) {
             }
         } else {
             sourceFile(t, project, "new-source.txt", "new code")
-            if code, result := cli(t, project, "sync", "--json"); code != 0 {
+            if code, result := cli(t, project, "push", "--json"); code != 0 {
                 t.Fatal("download blocked source sync", code, string(result))
             }
         }
@@ -336,10 +336,10 @@ func TestInterruptedPullDoesNotStopTrainingOrBlockSyncAndStop(t *testing.T) {
     if info, err := os.Stat(filepath.Join(destination, "outputs/model.bin")); err != nil || info.Size() != 4*1024*1024 {
         t.Fatal(info, err)
     }
-    if code, out := cli(t, project, "sync", "--json"); code != 0 {
+    if code, out := cli(t, project, "push", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    f.shell(`test ! -e "$1/cache/loaf-results"`, started.RemoteDir)
+    f.shell(`test ! -e "$1/cache/loaf-results"`, stateDir(started.RemoteDir))
 }
 
 func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
@@ -370,7 +370,7 @@ func TestPullSharedDirectoriesAndInternalSymlinks(t *testing.T) {
     }
 
     // Escaping symlinks outside work remain rejected with UNSAFE_PATH.
-    f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, second.RemoteDir, second.ID)
+    f.shell(`ln -s /etc/passwd "$1/runs/$2/work/outputs/escape"`, stateDir(second.RemoteDir), second.ID)
     code, out := cli(t, project, "pull", second.ID, "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) {
         t.Fatalf("escaping symlink was not rejected: code=%d out=%s", code, string(out))

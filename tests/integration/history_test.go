@@ -111,6 +111,6 @@ func TestHistoryFiltersAndRemovedMachineBindings(t *testing.T) {
     if code, data := list("--target", "unavailable"); code != 0 || len(data.Runs) != 1 || data.Runs[0].Status != "unknown" || data.Runs[0].LastQueryFailure != nil || data.Runs[0].ID != unavailable.ID {
         t.Fatal(code, data)
     }
-    f.shell(`test -s "$1/runs/$2/output.log"; test -d "$1/runs/$2/work"`, failed.RemoteDir, failed.ID)
+    f.shell(`test -s "$1/runs/$2/output.log"; test -d "$1/runs/$2/work"`, stateDir(failed.RemoteDir), failed.ID)
     t.Log("packaged CLI: offline history, saved observations, removed defaults and frozen connection bindings passed")
 }

@@ -20,7 +20,7 @@ func managedRoot(t *testing.T) string {
     if _, err := initProject(root, "project"); err != nil {
         t.Fatal(err)
     }
-    if err := os.Mkdir(filepath.Join(root, "runs"), 0700); err != nil {
+    if err := os.Mkdir(wire.RunDir(root, ""), 0700); err != nil {
         t.Fatal(err)
     }
     return root
@@ -106,7 +106,7 @@ func TestEvaluateLiveStatusBootMismatchLiveAndUnconfirmed(t *testing.T) {
 
     // 1. Live owned supervisor on same boot stays running.
     liveReq := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "live"}
-    liveDir := filepath.Join(root, "runs", "live")
+    liveDir := wire.RunDir(root, "live")
     if err := os.Mkdir(liveDir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -129,7 +129,7 @@ func TestEvaluateLiveStatusBootMismatchLiveAndUnconfirmed(t *testing.T) {
 
     // 2. boot_id mismatch -> terminal lost with HOST_REBOOTED, persisted in SQLite.
     rebootReq := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "rebooted"}
-    rebootDir := filepath.Join(root, "runs", "rebooted")
+    rebootDir := wire.RunDir(root, "rebooted")
     if err := os.Mkdir(rebootDir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -148,7 +148,7 @@ func TestEvaluateLiveStatusBootMismatchLiveAndUnconfirmed(t *testing.T) {
 
     // 3. SupervisorPID == 0 stays non-terminal with SUBMISSION_UNCONFIRMED.
     unconfReq := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "status", Root: root, ProjectID: "project", RunID: "unconf"}
-    unconfDir := filepath.Join(root, "runs", "unconf")
+    unconfDir := wire.RunDir(root, "unconf")
     if err := os.Mkdir(unconfDir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -169,10 +169,10 @@ func TestServeStripsPrivateFieldsRejectsCleanPreviewAndResolvesTildeRoot(t *test
     if _, err := initProject(root, "project"); err != nil {
         t.Fatal(err)
     }
-    if err := os.Mkdir(filepath.Join(root, "runs"), 0700); err != nil {
+    if err := os.Mkdir(wire.RunDir(root, ""), 0700); err != nil {
         t.Fatal(err)
     }
-    dir := filepath.Join(root, "runs", "r1")
+    dir := wire.RunDir(root, "r1")
     work := filepath.Join(dir, "work")
     writeSource(t, work, "outputs/metrics.json", "{}")
     writeSource(t, dir, "output.log", "line1\n")

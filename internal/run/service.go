@@ -5,7 +5,6 @@ import (
     "crypto/rand"
     "encoding/hex"
     "errors"
-    "path"
     "strings"
     "time"
     "unicode/utf8"
@@ -72,6 +71,7 @@ type SubmitInput struct {
     Connection          config.Target
     OnRun               *task.RunRef
     Plan                sources.Plan
+    Push                bool
     Batch               bool
     JobKey              string
     Priority            *int
@@ -222,12 +222,13 @@ func view(ref task.RunRef, r *wire.RunRecord) View {
 }
 
 // Only the sender that failed before launch or enqueue can retire the claim.
-func (s Service) SyncRun(ctx context.Context, ref task.RunRef, plan sources.Plan, batch bool) (View, error) {
-    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Checksum: plan.Policy.Checksum}
+func (s Service) syncRun(ctx context.Context, ref task.RunRef, in SubmitInput) (View, error) {
+    plan := in.Plan
+    input := ssh.SyncInput{Root: ref.RemoteDir, ProjectID: ref.ProjectID, RunID: ref.ID, Checksum: plan.Policy.Checksum, Push: in.Push}
     for _, file := range plan.Files {
         input.Paths = append(input.Paths, file.Path)
     }
-    _, err := s.Send.Sync(ctx, ref.Connection, ref.Runner, plan.Root, input, batch)
+    _, err := s.Send.Sync(ctx, ref.Connection, ref.Runner, plan.Root, input, in.Batch)
     if err == nil {
         return view(ref, nil), nil
     }
@@ -272,7 +273,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
         }
     }
     notify("checking")
-    report, runner, err := s.Preflight(ctx, in.Connection, path.Join(in.Connection.RemoteBase, in.Project.ID), in.Batch)
+    report, runner, err := s.Preflight(ctx, in.Connection, in.Project.RemoteDir(in.Connection.RemoteBase), in.Batch)
     if err != nil {
         return View{}, err
     }
@@ -348,7 +349,7 @@ func (s Service) Submit(ctx context.Context, in SubmitInput, progress func(strin
     req.RunID, req.Root = ref.ID, ref.RemoteDir
     req.JobKey, req.Target = ref.JobKey, ref.Target
     notify("syncing")
-    prepared, err := s.SyncRun(ctx, ref, in.Plan, in.Batch)
+    prepared, err := s.syncRun(ctx, ref, in)
     if err != nil {
         return prepared, err
     }

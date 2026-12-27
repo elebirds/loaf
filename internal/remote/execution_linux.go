@@ -87,7 +87,7 @@ func commandEnvironment(projectRoot string, overrides map[string]string) map[str
         envMap["PYTHONUNBUFFERED"] = "1"
     }
     if projectRoot != "" {
-        cacheDir := filepath.Join(projectRoot, "shared", ".cache")
+        cacheDir := filepath.Join(wire.ProjectStateDir(projectRoot), ".cache")
         base := filepath.Dir(filepath.Clean(projectRoot))
         var stat unix.Stat_t
         if base != "/" && base != "." && base != "/tmp" && base != "/var/tmp" &&
@@ -108,7 +108,7 @@ func commandEnvironment(projectRoot string, overrides map[string]string) map[str
         }
     }
     if _, explicit := overrides["PATH"]; !explicit && projectRoot != "" {
-        bin := filepath.Join(projectRoot, "shared", ".venv", "bin")
+        bin := filepath.Join(projectRoot, ".venv", "bin")
         if info, err := os.Stat(bin); err == nil && info.IsDir() {
             paths := filepath.SplitList(envMap["PATH"])
             if !slices.Contains(paths, bin) {

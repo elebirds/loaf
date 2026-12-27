@@ -6,6 +6,7 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "strings"
     "testing"
 
     "github.com/elebirds/loaf/internal/testutil"
@@ -65,6 +66,22 @@ func TestDiscovery(t *testing.T) {
     realRoot, _ = filepath.EvalSymlinks(configRoot)
     if err != nil || got != realRoot || c.Run.Command != "python train.py" {
         t.Fatalf("toml root %q %+v %v", got, c, err)
+    }
+}
+
+func TestProjectRemoteDir(t *testing.T) {
+    for name, label := range map[string]string{
+        "论文 v2": "论文-v2", ".-": "project", strings.Repeat("长", 80): strings.Repeat("长", 48),
+    } {
+        p := Project{Root: filepath.Join("lab", name), ID: "p_1234567890abcdef00000000"}
+        want := "~/projects/" + label + "-1234567890ab"
+        if got := p.RemoteDir("~/projects"); got != want {
+            t.Errorf("got %q, want %q", got, want)
+        }
+        p.ID = "p_fedcba098765432100000000"
+        if p.RemoteDir("~/projects") == want {
+            t.Fatal("different checkouts with the same name share a directory")
+        }
     }
 }
 

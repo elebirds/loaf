@@ -8,7 +8,10 @@ import (
 
     "github.com/elebirds/loaf/internal/ssh"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
+    "github.com/elebirds/loaf/internal/wire"
 )
+
+func stateDir(root string) string { return wire.ProjectStateDir(root) }
 
 // managedRemote installs only a fresh control database for low-level runner
 // fixtures. End-to-end CLI tests initialize through the real receiver instead.
@@ -26,8 +29,8 @@ func (f *fixture) managedRemote(root string) {
         f.t.Fatal(err)
     }
     database.Close()
-    f.shell(`mkdir -m 700 -p "$1/.loaf-control-v3" "$1/cache"`, root)
-    remotePath := path.Join(root, ".loaf-control-v3", "state.sqlite3")
+    f.shell(`umask 077; mkdir -p "$1" "$2/cache"`, root, stateDir(root))
+    remotePath := path.Join(stateDir(root), "state.sqlite3")
     command(f.t, "docker", "cp", remotestate.Path(local), f.id+":"+remotePath)
     command(f.t, "docker", "exec", f.id, "chown", "researcher:researcher", remotePath)
     command(f.t, "docker", "exec", f.id, "chmod", "0600", remotePath)
@@ -45,7 +48,7 @@ func (f *fixture) remoteSQL(root, query string) string {
     f.t.Helper()
     // Observers may open while a writer briefly holds the WAL recovery lock.
     // Bound that wait instead of treating a transient lock as a test failure.
-    return f.shell(`sqlite3 -readonly -cmd '.timeout 1000' "$1/.loaf-control-v3/state.sqlite3" "$2"`, root, query)
+    return f.shell(`sqlite3 -readonly -cmd '.timeout 1000' "$1/state.sqlite3" "$2"`, stateDir(root), query)
 }
 
 func (f *fixture) remoteRecord(root, id string) string {

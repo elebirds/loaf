@@ -210,7 +210,7 @@ other = "源码同步已取消，中断的缓存不能用于启动新任务。"
 [sync_failed]
 other = "源码同步未完成，请查看下方 SSH/rsync 原始诊断。"
 [sync_retry]
-other = "重新运行 loaf sync 可修复缓存，已有任务使用独立副本，不受影响。"
+other = "请先查看远端文件，再决定是否重新传输。已有任务保留独立副本。"
 [sync_busy]
 other = "另一次源码同步或工作副本复制正在持有该项目的远端锁，请等待完成后重试。"
 [sync_unowned]
@@ -246,16 +246,22 @@ other = "用 loaf status ID --local 核对原任务绑定，保留远端目录�
 
 [sync_directory_hint]
 other = "使用 machine add --remote-dir 选择独立的存储根目录，并保留原有文件。"
-[sync_short]
-other = "将当前工作源码同步到受管远端缓存。"
-[upload_short]
-other = "将文件或目录内容上传到已声明的共享目录，不套用源码排除规则。"
+[push_short]
+other = "推送筛选后的源码，或将数据原样上传到已声明的共享目录。会覆盖同名文件。"
+[push_args]
+other = "[<本地路径> <共享目录>]"
+[push_pair]
+other = "上传数据时请同时指定本地路径和已声明的共享目录。推送源码时请省略这两个参数。"
+[push_failed]
+other = "远端调试目录刷新失败，部分文件可能已更新。"
+[flag_run_push]
+other = "提交前同时刷新远端调试目录，覆盖同名文件。"
+[flag_push_checksum]
+other = "按内容比对文件。推送源码时默认开启，显式上传数据时默认关闭。"
 [upload_local_path_arg]
-other = "要上传的本地文件或目录。"
+other = "显式上传的文件或目录。不套用源码排除规则，请先检查私密文件。"
 [upload_shared_dir_arg]
 other = "项目 shared_dirs 中已声明的目标目录。"
-[flag_upload_dry_run]
-other = "只检查本地选择和大小，不连接远端或写入状态。"
 [flag_upload_allow_large]
 other = "允许本次上传超过配置的单文件和总大小限制。"
 [upload_progress]
@@ -277,13 +283,13 @@ other = "正在同步所选文件：{{.Count}} -> {{.Target}}"
 [sync_preview]
 other = "本地源码预览，不建立连接或改动远端。"
 [sync_done]
-other = "源码缓存已同步。"
+other = "已推送项目源码，保留远端独有文件。"
 [sync_selection]
 other = "所选文件：{{.Count}}（{{.Bytes}} 字节）"
 [sync_changes]
-other = "更新文件：{{.Count}}"
-[sync_cache]
-other = "远端缓存：{{.Path}}"
+other = "传输文件：{{.Count}}"
+[push_directory]
+other = "远端项目：{{.Path}}"
 [sync_exclusions]
 other = "排除的路径及规则："
 [sync_reason_excluded]

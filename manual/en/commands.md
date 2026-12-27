@@ -28,8 +28,7 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf path r_0123456789abcdef01234567 outputs/best.pt` | Check one file and print its absolute path on the original machine. |
 | `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | Remove completed tasks' remote data. |
-| `loaf sync --dry-run` | Synchronize working sources to the managed remote cache. |
-| `loaf upload ./data data --dry-run` | Upload a file or directory contents to a declared shared directory without source filters. |
+| `loaf push --dry-run` | Push selected sources or send unfiltered data to a declared shared directory. Matching files can be overwritten. |
 | `loaf queue` | Manage the shared machine queue. |
 | `loaf queue list` | List the selected machine’s queue and shared capacity. |
 | `loaf queue enable --target gpu` | Enable queuing for this machine and SSH user. |

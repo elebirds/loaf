@@ -90,17 +90,17 @@ func TestCleanRemoteRetryAndTransferLock(t *testing.T) {
     }
     // A real permission failure leaves partial deletion unconfirmed. It must
     // remain retryable without changing the terminal result or local download.
-    f.shell(`mkdir "$1/runs/run/blocked"; printf keep >"$1/runs/run/blocked/item"; chmod 500 "$1/runs/run/blocked"`, root)
+    f.shell(`mkdir "$1/runs/run/blocked"; printf keep >"$1/runs/run/blocked/item"; chmod 500 "$1/runs/run/blocked"`, stateDir(root))
     receipt, err := f.client.Clean(ctx, f.target, helper.Path, req, true)
     if !errors.As(err, &remote) || remote.Code != "CLEAN_UNCONFIRMED" || receipt == nil || receipt.CleanedAt != nil {
         t.Fatal(receipt, err)
     }
-    f.shell(`chmod 700 "$1/runs/run/blocked"`, root)
+    f.shell(`chmod 700 "$1/runs/run/blocked"`, stateDir(root))
     receipt, err = f.client.Clean(ctx, f.target, helper.Path, req, true)
     if err != nil || receipt.CleanedAt == nil || receipt.Summary.Status != "failed" || *receipt.Summary.ExitCode != 7 {
         t.Fatal(receipt, err)
     }
-    f.shell(`test ! -e "$1/runs/run"; test ! -e "$1/runs/run/work"; test -f "$1/shared"; test -d "$1/cache"`, root)
+    f.shell(`test ! -e "$2/runs/run"; test ! -e "$2/runs/run/work"; test -f "$1/shared"; test -d "$2/cache"`, root, stateDir(root))
     if data, err := os.ReadFile(filepath.Join(destination, "outputs/model.bin")); err != nil || string(data) != "weights" {
         t.Fatal("cleanup changed local result", string(data), err)
     }

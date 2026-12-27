@@ -20,12 +20,14 @@ import (
     "modernc.org/sqlite"
 )
 
-const Namespace = ".loaf-control-v3"
 const SchemaVersion = 6
 const applicationID = 0x4c4f4152
 
 // Path returns the database path without touching the filesystem.
-func Path(root string) string { return filepath.Join(root, Namespace, "state.sqlite3") }
+func Path(root string) string {
+    dir := filepath.FromSlash(wire.ProjectStateDir(filepath.ToSlash(root)))
+    return filepath.Join(dir, "state.sqlite3")
+}
 
 // Store is a bounded connection to one project's authoritative state.
 // Callers hold lifecycle locks, never a SQL transaction across work.
@@ -67,29 +69,31 @@ PRAGMA user_version=6;`
 // Initialize claims an empty project directory. Existing projects are verified,
 // never imported or converted from another format.
 func Initialize(root, project string) error {
-    const initDirName = Namespace + ".init"
-    const initLockName = ".loaf-init.lock"
-    entries, err := os.ReadDir(root)
-    if err != nil {
+    name := filepath.Base(root)
+    if strings.HasPrefix(name, ".") {
+        return errors.New("UNSAFE_PATH")
+    }
+    finalDir := filepath.Dir(Path(root))
+    parent := filepath.Dir(finalDir)
+    if err := privatefs.Mkdir(parent); err != nil && !errors.Is(err, os.ErrExist) {
         return errors.New("WRITE_FAILED")
     }
-    if _, err := os.Lstat(Path(root)); err == nil {
+    if err := privatefs.Check(parent, true); err != nil {
+        return errors.New("BAD_FORMAT")
+    }
+    verify := func() error {
         s, err := Open(root, false)
         if err != nil {
             return err
         }
         defer s.Close()
         return s.VerifyProject(project)
-    } else if !errors.Is(err, os.ErrNotExist) {
-        return errors.New("WRITE_FAILED")
     }
-    for _, entry := range entries {
-        if entry.Name() != initDirName && entry.Name() != initLockName {
-            return errors.New("PROJECT_UNOWNED")
-        }
+    if _, err := os.Lstat(finalDir); !errors.Is(err, os.ErrNotExist) {
+        return verify()
     }
-    lockPath := filepath.Join(root, initLockName)
-    lock, err := filelock.Acquire(context.Background(), lockPath, 15*time.Second)
+    // Only initialization uses this lock. Transfers have their own project lock.
+    lock, err := filelock.Acquire(context.Background(), filepath.Join(parent, "."+name+".lock"), 15*time.Second)
     if err != nil {
         if errors.Is(err, filelock.ErrBusy) {
             return errors.New("PROJECT_BUSY")
@@ -97,26 +101,17 @@ func Initialize(root, project string) error {
         return errors.New("WRITE_FAILED")
     }
     defer lock.Close()
-    if _, err := os.Lstat(Path(root)); err == nil {
-        s, err := Open(root, false)
-        if err != nil {
-            return err
-        }
-        defer s.Close()
-        return s.VerifyProject(project)
-    } else if !errors.Is(err, os.ErrNotExist) {
-        return errors.New("WRITE_FAILED")
+    if _, err := os.Lstat(finalDir); !errors.Is(err, os.ErrNotExist) {
+        return verify()
     }
-    entries, err = os.ReadDir(root)
+    entries, err := os.ReadDir(root)
     if err != nil {
         return errors.New("WRITE_FAILED")
     }
-    for _, entry := range entries {
-        if entry.Name() != initDirName && entry.Name() != initLockName {
-            return errors.New("PROJECT_UNOWNED")
-        }
+    if len(entries) != 0 {
+        return errors.New("PROJECT_UNOWNED")
     }
-    stageDir := filepath.Join(root, initDirName)
+    stageDir := filepath.Join(parent, "."+name+".init")
     if err := os.RemoveAll(stageDir); err != nil {
         return errors.New("WRITE_FAILED")
     }
@@ -163,15 +158,14 @@ func Initialize(root, project string) error {
     if err := s.Close(); err != nil {
         return errors.New("WRITE_FAILED")
     }
-    if err := privatefs.SyncAncestors(stageDB, root); err != nil {
+    if err := privatefs.SyncAncestors(stageDB, parent); err != nil {
         return errors.New("WRITE_FAILED")
     }
-    finalDir := filepath.Join(root, Namespace)
     if err := os.Rename(stageDir, finalDir); err != nil {
         return errors.New("WRITE_FAILED")
     }
     cleanupStage = false
-    if err := privatefs.SyncAncestors(Path(root), root); err != nil {
+    if err := privatefs.SyncAncestors(Path(root), filepath.Dir(root)); err != nil {
         return errors.New("WRITE_FAILED")
     }
     return nil
@@ -179,12 +173,13 @@ func Initialize(root, project string) error {
 
 // Open never creates a project or database, even for a writable connection.
 func Open(root string, writable bool) (*Store, error) {
-    return openAt(filepath.Join(root, Namespace), Path(root), writable, false)
+    db := Path(root)
+    return openAt(filepath.Dir(db), db, writable, false)
 }
 
 func openAt(dir, dbPath string, writable, fresh bool) (*Store, error) {
-    for _, name := range []string{dir, dbPath, dbPath + "-wal", dbPath + "-shm"} {
-        err := privatefs.Check(name, name == dir)
+    for _, name := range []string{filepath.Dir(dir), dir, dbPath, dbPath + "-wal", dbPath + "-shm"} {
+        err := privatefs.Check(name, name == dir || name == filepath.Dir(dir))
         if errors.Is(err, os.ErrNotExist) && (name == dbPath+"-wal" || name == dbPath+"-shm") {
             continue
         }

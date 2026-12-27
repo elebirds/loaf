@@ -86,16 +86,19 @@ func TestRsyncWorkingSources(t *testing.T) {
         return result
     }
     first := syncProject(sources.SelectOptions{})
-    f.shell(`test -f "$1/cache/train.py"; test -f "$1/cache/#hash.py"; test -f "$1/cache/;semi.py"; test -f "$1/cache/$2"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/.venv"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, root, literal)
+    f.shell(`test -f "$1/cache/train.py"; test -f "$1/cache/#hash.py"; test -f "$1/cache/;semi.py"; test -f "$1/cache/$2"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/.venv"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, stateDir(root), literal)
     if links {
-        f.shell(`test "$(readlink "$1/cache/linked.py")" = 'src/中文.py'`, root)
+        f.shell(`test "$(readlink "$1/cache/linked.py")" = 'src/中文.py'`, stateDir(root))
     }
+    // Refresh remote edits from the cache even when no source bytes change.
+    f.shell(`set -eu; cd "$1"; printf 'print(0)\n' > train.py; touch -r "$2/cache/train.py" train.py`, root, stateDir(root))
     unchanged := syncProject(sources.SelectOptions{})
+    f.shell(`grep -q 'print(1)' "$1/train.py"`, root)
     if first.ChangedFiles < 1 || unchanged.ChangedFiles != 0 {
         t.Fatal(first, unchanged)
     }
-    f.shell(`printf survive >"$1/sentinel"; mkdir -p "$1/runs/old/work"; printf old >"$1/runs/old/work/train.py"`, root)
-    // Same size and mtime is skipped by fast default sync, and caught when --checksum is enabled.
+    f.shell(`printf survive >"$1/sentinel"; mkdir -p "$2/runs/old/work"; printf old >"$2/runs/old/work/train.py"`, root, stateDir(root))
+    // The optional quick check skips edits with identical size and mtime.
     info, err := os.Stat(filepath.Join(project, "train.py"))
     if err != nil {
         t.Fatal(err)
@@ -109,18 +112,18 @@ func TestRsyncWorkingSources(t *testing.T) {
     }
     quick := syncProject(sources.SelectOptions{})
     if quick.ChangedFiles != 0 {
-        t.Fatal("default fast sync unexpectedly checksummed same-size/same-mtime file", quick)
+        t.Fatal("quick check unexpectedly checksummed same-size/same-mtime file", quick)
     }
     changed := syncProject(sources.SelectOptions{Checksum: true})
     if changed.ChangedFiles != 1 {
         t.Fatal(changed)
     }
-    f.shell(`grep -q 'print(2)' "$1/cache/train.py"; test ! -e "$1/cache/旧 源码.py"; test "$(cat "$1/sentinel")" = survive; test "$(cat "$1/runs/old/work/train.py")" = old`, root)
+    f.shell(`grep -q 'print(2)' "$2/cache/train.py"; test ! -e "$2/cache/旧 源码.py"; test "$(cat "$1/sentinel")" = survive; test "$(cat "$2/runs/old/work/train.py")" = old`, root, stateDir(root))
     // Native rsync must replace a receiver directory link, not follow it.
     outside := "/home/researcher/outside-cache"
-    f.shell(`mkdir -p "$2"; printf outside >"$2/sentinel"; rm -rf "$1/cache/src"; ln -s "$2" "$1/cache/src"`, root, outside)
+    f.shell(`mkdir -p "$2"; printf outside >"$2/sentinel"; rm -rf "$1/cache/src"; ln -s "$2" "$1/cache/src"`, stateDir(root), outside)
     syncProject(sources.SelectOptions{})
-    f.shell(`test -d "$1/cache/src"; test ! -L "$1/cache/src"; test -f "$1/cache/src/中文.py"; test "$(cat "$2/sentinel")" = outside; test ! -e "$2/中文.py"`, root, outside)
+    f.shell(`test -d "$1/cache/src"; test ! -L "$1/cache/src"; test -f "$1/cache/src/中文.py"; test "$(cat "$2/sentinel")" = outside; test ! -e "$2/中文.py"`, stateDir(root), outside)
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer cancel()
     report, err := f.client.Check(ctx, f.target, root, true)
@@ -166,7 +169,7 @@ func TestRealProjectSourceTree(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    f.shell(`test -s "$1/cache/go.mod"; test -s "$1/cache/cmd/loaf/main.go"; test -s "$1/cache/internal/sync/select.go"; test ! -e "$1/cache/docs"; test ! -e "$1/cache/.git"; test ! -e "$1/cache/.cache"; test ! -e "$1/cache/dist"; test ! -e "$1/cache/internal/bundle/assets"`, result.RemoteDir)
+    f.shell(`test -s "$1/cache/go.mod"; test -s "$1/cache/cmd/loaf/main.go"; test -s "$1/cache/internal/sync/select.go"; test ! -e "$1/cache/docs"; test ! -e "$1/cache/.git"; test ! -e "$1/cache/.cache"; test ! -e "$1/cache/dist"; test ! -e "$1/cache/internal/bundle/assets"`, stateDir(result.RemoteDir))
     t.Logf("actual repository: %d selected files, %d source bytes", len(plan.Files), plan.Bytes)
 }
 
@@ -183,7 +186,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     sourceFile(t, project, ".gitignore", "ignored.py\n")
     command(t, "git", "-C", project, "init", "-q")
     // An entirely local preview does not need an alias or deploy a runner.
-    code, out := cli(t, project, "sync", "--dry-run", "--json")
+    code, out := cli(t, project, "push", "--dry-run", "--json")
     if code != 0 {
         t.Fatal(string(out))
     }
@@ -219,7 +222,7 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     }
     syncCLI := func(args ...string) []byte {
         t.Helper()
-        code, out := cli(t, project, append([]string{"sync", "--json"}, args...)...)
+        code, out := cli(t, project, append([]string{"push", "--json"}, args...)...)
         if code != 0 {
             t.Fatal(code, string(out))
         }
@@ -236,13 +239,13 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     if json.Unmarshal(out, &result) != nil || result.Data.Policy.RespectGitignore {
         t.Fatal(string(out))
     }
-    f.shell(`test -f "$1/cache/ignored.py"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/global.py"; test ! -e "$1/cache/project.py"; test ! -e "$1/cache/config"; test ! -e "$1/cache/state"; test ! -e "$1/cache/.git"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, root)
+    f.shell(`test -f "$1/cache/ignored.py"; test ! -e "$1/cache/.env"; test ! -e "$1/cache/global.py"; test ! -e "$1/cache/project.py"; test ! -e "$1/cache/config"; test ! -e "$1/cache/state"; test ! -e "$1/cache/.git"; test ! -e "$1/cache/outputs"; test ! -e "$1/cache/checkpoints"`, stateDir(root))
     if err := os.Remove(filepath.Join(project, "old.py")); err != nil {
         t.Fatal(err)
     }
     sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\nexclude = ['project.py', 'archive.py']\n")
     syncCLI()
-    f.shell(`test ! -e "$1/cache/old.py"; test ! -e "$1/cache/archive.py"`, root)
+    f.shell(`test ! -e "$1/cache/old.py"; test ! -e "$1/cache/archive.py"`, stateDir(root))
     for _, alias := range []string{"uri", "jump"} {
         out = syncCLI("--target", alias)
         if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 {
@@ -251,11 +254,11 @@ func TestPackagedSyncPoliciesAndConnectionForms(t *testing.T) {
     }
     foreign := root
     f.shell(`mv "$1" "$1.saved"; mkdir -p "$1"; printf original >"$1/user-data"`, foreign)
-    code, out = cli(t, project, "sync", "--json")
+    code, out = cli(t, project, "push", "--json")
     if code != 1 || !strings.Contains(string(out), `"code":"PROJECT_UNOWNED"`) {
         t.Fatal(code, string(out))
     }
-    f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$1/.loaf-control-v3"`, foreign)
+    f.shell(`test "$(cat "$1/user-data")" = original; test ! -e "$2"`, foreign, stateDir(foreign))
 }
 
 func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
@@ -334,7 +337,7 @@ func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
     if err := <-waiting; err != nil {
         t.Fatal("waiting preparation failed", err)
     }
-    f.shell(`test -s "$1/runs/blocked/work/large.bin" && test ! -e "$1/runs/interrupted-copy"`, root)
+    f.shell(`test -s "$1/runs/blocked/work/large.bin" && test ! -e "$1/runs/interrupted-copy"`, stateDir(root))
     wait(t, 5*time.Second, func() bool {
         return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", "! pgrep -u researcher -x rsync").Run() == nil
     })
@@ -345,11 +348,11 @@ func TestInterruptedSyncCannotPrepareWorkAndReleasesLock(t *testing.T) {
     if _, err := (ssh.Rsync{Client: f.client, Binary: binary}).Sync(ctx, f.target, runner.Path, project, input, true); err != nil {
         t.Fatal(err)
     }
-    f.shell(`test -s "$1/cache/large.bin"`, root)
+    f.shell(`test -s "$1/cache/large.bin"`, stateDir(root))
     f.shell(`set -eu
 grep -q 'print(1)' "$1/runs/existing/work/train.py"
 grep -q 'print(22)' "$1/cache/train.py"
-touch "$1/runs/existing/work/release"`, root)
+touch "$1/runs/existing/work/release"`, stateDir(root))
     wait(t, 5*time.Second, func() bool {
         record, err := f.client.Control(ctx, f.target, runner.Path, existing, true)
         return err == nil && record.Status == "failed" && record.ExitCode != nil && *record.ExitCode == 7
@@ -383,15 +386,15 @@ func TestSyncGuardrailsAndExcludeNegation(t *testing.T) {
         t.Fatal(err)
     }
 
-    code, out := cli(t, project, "sync", "--json")
+    code, out := cli(t, project, "push", "--json")
     if code != 1 || !bytes.Contains(out, []byte(`"code":"SYNC_TOO_LARGE"`)) || !bytes.Contains(out, []byte("huge.dat")) {
         t.Fatalf("large file was not rejected with SYNC_TOO_LARGE: code=%d out=%s", code, string(out))
     }
     f.shell(`test ! -e "$1"`, remoteRoot)
 
-    code, out = cli(t, project, "sync", "--allow-large", "--json")
+    code, out = cli(t, project, "push", "--allow-large", "--json")
     if code != 0 {
-        t.Fatalf("sync --allow-large failed: code=%d out=%s", code, string(out))
+        t.Fatalf("push --allow-large failed: code=%d out=%s", code, string(out))
     }
     f.shell(`set -eu
 test -f "$1/cache/train.py"
@@ -399,7 +402,7 @@ test "$(cat "$1/cache/keep.bin")" = negated-keep
 test -f "$1/cache/huge.dat"
 test ! -e "$1/cache/drop.bin"
 test ! -e "$1/cache/loaf.toml"
-test ! -e "$1/cache/.env"`, remoteRoot)
+test ! -e "$1/cache/.env"`, stateDir(remoteRoot))
 }
 
 func TestSyncUploadPreservesSharedFilesAndRunEnvironmentPrivacy(t *testing.T) {
@@ -417,29 +420,29 @@ EOF
 chmod 755 "$HOME/.local/bin/nvidia-smi"`)
     sibling := t.TempDir()
     sourceFile(t, sibling, "keep.txt", "keep")
-    if code, out := cli(t, project, "upload", filepath.Join(sibling, "keep.txt"), "data", "--json"); code != 0 {
+    if code, out := cli(t, project, "push", filepath.Join(sibling, "keep.txt"), "data", "--json"); code != 0 {
         t.Fatalf("upload sibling: exit=%d %s", code, out)
     }
 
     const file, contents = "private=fixture input.txt", "uploaded"
     input := t.TempDir()
     sourceFile(t, input, file, contents)
-    code, out := cli(t, project, "upload", input, "undeclared", "--json")
+    code, out := cli(t, project, "push", input, "undeclared", "--json")
     if code != 2 || !strings.Contains(string(out), `"argument":"shared-dir"`) {
         t.Fatalf("undeclared upload destination: exit=%d %s", code, out)
     }
-    code, out = cli(t, project, "upload", input, "data", "--json")
+    code, out = cli(t, project, "push", input, "data", "--json")
     var upload struct {
         Data client.UploadResult `json:"data"`
     }
     if code != 0 || json.Unmarshal(out, &upload) != nil || upload.Data.DryRun || upload.Data.Target != "lab" ||
-        upload.Data.SharedDir != "data" || !strings.HasSuffix(upload.Data.RemoteDir, "/shared/data") ||
+        upload.Data.SharedDir != "data" || !strings.HasSuffix(upload.Data.RemoteDir, "/data") ||
         upload.Data.SelectedFiles != 1 || upload.Data.SelectedBytes != int64(len(contents)) ||
         upload.Data.ChangedFiles == nil || *upload.Data.ChangedFiles != 1 {
         t.Fatalf("upload directory: exit=%d %s", code, out)
     }
     f.shell(`test ! -e "$1/../undeclared"`, upload.Data.RemoteDir)
-    if code, out := cli(t, project, "sync", "--json"); code != 0 {
+    if code, out := cli(t, project, "push", "--json"); code != 0 {
         t.Fatalf("sync: exit=%d %s", code, out)
     }
     f.shell(`test ! -e "$HOME/nvidia-probe.log"`)

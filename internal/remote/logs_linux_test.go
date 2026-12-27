@@ -84,7 +84,7 @@ func TestFollowWaitsForSupervisorStartup(t *testing.T) {
                 FormatVersion: wire.FormatVersion, Version: wire.Version,
                 Action: "status", Root: root, ProjectID: "project", RunID: "startup", Tail: new(2), WaitMillis: 2000,
             }
-            dir := filepath.Join(root, "runs", req.RunID)
+            dir := wire.RunDir(root, req.RunID)
             if err := os.Mkdir(dir, 0700); err != nil {
                 t.Fatal(err)
             }
@@ -133,7 +133,7 @@ func TestQueryDoesNotCreateDirectoriesOrRewriteUnknownRecords(t *testing.T) {
     if _, err := Handle(req); err == nil || err.Error() != "RUN_NOT_FOUND" {
         t.Fatal(err)
     }
-    if _, err := os.Stat(filepath.Join(root, "runs")); !os.IsNotExist(err) {
+    if _, err := os.Stat(wire.RunDir(root, "")); !os.IsNotExist(err) {
         t.Fatal("query created runs directory")
     }
     req.Action = "launch"

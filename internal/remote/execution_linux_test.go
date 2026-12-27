@@ -60,7 +60,7 @@ func TestCommandEnvironmentDefaultsAndExplicitPath(t *testing.T) {
     home := filepath.Join(base, "home")
     projectRoot := filepath.Join(base, "projects", "demo")
 
-    venvBin := filepath.Join(projectRoot, "shared", ".venv", "bin")
+    venvBin := filepath.Join(projectRoot, ".venv", "bin")
     localBin := filepath.Join(home, ".local", "bin")
     miniCondaBin := filepath.Join(home, "miniconda3", "bin")
     for _, dir := range []string{venvBin, localBin, miniCondaBin} {
@@ -113,8 +113,8 @@ func TestBuildCommandDirectUsesVenvAndDefaults(t *testing.T) {
     base := t.TempDir()
     home := filepath.Join(base, "home")
     projectRoot := filepath.Join(base, "projects", "demo")
-    work := filepath.Join(projectRoot, "runs", "r1", "work")
-    venvBin := filepath.Join(projectRoot, "shared", ".venv", "bin")
+    work := filepath.Join(wire.RunDir(projectRoot, "r1"), "work")
+    venvBin := filepath.Join(projectRoot, ".venv", "bin")
     for _, dir := range []string{home, work, venvBin} {
         if err := os.MkdirAll(dir, 0700); err != nil {
             t.Fatal(err)
@@ -165,7 +165,7 @@ func TestCommandEnvironmentFallsBackFromUntrustedCacheBase(t *testing.T) {
         for key, sub := range map[string]string{
             "UV_CACHE_DIR": "uv", "PIP_CACHE_DIR": "pip", "HF_HOME": "huggingface", "TORCH_HOME": "torch",
         } {
-            if want := filepath.Join(root, "shared", ".cache", sub); got[key] != want {
+            if want := filepath.Join(wire.ProjectStateDir(root), ".cache", sub); got[key] != want {
                 t.Errorf("%s=%q, want %q", key, got[key], want)
             }
         }

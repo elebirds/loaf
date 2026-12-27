@@ -30,6 +30,7 @@ type SyncInput struct {
     Root, ProjectID string
     RunID           string
     Checksum        bool
+    Push            bool
     Paths           []string
 }
 
@@ -61,6 +62,9 @@ func (r Rsync) Sync(ctx context.Context, target config.Target, runner, root stri
     }
     args := []string{"--from0", "--include-from=-", "--exclude=*", "--delete", "--delete-excluded"}
     words := []string{runner, "__receive", wire.Version, input.Root, input.ProjectID}
+    if input.Push {
+        words = append(words, "--push")
+    }
     if input.RunID != "" {
         words = append(words, "--run", input.RunID)
     }
@@ -73,7 +77,7 @@ func (r Rsync) Upload(ctx context.Context, target config.Target, runner, local s
     if err := r.senderAvailable(); err != nil {
         return result, err
     }
-    if !wire.ValidSharedDir(input.SharedDir) || strings.ContainsRune(input.SharedDir, '\\') {
+    if !wire.ValidSharedDir(input.SharedDir) {
         return Transfer{}, fault.Invalid("shared-dir", "invalid_value", "invalid_shared_dir")
     }
     words := []string{runner, "__upload_receive", wire.Version, input.Root, input.ProjectID, input.SharedDir, "--"}
@@ -247,6 +251,8 @@ func syncFailure(cause error, diagnostic string) error {
             message = "sync_unsafe"
         case "BAD_FORMAT", "VERSION_MISMATCH", "BAD_RECEIVER":
             message = "sync_version"
+        case "PUSH_FAILED":
+            message = "push_failed"
         case "WRITE_FAILED":
             message = "sync_write"
         }

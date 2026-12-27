@@ -102,7 +102,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
         if got := f.remoteSQL(started.RemoteDir, "SELECT supervisor_pid FROM runs WHERE run_id='"+started.ID+"'"); got != supervisor {
             t.Fatal("client update replaced the Supervisor", supervisor, got)
         }
-        f.shell(`touch "$1/runs/$2/work/release"`, started.RemoteDir, started.ID)
+        f.shell(`touch "$1/runs/$2/work/release"`, stateDir(started.RemoteDir), started.ID)
         code, stream := compatibilityCLI(t, current, project, "logs", started.ID, "-f", "--json")
         if code != 0 {
             t.Fatal(code, string(stream))
@@ -147,10 +147,10 @@ func TestPackagedV1Compatibility(t *testing.T) {
 
         // Real copy failure leaves an old preparation, not an executed Run.
         // Unified clean fences and removes the unstarted preparation.
-        compatibilityData[any](t, old, project, 0, "sync", "--json")
-        f.shell(`chmod 500 "$1/runs"`, stopping.RemoteDir)
+        compatibilityData[any](t, old, project, 0, "push", "--json")
+        f.shell(`chmod 500 "$1/runs"`, stateDir(stopping.RemoteDir))
         prepared := compatibilityData[execution.View](t, old, project, 1, "run", "--json", "--", "/bin/true")
-        f.shell(`chmod 700 "$1/runs"`, stopping.RemoteDir)
+        f.shell(`chmod 700 "$1/runs"`, stateDir(stopping.RemoteDir))
         if prepared.ID == "" || prepared.Submission != "not_submitted" || prepared.Version != before.Version {
             t.Fatal(prepared)
         }
@@ -187,7 +187,7 @@ func TestPackagedV1Compatibility(t *testing.T) {
             t.Fatal("new submission bypassed old Coordinator capacity", waiting)
         }
         sourceFile(t, secondProject, "input.txt", "later-edit")
-        compatibilityData[any](t, current, secondProject, 0, "sync", "--json")
+        compatibilityData[any](t, current, secondProject, 0, "push", "--json")
         canceled := compatibilityData[execution.View](t, old, firstProject, 0, "run", "--json", "--", "/bin/true")
         if canceled.Queue == nil {
             t.Fatal(canceled)

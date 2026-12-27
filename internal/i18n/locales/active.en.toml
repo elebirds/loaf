@@ -210,7 +210,7 @@ other = "Source sync was canceled. An interrupted cache cannot start new runs."
 [sync_failed]
 other = "Source sync did not complete. Review the SSH/rsync diagnostic below."
 [sync_retry]
-other = "Run loaf sync again to repair the cache. Existing runs use independent copies."
+other = "Check the remote files before repeating the transfer. Existing runs keep their own copies."
 [sync_busy]
 other = "Another source update or source copy holds this project's remote lock. Wait for it to finish, then retry."
 [sync_unowned]
@@ -246,16 +246,22 @@ other = "Check the saved binding with loaf status ID --local. Leave the remote d
 
 [sync_directory_hint]
 other = "Choose a separate storage root with machine add --remote-dir. Keep the existing files intact."
-[sync_short]
-other = "Synchronize working sources to the managed remote cache."
-[upload_short]
-other = "Upload a file or directory contents to a declared shared directory without source filters."
+[push_short]
+other = "Push selected sources or send unfiltered data to a declared shared directory. Matching files can be overwritten."
+[push_args]
+other = "[<local-path> <shared-dir>]"
+[push_pair]
+other = "Supply both a local path and a declared shared directory, or omit both to push sources."
+[push_failed]
+other = "Could not refresh the editable project. Some files may have changed."
+[flag_run_push]
+other = "Also refresh the editable remote project before submission. Overwrites matching files."
+[flag_push_checksum]
+other = "Compare file contents. On for sources, off for explicit data transfers by default."
 [upload_local_path_arg]
-other = "Local file or directory to upload."
+other = "Explicit file or directory. Bypasses source filters, so check for private files."
 [upload_shared_dir_arg]
 other = "Destination listed in the project's shared_dirs."
-[flag_upload_dry_run]
-other = "Check the local selection and size without connecting or saving state."
 [flag_upload_allow_large]
 other = "Allow the upload to exceed configured file and total size limits."
 [upload_progress]
@@ -277,13 +283,13 @@ other = "Syncing selected files: {{.Count}} -> {{.Target}}"
 [sync_preview]
 other = "Local source preview; no connection or remote changes."
 [sync_done]
-other = "Source cache synchronized."
+other = "Project sources pushed. Remote-only files were kept."
 [sync_selection]
 other = "Selected files: {{.Count}} ({{.Bytes}} bytes)"
 [sync_changes]
-other = "Updated files: {{.Count}}"
-[sync_cache]
-other = "Remote cache: {{.Path}}"
+other = "Transferred files: {{.Count}}"
+[push_directory]
+other = "Remote project: {{.Path}}"
 [sync_exclusions]
 other = "Excluded paths and rules:"
 [sync_reason_excluded]

@@ -137,7 +137,7 @@ func TestStreamingJSONEarlyErrorsOmitZeroStructs(t *testing.T) {
 
 func TestSchemaDefaultsAndAllowLargeFalseParsing(t *testing.T) {
     for _, argv := range [][]string{
-        {"sync", "--allow-large=false"},
+        {"push", "--allow-large=false"},
         {"run", "--allow-large=false", "--", "true"},
     } {
         m := &grammar{}
@@ -148,8 +148,8 @@ func TestSchemaDefaultsAndAllowLargeFalseParsing(t *testing.T) {
         if _, err := parse(p, m, argv, bootstrap(p.Model, argv)); err != nil {
             t.Fatalf("%v: %v", argv, err)
         }
-        if argv[0] == "sync" && (m.Sync.AllowLarge == nil || *m.Sync.AllowLarge) {
-            t.Fatalf("sync --allow-large=false parsed as %v", m.Sync.AllowLarge)
+        if argv[0] == "push" && (m.Push.AllowLarge == nil || *m.Push.AllowLarge) {
+            t.Fatalf("push --allow-large=false parsed as %v", m.Push.AllowLarge)
         }
         if argv[0] == "run" && (m.Run.AllowLarge == nil || *m.Run.AllowLarge) {
             t.Fatalf("run --allow-large=false parsed as %v", m.Run.AllowLarge)

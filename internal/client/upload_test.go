@@ -105,7 +105,7 @@ func TestUploadValidatesLocallyThenTransfersOnlyToDeclaredMount(t *testing.T) {
     }, nil)
     if err != nil || transport.calls != 1 || !transport.req.Directory || transport.req.SharedDir != "data" || transport.req.Checksum ||
         result.ProjectID == "" || result.Target != "lab" || result.ChangedFiles == nil || *result.ChangedFiles != 1 ||
-        transport.checked != path.Join("/remote/projects", result.ProjectID) || result.RemoteDir != path.Join(transport.checked, "shared", "data") ||
+        transport.checked != (config.Project{Root: root, ID: result.ProjectID}).RemoteDir("/remote/projects") || result.RemoteDir != path.Join(transport.checked, "data") ||
         result.SelectedFiles != 3 || result.SelectedBytes != 11 || transport.local != preview.LocalPath {
         t.Fatalf("transfer: %+v; request: %+v; %v", result, transport.req, err)
     }

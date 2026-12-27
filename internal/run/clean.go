@@ -3,7 +3,6 @@ package run
 import (
     "context"
     "errors"
-    "path"
     "time"
 
     "github.com/elebirds/loaf/internal/config"
@@ -46,7 +45,7 @@ type CleanResult struct {
 }
 
 func cleanResult(ref task.RunRef) CleanResult {
-    return CleanResult{Run: view(ref, nil), Path: path.Join(ref.RemoteDir, "runs", ref.ID), Cleaned: ref.Cleanup != nil && ref.Cleanup.CleanedAt != nil, Ref: ref}
+    return CleanResult{Run: view(ref, nil), Path: wire.RunDir(ref.RemoteDir, ref.ID), Cleaned: ref.Cleanup != nil && ref.Cleanup.CleanedAt != nil, Ref: ref}
 }
 
 // Preview checks cleanup eligibility without deleting remote files.

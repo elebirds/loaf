@@ -173,7 +173,7 @@ func runPath(req wire.Request) (string, error) {
     if err != nil {
         return "", err
     }
-    runs := filepath.Join(root, "runs")
+    runs := wire.RunDir(root, "")
     if req.Action != "status" && req.Action != "stop" && req.Action != wire.ActionCancelAutoStop && req.Action != wire.ActionCheckShutdown {
         if err := os.MkdirAll(runs, 0700); err != nil {
             return "", errors.New("WRITE_FAILED")
@@ -214,7 +214,7 @@ func copyWork(ctx context.Context, req wire.Request, dir string) (*wire.RunRecor
     if err := os.Mkdir(dir, 0700); err != nil {
         return r, failCopy(dir, r, "COPY_FAILED")
     }
-    source := filepath.Join(req.Root, "cache")
+    source := filepath.Join(wire.ProjectStateDir(req.Root), "cache")
     info, err := os.Lstat(source)
     if err != nil || !info.IsDir() {
         return r, failCopy(dir, r, "UNSAFE_SOURCE")
@@ -358,8 +358,14 @@ func sameExecution(a, b wire.Request) bool {
 
 func terminal(s string) bool { return wire.Terminal(s) }
 
+// Invert wire.RunDir for <base>/.loaf/<project>/runs/<id>.
+func projectRootOfRun(dir string) string {
+    state := filepath.Dir(filepath.Dir(dir))
+    return filepath.Join(filepath.Dir(filepath.Dir(state)), filepath.Base(state))
+}
+
 func read(dir string) (*wire.RunRecord, error) {
-    state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), false)
+    state, err := remotestate.Open(projectRootOfRun(dir), false)
     if err != nil {
         return nil, err
     }
@@ -368,14 +374,14 @@ func read(dir string) (*wire.RunRecord, error) {
     if err != nil {
         return nil, err
     }
-    if r.Request.Root != filepath.Dir(filepath.Dir(dir)) || r.Request.FormatVersion != wire.FormatVersion || state.VerifyProject(r.Request.ProjectID) != nil {
+    if r.Request.Root != projectRootOfRun(dir) || r.Request.FormatVersion != wire.FormatVersion || state.VerifyProject(r.Request.ProjectID) != nil {
         return nil, errors.New("BAD_FORMAT")
     }
     return r, nil
 }
 
 func save(dir string, r *wire.RunRecord) error {
-    state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
+    state, err := remotestate.Open(projectRootOfRun(dir), true)
     if err != nil {
         return err
     }
@@ -478,7 +484,7 @@ func markRunLost(dir string, r *wire.RunRecord, reason string) {
     r.Status = "lost"
     r.Reason = reason
     r.CompletedAt = &now
-    root := filepath.Dir(filepath.Dir(dir))
+    root := projectRootOfRun(dir)
     if state, err := remotestate.Open(root, true); err == nil {
         _ = state.MarkLost(filepath.Base(dir), reason, now)
         state.Close()

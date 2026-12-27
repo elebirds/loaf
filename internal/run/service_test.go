@@ -91,6 +91,17 @@ func executionFixture(t *testing.T) (Service, SubmitInput, *localSender, *localR
     return service, input, sender, remote
 }
 
+func TestRunPushUsesTheSubmissionTransfer(t *testing.T) {
+    for _, push := range []bool{false, true} {
+        service, input, sender, remote := executionFixture(t)
+        input.Push = push
+        result, err := service.Submit(t.Context(), input, nil)
+        if err != nil || sender.calls != 1 || sender.input.Push != push || sender.input.RunID != result.ID || remote.launches != 1 {
+            t.Fatal(push, err, sender, result)
+        }
+    }
+}
+
 func TestSubmissionRecoversSameIDWithoutReplayingAndHidesEnvironment(t *testing.T) {
     service, input, sender, remote := executionFixture(t)
     remote.lost = true

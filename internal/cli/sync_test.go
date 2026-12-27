@@ -44,7 +44,7 @@ func TestSyncDryRunDoesNotConnectOrCreateState(t *testing.T) {
         t.Fatal(err)
     }
     // No machine, SSH client, packaged runner, or saved project is needed.
-    code, out, stderr := run(t, o, "sync", "--dry-run", "--json")
+    code, out, stderr := run(t, o, "push", "--dry-run", "--json")
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
@@ -52,14 +52,14 @@ func TestSyncDryRunDoesNotConnectOrCreateState(t *testing.T) {
         OK   bool              `json:"ok"`
         Data client.SyncResult `json:"data"`
     }
-    if json.Unmarshal([]byte(out), &response) != nil || !response.OK || !response.Data.DryRun || response.Data.SelectedFiles != 1 || response.Data.ChangedFiles != nil || len(response.Data.Files) != 1 || response.Data.Files[0].Path != "train.py" {
+    if json.Unmarshal([]byte(out), &response) != nil || !response.OK || !response.Data.DryRun || !response.Data.Policy.Checksum || response.Data.SelectedFiles != 1 || response.Data.ChangedFiles != nil || len(response.Data.Files) != 1 || response.Data.Files[0].Path != "train.py" {
         t.Fatal(out)
     }
     if _, err := os.Stat(filepath.Dir(o.State.Path)); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("preview wrote state", err)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "--lang", lang, "sync", "--dry-run")
+        code, out, stderr := run(t, o, "--lang", lang, "push", "--dry-run")
         if code != 0 || stderr != "" || !strings.Contains(out, "train.py") || !strings.Contains(out, ".env") || strings.Contains(out, "<no value>") {
             t.Fatal(code, out, stderr)
         }
@@ -76,7 +76,7 @@ func TestCanceledPreviewReportsCancellationRatherThanSourceFailure(t *testing.T)
         cancel()
         var out, diagnostic strings.Builder
         o.Out, o.Err = &out, &diagnostic
-        code := execute(ctx, []string{"--lang", lang, "sync", "--dry-run", "--json"}, o)
+        code := execute(ctx, []string{"--lang", lang, "push", "--dry-run", "--json"}, o)
         if code != 1 || diagnostic.Len() != 0 || !strings.Contains(out.String(), `"code":"SYNC_CANCELED"`) {
             t.Fatal(code, out.String(), diagnostic.String())
         }
@@ -107,7 +107,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
     }
     originalID := ""
     for _, alias := range []string{"shared", "personal", "explicit"} {
-        args := []string{"sync", "--json"}
+        args := []string{"push", "--json"}
         if alias != "explicit" {
             if code, out, stderr := run(t, o, "machine", "use", alias, "--json"); code != 0 {
                 t.Fatal(code, out, stderr)
@@ -117,7 +117,7 @@ func TestSyncTargetPrecedenceAndStableProjectIdentity(t *testing.T) {
             args = append(args, "--target", alias)
         }
         code, out, stderr := run(t, o, args...)
-        if code != 0 || stderr != "" || syncer.Target.Destination != alias || !syncer.Batch || !strings.HasSuffix(syncer.Remote, "/"+syncer.ID) {
+        if code != 0 || stderr != "" || syncer.Target.Destination != alias || !syncer.Batch || !strings.HasSuffix(syncer.Remote, "-"+syncer.ID[2:14]) {
             t.Fatal(code, out, stderr, syncer)
         }
         if originalID == "" {
@@ -152,12 +152,12 @@ func TestSyncErrorsDoNotRenderSuccess(t *testing.T) {
         t.Fatal(code, out, stderr)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr := run(t, o, "--lang", lang, "sync", "--json")
-        if code != 1 || stderr != "" || !strings.Contains(out, `"ok":false`) || !strings.Contains(out, `"code":"PROJECT_BUSY"`) || strings.Contains(out, "Source cache synchronized") {
+        code, out, stderr := run(t, o, "--lang", lang, "push", "--json")
+        if code != 1 || stderr != "" || !strings.Contains(out, `"ok":false`) || !strings.Contains(out, `"code":"PROJECT_BUSY"`) || strings.Contains(out, "Project sources pushed") {
             t.Fatal(code, out, stderr)
         }
     }
-    for _, args := range [][]string{{"sync", "extra", "--json"}, {"sync", "--dry-run=bad", "--json"}, {"sync", "--bad", "--json"}} {
+    for _, args := range [][]string{{"sync", "--json"}, {"upload", "file", "data", "--json"}, {"push", "", "--json"}, {"push", "extra", "--json"}, {"push", "--dry-run=bad", "--json"}, {"push", "--bad", "--json"}} {
         code, out, stderr := run(t, o, args...)
         if code != 2 || stderr != "" || !json.Valid([]byte(out)) {
             t.Fatal(code, out, stderr)
@@ -186,7 +186,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
     if err := os.WriteFile(filepath.Join(o.CWD, ".gitignore"), []byte("ignored.py\n"), 0600); err != nil {
         t.Fatal(err)
     }
-    code, out, stderr := run(t, o, "sync", "--dry-run", "--json")
+    code, out, stderr := run(t, o, "push", "--dry-run", "--json")
     var response struct {
         Data client.SyncResult `json:"data"`
     }
@@ -198,7 +198,7 @@ func TestSyncPolicyPrecedenceAndAppendOnlyExclusions(t *testing.T) {
         t.Fatal(out)
     }
     for _, flag := range []string{"--mode=update", "--exclude=command.py", "--respect-gitignore=false"} {
-        if code, out, _ := run(t, o, "sync", "--dry-run", flag, "--json"); code != 2 {
+        if code, out, _ := run(t, o, "push", "--dry-run", flag, "--json"); code != 2 {
             t.Fatal(flag, code, out)
         }
     }
@@ -240,12 +240,12 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
         dest, code string
         wantExit   int
     }{{"other", "BAD_CONFIG", 2}, {"checkpoints", "SYNC_TOO_LARGE", 1}} {
-        code, out, stderr := run(t, o, "upload", source, tc.dest, "--dry-run", "--json")
+        code, out, stderr := run(t, o, "push", source, tc.dest, "--dry-run", "--json")
         if code != tc.wantExit || stderr != "" || !strings.Contains(out, `"code":"`+tc.code+`"`) {
             t.Fatal(code, out, stderr)
         }
     }
-    args := []string{"upload", source, "checkpoints/", "--allow-large", "--checksum=false"}
+    args := []string{"push", source, "checkpoints/", "--allow-large", "--checksum=false"}
     code, out, stderr := run(t, o, append(args, "--dry-run", "--json")...)
     var result struct {
         OK   bool
@@ -271,13 +271,13 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
     result.Data = client.UploadResult{}
     if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || !result.OK ||
         result.Data.DryRun || result.Data.Target != "lab" || result.Data.ProjectID == "" ||
-        result.Data.RemoteDir != "/remote/project/shared/checkpoints" || deref(result.Data.ChangedFiles) != 1 ||
+        result.Data.RemoteDir != "/remote/project/checkpoints" || deref(result.Data.ChangedFiles) != 1 ||
         uploader.uploads != 1 || uploader.Calls != 0 || !uploader.batch || uploader.target.Destination != "fixture" ||
         uploader.sharedDir != "checkpoints" || uploader.plan.Path != wantPath || uploader.plan.Checksum || uploader.plan.Bytes != 4 {
         t.Fatal(code, out, stderr, uploader)
     }
-    code, out, stderr = run(t, o, "--lang", "en", "upload", source, "checkpoints", "--allow-large", "--checksum", "--target", "lab")
-    if code != 0 || !strings.Contains(out, `Uploaded to lab:"/remote/project/shared/checkpoints"`) ||
+    code, out, stderr = run(t, o, "--lang", "en", "push", source, "checkpoints", "--allow-large", "--checksum", "--target", "lab")
+    if code != 0 || !strings.Contains(out, `Uploaded to lab:"/remote/project/checkpoints"`) ||
         !strings.Contains(stderr, "Uploading") || !uploader.plan.Checksum {
         t.Fatal(code, out, stderr, uploader)
     }
@@ -290,7 +290,7 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
 
 func TestSyncCancellationBeforeTransfer(t *testing.T) {
     for _, language := range []string{"en", "zh-Hans"} {
-        for _, args := range [][]string{{"sync", "--dry-run", "--json"}, {"sync", "--target", "lab", "--json"}} {
+        for _, args := range [][]string{{"push", "--dry-run", "--json"}, {"push", "--target", "lab", "--json"}} {
             o := fixture(t)
             sender := &fakeSyncer{}
             o.Syncer, o.In = sender, noInput{t}

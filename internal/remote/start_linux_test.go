@@ -40,7 +40,7 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
         JobKey: "pilot/1", Target: "gpu", MaxRuntimeMillis: 30000, AutoStopDelayMillis: 1500,
         WebhookBearer: "private",
     }
-    dir := filepath.Join(root, "runs", req.RunID)
+    dir := wire.RunDir(root, req.RunID)
     if err := os.Mkdir(dir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -97,7 +97,7 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
     }
 
     // Launch must reject unstarted copying and contended prepared runs instead of returning OK.
-    copyDir := filepath.Join(root, "runs", "copying_run")
+    copyDir := wire.RunDir(root, "copying_run")
     if err := os.Mkdir(copyDir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -108,7 +108,7 @@ func TestStartActionRemovedAndDuplicateLaunchContention(t *testing.T) {
     _, err = Handle(copyReq)
     expectCode(t, err, "COPY_FAILED")
 
-    prepDir := filepath.Join(root, "runs", "prepared_contended")
+    prepDir := wire.RunDir(root, "prepared_contended")
     if err := os.Mkdir(prepDir, 0700); err != nil {
         t.Fatal(err)
     }
@@ -132,7 +132,7 @@ func supervisorFixture(t *testing.T, req wire.Request) (string, *wire.RunRecord)
     t.Helper()
     req.FormatVersion, req.Version, req.Action = wire.FormatVersion, wire.Version, "launch"
     req.Root, req.ProjectID, req.RunID = managedRoot(t), "project", "supervised"
-    dir := filepath.Join(req.Root, "runs", req.RunID)
+    dir := wire.RunDir(req.Root, req.RunID)
     if err := os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {
         t.Fatal(err)
     }

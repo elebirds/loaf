@@ -50,7 +50,7 @@ func nativePullFixture(t *testing.T) (Rsync, string, string, string) {
     dir := t.TempDir()
     remote := filepath.Join(dir, `remote 中文 'single' "double" $literal`)
     sender := filepath.Join(dir, `sender 'single' "double"`)
-    script := "#!/bin/sh\nset -eu\ncd \"$3/runs/$5/work\"\nshift 6\nexec " + Quote(binary) + " \"$@\"\n"
+    script := "#!/bin/sh\nset -eu\ncd \"${3%/*}/.loaf/${3##*/}/runs/$5/work\"\nshift 6\nexec " + Quote(binary) + " \"$@\"\n"
     if err := os.WriteFile(sender, []byte(script), 0700); err != nil {
         t.Fatal(err)
     }
@@ -65,7 +65,7 @@ func nativePullFixture(t *testing.T) (Rsync, string, string, string) {
 func TestNativeOutputDownloadIsLiteralIncrementalAndNeverDeletesExtras(t *testing.T) {
     r, remote, sender, destination := nativePullFixture(t)
     names := []string{"outputs/中文 space.txt", "outputs/back\\slash[1]*?", "outputs/line\nbreak", "checkpoints/model.bin", "empty"}
-    work := filepath.Join(remote, "runs", "run", "work")
+    work := filepath.Join(wire.RunDir(remote, "run"), "work")
     for _, name := range names[:len(names)-1] {
         file := filepath.Join(work, name)
         if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
@@ -142,7 +142,7 @@ func TestNativeOutputDownloadIsLiteralIncrementalAndNeverDeletesExtras(t *testin
 
 func TestNativeOutputDownloadTransfersInternalAbsoluteSymlink(t *testing.T) {
     r, remote, sender, destination := nativePullFixture(t)
-    work := filepath.Join(remote, "runs", "run", "work")
+    work := filepath.Join(wire.RunDir(remote, "run"), "work")
     targetFile := filepath.Join(work, "checkpoints", "model.bin")
     if err := os.MkdirAll(filepath.Dir(targetFile), 0700); err != nil {
         t.Fatal(err)

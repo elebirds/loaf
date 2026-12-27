@@ -244,7 +244,7 @@ func TestWaitCommandKeepsExplicitStopWhenMaxRuntimeExpires(t *testing.T) {
 func ownedRun(t *testing.T) (wire.Request, string) {
     t.Helper()
     root := managedRoot(t)
-    dir := filepath.Join(root, "runs", "owned")
+    dir := wire.RunDir(root, "owned")
     if err := os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {
         t.Fatal(err)
     }

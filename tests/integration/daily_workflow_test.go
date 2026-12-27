@@ -67,7 +67,7 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     if code, out := cli(t, project, "clean", latest.ID, "--dry-run", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    f.shell(`set -eu; test -d "$1/runs/$2/work"; mkdir -p /home/researcher/unrelated; printf keep >/home/researcher/unrelated/data`, latest.RemoteDir, latest.ID)
+    f.shell(`set -eu; test -d "$1/runs/$2/work"; mkdir -p /home/researcher/unrelated; printf keep >/home/researcher/unrelated/data`, stateDir(latest.RemoteDir), latest.ID)
     for i := 0; i < 2; i++ {
         if code, out := cli(t, project, "clean", latest.ID, "--yes", "--json"); code != 0 {
             t.Fatal("repeatable explicit cleanup", code, string(out))
@@ -89,5 +89,5 @@ func TestDailyWorkflowBoundRunsAndCleanup(t *testing.T) {
     if data, err := os.ReadFile(resultPath); err != nil || string(data) != "collected" {
         t.Fatal("local results changed", string(data), err)
     }
-    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(cat /home/researcher/unrelated/data)" = keep`, latest.RemoteDir, latest.ID, older.ID)
+    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(cat /home/researcher/unrelated/data)" = keep`, stateDir(latest.RemoteDir), latest.ID, older.ID)
 }

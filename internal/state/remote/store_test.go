@@ -9,6 +9,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/privatefs"
     "github.com/elebirds/loaf/internal/testutil"
     "github.com/elebirds/loaf/internal/wire"
 )
@@ -25,7 +26,7 @@ func fixture(t *testing.T) (string, *wire.RunRecord) {
 func TestPrivateReadOnlyAndUnknownSchema(t *testing.T) {
     root, _ := fixture(t)
     testutil.Private(t, Path(root), false)
-    before, err := os.ReadDir(filepath.Join(root, Namespace))
+    before, err := os.ReadDir(filepath.Dir(Path(root)))
     if err != nil {
         t.Fatal(err)
     }
@@ -43,7 +44,7 @@ func TestPrivateReadOnlyAndUnknownSchema(t *testing.T) {
         t.Fatal("writable read connection")
     }
     store.Close()
-    after, _ := os.ReadDir(filepath.Join(root, Namespace))
+    after, _ := os.ReadDir(filepath.Dir(Path(root)))
     if len(before) != len(after) {
         t.Fatalf("read created sidecars: before=%v after=%v", before, after)
     }
@@ -171,16 +172,18 @@ func TestConcurrentClaimsHaveOneWinner(t *testing.T) {
 func TestInitializeRecoversStaleInitRunsReturnsErrorsAndCleanupDoesNotRegress(t *testing.T) {
     // Crash mid-init leaving staging dir + lock file must recover instead of bricking root.
     root := t.TempDir()
-    if err := os.Mkdir(filepath.Join(root, Namespace+".init"), 0700); err != nil {
+    parent := filepath.Dir(filepath.Dir(Path(root)))
+    stage := filepath.Join(parent, "."+filepath.Base(root)+".init")
+    if err := privatefs.MkdirAll(stage); err != nil {
         t.Fatal(err)
     }
-    if err := os.WriteFile(filepath.Join(root, ".loaf-init.lock"), nil, 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(parent, "."+filepath.Base(root)+".lock"), nil, 0600); err != nil {
         t.Fatal(err)
     }
     if err := Initialize(root, "project"); err != nil {
         t.Fatalf("Initialize failed to recover stale staging artifacts: %v", err)
     }
-    if _, err := os.Stat(filepath.Join(root, Namespace+".init")); !os.IsNotExist(err) {
+    if _, err := os.Stat(stage); !os.IsNotExist(err) {
         t.Fatalf("stale init dir remained: %v", err)
     }
 

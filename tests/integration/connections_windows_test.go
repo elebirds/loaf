@@ -81,7 +81,7 @@ func TestWindowsExplicitMSYSRootWithoutToolPATH(t *testing.T) {
     }
     sourceFile(t, project, "loaf.toml", "[sync]\nrespect_gitignore=false\n")
     sourceFile(t, project, "source 中文.txt", "paired tools")
-    if code, out := cli(t, project, "sync", "--target", "jumped", "--json"); code != 0 {
+    if code, out := cli(t, project, "push", "--target", "jumped", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
 }

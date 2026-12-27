@@ -32,8 +32,7 @@ type grammar struct {
     SSH         sshCommand     `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
     Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_0123456789abcdef01234567 --dry-run"`
-    Sync        syncCommand    `cmd:"" group:"experiments" help:"sync_short" example:"loaf sync --dry-run"`
-    Upload      uploadCommand  `cmd:"" group:"experiments" help:"upload_short" example:"loaf upload ./data data --dry-run"`
+    Push        pushCommand    `cmd:"" group:"experiments" help:"push_short" example:"loaf push --dry-run" usage-args:"push_args"`
     Cloud       cloudCommand   `cmd:"" group:"resources" help:"cloud_short" example:"loaf cloud"`
     Queue       queueCommand   `cmd:"" group:"experiments" help:"queue_short" example:"loaf queue"`
     Help        helpCommand    `cmd:"" group:"diagnostics" help:"help_short" example:"loaf help run"`
@@ -76,21 +75,16 @@ type checkCommand struct {
     Timeout time.Duration `default:"20s" help:"flag_timeout" value-type:"duration" ux-group:"advanced"`
 }
 
-type syncCommand struct {
-    DryRun     bool  `help:"flag_dry_run"`
-    Checksum   *bool `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
-    AllowLarge *bool `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
-}
-
-type uploadCommand struct {
-    LocalPath  string `arg:"" help:"upload_local_path_arg" value-type:"path"`
-    SharedDir  string `arg:"" help:"upload_shared_dir_arg" value-type:"path"`
-    DryRun     bool   `help:"flag_upload_dry_run"`
-    Checksum   *bool  `help:"flag_sync_checksum" builtin-default:"false" ux-group:"advanced"`
-    AllowLarge bool   `help:"flag_upload_allow_large" ux-group:"advanced"`
+type pushCommand struct {
+    LocalPath  *string `arg:"" optional:"" help:"upload_local_path_arg" value-type:"path"`
+    SharedDir  *string `arg:"" optional:"" help:"upload_shared_dir_arg" value-type:"path"`
+    DryRun     bool    `help:"flag_dry_run"`
+    Checksum   *bool   `help:"flag_push_checksum" ux-group:"advanced"`
+    AllowLarge *bool   `help:"flag_upload_allow_large" builtin-default:"false" ux-group:"advanced"`
 }
 
 type runCommand struct {
+    Push          bool           `help:"flag_run_push" builtin-default:"false" ux-group:"common"`
     Quiet         bool           `short:"q" help:"flag_run_quiet" conflicts-with:"--json --dry-run --wait --pull" ux-group:"common"`
     OnRun         *string        `help:"flag_on_run" value-type:"run-id" conflicts-with:"--target" ux-group:"common"`
     ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`

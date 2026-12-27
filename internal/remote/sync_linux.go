@@ -16,6 +16,7 @@ import (
     "time"
 
     "github.com/elebirds/loaf/internal/filelock"
+    "github.com/elebirds/loaf/internal/privatefs"
     remotestate "github.com/elebirds/loaf/internal/state/remote"
     "github.com/elebirds/loaf/internal/wire"
     "golang.org/x/sys/unix"
@@ -49,6 +50,10 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     }
     runID := ""
     native := args[3:]
+    push := native[0] == "--push"
+    if push {
+        native = native[1:]
+    }
     if len(native) >= 2 && native[0] == "--run" {
         runID = native[1]
         if !identifier.MatchString(runID) {
@@ -67,9 +72,25 @@ func receive(in io.Reader, out, diagnostic io.Writer, args []string) error {
     }
     ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
     defer cancel()
-    return updateCache(ctx, args[1], args[2], func(cache string, lock *activityLock) error {
+    return updateCache(ctx, args[1], args[2], func(root, cache string, lock *activityLock) error {
         argv[len(argv)-1] = cache + "/"
-        return receiveRsync(ctx, in, out, diagnostic, "", argv, lock)
+        if err := receiveRsync(ctx, in, out, diagnostic, "", argv, lock); err != nil || !push {
+            return err
+        }
+        // Publish precisely this transfer before releasing the project lock.
+        // Only the private cache is a mirror. Preserve remote-only files and
+        // never follow a directory link in the editable tree.
+        publish := []string{"-rltc", "--executability", "--safe-links",
+            "--exclude=/.loaf", "--", "./", root + "/"}
+        if err := receiveRsync(ctx, nil, io.Discard, diagnostic, cache, publish, lock); err != nil {
+            return errors.New("PUSH_FAILED")
+        }
+        // An ordinary run or data upload alone must not change the SSH cwd.
+        // Let the shell recognize this checkout without loading a runner.
+        if err := privatefs.WriteFileAtomic(filepath.Join(filepath.Dir(cache), "pushed"), []byte(args[2]+"\n")); err != nil {
+            return errors.New("PUSH_FAILED")
+        }
+        return nil
     }, func(root string) error {
         if runID == "" {
             return nil
@@ -123,7 +144,7 @@ func uploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) error
         return errors.New("VERSION_MISMATCH")
     }
     shared := args[3]
-    if !wire.ValidSharedDir(shared) || strings.ContainsRune(shared, '\\') {
+    if !wire.ValidSharedDir(shared) {
         return errors.New("UNSAFE_PATH")
     }
     native := args[5:]
@@ -149,12 +170,7 @@ func uploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) error
         return errors.New("WRITE_FAILED")
     }
     defer project.Close()
-    parent, err := openUploadDirectory(project, "shared")
-    if err != nil {
-        return err
-    }
-    defer parent.Close()
-    target, err := openUploadDirectory(parent, shared)
+    target, err := openSharedDirectory(project, shared)
     if err != nil {
         return err
     }
@@ -172,7 +188,7 @@ func uploadReceive(in io.Reader, out, diagnostic io.Writer, args []string) error
     return receiveRsync(ctx, in, out, diagnostic, dir, argv, lock)
 }
 
-func openUploadDirectory(parent *os.File, name string) (*os.File, error) {
+func openSharedDirectory(parent *os.File, name string) (*os.File, error) {
     parentFD := int(parent.Fd())
     if err := unix.Mkdirat(parentFD, name, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
         return nil, errors.New("WRITE_FAILED")
@@ -216,7 +232,7 @@ func validUploadOption(option string) bool {
     return flags != "" || hasCapabilities
 }
 
-func updateCache(ctx context.Context, root, project string, receive func(string, *activityLock) error, afterSync func(string) error, guards ...func(string) error) error {
+func updateCache(ctx context.Context, root, project string, receive func(string, string, *activityLock) error, afterSync func(string) error, guards ...func(string) error) error {
     root, err := initProject(root, project)
     if err != nil {
         return err
@@ -231,7 +247,7 @@ func updateCache(ctx context.Context, root, project string, receive func(string,
             return err
         }
     }
-    cache := filepath.Join(root, "cache")
+    cache := filepath.Join(wire.ProjectStateDir(root), "cache")
     if err := os.Mkdir(cache, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
         return errors.New("WRITE_FAILED")
     }
@@ -240,7 +256,7 @@ func updateCache(ctx context.Context, root, project string, receive func(string,
         return errors.New("UNSAFE_PATH")
     }
     // A run may only copy the result of this transfer while the lock is held.
-    if err := receive(cache, lock); err != nil {
+    if err := receive(root, cache, lock); err != nil {
         return err
     }
     if afterSync != nil {
@@ -317,25 +333,27 @@ func copyFileCoW(srcPath, dstPath string, mode fs.FileMode) error {
     return dst.Close()
 }
 
-// ensureSharedDirs creates persistent project shared/<dir> targets and mounts
-// them into runs/<id>/work/<dir> as relative symlinks. Conflicting files,
+// ensureSharedDirs mounts project directories in the run via relative links. Conflicting files,
 // non-empty directories, or different symlinks fail instead of being ignored.
 func ensureSharedDirs(projectRoot, workDir string, dirs []string) error {
     if len(dirs) == 0 {
         return nil
     }
-    sharedRoot := filepath.Join(projectRoot, "shared")
-    if err := os.MkdirAll(sharedRoot, 0700); err != nil {
+    project, err := os.Open(projectRoot)
+    if err != nil {
         return errors.New("WRITE_FAILED")
     }
+    defer project.Close()
     for _, rel := range dirs {
         if !wire.ValidSharedDir(rel) {
             return errors.New("UNSAFE_PATH")
         }
-        target := filepath.Join(sharedRoot, filepath.FromSlash(rel))
-        if err := os.MkdirAll(target, 0700); err != nil {
-            return errors.New("WRITE_FAILED")
+        shared, err := openSharedDirectory(project, rel)
+        if err != nil {
+            return err
         }
+        shared.Close()
+        target := filepath.Join(projectRoot, rel)
         link := filepath.Join(workDir, filepath.FromSlash(rel))
         if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
             return errors.New("WRITE_FAILED")
@@ -436,6 +454,9 @@ func initProject(root, project string) (string, error) {
     if err := os.MkdirAll(root, 0700); err != nil {
         return "", errors.New("WRITE_FAILED")
     }
+    if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+        return "", errors.New("UNSAFE_PATH")
+    }
     if err := remotestate.Initialize(root, project); err != nil {
         return "", err
     }
@@ -447,7 +468,7 @@ func lockProject(root string) (*activityLock, error) {
 }
 
 func acquireProject(ctx context.Context, root string, wait time.Duration) (*activityLock, error) {
-    f, err := filelock.Acquire(ctx, filepath.Join(root, ".loaf-project.lock"), wait)
+    f, err := filelock.Acquire(ctx, filepath.Join(wire.ProjectStateDir(root), "project.lock"), wait)
     if err != nil {
         if errors.Is(err, filelock.ErrBusy) {
             return nil, errors.New("PROJECT_BUSY")

@@ -50,7 +50,7 @@ func TestRunnerStopGraceAndGroupCleanup(t *testing.T) {
     ready := func(id, file string) {
         t.Helper()
         wait(t, 5*time.Second, func() bool {
-            return exec.CommandContext(ctx, "docker", "exec", f.id, "test", "-s", root+"/runs/"+id+"/work/"+file).Run() == nil
+            return exec.CommandContext(ctx, "docker", "exec", f.id, "test", "-s", stateDir(root)+"/runs/"+id+"/work/"+file).Run() == nil
         })
     }
     finished := func(id string) *wire.RunRecord {
@@ -77,7 +77,7 @@ func TestRunnerStopGraceAndGroupCleanup(t *testing.T) {
     if r.Status != "stopped" || r.ExitCode == nil || *r.ExitCode != 23 || r.Signal != "" {
         t.Fatalf("cleanup did not complete in grace: %+v", r)
     }
-    f.shell(`test -s "$1/runs/cleanup/work/cleaned"`, root)
+    f.shell(`test -s "$1/runs/cleanup/work/cleaned"`, stateDir(root))
     before := f.remoteRecord(root, "cleanup")
     invoke("stop", "cleanup", &zero, "")
     if after := f.remoteRecord(root, "cleanup"); after != before {
@@ -94,7 +94,7 @@ func TestRunnerStopGraceAndGroupCleanup(t *testing.T) {
     if r.Status != "stopped" || r.ExitCode == nil || *r.ExitCode != 0 {
         t.Fatalf("lost leader result: %+v", r)
     }
-    f.shell(`worker=$(cat "$1/runs/children/work/worker.pid"); if [ -e "/proc/$worker/stat" ]; then test "$(awk '{print $3}' "/proc/$worker/stat")" = Z; fi; kill -0 "$(cat "$1/sentinel.pid")"`, root)
+    f.shell(`worker=$(cat "$2/runs/children/work/worker.pid"); if [ -e "/proc/$worker/stat" ]; then test "$(awk '{print $3}' "/proc/$worker/stat")" = Z; fi; kill -0 "$(cat "$1/sentinel.pid")"`, root, stateDir(root))
 }
 
 func stopProject(t *testing.T, f *fixture) string {
@@ -111,7 +111,7 @@ func stopProject(t *testing.T, f *fixture) string {
 func waitRunFile(t *testing.T, f *fixture, run execution.View, file string) {
     t.Helper()
     wait(t, 5*time.Second, func() bool {
-        return exec.Command("docker", "exec", f.id, "test", "-s", run.RemoteDir+"/runs/"+run.ID+"/"+file).Run() == nil
+        return exec.Command("docker", "exec", f.id, "test", "-s", stateDir(run.RemoteDir)+"/runs/"+run.ID+"/"+file).Run() == nil
     })
 }
 
@@ -162,7 +162,7 @@ func TestPublicStopWorkflow(t *testing.T) {
     if stopped.Status != "stopped" || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
         t.Fatal("stop failed", stopped)
     }
-    f.shell(`test ! -e "$1/runs/$2/work/trained"`, preparing.RemoteDir, preparing.ID)
+    f.shell(`test ! -e "$1/runs/$2/work/trained"`, stateDir(preparing.RemoteDir), preparing.ID)
 
     orphaned := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", `sh -c 'trap "" TERM; echo $$ >worker.pid; while :; do sleep .05; done' & while [ ! -s worker.pid ]; do sleep .02; done; exit 7`)
     waitRunFile(t, f, orphaned, "work/worker.pid")
@@ -171,13 +171,13 @@ func TestPublicStopWorkflow(t *testing.T) {
         t.Fatal(err)
     }
     wait(t, 5*time.Second, func() bool {
-        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `{ test ! -e "/proc/$1/stat" || test "$(awk '{print $3}' "/proc/$1/stat")" = Z; } && kill -0 "$(cat "$2/runs/$3/work/worker.pid")"`, "--", fmt.Sprint(record.ChildPID), orphaned.RemoteDir, orphaned.ID).Run() == nil
+        return exec.Command("docker", "exec", f.id, "/bin/sh", "-c", `{ test ! -e "/proc/$1/stat" || test "$(awk '{print $3}' "/proc/$1/stat")" = Z; } && kill -0 "$(cat "$2/runs/$3/work/worker.pid")"`, "--", fmt.Sprint(record.ChildPID), stateDir(orphaned.RemoteDir), orphaned.ID).Run() == nil
     })
     stopped = runCLI(t, project, "stop", orphaned.ID, "--grace", "0s", "--json")
     if stopped.Status != "stopped" || stopped.ExitCode == nil || *stopped.ExitCode != 7 || stopped.StopGraceMillis == nil || *stopped.StopGraceMillis != 0 {
         t.Fatal("stop ignored after natural leader exit", stopped)
     }
-    f.shell(`worker=$(cat "$1/runs/$2/work/worker.pid"); if [ -e "/proc/$worker/stat" ]; then test "$(awk '{print $3}' "/proc/$worker/stat")" = Z; fi`, orphaned.RemoteDir, orphaned.ID)
+    f.shell(`worker=$(cat "$1/runs/$2/work/worker.pid"); if [ -e "/proc/$worker/stat" ]; then test "$(awk '{print $3}' "/proc/$worker/stat")" = Z; fi`, stateDir(orphaned.RemoteDir), orphaned.ID)
     for i := 0; i < 4; i++ {
         natural := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "echo ready >ready; while [ ! -f release ]; do sleep .02; done; exit 7")
         waitRunFile(t, f, natural, "work/ready")
@@ -189,7 +189,7 @@ func TestPublicStopWorkflow(t *testing.T) {
             cancel()
             t.Fatal(err)
         }
-        f.shell(`touch "$1/runs/$2/work/release"`, natural.RemoteDir, natural.ID)
+        f.shell(`touch "$1/runs/$2/work/release"`, stateDir(natural.RemoteDir), natural.ID)
         err := cmd.Wait()
         cancel()
         var response struct {
@@ -237,7 +237,7 @@ func TestCanceledStopKeepsAcceptedRequest(t *testing.T) {
     if !errors.As(err, &exit) || exit.ExitCode() != 3 || diagnostic.Len() != 0 || !bytes.Contains(out.Bytes(), []byte(`"code":"STOP_UNCONFIRMED"`)) || !bytes.Contains(out.Bytes(), []byte(started.ID)) {
         t.Fatal("canceled confirmation", err, out.String(), diagnostic.String())
     }
-    f.shell(`touch "$1/runs/$2/work/release-cleanup"`, started.RemoteDir, started.ID)
+    f.shell(`touch "$1/runs/$2/work/release-cleanup"`, stateDir(started.RemoteDir), started.ID)
     done := runCLI(t, project, "wait", started.ID, "--timeout", "5s", "--json")
     if done.Status != "stopped" || done.ExitCode == nil || *done.ExitCode != 19 {
         t.Fatal("accepted stop was withdrawn", done)
@@ -261,7 +261,7 @@ func TestStopOrphanChildGroupAfterSupervisorLoss(t *testing.T) {
         t.Fatalf("missing process identity: %+v", record)
     }
     child := fmt.Sprint(record.ChildPID)
-    worker := f.shell(`cat "$1/runs/$2/work/worker.pid"`, started.RemoteDir, started.ID)
+    worker := f.shell(`cat "$1/runs/$2/work/worker.pid"`, stateDir(started.RemoteDir), started.ID)
     f.shell(`set -eu; test "$(cat /proc/sys/kernel/random/boot_id)" = "$1"; kill -KILL "$2"`,
         record.BootID, fmt.Sprint(record.SupervisorPID))
     wait(t, 5*time.Second, func() bool {
@@ -280,7 +280,7 @@ func TestStopOrphanChildGroupAfterSupervisorLoss(t *testing.T) {
 test -s "$1/runs/$2/work/worker.pid"
 for pid in "$3" "$4"; do
     awk -v pgid="$3" '$3 != "Z" && $5 == pgid { live=1 } END { exit !live }' "/proc/$pid/stat"
-done`, started.RemoteDir, started.ID, child, worker)
+done`, stateDir(started.RemoteDir), started.ID, child, worker)
 
     stopped := runCLI(t, project, "stop", started.ID, "--grace", "100ms", "--json")
     if stopped.Status != "stopped" || stopped.Reason != "USER_STOPPED" || stopped.CompletedAt == nil {
@@ -353,7 +353,7 @@ func TestStopSingleRunAfterWaitTimeout(t *testing.T) {
     ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
     defer cancel()
     cmd := stopCLICommand(ctx, project, "wait", sibling.ID, "--timeout", "3s", "--json")
-    f.shell(`touch "$1/runs/$2/work/fail"`, failing.RemoteDir, failing.ID)
+    f.shell(`touch "$1/runs/$2/work/fail"`, stateDir(failing.RemoteDir), failing.ID)
     out, err := cmd.Output()
     var waited struct {
         OK   bool           `json:"ok"`

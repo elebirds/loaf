@@ -280,7 +280,7 @@ func TestSSHAndDetachedRunner(t *testing.T) {
     if err != nil || record.Status != "running" {
         t.Fatal(record, err)
     }
-    f.shell(`test -s "$1/runs/completed/output.log"; printf '%s' changed >"$1/cache/train.sh"; grep -q 'echo tick' "$1/runs/completed/work/train.sh"; touch "$1/runs/completed/work/release"`, root)
+    f.shell(`test -s "$1/runs/completed/output.log"; printf '%s' changed >"$1/cache/train.sh"; grep -q 'echo tick' "$1/runs/completed/work/train.sh"; touch "$1/runs/completed/work/release"`, stateDir(root))
     wait(t, 5*time.Second, func() bool {
         record, err = control("status", "completed")
         return err == nil && record.Status == "failed"
@@ -288,7 +288,7 @@ func TestSSHAndDetachedRunner(t *testing.T) {
     if record.ExitCode == nil || *record.ExitCode != 7 {
         t.Fatal(record)
     }
-    if !strings.Contains(f.shell(`cat "$1/runs/completed/output.log"`, root), "done") {
+    if !strings.Contains(f.shell(`cat "$1/runs/completed/output.log"`, stateDir(root)), "done") {
         t.Fatal("logs lost")
     }
     t.Logf("embedded runner %d bytes; isolated source copy %d ms; disconnected run exit=%d", checked.Data.Runner.Bytes, record.CopyMillis, *record.ExitCode)
@@ -307,7 +307,7 @@ func TestSSHAndDetachedRunner(t *testing.T) {
             t.Fatal(err)
         }
     }
-    f.shell(`test "$(wc -l <"$1/runs/duplicate/work/launch-count")" -eq 1; touch "$1/runs/duplicate/work/release"`, root)
+    f.shell(`test "$(wc -l <"$1/runs/duplicate/work/launch-count")" -eq 1; touch "$1/runs/duplicate/work/release"`, stateDir(root))
     command(t, "docker", "exec", "-d", "--user", "researcher", f.id, "/bin/sh", "-c", `echo $$ >"$1/sentinel.pid"; exec sleep 60`, "--", root)
     f.prepareRun(ctx, runner, root, "project", "stoppable")
     record, err = control("launch", "stoppable", "/bin/sh", "-c", `trap '' TERM; sh -c 'trap "" TERM; echo $$ > worker.pid; while :; do sleep .1; done' & wait`)
@@ -315,9 +315,9 @@ func TestSSHAndDetachedRunner(t *testing.T) {
         t.Fatal(err)
     }
     wait(t, 5*time.Second, func() bool {
-        return exec.Command("docker", "exec", f.id, "test", "-s", root+"/runs/stoppable/work/worker.pid").Run() == nil
+        return exec.Command("docker", "exec", f.id, "test", "-s", stateDir(root)+"/runs/stoppable/work/worker.pid").Run() == nil
     })
-    worker := f.shell(`cat "$1/runs/stoppable/work/worker.pid"`, root)
+    worker := f.shell(`cat "$1/runs/stoppable/work/worker.pid"`, stateDir(root))
     if _, err := control("stop", "stoppable"); err != nil {
         t.Fatal(err)
     }

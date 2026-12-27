@@ -15,6 +15,7 @@ import (
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/config"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/ssh"
     "github.com/elebirds/loaf/internal/wire"
@@ -46,7 +47,7 @@ func fixtureProjectDir(t *testing.T, project string) string {
     if code != 0 || json.Unmarshal(out, &reply) != nil || reply.Data.ID == "" {
         t.Fatal(string(out))
     }
-    return "/home/researcher/.local/share/loaf/projects/" + reply.Data.ID
+    return (config.Project{Root: project, ID: reply.Data.ID}).RemoteDir("/home/researcher/.local/share/loaf/projects")
 }
 
 func TestRunUsesSameSizeEditsWithinOneSecond(t *testing.T) {
@@ -90,7 +91,7 @@ func TestProjectRunWaitAndRecovery(t *testing.T) {
     if argv.Status != "succeeded" || argv.Log != nil || argvLog == nil || argvLog.Text != literal {
         t.Fatalf("argv: %+v", argv)
     }
-    f.shell(`test ! -e "$1/runs/$2/work/injected"`, argv.RemoteDir, argv.ID)
+    f.shell(`test ! -e "$1/runs/$2/work/injected"`, stateDir(argv.RemoteDir), argv.ID)
     sourceFile(t, project, "loaf.toml", "[run]\ncommand = '/bin/sh train.sh'\n[run.env]\nEXPERIMENT = 'baseline'\nPRIVATE_VALUE = 'not-in-observations'\n")
     sourceFile(t, project, "train.sh", `set -eu
 export PREPARED=kept
@@ -112,7 +113,7 @@ printf '%s|%s|%s' "$EXPERIMENT" "$PREPARED" "$(basename "$PWD")"
     if failed.Status != "failed" || failed.ExitCode == nil || *failed.ExitCode != 9 {
         t.Fatalf("script failure: %+v", failed)
     }
-    f.shell(`test ! -e "$1/runs/$2/work/trained"`, failed.RemoteDir, failed.ID)
+    f.shell(`test ! -e "$1/runs/$2/work/trained"`, stateDir(failed.RemoteDir), failed.ID)
     sourceFile(t, project, "loaf.toml", "[run]\n")
     sourceFile(t, project, "long.sh", "echo once >> launch-count\necho ready\necho ready >ready-for-wait\nwhile [ ! -f release ]; do sleep .05; done\necho final\nexit 7\n")
     long := runCLI(t, project, "run", "--json", "--", "/bin/sh", "long.sh")
@@ -126,10 +127,10 @@ printf '%s|%s|%s' "$EXPERIMENT" "$PREPARED" "$(basename "$PWD")"
     }
     waitRunFile(t, f, long, "work/ready-for-wait")
     sourceFile(t, project, "long.sh", "echo changed\n")
-    if code, out := cli(t, project, "sync", "--json"); code != 0 {
+    if code, out := cli(t, project, "push", "--json"); code != 0 {
         t.Fatal(code, string(out))
     }
-    f.shell(`grep -q 'echo final' "$1/runs/$2/work/long.sh"; grep -q changed "$1/cache/long.sh"; test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, long.RemoteDir, long.ID)
+    f.shell(`grep -q 'echo final' "$1/runs/$2/work/long.sh"; grep -q changed "$1/cache/long.sh"; test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, stateDir(long.RemoteDir), long.ID)
 
     foreign := strings.Replace(fixtureProjectDir(t, project), "/.local/share/loaf/projects/", "/foreign/", 1)
     if code, out := cli(t, project, "machine", "add", "other", "--remote-dir", "/home/researcher/foreign", "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture", "--json"); code != 0 {
@@ -195,7 +196,7 @@ printf '%s|%s|%s' "$EXPERIMENT" "$PREPARED" "$(basename "$PWD")"
     if observed.Status != "running" {
         t.Fatalf("log cancellation stopped training: %+v", observed)
     }
-    f.shell(`touch "$1/runs/$2/work/release"`, long.RemoteDir, long.ID)
+    f.shell(`touch "$1/runs/$2/work/release"`, stateDir(long.RemoteDir), long.ID)
     done := runCLI(t, project, "wait", long.ID, "--timeout", "5s", "--json")
     if done.Status != "failed" || done.ExitCode == nil || *done.ExitCode != 7 || !strings.Contains(done.LogTail, "final") {
         t.Fatalf("retained result: %+v", done)
@@ -265,7 +266,7 @@ func TestPreparedLaunchClaimsAndImmediateStop(t *testing.T) {
     if _, err := sender.Sync(ctx, f.target, info.Path, project, repair, true); err != nil {
         t.Fatal(err)
     }
-    f.shell(`printf changed >"$1/cache/source.txt"`, root)
+    f.shell(`printf changed >"$1/cache/source.txt"`, stateDir(root))
     request := wire.Request{FormatVersion: 1, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "claim", Args: []string{"/bin/sh", "-c", "echo once >> count; while [ ! -f release ]; do sleep .05; done"}}
     var wg sync.WaitGroup
     errs := make(chan error, 2)
@@ -284,7 +285,7 @@ func TestPreparedLaunchClaimsAndImmediateStop(t *testing.T) {
             t.Fatal(err)
         }
     }
-    f.shell(`test "$(cat "$1/runs/claim/work/source.txt")" = original; test "$(wc -l <"$1/runs/claim/work/count")" -eq 1; touch "$1/runs/claim/work/release"`, root)
+    f.shell(`test "$(cat "$1/runs/claim/work/source.txt")" = original; test "$(wc -l <"$1/runs/claim/work/count")" -eq 1; touch "$1/runs/claim/work/release"`, stateDir(root))
     input.RunID = "early-stop"
     if _, err := sender.Sync(ctx, f.target, info.Path, project, input, true); err != nil {
         t.Fatal(err)
@@ -304,7 +305,7 @@ func TestPreparedLaunchClaimsAndImmediateStop(t *testing.T) {
         r, err = f.client.Control(ctx, f.target, info.Path, request, true)
         return err == nil && r.Status == "stopped"
     })
-    f.shell(`test ! -e "$1/runs/early-stop/work/trained"`, root)
+    f.shell(`test ! -e "$1/runs/early-stop/work/trained"`, stateDir(root))
 }
 
 func TestPackagedCPUExamples(t *testing.T) {
@@ -331,7 +332,7 @@ func TestPackagedCPUExamples(t *testing.T) {
             ran.TimedOut == nil || *ran.TimedOut || ran.Pull == nil || ran.Pull.RunID != ran.ID {
             t.Fatalf("example %s: %+v", example, ran)
         }
-        f.shell(`test -d "$1/runs/$2/work/outputs"`, ran.RemoteDir, ran.ID)
+        f.shell(`test -d "$1/runs/$2/work/outputs"`, stateDir(ran.RemoteDir), ran.ID)
         listedCode, listed := cli(t, project, "status", "--json")
         if listedCode != 0 || !bytes.Contains(listed, []byte(ran.ID)) {
             t.Fatal(listedCode, string(listed))
@@ -398,11 +399,11 @@ func TestProjectMismatchRecovery(t *testing.T) {
         t.Fatal("two local roots shared storage")
     }
     sourceFile(t, owner, "owner.txt", "keep")
-    if code, out := cli(t, owner, "sync", "--json"); code != 0 {
+    if code, out := cli(t, owner, "push", "--json"); code != 0 {
         t.Fatal(string(out))
     }
-    f.shell(`cp -a "$1" "$2"`, owned, conflict)
-    if code, out := cli(t, other, "sync", "--json"); code != 1 || !bytes.Contains(out, []byte(`"code":"PROJECT_MISMATCH"`)) ||
+    f.shell(`cp -a "$1" "$2" && cp -a "$3" "$4"`, owned, conflict, stateDir(owned), stateDir(conflict))
+    if code, out := cli(t, other, "push", "--json"); code != 1 || !bytes.Contains(out, []byte(`"code":"PROJECT_MISMATCH"`)) ||
         !bytes.Contains(out, []byte("--remote-dir")) || bytes.Contains(out, []byte("launch request")) {
         t.Fatalf("standalone sync: exit=%d %s", code, out)
     }
@@ -444,7 +445,7 @@ func TestProjectMismatchRecovery(t *testing.T) {
             }
         }
     }
-    f.shell(`test "$(cat "$1/cache/owner.txt")" = keep && test ! -e /home/researcher/should-not-start && mv "$1" "$1.preserved"`, conflict)
+    f.shell(`test "$(cat "$2/cache/owner.txt")" = keep && test ! -e /home/researcher/should-not-start && mv "$1" "$1.preserved" && mv "$2" "$2.preserved"`, conflict, stateDir(conflict))
     recovered := runCLI(t, other, "run", "--job-key", "queue", "--wait", "--json", "--", "/bin/true")
     if recovered.Status != "succeeded" || recovered.RemoteDir != conflict {
         t.Fatalf("expected an independent project directory: %+v", recovered)

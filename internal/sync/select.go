@@ -63,6 +63,7 @@ type SelectOptions struct {
 
 // Secret and control files are always excluded, even when tracked by Git or negated.
 const secretRules = `.git
+.loaf
 loaf.toml
 .env
 .env.*

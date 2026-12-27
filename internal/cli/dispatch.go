@@ -37,10 +37,8 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         return c.machine(ctx, path)
     case "check":
         return c.check(ctx)
-    case "sync":
-        return c.syncProject(ctx, c.syncInput())
-    case "upload":
-        return c.upload(ctx)
+    case "push":
+        return c.push(ctx)
     case "run":
         return c.run(ctx)
     case "status":
@@ -154,6 +152,9 @@ func (c *invocation) progress(event client.Progress) {
     switch event.Stage {
     case "sync":
         key = "sync_start"
+    case "push_directory":
+        fmt.Fprintln(p.err, p.locale.Text(event.Stage, map[string]any{"Path": event.Path}))
+        return
     case "ssh_workdir":
         fmt.Fprintln(p.err, p.locale.Text("ssh_workdir_opening", map[string]any{"Path": event.Path}))
         return

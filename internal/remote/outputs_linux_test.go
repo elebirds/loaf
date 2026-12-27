@@ -18,7 +18,7 @@ import (
 func outputFixture(t *testing.T) (wire.Request, string) {
     t.Helper()
     req := wire.Request{FormatVersion: 1, Version: wire.Version, Root: managedRoot(t), ProjectID: "project", RunID: "run", Outputs: []string{"outputs", "checkpoints"}}
-    dir := filepath.Join(req.Root, "runs", req.RunID)
+    dir := wire.RunDir(req.Root, req.RunID)
     work := filepath.Join(dir, "work")
     writeSource(t, work, "outputs/中文 space.json", "metrics")
     writeSource(t, work, "checkpoints/model.bin", "weights")
@@ -59,12 +59,12 @@ func TestOutputsAreReadOnlyAndDoNotNeedLiveSupervisorOrProjectLock(t *testing.T)
     if err != nil || !bytes.Equal(before, after) {
         t.Fatal("read rewrote run record", err)
     }
-    if err := os.RemoveAll(filepath.Join(req.Root, "runs")); err != nil {
+    if err := os.RemoveAll(wire.RunDir(req.Root, "")); err != nil {
         t.Fatal(err)
     }
     _, err = Outputs(context.Background(), req)
     expectCode(t, err, "RUN_NOT_FOUND")
-    if _, err := os.Stat(filepath.Join(req.Root, "runs")); !errors.Is(err, os.ErrNotExist) {
+    if _, err := os.Stat(wire.RunDir(req.Root, "")); !errors.Is(err, os.ErrNotExist) {
         t.Fatal("read created missing runs directory", err)
     }
 }
@@ -198,10 +198,10 @@ func TestOutputsRejectMismatchedRecordVersionWithoutMutation(t *testing.T) {
     if err := seedRecord(filepath.Dir(work), record); err != nil {
         t.Fatal(err)
     }
-    before := treeContents(t, req.Root)
+    before := treeContents(t, wire.ProjectStateDir(req.Root))
     _, err = Outputs(context.Background(), req)
     expectCode(t, err, "VERSION_MISMATCH")
-    if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
+    if !reflect.DeepEqual(before, treeContents(t, wire.ProjectStateDir(req.Root))) {
         t.Fatal("changed incompatible run")
     }
 }

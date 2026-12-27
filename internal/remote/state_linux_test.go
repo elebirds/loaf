@@ -43,7 +43,7 @@ func testSQL(t *testing.T, root, query string, args ...any) {
 // seedRecord deliberately bypasses lifecycle guards to construct adversarial
 // fixtures. Production writers use CreateRun or SaveRun, never this helper.
 func seedRecord(dir string, r *wire.RunRecord) error {
-    state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
+    state, err := remotestate.Open(projectRootOfRun(dir), true)
     if err != nil {
         return err
     }
@@ -53,14 +53,14 @@ func seedRecord(dir string, r *wire.RunRecord) error {
     } else if err.Error() != "RUN_EXISTS" {
         return err
     }
-    if err := fixtureSQL(filepath.Dir(filepath.Dir(dir)), "UPDATE runs SET status='fixture' WHERE run_id=?", r.Request.RunID); err != nil {
+    if err := fixtureSQL(projectRootOfRun(dir), "UPDATE runs SET status='fixture' WHERE run_id=?", r.Request.RunID); err != nil {
         return err
     }
     return state.SaveRun(r)
 }
 
 func recordBytes(dir string) ([]byte, error) {
-    db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: remotestate.Path(filepath.Dir(filepath.Dir(dir))), RawQuery: "mode=ro"}).String())
+    db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: remotestate.Path(projectRootOfRun(dir)), RawQuery: "mode=ro"}).String())
     if err != nil {
         return nil, err
     }

@@ -67,8 +67,7 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    syncOverride := config.SyncSettings{Checksum: in.Checksum, AllowLarge: in.AllowLarge}
-    policy, err := config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, file.Sync, syncOverride)
+    policy, err := c.sourcePolicy(file.Sync, in.Checksum, in.AllowLarge)
     if err != nil {
         return result, err
     }
@@ -96,7 +95,7 @@ func (c *Projects) Sync(ctx context.Context, in SyncInput, emit ProgressFunc) (r
     if err != nil {
         return result, err
     }
-    remote := path.Join(machine.RemoteBase, personal.ID)
+    remote := personal.RemoteDir(machine.RemoteBase)
     progress(emit, Progress{Stage: "sync", Target: name, Count: result.SelectedFiles})
     synced, err := c.Syncer.Sync(ctx, machine, personal.ID, remote, plan, in.Policy.Batch)
     if err != nil {
@@ -139,7 +138,7 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
         return UploadResult{}, err
     }
     dir := strings.TrimSuffix(strings.TrimSpace(in.SharedDir), "/")
-    if !wire.ValidSharedDir(dir) || strings.ContainsRune(dir, '\\') {
+    if !wire.ValidSharedDir(dir) {
         return UploadResult{}, fault.Invalid("shared-dir", "invalid_value", "invalid_shared_dir")
     }
     declared := false
@@ -193,14 +192,14 @@ func (c *Projects) Upload(ctx context.Context, in UploadInput, emit ProgressFunc
     if err != nil {
         return result, err
     }
-    remote := path.Join(machine.RemoteBase, personal.ID)
+    remote := personal.RemoteDir(machine.RemoteBase)
     result.Target, result.ProjectID = name, personal.ID
     progress(emit, Progress{Stage: "upload", Target: name, Count: plan.Files})
     sent, err := c.Syncer.Upload(ctx, machine, personal.ID, remote, dir, plan, in.Policy.Batch)
     if err != nil {
         return result, err
     }
-    result.RemoteDir = path.Join(sent.RemoteDir, "shared", dir)
+    result.RemoteDir = path.Join(sent.RemoteDir, dir)
     result.ChangedFiles = &sent.ChangedFiles
     return result, nil
 }

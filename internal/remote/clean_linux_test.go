@@ -67,8 +67,8 @@ func treeContents(t *testing.T, root string) map[string]string {
 
 func TestCleanRemovesPayloadAndRetainsIDReceipt(t *testing.T) {
     req, dir := cleanFixture(t)
-    writeSource(t, req.Root, "cache/source", "cache")
-    writeSource(t, req.Root, "runs/other/work/sentinel", "other")
+    writeSource(t, wire.ProjectStateDir(req.Root), "cache/source", "cache")
+    writeSource(t, wire.ProjectStateDir(req.Root), "runs/other/work/sentinel", "other")
     outside := t.TempDir()
     writeSource(t, outside, "sentinel", "outside")
     if err := os.Symlink(outside, filepath.Join(dir, "work/escape")); err != nil {
@@ -83,7 +83,7 @@ func TestCleanRemovesPayloadAndRetainsIDReceipt(t *testing.T) {
             t.Fatal("retained payload", name, err)
         }
     }
-    for _, name := range []string{filepath.Join(req.Root, "cache/source"), filepath.Join(req.Root, "runs/other/work/sentinel"), filepath.Join(outside, "sentinel")} {
+    for _, name := range []string{filepath.Join(wire.ProjectStateDir(req.Root), "cache/source"), filepath.Join(wire.ProjectStateDir(req.Root), "runs/other/work/sentinel"), filepath.Join(outside, "sentinel")} {
         if _, err := os.Stat(name); err != nil {
             t.Fatal("deleted outside scope", name, err)
         }
@@ -136,10 +136,10 @@ func TestCleanRefusesUnknownFormatsActiveAndHeldLifetimes(t *testing.T) {
     for _, text := range []string{`{"format_version":99}`, string(mismatch)} {
         req, _ := cleanFixture(t)
         testUnknownRecord(t, req.Root, req.RunID, text)
-        before := treeContents(t, req.Root)
+        before := treeContents(t, wire.ProjectStateDir(req.Root))
         _, err := Clean(context.Background(), req)
         expectCode(t, err, "BAD_FORMAT")
-        if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
+        if !reflect.DeepEqual(before, treeContents(t, wire.ProjectStateDir(req.Root))) {
             t.Fatal("changed unknown record or created metadata")
         }
     }
@@ -237,19 +237,19 @@ func TestCurrentVersionGateRejectsMismatchedRecordsWithoutMutation(t *testing.T)
     if err := seedRecord(dir, record); err != nil {
         t.Fatal(err)
     }
-    before := treeContents(t, req.Root)
+    before := treeContents(t, wire.ProjectStateDir(req.Root))
     for _, action := range []string{"status", "stop", "launch"} {
         req.Action = action
         req.Args = []string{"/bin/true"}
         _, err := Handle(req)
         expectCode(t, err, "VERSION_MISMATCH")
-        if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
+        if !reflect.DeepEqual(before, treeContents(t, wire.ProjectStateDir(req.Root))) {
             t.Fatal("mutated mismatched task", action)
         }
     }
     _, err = Clean(context.Background(), req)
     expectCode(t, err, "VERSION_MISMATCH")
-    if !reflect.DeepEqual(before, treeContents(t, req.Root)) {
+    if !reflect.DeepEqual(before, treeContents(t, wire.ProjectStateDir(req.Root))) {
         t.Fatal("cleanup mutated mismatched task")
     }
 }
@@ -259,7 +259,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
 
     t.Run("unstarted_prepared_writes_no_start_fence", func(t *testing.T) {
         root := managedRoot(t)
-        writeSource(t, root, "cache/train.py", "print(1)")
+        writeSource(t, wire.ProjectStateDir(root), "cache/train.py", "print(1)")
         req := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Action: "launch", Root: root, ProjectID: "project", RunID: "unstarted"}
         dir, err := runPath(req)
         if err != nil {
@@ -326,7 +326,7 @@ func TestCleanUnifiedUnstartedFenceForceAndBootIDPIDReuseSafety(t *testing.T) {
         // Orphan directory with no SQLite record requires --force.
         root := managedRoot(t)
         orphanReq := wire.Request{FormatVersion: wire.FormatVersion, Version: wire.Version, Root: root, ProjectID: "project", RunID: "orphan"}
-        orphanDir := filepath.Join(root, "runs", "orphan")
+        orphanDir := wire.RunDir(root, "orphan")
         writeSource(t, orphanDir, "work/junk.txt", "junk")
         _, err = Clean(ctx, orphanReq)
         expectCode(t, err, "RUN_NOT_FOUND")

@@ -165,12 +165,12 @@ func TestSharedInputsAndDownloadedResultsStayOutOfSync(t *testing.T) {
             t.Fatal(err)
         }
     }
-    if code, out, stderr := runHelpExample(t, o, "upload"); code != 0 || !strings.Contains(out, "data") {
+    if code, out, stderr := run(t, o, "push", "./data", "data", "--dry-run"); code != 0 || !strings.Contains(out, "data") {
         t.Fatal(code, out, stderr)
     }
     syncer := &fakeSyncer{}
     o.Syncer = syncer
-    code, out, stderr := run(t, o, "sync", "--json")
+    code, out, stderr := run(t, o, "push", "--json")
     if code != 0 || stderr != "" {
         t.Fatal(code, out, stderr)
     }
@@ -200,7 +200,7 @@ func TestPathUsesOriginalBindingAcrossProjects(t *testing.T) {
     puller := &fakePuller{}
     o.Puller = puller
     id, name := refs[0].ID, "outputs/中文, best.pt"
-    want := refs[0].RemoteDir + "/runs/" + id + "/work/" + name
+    want := refs[0].WorkDir() + "/" + name
     code, out, stderr := run(t, o, "path", id, name)
     if code != 0 || out != want+"\n" || stderr != "" || puller.ref.Connection.Destination != "original" || puller.destination != "" {
         t.Fatal(code, out, stderr, puller)

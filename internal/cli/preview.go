@@ -29,6 +29,9 @@ func printPreview(out io.Writer, r execution.RunPreview, l *i18n.Localizer) {
         fmt.Fprintln(out, l.Text("source_large_warning"))
     }
     fmt.Fprintln(out, l.Text("preview_outputs", map[string]any{"Paths": strings.Join(r.Outputs, ", ")}))
+    if r.Push {
+        fmt.Fprintln(out, l.Text("flag_run_push"))
+    }
     if r.Pull {
         fmt.Fprintln(out, l.Text("run_preview_pull", map[string]any{"Root": config.ResultsDir}))
     }

@@ -35,13 +35,13 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
     t.Setenv("LOAF_TEST_UPLOAD_RECEIVER", "1")
     t.Setenv("HOME", t.TempDir())
     root, outside, src := managedRoot(t), t.TempDir(), t.TempDir()
-    if err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    if err := updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         writeSource(t, cache, "input", "cached")
         return nil
     }, nil); err != nil {
         t.Fatal(err)
     }
-    shared := filepath.Join(root, "shared", "weights")
+    shared := filepath.Join(root, "weights")
     fixture := filepath.Join(t.TempDir(), "ssh")
     if err := os.WriteFile(fixture, []byte("#!/bin/sh\nshift\nexec /bin/sh -c \"$*\"\n"), 0700); err != nil {
         t.Fatal(err)
@@ -62,7 +62,7 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
     writeSource(t, src, "single.pt", "first")
     upload(filepath.Join(src, "single.pt")) // Creates the shared mount.
     writeSource(t, shared, "retained.pt", "keep")
-    writeSource(t, root, "shared/sibling/existing", "sibling")
+    writeSource(t, root, "sibling/existing", "sibling")
     writeSource(t, outside, "record", "outside")
     if err := os.Symlink(outside, filepath.Join(shared, "nested")); err != nil {
         t.Fatal(err)
@@ -74,14 +74,14 @@ func TestNativeSharedUploadMergesWithoutCrossingMount(t *testing.T) {
     }
     upload(src + "/")
     for name, want := range map[string]string{
-        filepath.Join(shared, "single.pt"):                   "first",
-        filepath.Join(shared, "retained.pt"):                 "keep",
-        filepath.Join(shared, "nested", "record"):            "fresh",
-        filepath.Join(shared, "nested", "with space 中文"):     "file",
-        filepath.Join(shared, "latest"):                      "fresh",
-        filepath.Join(outside, "record"):                     "outside",
-        filepath.Join(root, "shared", "sibling", "existing"): "sibling",
-        filepath.Join(root, "cache", "input"):                "cached",
+        filepath.Join(shared, "single.pt"):                          "first",
+        filepath.Join(shared, "retained.pt"):                        "keep",
+        filepath.Join(shared, "nested", "record"):                   "fresh",
+        filepath.Join(shared, "nested", "with space 中文"):            "file",
+        filepath.Join(shared, "latest"):                             "fresh",
+        filepath.Join(outside, "record"):                            "outside",
+        filepath.Join(root, "sibling", "existing"):                  "sibling",
+        filepath.Join(wire.ProjectStateDir(root), "cache", "input"): "cached",
     } {
         if data, err := os.ReadFile(name); err != nil || string(data) != want {
             t.Errorf("%s = %q, want %q: %v", name, data, want, err)
@@ -117,18 +117,8 @@ func TestSharedUploadRejectsUnsafeReceiversAndHoldsActivityLocks(t *testing.T) {
     }
     expectCode(t, receive(root, "data", "-rp", "shared"), "PROJECT_BUSY")
     machineLock.Close()
-    parent := filepath.Join(root, "shared")
-    if err := os.Symlink(outside, parent); err != nil {
-        t.Fatal(err)
-    }
-    expectCode(t, receive(root, "data", "-rp", "shared"), "UNSAFE_PATH")
-    if err := os.Remove(parent); err != nil {
-        t.Fatal(err)
-    }
-    if err := os.Mkdir(parent, 0700); err != nil {
-        t.Fatal(err)
-    }
-    if err := os.Symlink(outside, filepath.Join(parent, "data")); err != nil {
+    expectCode(t, receive(root, ".loaf", "-rp", "shared"), "UNSAFE_PATH")
+    if err := os.Symlink(outside, filepath.Join(root, "data")); err != nil {
         t.Fatal(err)
     }
     expectCode(t, receive(root, "data", "-rp", "shared"), "UNSAFE_PATH")
@@ -213,9 +203,46 @@ func TestInitializeOnlyOwnedOrEmptyDirectories(t *testing.T) {
     expectCode(t, err, "UNSAFE_PATH")
 }
 
+func TestProjectStateStaysOutsideTheEditableTree(t *testing.T) {
+    base := t.TempDir()
+    for _, name := range []string{"project-a", "project-b"} {
+        root := filepath.Join(base, name)
+        if _, err := initProject(root, name); err != nil {
+            t.Fatal(err)
+        }
+        if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+            t.Fatal("control files in editable checkout", entries, err)
+        }
+        if got := remotestate.Path(root); got != filepath.Join(base, ".loaf", name, "state.sqlite3") {
+            t.Fatal(got)
+        }
+    }
+    // Neither an unrelated directory nor a symlink may be claimed as state.
+    foreign := filepath.Join(base, ".loaf", "foreign")
+    writeSource(t, foreign, "keep", "user data")
+    if _, err := initProject(filepath.Join(base, "foreign"), "foreign"); err == nil {
+        t.Fatal("claimed unrelated state")
+    }
+    if data, err := os.ReadFile(filepath.Join(foreign, "keep")); err != nil || string(data) != "user data" {
+        t.Fatal(string(data), err)
+    }
+    root := filepath.Join(base, "project-a")
+    parent := filepath.Join(base, ".loaf")
+    if err := os.Rename(parent, parent+".original"); err != nil {
+        t.Fatal(err)
+    }
+    if err := os.Symlink(parent+".original", parent); err != nil {
+        t.Fatal(err)
+    }
+    _, err := initProject(root, "project-a")
+    expectCode(t, err, "BAD_FORMAT")
+    _, err = remotestate.Open(root, false)
+    expectCode(t, err, "BAD_FORMAT")
+}
+
 func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    err := updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "half written")
         return errors.New("TRANSFER_FAILED")
     }, func(string) error {
@@ -223,21 +250,21 @@ func TestOnlySuccessfulTransferCanPrepareWork(t *testing.T) {
         return nil
     })
     expectCode(t, err, "TRANSFER_FAILED")
-    err = updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    err = updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         writeSource(t, cache, "train.py", "complete")
         return nil
     }, func(string) error {
         return errors.New("COPY_FAILED")
     })
     expectCode(t, err, "COPY_FAILED")
-    if b, err := os.ReadFile(filepath.Join(root, "cache", "train.py")); err != nil || string(b) != "complete" {
+    if b, err := os.ReadFile(filepath.Join(wire.ProjectStateDir(root), "cache", "train.py")); err != nil || string(b) != "complete" {
         t.Fatalf("copy failure changed synced inputs: %q %v", b, err)
     }
 }
 
 func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
     root := managedRoot(t)
-    err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    err := updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         _, err := lockProject(root)
         expectCode(t, err, "PROJECT_BUSY")
         writeSource(t, cache, "train.py", "complete")
@@ -260,7 +287,7 @@ func TestCacheLockCoversReceptionAndSourceCopyEntry(t *testing.T) {
 func TestUnrecognizedCacheFormatIsPreserved(t *testing.T) {
     root := managedRoot(t)
     testSQL(t, root, "PRAGMA user_version=99")
-    expectCode(t, updateCache(t.Context(), root, "project", func(string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
+    expectCode(t, updateCache(t.Context(), root, "project", func(string, string, *activityLock) error { t.Fatal("ignored an unknown format"); return nil }, nil), "BAD_FORMAT")
 }
 
 func TestReceiverChecksContextAndDestinationWithoutReadingTheStream(t *testing.T) {
@@ -279,19 +306,19 @@ func TestReceiverChecksContextAndDestinationWithoutReadingTheStream(t *testing.T
 
 func TestCacheDirectoryCannotBeASymlink(t *testing.T) {
     root := managedRoot(t)
-    if err := os.RemoveAll(filepath.Join(root, "cache")); err != nil {
+    if err := os.RemoveAll(filepath.Join(wire.ProjectStateDir(root), "cache")); err != nil {
         t.Fatal(err)
     }
     outside := t.TempDir()
-    if err := os.Symlink(outside, filepath.Join(root, "cache")); err != nil {
+    if err := os.Symlink(outside, filepath.Join(wire.ProjectStateDir(root), "cache")); err != nil {
         t.Fatal(err)
     }
-    expectCode(t, updateCache(t.Context(), root, "project", func(string, *activityLock) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
+    expectCode(t, updateCache(t.Context(), root, "project", func(string, string, *activityLock) error { t.Fatal("followed cache symlink"); return nil }, nil), "UNSAFE_PATH")
 }
 
 func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T) {
     root := managedRoot(t)
-    work := filepath.Join(root, "runs", "r1", "work")
+    work := filepath.Join(wire.RunDir(root, "r1"), "work")
     if err := os.MkdirAll(filepath.Join(work, "empty_dir"), 0700); err != nil {
         t.Fatal(err)
     }
@@ -310,7 +337,7 @@ func TestEnsureSharedDirsCreatesRelativeSymlinksAndRejectsConflicts(t *testing.T
     }
 
     for _, rel := range []string{".venv", "data", "empty_dir"} {
-        wantTarget := filepath.Join(root, "shared", filepath.FromSlash(rel))
+        wantTarget := filepath.Join(root, filepath.FromSlash(rel))
         info, err := os.Stat(wantTarget)
         if err != nil || !info.IsDir() {
             t.Fatalf("missing shared dir %s: %v", wantTarget, err)

@@ -220,6 +220,7 @@ func TestNegationPatternsLoafTomlAndSecretProtection(t *testing.T) {
     for _, file := range []string{
         "train.py",
         "loaf.toml",
+        ".loaf/state.sqlite3",
         ".env",
         "data/drop.csv",
         "data/keep.csv",
@@ -231,7 +232,7 @@ func TestNegationPatternsLoafTomlAndSecretProtection(t *testing.T) {
         put(t, root, file, "data")
     }
     p, err := Select(context.Background(), root, SelectOptions{
-        Exclude: []string{"*.csv", "!important.csv", "data/*", "!data/keep.csv", "!init.pt", "!.env", "!loaf.toml"},
+        Exclude: []string{"*.csv", "!important.csv", "data/*", "!data/keep.csv", "!init.pt", "!.env", "!loaf.toml", "!.loaf"},
     })
     if err != nil {
         t.Fatal(err)

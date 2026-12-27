@@ -31,6 +31,7 @@ func (c *invocation) run(ctx context.Context) (any, error) {
         JobKey:     v.JobKey,
         Direct:     v.Direct,
         Priority:   v.Priority,
+        Push:       v.Push,
         Pull:       v.Pull,
         AllowLarge: v.AllowLarge,
         Checksum:   v.Checksum,
@@ -45,28 +46,4 @@ func (c *invocation) run(ctx context.Context) (any, error) {
         return *result.Run, err
     }
     return nil, err
-}
-
-func (c *invocation) syncInput() client.SyncInput {
-    v := c.grammar.Sync
-    return client.SyncInput{
-        Target:     c.grammar.Target,
-        DryRun:     v.DryRun,
-        Checksum:   v.Checksum,
-        AllowLarge: v.AllowLarge,
-        Policy:     c.policy,
-    }
-}
-
-// syncProject preserves complete sync and target-free dry-run calls.
-func (c *invocation) syncProject(ctx context.Context, in client.SyncInput) (any, error) {
-    emit := c.progress
-    if in.DryRun {
-        emit = nil
-    }
-    result, err := c.app.Projects.Sync(ctx, in, emit)
-    if err != nil {
-        return nil, err
-    }
-    return result, nil
 }

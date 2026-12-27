@@ -5,8 +5,10 @@ import (
     "errors"
     "os"
     "os/exec"
+    "path"
     "path/filepath"
     "strings"
+    "unicode"
 
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/localpath"
@@ -21,6 +23,23 @@ type ProjectFile struct {
     Outputs   struct {
         Paths []string `toml:"paths"`
     }   `toml:"outputs"`
+}
+
+// RemoteDir gives each checkout a readable name without probing the machine.
+// The full project ID still owns the directory, including on a suffix collision.
+func (p Project) RemoteDir(base string) string {
+    name := strings.Map(func(r rune) rune {
+        if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-", r) {
+            return r
+        }
+        return '-'
+    }, filepath.Base(p.Root))
+    label := []rune(strings.Trim(name, ".-_"))
+    if len(label) == 0 {
+        label = []rune("project")
+    }
+    id := strings.TrimPrefix(p.ID, "p_")
+    return path.Join(base, string(label[:min(len(label), 48)])+"-"+id[:min(len(id), 12)])
 }
 
 // Root locates the worktree without interpreting its configuration.

@@ -40,7 +40,7 @@ func lockRun(dir string) (*os.File, error) {
 }
 
 func readStop(dir string) (*int64, error) {
-    state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), false)
+    state, err := remotestate.Open(projectRootOfRun(dir), false)
     if err != nil {
         return nil, err
     }
@@ -100,7 +100,7 @@ func stop(req wire.Request, dir string) (*wire.RunRecord, error) {
     }
     if graceMillis == nil {
         graceMillis = new(grace.Milliseconds())
-        state, err := remotestate.Open(filepath.Dir(filepath.Dir(dir)), true)
+        state, err := remotestate.Open(projectRootOfRun(dir), true)
         if err != nil {
             return r, err
         }

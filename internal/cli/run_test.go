@@ -371,12 +371,12 @@ func TestRunPriorityIsOptionalAndCannotBypassTheQueue(t *testing.T) {
 func TestRunPreviewIncludesExplicitSubmissionPolicy(t *testing.T) {
     o, _ := runFixture(t)
     configureRunWebhook(t, o)
-    code, out, stderr := run(t, o, "run", "--dry-run", "--auto-stop", "--allow-large", "--checksum=true", "--json", "--", "python", "train.py")
+    code, out, stderr := run(t, o, "run", "--dry-run", "--push", "--auto-stop", "--allow-large", "--checksum=true", "--json", "--", "python", "train.py")
     var previewEnv struct {
         OK   bool                 `json:"ok"`
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &previewEnv) != nil || !previewEnv.OK || !previewEnv.Data.AutoStop || !previewEnv.Data.Webhook || strings.Contains(out, "example.invalid") || !previewEnv.Data.Source.Checksum || !previewEnv.Data.Source.AllowLarge {
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &previewEnv) != nil || !previewEnv.OK || !previewEnv.Data.Push || !previewEnv.Data.AutoStop || !previewEnv.Data.Webhook || strings.Contains(out, "example.invalid") || !previewEnv.Data.Source.Checksum || !previewEnv.Data.Source.AllowLarge {
         t.Fatal(code, out, stderr, previewEnv)
     }
 }
@@ -398,7 +398,7 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
     var r struct {
         Data execution.RunPreview `json:"data"`
     }
-    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.Wait ||
+    if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !r.Data.DryRun || r.Data.Push || r.Data.Wait ||
         r.Data.MaxRuntimeMillis != 0 || strings.Contains(out, `"max_runtime_millis"`) || strings.Contains(out, `"provenance"`) || r.Data.Source.Bytes <= 0 || r.Data.Source.Files <= 0 {
         t.Fatal(code, out, stderr)
     }
@@ -411,8 +411,8 @@ func TestRunPreviewIsFullyOfflineRedactedAndPreservesExplicitZero(t *testing.T) 
         t.Fatal("preview created state", err)
     }
     for _, lang := range []string{"en", "zh-Hans"} {
-        code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--lang", lang, "--", "echo", "literal")
-        if code != 0 || stderr != "" || !strings.Contains(out, "literal") || !strings.Contains(out, "1h0m0s") {
+        code, out, stderr = run(t, o, "run", "--target", "lab", "--dry-run", "--push", "--lang", lang, "--", "echo", "literal")
+        if code != 0 || stderr != "" || !strings.Contains(out, "literal") || !strings.Contains(out, "1h0m0s") || !strings.Contains(out, map[string]string{"en": "editable remote project", "zh-Hans": "刷新远端调试目录"}[lang]) {
             t.Fatal(code, out, stderr)
         }
     }
@@ -545,7 +545,7 @@ func TestOnRunVerifiesOriginalMachineAndKeepsCurrentProject(t *testing.T) {
     }
     var calls []string
     o.Runs.Check = checkStub(func(_ context.Context, target config.Target, dir string, _ bool) (ssh.Report, error) {
-        if target.Destination != "original" || dir != "~/projects/"+current.ID {
+        if target.Destination != "original" || dir != current.RemoteDir("~/projects") {
             t.Fatal(target, dir)
         }
         calls = append(calls, "check")

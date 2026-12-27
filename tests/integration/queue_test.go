@@ -192,7 +192,7 @@ printf '%s:%s' "$(cat input.txt)" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     // Remove only this fixture's prepared record before dispatch. No
     // Supervisor will exist to send a completion webhook.
     failed := submit(a, "missing")
-    f.shell(`sqlite3 "$1/.loaf-control-v3/state.sqlite3" "$2"`, failed.RemoteDir,
+    f.shell(`sqlite3 "$1/state.sqlite3" "$2"`, stateDir(failed.RemoteDir),
         "DELETE FROM runs WHERE phase='prepared' AND run_id='"+failed.ID+"'")
     // Update B's source twice while one run is active and the next is waiting.
     third, fourth := submit(b, "third"), submit(b, "fourth")
@@ -285,12 +285,15 @@ func TestDispatchFailureReleasesSlotAcrossProjects(t *testing.T) {
         second := runCLI(t, b, "run", "--json", "--", "true")
         // Block either the worktree link or its shared directory before launch.
         if reason == "UNSAFE_PATH" {
-            f.shell(`touch "$1/runs/$2/work/$3"`, first.RemoteDir, first.ID, reason)
+            f.shell(`touch "$1/runs/$2/work/$3"`, stateDir(first.RemoteDir), first.ID, reason)
         } else {
-            f.shell(`mkdir -p "$1/shared" && touch "$1/shared/$2"`, first.RemoteDir, reason)
+            f.shell(`chmod 500 "$1"`, first.RemoteDir)
         }
         queueCLI(t, a, "resume")
         failed := runCLI(t, a, "wait", first.ID, "--timeout", "10s", "--json")
+        if reason == "WRITE_FAILED" {
+            f.shell(`chmod 700 "$1"`, first.RemoteDir)
+        }
         if failed.Status != "failed" || failed.Reason != reason || failed.QueueState() != "completed" || failed.Submission != "queued" {
             t.Fatalf("expected rejected dispatch %s, got %+v", reason, failed)
         }
@@ -435,12 +438,12 @@ printf '%s:%s\n' "$1" "$CUDA_VISIBLE_DEVICES" > outputs/result.txt`
     f.shell(`test ! -e "$HOME/canceled-run-started"`)
 
     // A failed direct preparation can still be fenced and cleaned when the target defaults to queue mode.
-    if code, out := cli(t, projA, "sync", "--json"); code != 0 {
+    if code, out := cli(t, projA, "push", "--json"); code != 0 {
         t.Fatalf("sync: exit=%d %s", code, out)
     }
-    f.shell(`chmod 500 "$1/runs"`, runs[0].RemoteDir)
+    f.shell(`chmod 500 "$1/runs"`, stateDir(runs[0].RemoteDir))
     code, out := cli(t, projA, "run", "--direct", "--json", "--", "/bin/true")
-    f.shell(`chmod 700 "$1/runs"`, runs[0].RemoteDir)
+    f.shell(`chmod 700 "$1/runs"`, stateDir(runs[0].RemoteDir))
     var prep struct {
         Data execution.View `json:"data"`
     }
@@ -478,7 +481,7 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
     // Fault injection is limited to this fixture. Kill the supervisor first so
     // it cannot record a workload exit, then kill the single exec'd child.
     f.shell("set -eu; test \"$(cat \"$1/runs/$2/work/ready\")\" = \"$4\"; kill -KILL \"$3\" \"$4\"",
-        first.RemoteDir, first.ID, strconv.Itoa(record.SupervisorPID), strconv.Itoa(record.ChildPID))
+        stateDir(first.RemoteDir), first.ID, strconv.Itoa(record.SupervisorPID), strconv.Itoa(record.ChildPID))
     var lost execution.View
     wait(t, 5*time.Second, func() bool {
         lost = runCLI(t, project, "status", first.ID, "--json")
@@ -491,7 +494,7 @@ func TestQueueSupervisorLossReleasesSlot(t *testing.T) {
     if done.Status != "succeeded" || done.ExitCode == nil || *done.ExitCode != 0 {
         t.Fatalf("next job did not take the freed slot automatically: %+v", done)
     }
-    if marker := f.shell("cat \"$1/runs/$2/work/done\"", second.RemoteDir, second.ID); marker != "finished" {
+    if marker := f.shell("cat \"$1/runs/$2/work/done\"", stateDir(second.RemoteDir), second.ID); marker != "finished" {
         t.Fatalf("missing next job's completion marker: %q", marker)
     }
 
@@ -584,7 +587,7 @@ sed 's/^weights-/score-/' "$1" > scores/result`)
     for _, key := range []string{"a", "b"} {
         id := ids[key]
         finished := runCLI(t, home, "wait", id, "--timeout", "20s", "--json")
-        if finished.Status != "succeeded" || finished.WorkDir != finished.RemoteDir+"/runs/"+id+"/work" {
+        if finished.Status != "succeeded" || finished.WorkDir != stateDir(finished.RemoteDir)+"/runs/"+id+"/work" {
             t.Fatal(finished)
         }
         if got := invoke(eval, "exec", "--workdir-of", id, "--", "cat", "seed"); got != strings.ToUpper(key) {

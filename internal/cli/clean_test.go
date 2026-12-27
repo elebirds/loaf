@@ -11,6 +11,7 @@ import (
     "github.com/elebirds/loaf/internal/fault"
     execution "github.com/elebirds/loaf/internal/run"
     "github.com/elebirds/loaf/internal/task"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 type fakeCleaner struct {
@@ -25,7 +26,7 @@ type fakeCleaner struct {
 func (f *fakeCleaner) Preview(_ context.Context, ref task.RunRef, _, _, force bool) (execution.CleanResult, error) {
     f.previews++
     f.lastForce = force
-    result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: ref.RemoteDir + "/runs/" + ref.ID, Eligible: true, Ref: ref}
+    result := execution.CleanResult{Run: execution.View{ID: ref.ID, Target: ref.Target, Status: "failed", CreatedAt: ref.CreatedAt, CompletedAt: new(ref.CreatedAt.Add(time.Second)), ExitCode: new(7)}, Path: wire.RunDir(ref.RemoteDir, ref.ID), Eligible: true, Ref: ref}
     if f.failPreview || ref.ID == f.blockedID {
         result.Eligible = false
         return result, fault.New("CLEAN_NOT_TERMINAL", "clean_not_terminal", nil)

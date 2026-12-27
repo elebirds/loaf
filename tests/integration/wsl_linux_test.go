@@ -50,7 +50,7 @@ func TestWSLMountedProjectWithLinuxPrivateState(t *testing.T) {
     invoke("machine", "add", "wsl", "--ssh", "ssh -F "+ssh.Quote(f.config)+" fixture")
     invoke("machine", "use", "wsl")
     invoke("check")
-    invoke("sync")
+    invoke("push")
     // --json precedes -- so it cannot become part of the user's remote argv.
     cmd := exec.Command(os.Getenv("LOAF_BIN"), "run", "--wait", "--json", "--", "/bin/sh", "-c", `mkdir outputs; cat '源文件 space.txt' >'outputs/结果 space.txt'; echo wsl-mounted`)
     cmd.Dir = project

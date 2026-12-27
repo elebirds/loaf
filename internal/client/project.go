@@ -146,26 +146,36 @@ func (c *Machines) RemoveTarget(ctx context.Context, name string) (RemoveResult,
 }
 
 func (c *Projects) boundProject(ctx context.Context) (config.Project, error) {
-    root, err := config.Root(ctx, c.CWD)
+    return currentProject(ctx, c.CWD, c.State)
+}
+
+func currentProject(ctx context.Context, cwd string, state *local.Store) (config.Project, error) {
+    root, err := config.Root(ctx, cwd)
     if err != nil {
         return config.Project{}, err
     }
-    return c.State.Existing(root)
+    return state.Existing(root)
 }
 
 func machine(ctx context.Context, explicit, cwd string, state *local.Store, settings config.Global) (string, config.Target, error) {
     var project config.Project
     if explicit == "" {
-        root, err := config.Root(ctx, cwd)
-        if err != nil {
-            return "", config.Target{}, err
-        }
-        project, err = state.Existing(root)
+        var err error
+        project, err = currentProject(ctx, cwd, state)
         if err != nil {
             return "", config.Target{}, err
         }
     }
     return config.Resolve(explicit, project, settings)
+}
+
+// Run and push select identical sources, including rapid equal-size edits.
+func (c *Projects) sourcePolicy(project config.SyncSettings, checksum, allowLarge *bool) (config.SyncPolicy, error) {
+    if checksum == nil {
+        checksum = new(true)
+    }
+    return config.ResolveSync(config.SyncSettings{Exclude: c.Settings.Sync.Exclude}, project,
+        config.SyncSettings{Checksum: checksum, AllowLarge: allowLarge})
 }
 
 func (c *Projects) sourcePlan(ctx context.Context, root string, file config.ProjectFile, policy config.SyncPolicy) (sources.Plan, error) {

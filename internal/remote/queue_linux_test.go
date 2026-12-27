@@ -75,7 +75,7 @@ func TestIdleShutdownRequiresNoPreparationsOrProjectActivity(t *testing.T) {
         name string
         lock func() (io.Closer, error)
     }{
-        {"sync", func() (io.Closer, error) { return lockProject(t.TempDir()) }},
+        {"sync", func() (io.Closer, error) { return lockProject(managedRoot(t)) }},
         {"pull", func() (io.Closer, error) { return lockData(t.TempDir(), false) }},
     } {
         t.Run(tc.name, func(t *testing.T) {
@@ -123,7 +123,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     ctx := context.Background()
     directory, identity, store := queueFixture(t)
     root := managedRoot(t)
-    if err := updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    if err := updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("frozen"), 0600)
     }, nil); err != nil {
         t.Fatal(err)
@@ -159,7 +159,7 @@ func TestQueueFrozenCopyCancellationAndNoStartCleanup(t *testing.T) {
     if _, err = call(queue.Command{Action: "enqueue", CreatedAt: now}); err != nil {
         t.Fatal(err)
     }
-    if err = updateCache(t.Context(), root, "project", func(cache string, _ *activityLock) error {
+    if err = updateCache(t.Context(), root, "project", func(_, cache string, _ *activityLock) error {
         return os.WriteFile(filepath.Join(cache, "input.txt"), []byte("newer"), 0600)
     }, nil); err != nil {
         t.Fatal(err)
@@ -498,7 +498,7 @@ func TestQueueCanceledPreparationReclaimsMissingAndPartialCopies(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    dir := filepath.Join(root, "runs", e.Request.RunID)
+    dir := wire.RunDir(root, e.Request.RunID)
     if err = os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {
         t.Fatal(err)
     }

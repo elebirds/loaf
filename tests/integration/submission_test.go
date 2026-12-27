@@ -28,7 +28,7 @@ func TestLostSubmissionConfirmationUsesTheOriginalID(t *testing.T) {
     counter := filepath.Join(bin, "launch-count")
     useTransportProxy(t, transportFault{DropAction: "launch", DropRead: "status", Marker: marker, Counter: counter})
     recovered := runCLI(t, project, "run", "--json", "--", "/bin/sh", "-c", "echo once >> launch-count; echo recovered")
-    f.shell(`test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, recovered.RemoteDir, recovered.ID)
+    f.shell(`test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, stateDir(recovered.RemoteDir), recovered.ID)
     calls, err := os.ReadFile(counter)
     if err != nil || strings.Count(string(calls), "launch") != 1 {
         t.Fatal(string(calls), err)
@@ -56,5 +56,5 @@ func TestLostSubmissionConfirmationUsesTheOriginalID(t *testing.T) {
     if latest.ID != uncertain.ID || latest.ID == recovered.ID || latest.Log == nil || !strings.Contains(latest.Log.Text, "uncertain") {
         t.Fatalf("uncertain latest replaced: %+v", latest)
     }
-    f.shell(`test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, uncertain.RemoteDir, uncertain.ID)
+    f.shell(`test "$(wc -l <"$1/runs/$2/work/launch-count")" -eq 1`, stateDir(uncertain.RemoteDir), uncertain.ID)
 }

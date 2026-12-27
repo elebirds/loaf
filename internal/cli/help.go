@@ -175,6 +175,9 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
     } else if example := node.Tag.Get("example"); example != "" {
         h.Examples = append(h.Examples, strings.Fields(example))
     }
+    if node.Path() == "push" {
+        h.Examples = append(h.Examples, []string{"loaf", "push", "./data", "data", "--dry-run"})
+    }
     short := node.Help
     if short == "" {
         short = "root_short"

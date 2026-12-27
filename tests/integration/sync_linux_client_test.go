@@ -59,7 +59,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     if out := invoke("machine", "list", "--json"); json.Unmarshal(out, &targets) != nil || len(targets.Data.Targets) != 1 || targets.Data.Targets[0].Name != "self" {
         t.Fatal(string(out))
     }
-    invoke("sync", "--json")
+    invoke("push", "--json")
     if sshTest := os.Getenv("LOAF_SSH_TEST"); sshTest != "" {
         command(t, "docker", "cp", sshTest, f.id+":/tmp/linux-client/ssh.test")
         runner := "/home/researcher/.local/share/loaf/bin/" + wire.Version + "/loaf-runner"
@@ -69,17 +69,17 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     // GNU rsync must not inject -l after SSH's -- when an endpoint includes a
     // user. Exercise both upload and download with this connection form.
     invoke("machine", "add", "self", "--remote-dir", base, "--ssh", "ssh -F /tmp/linux-client/config researcher@self", "--replace", "--json")
-    out := invoke("sync", "--json")
+    out := invoke("push", "--json")
     var result struct {
         Data struct {
             RemoteDir    string `json:"remote_dir"`
             ChangedFiles int    `json:"changed_files"`
         }
     }
-    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || !strings.HasPrefix(result.Data.RemoteDir, base+"/p_") {
+    if json.Unmarshal(out, &result) != nil || result.Data.ChangedFiles != 0 || !strings.HasPrefix(result.Data.RemoteDir, base+"/linux-project-") {
         t.Fatal(string(out))
     }
-    f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, result.Data.RemoteDir)
+    f.shell(`set -eu; test -f "$1/cache/中文 space.py"; test -f "$1/cache/back\slash[1]*?.py"; test ! -e "$1/cache/.env"; test "$(readlink "$1/cache/linked.py")" = '中文 space.py'`, stateDir(result.Data.RemoteDir))
     out = invoke("run", "--wait", "--json", "--", "/bin/sh", "-c", "mkdir outputs; printf result >outputs/result.txt; printf 'linux 中文\\n'; exit 7")
     var ran struct {
         Data execution.View `json:"data"`
@@ -111,7 +111,7 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     }
     // The fixture's separate 1 MiB tmpfs creates real ENOSPC without filling a
     // host disk. The previous completed file must survive the failed update.
-    f.shell(`set -eu; dd if=/dev/urandom of="$1/runs/$2/work/outputs/result.txt" bs=1048576 count=2 2>/dev/null; mkdir -p /tmp/loaf-full/result/"$2"/outputs; printf previous >/tmp/loaf-full/result/"$2"/outputs/result.txt`, ran.Data.RemoteDir, ran.Data.ID)
+    f.shell(`set -eu; dd if=/dev/urandom of="$1/runs/$2/work/outputs/result.txt" bs=1048576 count=2 2>/dev/null; mkdir -p /tmp/loaf-full/result/"$2"/outputs; printf previous >/tmp/loaf-full/result/"$2"/outputs/result.txt`, stateDir(ran.Data.RemoteDir), ran.Data.ID)
     failure := f.shell(`set -eu; cd /tmp/linux-project; if XDG_CONFIG_HOME=/tmp/linux-config XDG_STATE_HOME=/tmp/linux-state /tmp/linux-client/loaf pull "$1" --into /tmp/loaf-full/result --json >/tmp/disk-full.json; then exit 1; else test "$?" -eq 1; fi; test "$(cat /tmp/loaf-full/result/"$1"/outputs/result.txt)" = previous; cat /tmp/disk-full.json`, ran.Data.ID)
     if !strings.Contains(failure, `"code":"PULL_FAILED"`) || !strings.Contains(failure, "No space left on device") {
         t.Fatal("disk-full error not retained", failure)
@@ -143,14 +143,14 @@ func TestPackagedLinuxClientWithNativeGNUrsync(t *testing.T) {
     if json.Unmarshal(out, &preview) != nil || !preview.Data.DryRun || len(preview.Data.Runs) != 1 || !preview.Data.Runs[0].Eligible || preview.Data.Runs[0].Cleaned {
         t.Fatal(string(out))
     }
-    f.shell(`test -d "$1/runs/$2/work"`, failed.RemoteDir, failed.ID)
+    f.shell(`test -d "$1/runs/$2/work"`, stateDir(failed.RemoteDir), failed.ID)
     invoke("clean", failed.ID, "--yes", "--json")
     invoke("clean", failed.ID, "--yes", "--json")
     out = invoke("status", failed.ID, "--json")
     if json.Unmarshal(out, &ran) != nil || ran.Data.Status != "failed" || ran.Data.ExitCode == nil || *ran.Data.ExitCode != 7 || ran.Data.CleanedAt == nil || ran.Data.CleanupPending {
         t.Fatal(string(out))
     }
-    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(wc -c <"$4/outputs/result.txt")" -eq 2097152`, failed.RemoteDir, failed.ID, stopped.ID, retry.Data.Destination)
+    f.shell(`set -eu; test ! -e "$1/runs/$2"; test -d "$1/runs/$3/work"; test "$(wc -c <"$4/outputs/result.txt")" -eq 2097152`, stateDir(failed.RemoteDir), failed.ID, stopped.ID, retry.Data.Destination)
     invoke("machine", "remove", "self", "--json")
     out = invoke("status", stopped.ID, "--json")
     // Decode into a fresh view: omitted cleanup fields must not leak from the

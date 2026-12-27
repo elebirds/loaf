@@ -17,6 +17,7 @@ type RunPreview struct {
     Wait             bool                `json:"wait"`
     MaxRuntimeMillis int64               `json:"max_runtime_millis,omitempty"`
     Outputs          []string            `json:"outputs"`
+    Push             bool                `json:"push,omitempty"`
     Pull             bool                `json:"pull,omitempty"`
     Source           SourceSummary       `json:"source"`
     JobKey           string              `json:"job_key,omitempty"`

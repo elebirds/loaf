@@ -4,18 +4,27 @@ import (
     "context"
     "fmt"
     "io"
-    "path"
     "strconv"
 
     "github.com/elebirds/loaf/internal/client"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/i18n"
 )
 
-func (c *invocation) upload(ctx context.Context) (any, error) {
-    v := c.grammar.Upload
+func (c *invocation) push(ctx context.Context) (any, error) {
+    v := c.grammar.Push
+    if v.LocalPath == nil {
+        return complete(c.app.Projects.Sync(ctx, client.SyncInput{
+            Target: c.grammar.Target, DryRun: v.DryRun, Checksum: v.Checksum,
+            AllowLarge: v.AllowLarge, Policy: c.policy,
+        }, c.progress))
+    }
+    if v.SharedDir == nil {
+        return nil, fault.Invalid("shared-dir", "missing_argument", "push_pair")
+    }
     in := client.UploadInput{
-        LocalPath: v.LocalPath, SharedDir: v.SharedDir, Target: c.grammar.Target,
-        DryRun: v.DryRun, Checksum: v.Checksum, AllowLarge: v.AllowLarge, Policy: c.policy,
+        LocalPath: *v.LocalPath, SharedDir: *v.SharedDir, Target: c.grammar.Target,
+        DryRun: v.DryRun, Checksum: v.Checksum, AllowLarge: deref(v.AllowLarge), Policy: c.policy,
     }
     if in.DryRun {
         return complete(c.app.Projects.Upload(ctx, in, nil))
@@ -59,7 +68,7 @@ func printSync(out io.Writer, r client.SyncResult, l *i18n.Localizer) {
     fmt.Fprintln(out, l.Text(ignore))
     if r.ChangedFiles != nil {
         fmt.Fprintln(out, l.Text("sync_changes", map[string]any{"Count": *r.ChangedFiles}))
-        fmt.Fprintln(out, l.Text("sync_cache", map[string]any{"Path": path.Join(r.RemoteDir, "cache")}))
+        fmt.Fprintln(out, l.Text("push_directory", map[string]any{"Path": r.RemoteDir}))
     }
     if r.DryRun {
         for _, file := range r.Files {

@@ -232,7 +232,7 @@ func TestPathOnlyReturnsConfirmedFilesWithoutDownloading(t *testing.T) {
     remote := &outputRemote{selection: wire.OutputSelection{Available: []string{name}}}
     svc := PullService{Remote: remote, Runner: func(context.Context, config.Target, string, bool) (string, error) { return "/runner", nil }}
     got, err := svc.Path(t.Context(), ref, name, true)
-    if err != nil || got != "/saved project/runs/run/work/"+name || remote.req.Action != "path" || remote.req.RunID != ref.ID || remote.req.QueueTargetID != "queue" || remote.target.Destination != "original" || remote.req.DestinationFS != nil {
+    if err != nil || got != "/.loaf/saved project/runs/run/work/"+name || remote.req.Action != "path" || remote.req.RunID != ref.ID || remote.req.QueueTargetID != "queue" || remote.target.Destination != "original" || remote.req.DestinationFS != nil {
         t.Fatal(got, err, remote)
     }
     check := func(name, code string) {

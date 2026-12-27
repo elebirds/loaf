@@ -80,7 +80,7 @@ func Observe(ctx context.Context, req wire.Request) (wire.Observation, error) {
     if err != nil {
         return result, err
     }
-    result.Log, err = readLogFile(filepath.Join(root, "runs", req.RunID), tail, nil, limit)
+    result.Log, err = readLogFile(wire.RunDir(root, req.RunID), tail, nil, limit)
     return result, err
 }
 
@@ -113,7 +113,7 @@ func Follow(ctx context.Context, req wire.Request, out io.Writer) error {
             if rootErr != nil {
                 return rootErr
             }
-            dir = filepath.Join(root, "runs", req.RunID)
+            dir = wire.RunDir(root, req.RunID)
         }
         chunk, err := readLogFile(dir, tail, offset, logLimit)
         if err != nil {

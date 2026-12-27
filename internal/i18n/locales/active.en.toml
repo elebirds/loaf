@@ -10,6 +10,14 @@ other = "Run a foreground command on the selected machine."
 other = "-- <command> [args...]"
 [exec_flag_cwd]
 other = "Remote working directory; empty means the user's home, relative paths start there."
+[flag_workdir_of]
+other = "Use the original machine and writable run directory after launch. No sync, queue or environment restore."
+[workdir_conflict]
+other = "Use --workdir-of without --target or --cwd."
+[workdir_unavailable]
+other = "Cannot verify or enter the original run directory. Check the saved machine and run status."
+[ssh_workdir_opening]
+other = "Opening {{.Path}} on the original machine. Edits change the run's files. The shell uses its own environment."
 [exec_command]
 other = "Provide a literal command after exec --. NUL bytes are not allowed."
 [exec_directory]
@@ -1377,7 +1385,7 @@ other = "Print only the accepted run ID on stdout for a detached submission."
 other = "Use -q only for detached runs without --json, --dry-run, --wait or --pull."
 
 [flag_on_run]
-other = "Use a saved run’s original machine for this project once. Conflicts with --target."
+other = "Send the current local project to a new directory on the original machine. Conflicts with --target."
 
 [run_target_conflict]
 other = "Choose either --on-run or --target."

@@ -16,6 +16,7 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/task"
 )
 
 type fakeOperations struct {
@@ -48,9 +49,10 @@ func (f *fakeOperations) Exec(_ context.Context, target config.Target, input ssh
     return f.result, f.err
 }
 
-func (f *fakeOperations) Interactive(_ context.Context, target config.Target, _ io.Reader, _, _ io.Writer) error {
+func (f *fakeOperations) Interactive(_ context.Context, target config.Target, ref *task.RunRef, _ io.Reader, _, _ io.Writer) error {
     f.calls++
     f.target, f.login = target, true
+    f.input.WorkdirOf = ref
     return f.err
 }
 
@@ -216,6 +218,55 @@ func TestMachineOperationFlagsAndInteractiveContracts(t *testing.T) {
         }
         if code != 0 || out != "" || diagnostic == "" || f.local != want || f.remote != 6006 || f.target.Destination != "gpu" {
             t.Fatal(code, out, diagnostic, f)
+        }
+    }
+}
+
+func TestWorkdirOfUsesSavedRunAcrossProjects(t *testing.T) {
+    o, _, refs := psFixture(t)
+    ref := refs[3] // The saved alias no longer exists.
+    f := &fakeOperations{result: ssh.ExecResult{Status: "succeeded", ExitCode: new(0)}}
+    o.Operations, o.CWD, o.Interactive = f, t.TempDir(), true
+    if err := os.WriteFile(filepath.Join(o.CWD, "loaf.toml"), []byte("[broken"), 0600); err != nil {
+        t.Fatal(err)
+    }
+    args := []string{"printf", "--target", "--workdir-of", "", "a b"}
+    code, out, diagnostic := run(t, o, append([]string{"exec", "--workdir-of", ref.ID, "--json", "--"}, args...)...)
+    if code != 0 || diagnostic != "" || !strings.Contains(out, `"target":"retired"`) || f.target.Destination != "original" ||
+        f.input.WorkdirOf == nil || f.input.WorkdirOf.ID != ref.ID || !reflect.DeepEqual(f.input.Args, args) {
+        t.Fatal(code, out, diagnostic, f)
+    }
+    f.input = ssh.ExecInput{}
+    code, _, diagnostic = run(t, o, "ssh", "--workdir-of", ref.ID)
+    if code != 0 || !f.login || f.input.WorkdirOf == nil || f.input.WorkdirOf.ID != ref.ID ||
+        f.target.Destination != "original" || !strings.Contains(diagnostic, ref.WorkDir()) {
+        t.Fatal(code, diagnostic, f)
+    }
+    for _, command := range []string{"ssh", "exec"} {
+        for _, flags := range [][]string{{"--target", "lab"}, {"--target="}, {"--cwd="}, {"--workdir-of="}} {
+            argv := append([]string{command}, flags...)
+            if flags[0] != "--workdir-of=" {
+                argv = append(argv, "--workdir-of", ref.ID)
+            }
+            if command == "exec" {
+                argv = append(argv, "--", "pwd")
+            }
+            if code, _, diagnostic := run(t, o, argv...); code != 2 || f.calls != 2 {
+                t.Fatal(argv, code, diagnostic, f.calls)
+            }
+        }
+        code, out, _ := run(t, o, "help", command, "--json")
+        var help struct{ Data helpResult }
+        if code != 0 || json.Unmarshal([]byte(out), &help) != nil {
+            t.Fatal(code, out)
+        }
+        conflicts := map[string]string{}
+        for _, flag := range help.Data.Flags {
+            conflicts[flag.Name] = strings.Join(flag.ConflictsWith, " ")
+        }
+        if conflicts["target"] != "--workdir-of" || !strings.Contains(conflicts["workdir-of"], "--target") ||
+            command == "exec" && (conflicts["cwd"] != "--workdir-of" || !strings.Contains(conflicts["workdir-of"], "--cwd")) {
+            t.Fatal(command, conflicts)
         }
     }
 }

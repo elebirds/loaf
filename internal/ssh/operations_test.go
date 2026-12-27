@@ -28,7 +28,7 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
     }
     for _, cwd := range []string{"", "~", directory, "~/work 中文 ' quote", "work 中文 ' quote"} {
         args := []string{"/bin/sh", "-c", `printf '%s\000' "$PWD" "$@"`, "argument-zero", "a b", "quote'and\"double", "$(touch no);echo no", "--json", "", "line\nnext", "中文"}
-        command, err := execCommand(args, cwd)
+        command, _, err := foregroundCommand(args, cwd, nil)
         if err != nil {
             t.Fatal(err)
         }
@@ -62,7 +62,7 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
         args []string
         cwd  string
     }{{nil, ""}, {[]string{""}, ""}, {[]string{"printf", "a\x00b"}, ""}, {[]string{"pwd"}, "a\x00b"}} {
-        if _, err := execCommand(tc.args, tc.cwd); err == nil {
+        if _, _, err := foregroundCommand(tc.args, tc.cwd, nil); err == nil {
             t.Fatal("invalid command accepted", tc)
         }
     }
@@ -80,7 +80,7 @@ func TestExecInheritsRemotePath(t *testing.T) {
     }
     basePath := "/custom/bin:/usr/bin:/bin"
     args := []string{"/bin/sh", "-c", `printf '%s|%s|%s|%s' "$PATH" "$directory" "${_loaf_dir-unset}" "${_loaf_proj-unset}"`}
-    command, err := execCommand(args, "~")
+    command, _, err := foregroundCommand(args, "~", nil)
     if err != nil {
         t.Fatal(err)
     }
@@ -135,7 +135,7 @@ printf 'connected\n'
         },
     }
     var stdout, stderr bytes.Buffer
-    if err := client.Interactive(context.Background(), target, strings.NewReader(""), &stdout, &stderr); err != nil {
+    if err := client.Interactive(context.Background(), target, nil, strings.NewReader(""), &stdout, &stderr); err != nil {
         t.Fatalf("Interactive failed: %v stderr=%q", err, stderr.String())
     }
     if stdout.String() != "connected\n" || stderr.Len() != 0 {

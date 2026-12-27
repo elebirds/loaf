@@ -46,7 +46,7 @@ type OutputPuller interface {
 // MachineOperations owns native foreground streams and connections.
 type MachineOperations interface {
     Exec(context.Context, config.Target, ssh.ExecInput, io.Reader, io.Writer, io.Writer) (ssh.ExecResult, error)
-    Interactive(context.Context, config.Target, io.Reader, io.Writer, io.Writer) error
+    Interactive(context.Context, config.Target, *task.RunRef, io.Reader, io.Writer, io.Writer) error
     Forward(context.Context, config.Target, int, int, bool, io.Writer) error
 }
 
@@ -135,6 +135,7 @@ type Progress struct {
     Stage  string
     Target string
     RunID  string
+    Path   string
     Count  int
 }
 

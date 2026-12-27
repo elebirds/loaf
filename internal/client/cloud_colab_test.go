@@ -170,7 +170,7 @@ func TestColabAcquireProxyBindCredentialsKeepAliveAndSSHGuard(t *testing.T) {
     if fresh, err := store.Load(); err == nil {
         app.Machines.Settings = fresh
     }
-    if err := app.Machines.SSH(context.Background(), "colab-g4", Streams{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}); err == nil {
+    if err := app.Machines.SSH(context.Background(), new("colab-g4"), nil, Streams{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}, nil); err == nil {
         t.Fatalf("expected SSH on Colab target to fail")
     } else {
         var f *fault.Error

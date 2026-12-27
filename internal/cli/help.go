@@ -144,6 +144,9 @@ func helpData(node *kong.Node, l *i18n.Localizer) helpResult {
             if flag.Name == "target" && node.Path() == "run" {
                 v.ConflictsWith = []string{"--on-run"}
             }
+            if flag.Name == "target" && (node.Path() == "ssh" || node.Path() == "exec") {
+                v.ConflictsWith = []string{"--workdir-of"}
+            }
             if flag.Name == "target" && node.Path() == "status" {
                 v.Description = l.Text("ps_flag_target")
                 // History filters never inherit the project's selected target.

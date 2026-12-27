@@ -563,6 +563,14 @@ printf 'metrics-%s' "$(cat seed)" > outputs/metrics`)
     if code, out := cli(t, home, "path", ids["a"], "train.sh", "--json"); code != 1 || !bytes.Contains(out, []byte("OUTPUT_UNCONFIRMED")) {
         t.Fatal(code, string(out))
     }
+    rejected := func(want string) {
+        t.Helper()
+        out, err := stopCLICommand(ctx, home, "exec", "--workdir-of", ids["a"], "--json", "--", "touch", "wrong-place").Output()
+        if err == nil || !bytes.Contains(out, []byte(`"code":"`+want+`"`)) {
+            t.Fatal(err, string(out))
+        }
+    }
+    rejected("OUTPUT_UNCONFIRMED")
     queueCLI(t, home, "resume")
     if code, out := cli(t, home, "machine", "add", "lab", "--replace", "--ssh", "ssh -p 9 nobody@127.0.0.1", "--json"); code != 0 {
         t.Fatal(string(out))
@@ -578,6 +586,9 @@ sed 's/^weights-/score-/' "$1" > scores/result`)
         finished := runCLI(t, home, "wait", id, "--timeout", "20s", "--json")
         if finished.Status != "succeeded" || finished.WorkDir != finished.RemoteDir+"/runs/"+id+"/work" {
             t.Fatal(finished)
+        }
+        if got := invoke(eval, "exec", "--workdir-of", id, "--", "cat", "seed"); got != strings.ToUpper(key) {
+            t.Fatal(got)
         }
         metrics := pullCLI(t, home, 0, id, "--path", "outputs/metrics", "--json")
         want := key + strings.ToUpper(key)
@@ -610,6 +621,7 @@ sed 's/^weights-/score-/' "$1" > scores/result`)
     if code, out := cli(t, home, "run", "--on-run", ids["a"], "--json", "--", "true"); code != 1 || !bytes.Contains(out, []byte("RUN_CLEANED")) {
         t.Fatal(code, string(out))
     }
+    rejected("RUN_CLEANED")
     if got := invoke(eval, "path", ids["b"], model); !strings.Contains(got, ids["b"]) {
         t.Fatal(got)
     }

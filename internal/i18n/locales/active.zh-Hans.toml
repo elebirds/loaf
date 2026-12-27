@@ -10,6 +10,14 @@ other = "在所选机器上执行前台命令。"
 other = "-- <命令> [参数...]"
 [exec_flag_cwd]
 other = "远端工作目录；空值使用用户主目录，相对路径也从主目录开始。"
+[flag_workdir_of]
+other = "进入已启动任务在原机上的可写工作目录。不同步、不排队、不恢复运行环境。"
+[workdir_conflict]
+other = "--workdir-of 不能与 --target 或 --cwd 同用。"
+[workdir_unavailable]
+other = "无法核验或进入原任务工作目录。请检查原机器和任务状态。"
+[ssh_workdir_opening]
+other = "准备进入原机器的 {{.Path}}。修改会直接影响任务文件，终端使用自己的环境。"
 [exec_command]
 other = "请在 exec -- 后提供原样命令；不允许 NUL 字节。"
 [exec_directory]
@@ -1377,7 +1385,7 @@ other = "后台提交成功时，标准输出只写已接收的任务 ID。"
 other = "-q 仅适用于后台提交，不能与 --json、--dry-run、--wait 或 --pull 同用。"
 
 [flag_on_run]
-other = "本次将当前项目提交到指定任务的原机器，不能和 --target 同用。"
+other = "将当前本地项目提交到原机器的新目录。与 --target 互斥。"
 
 [run_target_conflict]
 other = "--on-run 和 --target 只能选一个。"

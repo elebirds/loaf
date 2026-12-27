@@ -325,3 +325,65 @@ func operationEcho(port int) bool {
     _, err = io.ReadFull(connection, body)
     return err == nil && string(body) == text
 }
+
+func TestWorkdirOfForegroundAndInteractiveSSH(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh for isolated SSH tests")
+    }
+    f := newFixture(t)
+    home, other := stopProject(t, f), t.TempDir()
+    f.shell(`printf home > "$HOME/config.yaml"`)
+    run := runCLI(t, home, "run", "--json", "-e", "ONLY_IN_RUN=1", "--", "sh", "-c",
+        `printf original > config.yaml; while [ ! -f release ]; do sleep .1; done; exit 7`)
+    waitRunFile(t, f, run, "work/config.yaml")
+    if code, out := cli(t, home, "machine", "add", "lab", "--replace", "--ssh", "ssh -p 9 nobody@127.0.0.1", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    invoke := func(args ...string) *exec.Cmd {
+        cmd := operationCLI(t, home, args...)
+        cmd.Dir = other
+        return cmd
+    }
+    cmd := invoke("exec", "--workdir-of", run.ID, "--", "sh", "-c",
+        `printf '%s|%s|%s|%s|' "$PWD" "$(cat config.yaml)" "${ONLY_IN_RUN-unset}" "$1"; cat; printf warning >&2; touch release`, "sh", "a' $(false) 中文")
+    var stderr bytes.Buffer
+    cmd.Stdin, cmd.Stderr = strings.NewReader("stdin"), &stderr
+    out, err := cmd.Output()
+    if err != nil || string(out) != run.WorkDir+"|original|unset|a' $(false) 中文|stdin" || stderr.String() != "warning" {
+        t.Fatal(err, string(out), stderr.String())
+    }
+    if done := runCLI(t, home, "wait", run.ID, "--timeout", "10s", "--json"); done.Status != "failed" {
+        t.Fatal(done)
+    }
+    // Even a command with the helper's exit code and diagnostic prefix ran.
+    out, err = invoke("exec", "--workdir-of", run.ID, "--json", "--", "sh", "-c",
+        "echo LOAF_WORKDIR_ERROR:OUTPUT_UNCONFIRMED >&2; exit 125").Output()
+    if err == nil || !bytes.Contains(out, []byte("LOAF_WORKDIR_ERROR:OUTPUT_UNCONFIRMED")) ||
+        !bytes.Contains(out, []byte(`"code":"EXEC_FAILED"`)) || !bytes.Contains(out, []byte(`"exit_code":125`)) {
+        t.Fatal(err, string(out))
+    }
+    terminal, finish := startTerminal(t, invoke("ssh", "--workdir-of", run.ID))
+    defer terminal.Close()
+    if _, err := io.WriteString(terminal, "printf 'here-%s-%s\\n' \"$PWD\" \"$(cat config.yaml)\"\nexit\n"); err != nil {
+        t.Fatal(err)
+    }
+    out, _ = io.ReadAll(terminal)
+    if err := finish(); err != nil || !strings.Contains(string(out), "here-"+run.WorkDir+"-original") || !strings.Contains(string(out), "Edits change") {
+        t.Fatal(err, string(out))
+    }
+    f.shell("mv " + ssh.Quote(run.WorkDir) + " " + ssh.Quote(run.WorkDir+".old"))
+    out, err = invoke("exec", "--workdir-of", run.ID, "--json", "--", "touch", "wrong-place").Output()
+    if err == nil || !json.Valid(out) || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) || !bytes.Contains(out, []byte(`"status":"not_started"`)) {
+        t.Fatal(err, string(out))
+    }
+    terminal, finish = startTerminal(t, invoke("ssh", "--workdir-of", run.ID))
+    defer terminal.Close()
+    if _, err := io.WriteString(terminal, "touch wrong-place\nexit\n"); err != nil {
+        t.Fatal(err)
+    }
+    out, _ = io.ReadAll(terminal)
+    if err := finish(); err == nil || !strings.Contains(string(out), "Cannot verify or enter") || bytes.Contains(out, []byte("LOAF_WORKDIR_ERROR")) {
+        t.Fatal(err, string(out))
+    }
+    f.shell(`test ! -e "$HOME/wrong-place"`)
+}

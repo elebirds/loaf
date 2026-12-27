@@ -2,6 +2,7 @@ package ssh
 
 import (
     "context"
+    "crypto/rand"
     "errors"
     "io"
     "os/exec"
@@ -10,13 +11,15 @@ import (
 
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
+    "github.com/elebirds/loaf/internal/task"
 )
 
 // ExecInput describes a foreground machine operation, not a durable Loaf run.
 type ExecInput struct {
-    Args  []string
-    CWD   string
-    Batch bool
+    Args      []string
+    WorkdirOf *task.RunRef
+    CWD       string
+    Batch     bool
 }
 
 // ExecResult reports only results confirmed by OpenSSH's exit status.
@@ -35,7 +38,10 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     }
     defer session.close()
     target, in.Batch = session.target, session.batch
-    command, err := execCommand(in.Args, in.CWD)
+    if len(in.Args) == 0 {
+        return result, fault.New("BAD_CONFIG", "exec_command", nil)
+    }
+    command, marker, err := foregroundCommand(in.Args, in.CWD, in.WorkdirOf)
     if err != nil {
         return result, err
     }
@@ -43,7 +49,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     args = append(args, arguments(target, command, in.Batch)...)
     cmd := foregroundProcess(ctx, c.Binary, args...)
     cmd.Env = session.env
-    diagnostic := &diagnosticWriter{out: stderr}
+    diagnostic := &diagnosticWriter{out: stderr, marker: marker}
     cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, diagnostic
     if err := cmd.Start(); err != nil {
         return result, fault.Wrap("SSH_FAILED", "ssh_failed", err)
@@ -56,6 +62,9 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     var exit *exec.ExitError
     if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 && exit.ExitCode() < 255 {
         code := exit.ExitCode()
+        if failure := diagnostic.workdirFailure(code); failure != nil {
+            return result, failure
+        }
         result = ExecResult{Status: "failed", ExitCode: &code}
         return result, fault.New("EXEC_FAILED", "exec_failed", map[string]any{"Value": code})
     }
@@ -70,7 +79,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
 
 // Interactive opens the SSH user's native interactive shell. The caller supplies
 // real terminal descriptors so OpenSSH owns terminal modes and window resizing.
-func (c *Client) Interactive(ctx context.Context, target config.Target, stdin io.Reader, stdout, stderr io.Writer) error {
+func (c *Client) Interactive(ctx context.Context, target config.Target, workdirOf *task.RunRef, stdin io.Reader, stdout, stderr io.Writer) error {
     session, err := c.prepareDirect(ctx, target, false)
     if err != nil {
         return err
@@ -82,11 +91,31 @@ func (c *Client) Interactive(ctx context.Context, target config.Target, stdin io
     // while preserving the private in-memory cloud askpass helper when prepared.
     args = append(args, target.Args...)
     args = append(args, "--", target.Destination)
+    var terminal diagnosticWriter
+    if workdirOf != nil {
+        var command string
+        command, terminal.marker, err = foregroundCommand(nil, "", workdirOf)
+        if err != nil {
+            return err
+        }
+        args = append(args, command)
+    }
     cmd := foregroundProcess(ctx, c.Binary, args...)
     cmd.Env = session.env
     diagnostic := &diagnosticWriter{out: stderr}
     cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, diagnostic
+    // OpenSSH merges remote diagnostics into stdout on a PTY.
+    if workdirOf != nil {
+        terminal.out = stdout
+        cmd.Stdout = &terminal
+    }
     if err := cmd.Run(); err != nil {
+        var exit *exec.ExitError
+        if errors.As(err, &exit) {
+            if failure := terminal.workdirFailure(exit.ExitCode()); failure != nil {
+                return failure
+            }
+        }
         if ctx.Err() != nil {
             err = errors.Join(err, ctx.Err())
         }
@@ -139,21 +168,27 @@ func forwardArguments(target config.Target, local, remote int, batch bool) []str
     return append(args, "--", target.Destination)
 }
 
-func execCommand(args []string, cwd string) (string, error) {
-    if len(args) == 0 || args[0] == "" || strings.ContainsRune(cwd, 0) {
-        return "", fault.New("BAD_CONFIG", "exec_command", nil)
+func foregroundCommand(args []string, cwd string, ref *task.RunRef) (string, string, error) {
+    if (ref == nil && len(args) == 0) || (len(args) != 0 && args[0] == "") {
+        return "", "", fault.New("BAD_CONFIG", "exec_command", nil)
     }
+    marker := ""
     words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd}
-    for _, arg := range args {
-        if strings.ContainsRune(arg, 0) {
-            return "", fault.New("BAD_CONFIG", "exec_command", nil)
+    if ref != nil {
+        if !validRunnerPath(ref.Runner) || ref.WorkDir() == "" || cwd != "" {
+            return "", "", fault.New("BAD_CONFIG", "run_state", nil)
         }
-        words = append(words, arg)
+        marker = "LOAF_WORKDIR_ERROR:" + rand.Text() + ":"
+        words = []string{ref.Runner, "__workdir", marker, ref.Version, ref.RemoteDir, ref.ProjectID, ref.ID, ref.QueueTargetID}
     }
-    for i := range words {
-        words[i] = Quote(words[i])
+    words = append(words, args...)
+    for i, word := range words {
+        if strings.ContainsRune(word, 0) {
+            return "", "", fault.New("BAD_CONFIG", "exec_command", nil)
+        }
+        words[i] = Quote(word)
     }
-    return strings.Join(words, " "), nil
+    return strings.Join(words, " "), marker, nil
 }
 
 const execPreamble = `_loaf_dir=$1

@@ -8,9 +8,9 @@ import (
 )
 
 func main() {
-    if len(os.Args) >= 2 && os.Args[1] == "__workdir" {
-        err := remote.ExecWorkdir(os.Args[2:])
-        fmt.Fprintln(os.Stderr, "LOAF_WORKDIR_ERROR:"+err.Error())
+    if len(os.Args) >= 3 && os.Args[1] == "__workdir" {
+        err := remote.ExecWorkdir(os.Args[3:])
+        fmt.Fprintln(os.Stderr, os.Args[2]+err.Error())
         os.Exit(125)
     }
     if len(os.Args) == 3 && os.Args[1] == "__coordinate" {

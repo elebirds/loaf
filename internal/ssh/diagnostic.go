@@ -1,6 +1,7 @@
 package ssh
 
 import (
+    "bytes"
     "errors"
     "io"
     "strings"
@@ -8,21 +9,47 @@ import (
     "github.com/elebirds/loaf/internal/fault"
 )
 
-// diagnosticWriter forwards the native stream unchanged, retaining only a
-// bounded private prefix for classification. Its contents never enter errors.
+// diagnosticWriter retains a bounded private prefix for classification.
+// A tagged runner rejection is rendered locally. Forward program bytes as-is.
 type diagnosticWriter struct {
-    out  io.Writer
-    data []byte
+    out    io.Writer
+    data   []byte
+    marker string
 }
 
 func (w *diagnosticWriter) Write(p []byte) (int, error) {
     if left := 8192 - len(w.data); left > 0 {
         w.data = append(w.data, p[:min(left, len(p))]...)
     }
-    if w.out == nil {
+    if w.out == nil || w.marker != "" && bytes.HasPrefix(p, []byte(w.marker)) {
         return len(p), nil
     }
     return w.out.Write(p)
+}
+
+// A program can itself exit 125 and write arbitrary diagnostics. Only a
+// rejection tagged for this invocation proves the program never started.
+func (w *diagnosticWriter) workdirFailure(exit int) error {
+    if w.marker == "" || exit != 125 {
+        return nil
+    }
+    _, code, ok := strings.Cut(strings.TrimSpace(string(w.data)), w.marker)
+    if !ok {
+        return nil
+    }
+    message := "workdir_unavailable"
+    switch code {
+    case "OUTPUT_UNCONFIRMED":
+        message = "path_unconfirmed"
+    case "RUN_CLEANED":
+        message = "clean_run_cleaned"
+    case "CLEAN_UNCONFIRMED":
+        message = "clean_unconfirmed"
+    case "BAD_FORMAT", "PROJECT_MISMATCH", "UNSAFE_PATH", "CLEAN_BUSY", "VERSION_MISMATCH", "RUN_NOT_FOUND":
+    default:
+        code = "WORKDIR_UNAVAILABLE"
+    }
+    return fault.New(code, message, nil)
 }
 
 type classifiedConnectionFailure struct {

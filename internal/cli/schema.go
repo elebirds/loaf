@@ -29,7 +29,7 @@ type grammar struct {
     Path        pathCommand    `cmd:"" group:"experiments" help:"path_short" example:"loaf path r_0123456789abcdef01234567 outputs/best.pt"`
     Pull        pullCommand    `cmd:"" group:"experiments" help:"pull_short" example:"loaf pull r_0123456789abcdef01234567"`
     Exec        execCommand    `cmd:"" group:"machines" help:"exec_short" example:"loaf exec -- nvidia-smi" usage-args:"exec_args"`
-    SSH         struct{}       `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
+    SSH         sshCommand     `cmd:"" name:"ssh" group:"machines" help:"interactive_short" example:"loaf ssh"`
     Forward     forwardCommand `cmd:"" group:"machines" help:"forward_short" example:"loaf forward 6006"`
     Clean       cleanCommand   `cmd:"" group:"experiments" help:"clean_short" example:"loaf clean r_0123456789abcdef01234567 --dry-run"`
     Sync        syncCommand    `cmd:"" group:"experiments" help:"sync_short" example:"loaf sync --dry-run"`
@@ -148,9 +148,14 @@ type pullCommand struct {
     Into     *string  `help:"flag_pull_into" value-type:"path"`
 }
 
+type sshCommand struct {
+    WorkdirOf *string `help:"flag_workdir_of" value-type:"run-id" conflicts-with:"--target"`
+}
+
 type execCommand struct {
-    CWD  *string  `name:"cwd" help:"exec_flag_cwd" builtin-default:"" value-type:"path"`
-    Argv []string `arg:"" optional:"" passthrough:"partial" sep:"none"`
+    WorkdirOf *string  `help:"flag_workdir_of" value-type:"run-id" conflicts-with:"--target --cwd"`
+    CWD       *string  `name:"cwd" help:"exec_flag_cwd" builtin-default:"" value-type:"path" conflicts-with:"--workdir-of"`
+    Argv      []string `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
 
 type forwardCommand struct {

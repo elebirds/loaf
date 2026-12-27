@@ -143,20 +143,14 @@ func (c *Projects) Run(ctx context.Context, in RunInput, emit ProgressFunc) (Run
         return RunResult{}, err
     }
     if in.OnRun != nil {
-        ref, _, err := c.State.LookupRun(*in.OnRun)
+        ref, err := savedMachineRun(c.State, *in.OnRun)
         if err != nil {
-            return RunResult{}, err
-        }
-        if !ref.Visible() {
-            return RunResult{}, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
-        }
-        if err := ref.CheckPayload(); err != nil {
             return RunResult{}, err
         }
         if !config.ValidRemotePath(ref.Connection.RemoteBase) {
             return RunResult{}, fault.New("BAD_CONFIG", "invalid_target", nil)
         }
-        submit.Target, submit.Connection, submit.OnRun = ref.Target, ref.Connection, &ref
+        submit.Target, submit.Connection, submit.OnRun = ref.Target, ref.Connection, ref
     } else {
         submit.Target, submit.Connection, err = config.Resolve(value(in.Target), submit.Project, c.Settings)
         if err != nil {

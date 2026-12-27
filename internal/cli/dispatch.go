@@ -129,7 +129,7 @@ func (c *invocation) dispatch(ctx context.Context, path string) (any, error) {
         if !c.options.Interactive {
             return nil, fault.New("BAD_CONFIG", "interactive_terminal", nil)
         }
-        return nil, c.app.Machines.SSH(ctx, deref(g.Target), client.Streams{In: c.options.In, Out: p.out, Err: p.err})
+        return nil, c.app.Machines.SSH(ctx, g.Target, g.SSH.WorkdirOf, client.Streams{In: c.options.In, Out: p.out, Err: p.err}, c.progress)
     case "forward":
         if p.json {
             return nil, fault.New("BAD_CONFIG", "forward_json", nil)
@@ -154,6 +154,9 @@ func (c *invocation) progress(event client.Progress) {
     switch event.Stage {
     case "sync":
         key = "sync_start"
+    case "ssh_workdir":
+        fmt.Fprintln(p.err, p.locale.Text("ssh_workdir_opening", map[string]any{"Path": event.Path}))
+        return
     case "run_accepted":
         key = "run_accepted"
     case "forward":
@@ -180,7 +183,10 @@ func (c *invocation) exec(ctx context.Context) (any, error) {
         streams.Out = &execOutput{encoder: encoder, lock: lock, stream: "stdout", writeErr: &p.writeErr}
         streams.Err = &execOutput{encoder: encoder, lock: lock, stream: "stderr", writeErr: &p.writeErr}
     }
-    result, err := c.app.Machines.Exec(ctx, client.ExecInput{Target: deref(c.grammar.Target), CWD: c.grammar.Exec.CWD, Args: args, Policy: c.policy}, streams)
+    result, err := c.app.Machines.Exec(ctx, client.ExecInput{
+        Target: c.grammar.Target, WorkdirOf: c.grammar.Exec.WorkdirOf,
+        CWD: c.grammar.Exec.CWD, Args: args, Policy: c.policy,
+    }, streams)
     if !p.json {
         return nil, err
     }

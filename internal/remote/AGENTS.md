@@ -70,6 +70,10 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 
 - For `path`, confirm the launch and check one regular file without transferring it.
   Use the same ownership, cleanup and link checks as downloads.
+- `ssh` and `exec` with `--workdir-of` share the launch checks with `path`.
+  Verify and enter the real directory in the executing SSH session. Never
+  fall back, sync, queue or replay the run environment. Preserve the terminal
+  or command streams and release entry locks on exec.
 - Download only regular files and directories. Resolve symlinks and require
   targets strictly inside the run's work directory. Reject escapes and devices.
 - `clean` needs explicit IDs and confirmation. Record a tombstone and erase

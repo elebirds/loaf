@@ -201,7 +201,7 @@ func TestMachinesExecSkipsBrokenProject(t *testing.T) {
     if err := os.WriteFile(filepath.Join(machines.CWD, "loaf.toml"), []byte("[broken"), 0600); err != nil {
         t.Fatal(err)
     }
-    if _, err := machines.Exec(context.Background(), ExecInput{Target: "one", Args: []string{"python", "-V"}}, Streams{}); err != nil {
+    if _, err := machines.Exec(context.Background(), ExecInput{Target: new("one"), Args: []string{"python", "-V"}}, Streams{}); err != nil {
         t.Fatal(err)
     }
     if input.CWD != "" {

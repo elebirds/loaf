@@ -9,6 +9,8 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/state/local"
+    "github.com/elebirds/loaf/internal/task"
 )
 
 // Streams are native operation streams; ownership remains with the caller.
@@ -19,10 +21,11 @@ type Streams struct {
 
 // ExecInput is a foreground machine operation, not a project submission.
 type ExecInput struct {
-    Target string
-    CWD    *string
-    Args   []string
-    Policy CallPolicy
+    Target    *string
+    WorkdirOf *string
+    CWD       *string
+    Args      []string
+    Policy    CallPolicy
 }
 
 // ExecResult retains target selection and the transport's confirmed/unconfirmed outcome.
@@ -31,38 +34,76 @@ type ExecResult struct {
     ssh.ExecResult
 }
 
+// Look up the original connection without resolving the current target alias.
+func savedMachineRun(state *local.Store, id string) (*task.RunRef, error) {
+    ref, _, err := state.LookupRun(id)
+    if err != nil {
+        return nil, err
+    }
+    if !ref.Visible() {
+        return nil, fault.New("RUN_NOT_FOUND", "run_not_found", nil)
+    }
+    if err := ref.CheckPayload(); err != nil {
+        return nil, err
+    }
+    return &ref, nil
+}
+
+func (c *Machines) foreground(ctx context.Context, target, id, cwd *string) (string, config.Target, *task.RunRef, error) {
+    if id != nil && (target != nil || cwd != nil) {
+        return "", config.Target{}, nil, fault.Invalid("--workdir-of", "conflicting_arguments", "workdir_conflict")
+    }
+    if id != nil && *id == "" {
+        return "", config.Target{}, nil, fault.Invalid("--workdir-of", "invalid_value", "run_id_arg")
+    }
+    var name string
+    var selected config.Target
+    var ref *task.RunRef
+    var err error
+    if id == nil {
+        name, selected, err = machine(ctx, value(target), c.CWD, c.State, c.Settings)
+    } else {
+        ref, err = savedMachineRun(c.State, *id)
+        if err == nil {
+            name, selected = ref.Target, ref.Connection
+        }
+    }
+    if err != nil {
+        return "", config.Target{}, nil, err
+    }
+    if selected.Cloud != nil && selected.Cloud.Ref.Provider == "colab" {
+        return "", config.Target{}, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+    }
+    if c.Operations == nil {
+        return "", config.Target{}, nil, fault.New("SSH_FAILED", "ssh_missing", nil)
+    }
+    return name, selected, ref, nil
+}
+
 // Exec preserves argv and never creates a run or synchronizes sources.
 func (c *Machines) Exec(ctx context.Context, in ExecInput, streams Streams) (ExecResult, error) {
     if len(in.Args) == 0 {
         return ExecResult{}, fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    name, target, err := machine(ctx, in.Target, c.CWD, c.State, c.Settings)
+    name, target, ref, err := c.foreground(ctx, in.Target, in.WorkdirOf, in.CWD)
     if err != nil {
         return ExecResult{}, err
     }
-    if target.Cloud != nil && target.Cloud.Ref.Provider == "colab" {
-        return ExecResult{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
-    }
-    if c.Operations == nil {
-        return ExecResult{}, fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    observed, err := c.Operations.Exec(ctx, target, ssh.ExecInput{Args: in.Args, CWD: value(in.CWD), Batch: in.Policy.Batch}, streams.In, streams.Out, streams.Err)
+    input := ssh.ExecInput{Args: in.Args, CWD: value(in.CWD), WorkdirOf: ref, Batch: in.Policy.Batch}
+    observed, err := c.Operations.Exec(ctx, target, input, streams.In, streams.Out, streams.Err)
     return ExecResult{Target: name, ExecResult: observed}, err
 }
 
 // SSH yields native terminal ownership to OpenSSH.
-func (c *Machines) SSH(ctx context.Context, target string, streams Streams) error {
-    _, machine, err := machine(ctx, target, c.CWD, c.State, c.Settings)
+func (c *Machines) SSH(ctx context.Context, target, workdirOf *string, streams Streams, emit ProgressFunc) error {
+    _, machine, ref, err := c.foreground(ctx, target, workdirOf, nil)
     if err != nil {
         return err
     }
-    if machine.Cloud != nil && machine.Cloud.Ref.Provider == "colab" {
-        return fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+    if ref != nil {
+        progress(emit, Progress{Stage: "ssh_workdir", RunID: ref.ID, Path: ref.WorkDir()})
     }
-    if c.Operations == nil {
-        return fault.New("SSH_FAILED", "ssh_missing", nil)
-    }
-    return c.Operations.Interactive(ctx, machine, streams.In, streams.Out, streams.Err)
+    return c.Operations.Interactive(ctx, machine, ref, streams.In, streams.Out, streams.Err)
 }
 
 // Forward opens one foreground tunnel; readiness does not assert application health.

@@ -1,12 +1,18 @@
 package main
 
 import (
+    "fmt"
     "os"
 
     "github.com/elebirds/loaf/internal/remote"
 )
 
 func main() {
+    if len(os.Args) >= 2 && os.Args[1] == "__workdir" {
+        err := remote.ExecWorkdir(os.Args[2:])
+        fmt.Fprintln(os.Stderr, "LOAF_WORKDIR_ERROR:"+err.Error())
+        os.Exit(125)
+    }
     if len(os.Args) == 3 && os.Args[1] == "__coordinate" {
         if remote.Coordinate(os.Args[2]) != nil {
             os.Exit(1)

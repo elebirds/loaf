@@ -4,6 +4,7 @@ import (
     "encoding/json"
     "errors"
     "os"
+    "os/exec"
     "path/filepath"
     "strings"
     "testing"
@@ -11,6 +12,48 @@ import (
 
     "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestExecWorkdirChecksBeforeReplacingHelper(t *testing.T) {
+    if args := os.Args; len(args) > 2 && args[2] == "--" {
+        t.Fatal(ExecWorkdir(args[3:]))
+    }
+    t.Setenv("SECRET", "login")
+    req, work := outputFixture(t)
+    args := []string{req.Version, req.Root, req.ProjectID, req.RunID, "", "sh", "-c", `printf '%s|%s' "$PWD" "${SECRET-unset}"`}
+    check := func(want string) {
+        t.Helper()
+        cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestExecWorkdirChecksBeforeReplacingHelper$", "--"}, args...)...)
+        out, err := cmd.CombinedOutput()
+        if want == "" {
+            if err != nil || string(out) != work+"|login" {
+                t.Fatal(err, string(out))
+            }
+        } else if err == nil || !strings.Contains(string(out), want) {
+            t.Fatal(err, string(out))
+        }
+    }
+    check("OUTPUT_UNCONFIRMED")
+    record, err := read(filepath.Dir(work))
+    if err != nil {
+        t.Fatal(err)
+    }
+    record.Status = "failed"
+    if err := seedRecord(filepath.Dir(work), record); err != nil {
+        t.Fatal(err)
+    }
+    check("")
+    args[4] = "wrong-queue"
+    check("BAD_FORMAT")
+    args[4] = ""
+    if err := os.Rename(work, work+".old"); err != nil {
+        t.Fatal(err)
+    }
+    check("UNSAFE_PATH")
+    if err := os.Symlink(work+".old", work); err != nil {
+        t.Fatal(err)
+    }
+    check("UNSAFE_PATH")
+}
 
 func TestCommandEnvironmentDefaultsAndExplicitPath(t *testing.T) {
     base := t.TempDir()

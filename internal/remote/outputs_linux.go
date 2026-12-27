@@ -23,6 +23,55 @@ type outputError struct{ code, path string }
 
 func (e *outputError) Error() string { return e.code }
 
+// lockRunWork verifies the saved binding under the same lock used by clean.
+// Pull can inspect preparations. Path and foreground access require a launch.
+func lockRunWork(req wire.Request, requireLaunch bool) (*activityLock, error) {
+    root, err := resolveSafeRoot(req.Root)
+    if err != nil {
+        return nil, err
+    }
+    // The status path never creates a missing runs directory.
+    req.Root, req.Action = root, "status"
+    dir, err := runPath(req)
+    var lock *activityLock
+    if err == nil {
+        lock, err = lockData(dir, false)
+    }
+    if err != nil {
+        if availability := preparationAvailability(req); availability != nil {
+            return nil, availability
+        }
+        return nil, err
+    }
+    if err := verifyRunWork(req, dir, requireLaunch); err != nil {
+        lock.Close()
+        return nil, err
+    }
+    return lock, nil
+}
+
+func verifyRunWork(req wire.Request, dir string, requireLaunch bool) error {
+    if err := preparationAvailability(req); err != nil {
+        return err
+    }
+    record, err := read(dir)
+    if err != nil {
+        return err
+    }
+    if record.Request.FormatVersion != wire.FormatVersion || record.Request.ProjectID != req.ProjectID || record.Request.RunID != req.RunID || record.Request.Root != req.Root {
+        return errors.New("BAD_FORMAT")
+    }
+    if requireLaunch {
+        if record.PreparationOnly() || record.SupervisorPID == 0 && !wire.Terminal(record.Status) {
+            return errors.New("OUTPUT_UNCONFIRMED")
+        }
+        if record.Request.Version != req.Version || record.Request.QueueTargetID != req.QueueTargetID {
+            return errors.New("BAD_FORMAT")
+        }
+    }
+    return nil
+}
+
 // Outputs validates a saved run and all selected trees without changing records,
 // requiring a live supervisor, or acquiring execution/project locks.
 func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error) {
@@ -45,48 +94,12 @@ func Outputs(ctx context.Context, req wire.Request) (wire.OutputSelection, error
             return selection, &outputError{"UNSAFE_PATH", name}
         }
     }
-    // Reuse the existing read-only ownership check. Do not let a new action
-    // accidentally create runs/ while inspecting a missing or damaged project.
-    resolvedRoot, err := resolveSafeRoot(req.Root)
+    lock, err := lockRunWork(req, fileOnly)
     if err != nil {
         return selection, err
     }
-    req.Root = resolvedRoot
-    req.Action = "status"
-    dir, err := runPath(req)
-    if err != nil {
-        if availability := preparationAvailability(req); availability != nil {
-            return selection, availability
-        }
-        return selection, err
-    }
-    dataLock, err := lockData(dir, false)
-    if err != nil {
-        if availability := preparationAvailability(req); availability != nil {
-            return selection, availability
-        }
-        return selection, err
-    }
-    defer dataLock.Close()
-    if err := preparationAvailability(req); err != nil {
-        return selection, err
-    }
-    record, err := read(dir)
-    if err != nil {
-        return selection, err
-    }
-    if record.Request.FormatVersion != wire.FormatVersion || record.Request.ProjectID != req.ProjectID || record.Request.RunID != req.RunID || record.Request.Root != req.Root {
-        return selection, errors.New("BAD_FORMAT")
-    }
-    if fileOnly {
-        if record.PreparationOnly() || record.SupervisorPID == 0 && !wire.Terminal(record.Status) {
-            return selection, errors.New("OUTPUT_UNCONFIRMED")
-        }
-        if record.Request.Version != req.Version || record.Request.QueueTargetID != req.QueueTargetID {
-            return selection, errors.New("BAD_FORMAT")
-        }
-    }
-    work := filepath.Join(dir, "work")
+    defer lock.Close()
+    work := filepath.Join(lock.Name(), "work")
     workInfo, err := os.Lstat(work)
     if err != nil || !workInfo.IsDir() {
         return selection, &outputError{"UNSAFE_PATH", "work"}

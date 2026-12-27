@@ -17,6 +17,38 @@ import (
 
 var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// ExecWorkdir replaces this SSH helper with a foreground program or interactive
+// shell. Leave stdin, terminal ownership and the SSH environment intact.
+func ExecWorkdir(args []string) error {
+    if len(args) < 5 {
+        return errors.New("BAD_REQUEST")
+    }
+    req := wire.Request{Version: args[0], Root: args[1], ProjectID: args[2], RunID: args[3], QueueTargetID: args[4]}
+    if !wire.CompatibleVersion(wire.Version, req.Version) {
+        return errors.New("VERSION_MISMATCH")
+    }
+    lock, err := lockRunWork(req, true)
+    if err != nil {
+        return err
+    }
+    defer lock.Close()
+    // Use the locked directory itself, never a second lookup through a link.
+    // All locks close on exec so a login does not hold off idle shutdown.
+    fd, err := unix.Openat(int(lock.Fd()), "work", unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_PATH, 0)
+    if err != nil {
+        return errors.New("UNSAFE_PATH")
+    }
+    defer unix.Close(fd)
+    if unix.Fchdir(fd) != nil || os.Setenv("PWD", filepath.Join(lock.Name(), "work")) != nil {
+        return errors.New("UNSAFE_PATH")
+    }
+    argv := []string{"sh", "-c", `exec "${SHELL:-/bin/sh}" -i`}
+    if len(args) > 5 {
+        argv = append([]string{"sh", "-c", `exec "$@"`, "loaf-exec"}, args[5:]...)
+    }
+    return unix.Exec("/bin/sh", argv, os.Environ())
+}
+
 func validateExecution(req wire.Request) error {
     if len(req.Args) == 0 || req.Args[0] == "" {
         return errors.New("BAD_COMMAND")

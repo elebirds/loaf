@@ -93,6 +93,12 @@ func TestProjectShellRejectsReplacedDirectoriesAndMarkers(t *testing.T) {
                     t.Fatal(err, string(out))
                 }
             }
+            if rel != "vision" {
+                if err := os.Mkdir(filepath.Join(base, "vision"), 0700); err != nil {
+                    t.Fatal(err)
+                }
+                reject()
+            }
             if err := os.Symlink(filepath.Join(base, "missing"), name); err != nil {
                 t.Fatal(err)
             }

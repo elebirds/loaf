@@ -232,6 +232,8 @@ if [ -n "$_loaf_project" ]; then
         CDPATH= cd -- "$_loaf_dir" 2>/dev/null || _loaf_fail
         _loaf_here=$(command -p stat -c '%d:%i' . 2>/dev/null) || _loaf_fail
         [ "$_loaf_here" = "$_loaf_id" ] || _loaf_fail PROJECT_UNOWNED
+    elif [ -e "$_loaf_dir" ]; then
+        _loaf_fail
     fi
     if [ "$_loaf_owner" = - ]; then
         CDPATH= cd -- "$HOME" 2>/dev/null || _loaf_fail

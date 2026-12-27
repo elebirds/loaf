@@ -505,21 +505,34 @@ func TestInaccessiblePushedProjectNeverStartsInHome(t *testing.T) {
             t.Fatal(code, string(out))
         }
     }
+    rejectSSH := func() {
+        t.Helper()
+        terminal, finish := startTerminal(t, operationCLI(t, project, "ssh"))
+        defer terminal.Close()
+        if _, err := io.WriteString(terminal, "touch wrong-place\nexit\n"); err != nil {
+            t.Fatal(err)
+        }
+        out, _ := io.ReadAll(terminal)
+        if err := finish(); err == nil || bytes.Contains(out, []byte("LOAF_WORKDIR_ERROR")) {
+            t.Fatal(err, string(out))
+        }
+    }
     for _, dir := range []string{path.Dir(root), path.Dir(state), state, root} {
         f.shell(`chmod 600 "$1"`, dir)
         reject()
         if dir == state {
-            terminal, finish := startTerminal(t, operationCLI(t, project, "ssh"))
-            defer terminal.Close()
-            if _, err := io.WriteString(terminal, "touch wrong-place\nexit\n"); err != nil {
-                t.Fatal(err)
-            }
-            out, _ := io.ReadAll(terminal)
-            if err := finish(); err == nil || bytes.Contains(out, []byte("LOAF_WORKDIR_ERROR")) {
-                t.Fatal(err, string(out))
-            }
+            rejectSSH()
         }
         f.shell(`chmod 700 "$1"`, dir)
+    }
+    for _, dir := range []string{state, path.Dir(state)} {
+        f.shell(`mv "$1" "$1.saved"`, dir)
+        reject()
+        rejectSSH()
+        if code, out := cli(t, project, "exec", "--cwd", "", "--json", "--", "sh", "-c", `test "$PWD" = "$HOME"`); code != 0 {
+            t.Fatal(code, string(out))
+        }
+        f.shell(`mv "$1.saved" "$1"`, dir)
     }
     f.shell(`chmod 000 "$1/checkout"`, state)
     reject()

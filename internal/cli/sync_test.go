@@ -63,6 +63,9 @@ func TestSyncDryRunDoesNotConnectOrCreateState(t *testing.T) {
         if code != 0 || stderr != "" || !strings.Contains(out, "train.py") || !strings.Contains(out, ".env") || strings.Contains(out, "<no value>") {
             t.Fatal(code, out, stderr)
         }
+        if !strings.Contains(out, map[string]string{"en": "overwrite", "zh-Hans": "覆盖"}[lang]) {
+            t.Fatal(out)
+        }
         if lang == "zh-Hans" && !strings.Contains(out, "排除的路径及规则") {
             t.Fatal(out)
         }
@@ -261,7 +264,7 @@ func TestUploadSelectsLocalDataOfflineThenUsesSharedReceiver(t *testing.T) {
         t.Fatal("upload preview created project state", err)
     }
     code, out, stderr = run(t, o, append(args, "--dry-run", "--lang=zh-Hans")...)
-    if code != 0 || stderr != "" || !strings.Contains(out, "上传预览：") || !strings.Contains(out, source) || !strings.Contains(out, `"checkpoints"`) {
+    if code != 0 || stderr != "" || !strings.Contains(out, "本地上传预览") || !strings.Contains(out, "覆盖") || !strings.Contains(out, source) || !strings.Contains(out, `"checkpoints"`) {
         t.Fatal(code, out, stderr)
     }
     if code, out, stderr := run(t, o, "machine", "add", "lab", "--ssh", "fixture", "--json"); code != 0 {

@@ -83,6 +83,10 @@ func TestParseKeepsPassthroughAndHelpVersionCommandsSeparate(t *testing.T) {
         {args: []string{"exec", "-", "--version"}, path: "exec", argv: []string{"-", "--version"}},
         {args: []string{"--version"}, path: "version"},
         {args: []string{"run", "--help"}, path: "run", help: true},
+        {args: []string{"machine", "--help"}, path: "machine", help: true},
+        {args: []string{"queue", "--help"}, path: "queue", help: true},
+        {args: []string{"queue", "list", "--help"}, path: "queue list", help: true},
+        {args: []string{"queue"}, path: "queue list"},
         {args: []string{"help", "run"}, path: "run", help: true},
     } {
         t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

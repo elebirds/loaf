@@ -165,7 +165,7 @@ func TestDisabledQueueExplainsExplicitEnablement(t *testing.T) {
         var result struct {
             Error errorView `json:"error"`
         }
-        if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error.Code != "QUEUE_NOT_ENABLED" || result.Error.Stage != "queue" || !strings.Contains(result.Error.Message, "loaf queue enable --slots N") || !strings.Contains(result.Error.Message, "loaf run") || q.enabled.Slots != nil {
+        if code != 1 || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil || result.Error.Code != "QUEUE_NOT_ENABLED" || result.Error.Stage != "queue" || !strings.Contains(result.Error.Message, "loaf queue enable") || !strings.Contains(result.Error.Message, "loaf run") || q.enabled.Slots != nil {
             t.Fatal(code, out, diagnostic, q.enabled)
         }
         code, out, diagnostic = run(t, o, "queue", "list", "--lang", language)

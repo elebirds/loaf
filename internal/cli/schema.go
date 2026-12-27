@@ -84,22 +84,22 @@ type pushCommand struct {
 }
 
 type runCommand struct {
-    Push          bool           `help:"flag_run_push" builtin-default:"false" ux-group:"common"`
-    Quiet         bool           `short:"q" help:"flag_run_quiet" conflicts-with:"--json --dry-run --wait --pull" ux-group:"common"`
-    OnRun         *string        `help:"flag_on_run" value-type:"run-id" conflicts-with:"--target" ux-group:"common"`
-    ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
-    ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
+    Wait          bool           `help:"flag_wait"`
+    Pull          bool           `help:"flag_run_pull"`
+    Quiet         bool           `short:"q" help:"flag_run_quiet" conflicts-with:"--json --dry-run --wait --pull"`
     DryRun        bool           `help:"flag_run_dry"`
-    JobKey        *string        `help:"flag_job_key"`
-    Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env" ux-group:"common"`
-    Direct        bool           `help:"flag_run_direct" conflicts-with:"--priority" ux-group:"common"`
-    Priority      *int           `help:"flag_run_priority" conflicts-with:"--direct" ux-group:"common"`
-    Wait          bool           `help:"flag_wait" ux-group:"common"`
+    Env           []string       `short:"e" name:"env" sep:"none" help:"flag_run_env"`
+    JobKey        *string        `help:"flag_job_key" ux-group:"advanced"`
+    Push          bool           `help:"flag_run_push" builtin-default:"false" ux-group:"advanced"`
+    OnRun         *string        `help:"flag_on_run" value-type:"run-id" conflicts-with:"--target" ux-group:"advanced"`
+    Priority      *int           `help:"flag_run_priority" conflicts-with:"--direct" ux-group:"advanced"`
+    Direct        bool           `help:"flag_run_direct" conflicts-with:"--priority" ux-group:"advanced"`
     MaxRuntime    *string        `name:"max-runtime" help:"flag_max_runtime" builtin-default:"0s" value-type:"duration" config:"run.max_runtime" ux-group:"advanced"`
-    Pull          bool           `help:"flag_run_pull" ux-group:"common"`
     Checksum      *bool          `help:"flag_sync_checksum" builtin-default:"true" ux-group:"advanced"`
     AllowLarge    *bool          `help:"flag_allow_large" builtin-default:"false" ux-group:"advanced"`
     AutoStop      bool           `help:"flag_auto_stop" ux-group:"advanced"`
+    ShutdownAfter *time.Duration `help:"flag_shutdown_after" value-type:"duration" conflicts-with:"--shutdown-at" ux-group:"advanced"`
+    ShutdownAt    *string        `help:"flag_shutdown_at" conflicts-with:"--shutdown-after" ux-group:"advanced"`
     Argv          []string       `arg:"" optional:"" passthrough:"partial" sep:"none"`
 }
 
@@ -178,8 +178,8 @@ type queueListCommand struct {
 
 type queueEnableCommand struct {
     Slots        *int           `help:"flag_queue_slots"`
-    GPUs         csvList        `name:"gpus" help:"flag_queue_gpus" value-type:"csv" ux-group:"common"`
-    GPUsPerSlot  *int           `name:"gpus-per-slot" help:"flag_queue_gpus_per_slot" ux-group:"common"`
+    GPUs         csvList        `name:"gpus" help:"flag_queue_gpus" value-type:"csv" ux-group:"advanced"`
+    GPUsPerSlot  *int           `name:"gpus-per-slot" help:"flag_queue_gpus_per_slot" ux-group:"advanced"`
     IdleShutdown *time.Duration `help:"flag_queue_idle_shutdown" value-type:"duration" ux-group:"advanced"`
 }
 

@@ -40,7 +40,7 @@
 - **连接。** 用 `loaf machine show lab` 核对主机、用户名和端口，确认两端都有 rsync。首次连接静态主机时，核对指纹后可通过 `loaf ssh --target lab` 确认。若主机密钥发生变化，查清原因后再修改 `known_hosts`。
 - **源码体积。** 源码同步遇到 `SYNC_TOO_LARGE` 时先看 `error.detail` 列出的最大文件（最多五个）。用 `loaf push --dry-run --allow-large --json` 在本地查看完整清单，再[排除大文件或单独上传](configuration.md)。若上传数据时超限，给原上传命令加 `--dry-run --allow-large` 预览。
 - **项目目录。** `PROJECT_BUSY` 时等其他传输结束。同步目录冲突或出现 `PROJECT_UNOWNED` 时保留原文件。静态 SSH 主机可用 `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'` 更换存储根，新任务再指定 `--target fresh`。
-- **SSH 工作目录。** 若 `ssh` 或 `exec` 拒绝进入项目，用 `loaf exec --cwd '' -- pwd` 显式进入主目录。检查存储根目录、调试目录及私有目录 `.loaf/<项目名>/` 的访问权限。权限不足或路径含符号链接可能导致 `UNSAFE_PATH`。移动目录或重新挂载后若出现 `PROJECT_UNOWNED`，请恢复原目录和挂载，或改用新的存储根目录。保留旧任务文件。
+- **SSH 工作目录。** 若 `ssh` 或 `exec` 拒绝进入项目，用 `loaf exec --cwd '' -- pwd` 显式进入主目录。检查存储根目录、调试目录及私有目录 `.loaf/<项目名>/` 的访问权限。权限不足、路径含符号链接或调试目录仍在但私有状态丢失，都可能导致 `UNSAFE_PATH`。移动目录或重新挂载后若出现 `PROJECT_UNOWNED`，请恢复原目录和挂载，或改用新的存储根目录。保留旧任务文件。
 - **`PUSH_FAILED`。** 调试目录可能已更新部分文件。再次推送前，检查写入权限、可用空间和文件与目录同名的冲突。`run --push` 刷新失败时不会启动任务或入队。
 - **队列。** 用 `loaf queue` 查看，用 `loaf queue resume` 恢复派发。`QUEUE_CAPACITY_BUSY` 时核对排队和占位任务，等冲突的任务结束再调整容量或关闭队列。`QUEUE_INVALID_SLOTS` 时核对槽位数乘以每槽卡数是否超过卡池容量。遇到 `QUEUE_IDENTITY_MISMATCH`，先确认主机身份再[处理克隆队列](async.md)。
 - **主机丢失。** `HOST_REBOOTED` 表明旧进程已经消失。`SUPERVISOR_LOST_CHILD_ALIVE` 表明仍有工作进程，获授权后按原 ID 停止。进程组仍存活时，Loaf 会拒绝清理。

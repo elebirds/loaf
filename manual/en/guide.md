@@ -53,6 +53,14 @@ After the first successful source push, `loaf ssh` and `loaf exec` from this che
 | `loaf run --push -- python3 train.py` | Also refreshes editable files from the same upload once, before launch or queue admission. |
 | `loaf push` | Refreshes editable files without submitting a job. |
 
+Before refreshing, `loaf push --dry-run` lists the local selection offline. It cannot see remote edits. After a source push, compare a file you edited on the machine with the local version from the same project root.
+
+```bash
+loaf exec -- diff -u train.py - < train.py
+```
+
+This sends the local file to `diff` on the machine. It leaves both files intact. Exit 1 from `diff` means they differ. Lines marked `-` are remote and `+` are local.
+
 A refresh overwrites matching files. Delete `train.py` remotely and the next push restores it if still selected locally. Delete it locally and the remote file stays. Save remote edits you need with Git or `scp` before pushing again. If a refresh fails, some files may already have changed and submission stops. If submission fails later, the refresh remains in place.
 
 Source pushes skip [shared directories](configuration.md#upload-shared-inputs-once). Upload declared data separately with `loaf push ./data data` and set up the remote environment yourself. At launch Loaf creates any missing declared directories and links them into the run.

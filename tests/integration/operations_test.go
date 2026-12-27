@@ -438,6 +438,15 @@ rm src/old.py; printf tmp > train.py; printf mine > helper.py; mkdir -p outputs;
         t.Fatal(err, string(out))
     }
 
+    // Compare an SSH edit with local stdin without refreshing the checkout.
+    compare := operationCLI(t, project, "exec", "--", "diff", "-u", "train.py", "-")
+    compare.Stdin = strings.NewReader("one")
+    diff, err := compare.Output()
+    if err == nil || !bytes.Contains(diff, []byte("-tmp")) || !bytes.Contains(diff, []byte("+one")) {
+        t.Fatal(err, string(diff))
+    }
+    f.shell(`test "$(cat "$1/train.py")" = tmp`, root)
+
     // A remote deletion cannot override a file still present locally.
     if code, out := cli(t, project, "push", "--json"); code != 0 {
         t.Fatal(code, string(out))

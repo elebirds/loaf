@@ -20,7 +20,7 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 
 | Example | Purpose |
 | --- | --- |
-| `loaf run -- python3 train.py` | Start a background task from a private copy of selected local sources. |
+| `loaf run -- python3 train.py` | Run a private copy of local sources. Loaf returns the ID by default and uses an enabled queue automatically. |
 | `loaf status` | List local project history or check one run by ID or project job key. |
 | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop r_0123456789abcdef01234567` | Stop or cancel one run by ID. |
@@ -29,9 +29,9 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf pull r_0123456789abcdef01234567` | Download files from a run’s private working copy by ID. |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | Remove completed tasks' remote data. |
 | `loaf push --dry-run` | Refresh editable sources or upload unfiltered data to a declared shared directory. Overwrites matching files and keeps remote-only files. |
-| `loaf queue` | Manage the shared machine queue. |
+| `loaf queue` | Show active and waiting jobs on the selected machine. |
 | `loaf queue list` | List the selected machine’s queue and shared capacity. |
-| `loaf queue enable --target gpu` | Enable queuing for this machine and SSH user. |
+| `loaf queue enable --target gpu` | Enable a shared queue for this machine and SSH user. New queues run one job at a time by default. |
 | `loaf queue disable --target gpu` | Disable queuing and idle shutdown when the machine is idle. |
 | `loaf queue pause` | Pause new dispatch; running tasks continue. |
 | `loaf queue resume` | Resume dispatch from the saved queue. |

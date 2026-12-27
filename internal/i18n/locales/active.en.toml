@@ -218,7 +218,7 @@ other = "Loaf cannot confirm ownership of this directory. Check whether the orig
 [sync_mismatch]
 other = "The remote directory belongs to a different Loaf project."
 [sync_unsafe]
-other = "Cannot verify the remote project or its private files. Check permissions and symbolic links."
+other = "Cannot verify the remote project. Check the project directory, its .loaf state, permissions and symbolic links."
 [sync_version]
 other = "The receiver rejected the transfer format or rsync options. Rebuild the CLI and check the installed rsync capabilities."
 [sync_write]
@@ -255,7 +255,7 @@ other = "Supply both a local path and a declared shared directory, or omit both 
 [push_failed]
 other = "Could not refresh the editable project. Some files may have changed."
 [flag_run_push]
-other = "Also refresh the editable remote project before submission. Overwrites matching files. The run still uses local sources."
+other = "Also refresh the editable remote project, overwriting matching files before submission."
 [flag_push_checksum]
 other = "Compare file contents. On for sources, off for explicit data transfers by default."
 [upload_local_path_arg]
@@ -267,7 +267,7 @@ other = "Allow the upload to exceed configured file and total size limits."
 [upload_progress]
 other = "Uploading {{.Count}} file(s) to {{.Target}}…"
 [upload_preview]
-other = "Upload preview: {{.Path}} → {{.Destination}}"
+other = "Local upload preview {{.Path}} → {{.Destination}}. Matching remote files may be overwritten."
 [upload_done]
 other = "Uploaded to {{.Target}}:{{.Path}}."
 [upload_local_path]
@@ -277,11 +277,11 @@ other = "Choose an upload destination listed in shared_dirs in loaf.toml."
 [upload_unsafe_link]
 other = "Upload symlinks must be relative and resolve to existing entries inside the selected directory."
 [flag_dry_run]
-other = "Preview local selection and exclusion reasons, without connecting or saving state."
+other = "List local files offline. Remote edits are not checked."
 [sync_start]
 other = "Syncing selected files: {{.Count}} -> {{.Target}}"
 [sync_preview]
-other = "Local source preview; no connection or remote changes."
+other = "Local selection only. A push can overwrite remote edits. No remote files were checked."
 [sync_done]
 other = "Project sources pushed. Remote-only files were kept."
 [sync_selection]
@@ -320,7 +320,7 @@ other = "[-- <command> [args...]]"
 other = "Full run ID"
 
 [run_short]
-other = "Start a background task from a private copy of selected local sources."
+other = "Run a private copy of local sources. Loaf returns the ID by default and uses an enabled queue automatically."
 
 [ps_short]
 other = "List local project history or check one run by ID or project job key."
@@ -350,7 +350,7 @@ other = "Provide argv after run --, or set a nonempty project run.command. Argum
 other = "Project environment names must be valid identifiers and values must not contain NUL."
 
 [flag_run_env]
-other = "Set or override a run environment variable (KEY=VALUE). Repeat before --."
+other = "Set KEY=VALUE. Repeat for more variables."
 
 [invalid_env]
 other = "Use --env KEY=VALUE with a valid environment variable name."
@@ -1385,13 +1385,13 @@ other = "Use --pull to download outputs with --into."
 other = "Give --into a nonempty directory path without line breaks or NUL."
 
 [flag_run_quiet]
-other = "Print only the accepted run ID on stdout for a detached submission."
+other = "Print only the accepted ID for a background run."
 
 [run_quiet_conflict]
 other = "Use -q only for detached runs without --json, --dry-run, --wait or --pull."
 
 [flag_on_run]
-other = "Send the current local project to a new directory on the original machine. Conflicts with --target."
+other = "Run local sources on the original machine. Conflicts with --target."
 
 [run_target_conflict]
 other = "Choose either --on-run or --target."
@@ -1634,7 +1634,7 @@ other = "{{.Argument}} is outside the supported numeric range."
 other = "built-in: {{.Value}}"
 
 [queue_short]
-other = "Manage the shared machine queue."
+other = "Show active and waiting jobs on the selected machine."
 
 [queue_list_short]
 other = "List the selected machine’s queue and shared capacity."
@@ -1646,7 +1646,7 @@ other = "Disable queuing and idle shutdown when the machine is idle."
 other = "disabled"
 
 [queue_enable_short]
-other = "Enable queuing for this machine and SSH user."
+other = "Enable a shared queue for this machine and SSH user. New queues run one job at a time by default."
 
 [queue_pause_short]
 other = "Pause new dispatch; running tasks continue."
@@ -1661,7 +1661,7 @@ other = "Use distinct GPU IDs and fit all slots in the pool. Check loaf queue an
 other = "Remove CUDA_VISIBLE_DEVICES from run.env or -e. The queue assigns devices. Use --direct only if you intend to bypass the queue."
 
 [flag_queue_slots]
-other = "Concurrent tasks, 1–64. A new queue starts with one slot."
+other = "Number of concurrent jobs, from 1 to 64."
 
 [queue_state_queued]
 other = "queued"
@@ -1691,7 +1691,7 @@ other = "Wait for this Run through the queue and execution: {{.Value}}"
 other = "Run mode: {{.Mode}}"
 
 [flag_job_key]
-other = "Caller key for finding the original submission in this project"
+other = "Identify one submission within this project to prevent duplicates."
 
 [job_key_invalid]
 other = "Use 1–128 characters for --job-key, starting with a letter or digit and using only letters, digits, dots, underscores, hyphens, or slashes."
@@ -1763,7 +1763,7 @@ other = "GPU utilization"
 other = "The queue operation could not be completed ({{.Code}}). Inspect the saved request before retrying."
 
 [queue_not_enabled]
-other = "No queue is enabled for this machine and SSH user. Use loaf queue enable for one slot or loaf queue enable --slots N for more. Plain loaf run starts directly."
+other = "No queue is enabled for this SSH user. Run loaf queue enable once to share the machine. Plain loaf run currently starts directly."
 
 [cloud_catalog_short]
 other = "Discover GPU, region and image choices."
@@ -2892,10 +2892,10 @@ other = "No observation yet"
 other = "Coordinator stopped. Run loaf queue resume on this target to restart dispatch."
 
 [queue_truncated]
-other = "Use --limit to list more active and waiting runs."
+other = "Use loaf queue list --limit 1000 to see up to 1000 jobs."
 
 [flag_run_priority]
-other = "Queue priority (integer, default 0). Setting it requires a queue, even for 0. Higher values run first. Ties use arrival order."
+other = "Require a queue, even at the default 0. Higher priorities run first, then arrival order."
 
 [run_priority_direct]
 other = "--priority and --direct cannot be used together."

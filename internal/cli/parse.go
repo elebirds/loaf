@@ -146,6 +146,10 @@ func parse(parser *kong.Kong, g *grammar, args []string, early bootstrapOptions)
         return parsedCommand{g, parser.Model.Node, "version", false}, nil
     }
     if early.help {
+        // Kong inserts a default subcommand even for a group's own --help.
+        if parent := node.Parent; parent != nil && parent.DefaultCmd == node && early.command == parent.Path() {
+            node = parent
+        }
         return parsedCommand{g, node, node.Path(), true}, nil
     }
     if node == parser.Model.Node || node.Path() == "cloud" {

@@ -20,7 +20,7 @@
 
 | 调用示例 | 用途 |
 | --- | --- |
-| `loaf run -- python3 train.py` | 用选中的本地源码生成独立副本，启动后台任务。 |
+| `loaf run -- python3 train.py` | 用本地源码的独立副本运行任务。默认提交后返回 ID，已启用队列时自动入队。 |
 | `loaf status` | 列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。 |
 | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
 | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止或取消一个任务。 |
@@ -29,9 +29,9 @@
 | `loaf pull r_0123456789abcdef01234567` | 按任务 ID 从该任务的独立工作副本下载文件。 |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | 清理已结束任务的远端数据。 |
 | `loaf push --dry-run` | 刷新调试目录中的源码，或将数据原样上传到已声明的共享目录。覆盖同名文件，保留远端独有文件。 |
-| `loaf queue` | 管理单机共享队列。 |
+| `loaf queue` | 查看所选机器上正在运行和排队的任务。 |
 | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
-| `loaf queue enable --target gpu` | 为当前机器和 SSH 用户启用队列。 |
+| `loaf queue enable --target gpu` | 为当前机器和 SSH 用户启用共享队列。新队列默认一次运行一个任务。 |
 | `loaf queue disable --target gpu` | 空闲时关闭队列和空闲关机。 |
 | `loaf queue pause` | 暂停新派发，运行中任务继续。 |
 | `loaf queue resume` | 从持久队列恢复派发。 |

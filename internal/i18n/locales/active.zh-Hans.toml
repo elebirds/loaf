@@ -218,7 +218,7 @@ other = "无法确认远端目录归属。请检查原项目目录是否被移�
 [sync_mismatch]
 other = "远端目录属于另一个 Loaf 项目。"
 [sync_unsafe]
-other = "无法确认远端项目目录或私有文件可安全访问。请检查权限和符号链接。"
+other = "无法核验远端项目。请检查项目目录、对应的 .loaf 状态目录、权限和符号链接。"
 [sync_version]
 other = "远端接收器拒绝了传输格式或 rsync 参数，请重新构建 CLI 并检查已安装 rsync 的能力。"
 [sync_write]
@@ -255,7 +255,7 @@ other = "上传数据时请同时指定本地路径和已声明的共享目录�
 [push_failed]
 other = "远端调试目录刷新失败，部分文件可能已更新。"
 [flag_run_push]
-other = "提交前额外刷新远端调试目录，覆盖同名文件。任务仍使用本地源码。"
+other = "提交前额外刷新远端调试目录，覆盖同名文件。"
 [flag_push_checksum]
 other = "按内容比对文件。推送源码时默认开启，显式上传数据时默认关闭。"
 [upload_local_path_arg]
@@ -267,7 +267,7 @@ other = "允许本次上传超过配置的单文件和总大小限制。"
 [upload_progress]
 other = "正在向 {{.Target}} 上传 {{.Count}} 个文件……"
 [upload_preview]
-other = "上传预览：{{.Path}} → {{.Destination}}"
+other = "本地上传预览 {{.Path}} → {{.Destination}}。实际上传可能覆盖远端同名文件。"
 [upload_done]
 other = "已上传到 {{.Target}}:{{.Path}}。"
 [upload_local_path]
@@ -277,11 +277,11 @@ other = "请使用 loaf.toml 的 shared_dirs 中已声明的目录作为上传�
 [upload_unsafe_link]
 other = "上传的符号链接必须使用相对路径，并指向所选目录内实际存在的条目。"
 [flag_dry_run]
-other = "预览本地文件选择及排除原因，不建立连接或保存状态。"
+other = "离线预览本地文件，不检查远端改动。"
 [sync_start]
 other = "正在同步所选文件：{{.Count}} -> {{.Target}}"
 [sync_preview]
-other = "本地源码预览，不建立连接或改动远端。"
+other = "仅预览本地选中的文件，未检查远端。实际推送可能覆盖远端修改。"
 [sync_done]
 other = "已推送项目源码，保留远端独有文件。"
 [sync_selection]
@@ -320,7 +320,7 @@ other = "[-- <命令> [参数...]]"
 other = "完整任务 ID"
 
 [run_short]
-other = "用选中的本地源码生成独立副本，启动后台任务。"
+other = "用本地源码的独立副本运行任务。默认提交后返回 ID，已启用队列时自动入队。"
 
 [ps_short]
 other = "列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。"
@@ -350,7 +350,7 @@ other = "请在 run -- 后提供命令，或设置非空项目 run.command；参
 other = "项目环境变量名必须是有效标识符，值不能包含 NUL。"
 
 [flag_run_env]
-other = "设置或覆盖任务环境变量（KEY=VALUE），可在 -- 之前重复指定。"
+other = "设置 KEY=VALUE，可重复指定。"
 
 [invalid_env]
 other = "请使用 --env KEY=VALUE，并填写有效的环境变量名。"
@@ -1385,13 +1385,13 @@ other = "使用 --into 指定下载目录时，请同时指定 --pull。"
 other = "--into 需要非空目录路径，不能包含换行或 NUL。"
 
 [flag_run_quiet]
-other = "后台提交成功时，标准输出只写已接收的任务 ID。"
+other = "后台提交成功后只打印任务 ID。"
 
 [run_quiet_conflict]
 other = "-q 仅适用于后台提交，不能与 --json、--dry-run、--wait 或 --pull 同用。"
 
 [flag_on_run]
-other = "将当前本地项目提交到原机器的新目录。与 --target 互斥。"
+other = "将本地源码提交到原机器。与 --target 互斥。"
 
 [run_target_conflict]
 other = "--on-run 和 --target 只能选一个。"
@@ -1634,7 +1634,7 @@ other = "{{.Argument}} 超出支持的数值范围。"
 other = "内置：{{.Value}}"
 
 [queue_short]
-other = "管理单机共享队列。"
+other = "查看所选机器上正在运行和排队的任务。"
 
 [queue_list_short]
 other = "列出所选机器的队列和共享并发额度。"
@@ -1646,7 +1646,7 @@ other = "空闲时关闭队列和空闲关机。"
 other = "已关闭"
 
 [queue_enable_short]
-other = "为当前机器和 SSH 用户启用队列。"
+other = "为当前机器和 SSH 用户启用共享队列。新队列默认一次运行一个任务。"
 
 [queue_pause_short]
 other = "暂停新派发，运行中任务继续。"
@@ -1661,7 +1661,7 @@ other = "GPU 编号不可重复，所有槽位所需的卡数不能超过可用�
 other = "请从 run.env 或 -e 中移除 CUDA_VISIBLE_DEVICES。排队任务由队列分配设备。仅在明确要绕过队列时使用 --direct。"
 
 [flag_queue_slots]
-other = "并发任务数，范围 1–64。首次启用默认为 1。"
+other = "并发任务数，范围 1–64。"
 
 [queue_state_queued]
 other = "等待派发"
@@ -1691,7 +1691,7 @@ other = "从排队一直等到任务结束：{{.Value}}"
 other = "运行模式：{{.Mode}}"
 
 [flag_job_key]
-other = "在本项目找回原提交的调用方任务键"
+other = "在本项目内标识一次提交，防止重复运行。"
 
 [job_key_invalid]
 other = "--job-key 需为 1–128 个字符，以英文字母或数字开头，仅可包含英文字母、数字、点、下划线、连字符或斜线。"
@@ -1763,7 +1763,7 @@ other = "GPU 利用率"
 other = "队列操作未能完成（{{.Code}}）。重试前请检查已保存的请求。"
 
 [queue_not_enabled]
-other = "当前机器和 SSH 用户尚未启用队列。执行 loaf queue enable 开启单槽队列，或用 loaf queue enable --slots N 设置并发数。默认 loaf run 直接运行。"
+other = "当前 SSH 用户尚未启用队列。共享机器时，执行一次 loaf queue enable 即可。当前 loaf run 会直接运行。"
 
 [cloud_catalog_short]
 other = "查找 GPU、地区和镜像选项。"
@@ -2892,10 +2892,10 @@ other = "尚未观测"
 other = "调度进程已停止。在这台机器上执行 loaf queue resume 恢复派发。"
 
 [queue_truncated]
-other = "用 --limit 查看更多占用槽位或等待中的任务。"
+other = "用 loaf queue list --limit 1000 最多查看 1000 个任务。"
 
 [flag_run_priority]
-other = "队列优先级，整数，默认 0。显式指定时必须启用队列，即使值为 0。数值越大越先派发，同级按入队顺序。"
+other = "要求已启用队列，包括显式传入默认值 0 时。优先级高的先运行，同级按入队顺序。"
 
 [run_priority_direct]
 other = "--priority 不能与 --direct 同时使用。"

@@ -11,7 +11,7 @@ You can run a command without a configuration file. Loaf looks for the nearest `
 | `loaf.toml` | Project command, environment, shared directories, output paths and source selection. The file itself stays local. |
 | Personal `config.toml` | Machine aliases, language, notifications, cloud accounts and spending ceilings. `machine use` saves the project selection in local state. |
 | Either file | Runtime limit, sync exclusions and named [resource profiles](cloud.md). The merge rules differ by setting. |
-| Command line only | Waiting, log length, stop grace, download destination, `exec --cwd` and transfer overrides such as `--allow-large`. |
+| Command line only | Waiting, log length, stop grace, download destination, `exec --cwd`, `--workdir-of` and transfer overrides such as `--allow-large`. |
 
 Help shows built-in defaults. From the project directory, inspect the effective plan with `loaf run --dry-run --json`. If the project has no default command, append `-- python3 train.py`.
 

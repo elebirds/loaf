@@ -72,6 +72,7 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 Read one versioned object per line and inspect `data.type` through `end` or `error`. A failure can be the only line. EOF alone cannot confirm completion. Native `ssh` and `forward` reject JSON.
 
 - `exec --json` emits `chunk` records with `stream`, byte `offset`, `encoding` (`utf-8` or `base64`) and `data`. Each chunk carries up to 32 KiB of original bytes. Count decoded bytes separately for stdout and stderr.
+- `exec --workdir-of ID --json -- COMMAND` uses the same stream. If the runner rejects entry, the final error reports `status=not_started`. For `OUTPUT_UNCONFIRMED`, check `loaf status ID` before trying to enter again. An SSH exit of 255 leaves execution unconfirmed. Check for effects before retrying.
 - `logs ID -f --json` puts chunks of up to 256 KiB in `data.run.log` with byte offsets and truncation information.
 - `cloud search --watch 10m --json` emits `change` with `observation` or `heartbeat`. Finite search returns `matches` and optional `rejected_summary` and `rejected`.
 

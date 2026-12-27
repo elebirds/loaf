@@ -88,6 +88,23 @@ loaf wait ID --timeout 30m --pull
 
 The remote log rotates at 256 MiB and keeps one previous file. For a permanent training record, write metrics to a file under `outputs/`. If a saved failure has no log tail, try `loaf status ID --refresh` while the machine is still available.
 
+## Inspect a run in place
+
+From any checkout, use the run ID to read the first few lines of its configuration or open an interactive shell.
+
+```bash
+loaf exec --workdir-of ID -- head -n 8 train.yaml
+loaf ssh --workdir-of ID
+```
+
+Both commands verify the saved run on the original machine and enter its **writable working directory**. They skip source sync and the queue. They use the current SSH environment. Check the logs for the interpreter and settings used during training. Writes can change evidence, affect a running program or modify shared data. Keep the run until you finish inspecting it.
+
+The runner must have taken over the job. A job still waiting in the queue has no accessible work directory through this option. If verification fails or the directory is missing, the command exits without falling back to another machine or directory. Omit `--target` and `--cwd` when using `--workdir-of`.
+
+To submit a fix, edit the local project. If you edited a remote file, use `loaf pull ID --path train.py --checksum` to review it in `loaf-results/ID/` and merge the change locally.
+
+**`run --on-run ID` uploads the current local project** into a new directory on the original machine. It requires a verifiable run record and works even if the old working directory is missing. Cleaning the run with `loaf clean` invalidates both `--on-run` and `--workdir-of`.
+
 ## Reuse a remote file across projects
 
 `loaf path ID outputs/best.pt` prints the absolute path of a file on the original machine without downloading it. It checks the run and the file over SSH. Use a literal path relative to the run’s working directory. Links must resolve to regular files inside that directory. A live file can still change. Check the outcome with `wait ID` before using a finished model and keep the run until all readers finish.

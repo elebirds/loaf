@@ -72,6 +72,7 @@
 逐行读取带版本的对象，检查 `data.type`，直到 `end` 或 `error`。失败时可能只收到一行错误。只有 EOF 无法确认执行完成。原生 `ssh` 和 `forward` 不接受 JSON。
 
 - `exec --json` 的 `chunk` 包含 `stream`、字节偏移 `offset`、`encoding`（`utf-8` 或 `base64`）和 `data`。每块最多 32 KiB 原始数据。按解码后的字节数分别累计 stdout 和 stderr。
+- `exec --workdir-of ID --json -- 命令` 使用相同的输出流。运行器拒绝进入目录时，末条错误报告 `status=not_started`。遇到 `OUTPUT_UNCONFIRMED` 时先用 `loaf status ID` 检查任务。SSH 退出码为 255 时无法确认命令执行情况，重试前先核实实际影响。
 - `logs ID -f --json` 在 `data.run.log` 提供最多 256 KiB 的日志块、字节偏移和截断标记。
 - `cloud search --watch 10m --json` 输出带 `observation` 的 `change` 或 `heartbeat`。单次搜索返回 `matches` 和可选的 `rejected_summary`、`rejected`。
 

@@ -77,6 +77,8 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
+To inspect the [original run directory](manual/en/guide.md#inspect-a-run-in-place), use `loaf exec --workdir-of ID -- ls` or open a terminal with `loaf ssh --workdir-of ID`. Edits affect the original files.
+
 ## Work with a coding agent
 
 For a short job, submit, wait and download successful outputs in one call. Check `data.status` for the outcome. On failure, `data.log_tail` includes up to 60 lines of available logs.

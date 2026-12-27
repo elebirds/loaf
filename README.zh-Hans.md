@@ -77,6 +77,8 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
+用 `loaf exec --workdir-of ID -- ls` 查看[原任务工作目录](manual/zh-Hans/guide.md#进入任务工作目录)，或用 `loaf ssh --workdir-of ID` 打开终端。修改会直接影响原文件。
+
 ## 交给 Coding Agent
 
 短任务用一条命令提交并等待，成功后自动下载结果。读 `data.status` 判断任务结果，失败时 `data.log_tail` 最多附带 60 行可用日志。

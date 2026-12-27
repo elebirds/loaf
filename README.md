@@ -77,6 +77,8 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
+For occasional [remote debugging](manual/en/guide.md#debug-a-project-remotely), use `loaf push` and open the printed directory in your editor or with `loaf ssh`. Both `run` and `run --push` execute a private copy of local sources. Only `--push` also refreshes the editable project before submission, overwriting matching files.
+
 To inspect the [original run directory](manual/en/guide.md#inspect-a-run-in-place), use `loaf exec --workdir-of ID -- ls` or open a terminal with `loaf ssh --workdir-of ID`. Edits affect the original files.
 
 ## Work with a coding agent

@@ -247,7 +247,7 @@ other = "Check the saved binding with loaf status ID --local. Leave the remote d
 [sync_directory_hint]
 other = "Choose a separate storage root with machine add --remote-dir. Keep the existing files intact."
 [push_short]
-other = "Push selected sources or send unfiltered data to a declared shared directory. Matching files can be overwritten."
+other = "Refresh editable sources or upload unfiltered data to a declared shared directory. Overwrites matching files and keeps remote-only files."
 [push_args]
 other = "[<local-path> <shared-dir>]"
 [push_pair]
@@ -255,7 +255,7 @@ other = "Supply both a local path and a declared shared directory, or omit both 
 [push_failed]
 other = "Could not refresh the editable project. Some files may have changed."
 [flag_run_push]
-other = "Also refresh the editable remote project before submission. Overwrites matching files."
+other = "Also refresh the editable remote project before submission. Overwrites matching files. The run still uses local sources."
 [flag_push_checksum]
 other = "Compare file contents. On for sources, off for explicit data transfers by default."
 [upload_local_path_arg]
@@ -320,7 +320,7 @@ other = "[-- <command> [args...]]"
 other = "Full run ID"
 
 [run_short]
-other = "Sync and start a durable background task."
+other = "Start a background task from a private copy of selected local sources."
 
 [ps_short]
 other = "List local project history or check one run by ID or project job key."
@@ -565,10 +565,10 @@ other = "Choose a regular file inside this run’s working directory."
 other = "remote file check"
 
 [pull_short]
-other = "Download outputs by run ID."
+other = "Download files from a run’s private working copy by ID."
 
 [flag_pull_path]
-other = "Literal work-relative output path; repeat to override the saved selection."
+other = "Literal path relative to this run’s working copy. Repeat to override the saved selection."
 
 [flag_pull_checksum]
 other = "Compare same-size files by checksum instead of modification time (extra disk I/O)."

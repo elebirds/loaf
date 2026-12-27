@@ -247,7 +247,7 @@ other = "用 loaf status ID --local 核对原任务绑定，保留远端目录�
 [sync_directory_hint]
 other = "使用 machine add --remote-dir 选择独立的存储根目录，并保留原有文件。"
 [push_short]
-other = "推送筛选后的源码，或将数据原样上传到已声明的共享目录。会覆盖同名文件。"
+other = "刷新调试目录中的源码，或将数据原样上传到已声明的共享目录。覆盖同名文件，保留远端独有文件。"
 [push_args]
 other = "[<本地路径> <共享目录>]"
 [push_pair]
@@ -255,7 +255,7 @@ other = "上传数据时请同时指定本地路径和已声明的共享目录�
 [push_failed]
 other = "远端调试目录刷新失败，部分文件可能已更新。"
 [flag_run_push]
-other = "提交前同时刷新远端调试目录，覆盖同名文件。"
+other = "提交前额外刷新远端调试目录，覆盖同名文件。任务仍使用本地源码。"
 [flag_push_checksum]
 other = "按内容比对文件。推送源码时默认开启，显式上传数据时默认关闭。"
 [upload_local_path_arg]
@@ -320,7 +320,7 @@ other = "[-- <命令> [参数...]]"
 other = "完整任务 ID"
 
 [run_short]
-other = "同步项目并启动可找回的后台任务。"
+other = "用选中的本地源码生成独立副本，启动后台任务。"
 
 [ps_short]
 other = "列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。"
@@ -565,10 +565,10 @@ other = "请选择任务工作目录内的普通文件。"
 other = "远端文件检查"
 
 [pull_short]
-other = "按任务 ID 下载产物。"
+other = "按任务 ID 从该任务的独立工作副本下载文件。"
 
 [flag_pull_path]
-other = "工作目录内的字面相对输出路径，可重复指定以覆盖已保存的选择。"
+other = "相对于该任务工作副本的字面路径，可重复指定以覆盖已保存的选择。"
 
 [flag_pull_checksum]
 other = "对同大小文件使用校验和而非修改时间判断变化，会增加磁盘读取。"

@@ -32,7 +32,7 @@
 | 字段 | 读法 |
 | --- | --- |
 | `run_id`、`target`、`remote_dir`、`version`、可选 `job_key` | 保存完整 ID，后续操作沿用任务原有的机器和目录 |
-| `work_dir` | 任务在远端项目目录 `remote_dir` 下的预定工作目录绝对路径。历史列表、清理中、已清理或目录布局未知时省略。此字段不能证明任务已运行或文件存在。 |
+| `work_dir` | 任务独立副本的预定绝对路径，位于调试目录 `remote_dir` 之外。请直接读该字段。历史列表、清理中、已清理或目录布局未知时省略。此字段不能证明任务已运行或文件存在。 |
 | `submission` | `preparing` 表示尚在准备，`not_submitted` 表示提交前同步失败，`uncertain` 需要核实，`queued` 确认已入队，`submitted` 确认启动已被接受 |
 | `status` | `queued`、`starting`、`running` 等中间状态可能变化。终态包括 `succeeded`、`failed`、`stopped`、`lost`。仅有 `unknown` 无法判断是否启动 |
 | `queue` | 存在时用 `queue.state` 查看入队和派发进度。仅有槽位分配还不能确认程序已启动 |
@@ -59,8 +59,8 @@
 | `status` | `source=local`、`runs[]`、`total`、`limit`、`truncated`。只有入队回执时可同时出现 `submission=queued` 和 `status=unknown` |
 | `status ID --local` | 任务字段加上 `project_root`、`project_id`、`outputs`、`client_version`、`compatible` 和原连接目标或实例 |
 | `queue` | 本机别名 `target`、`status` 对象中的 `slots`、`reserved`、`queued`、`paused`、`coordinator_running`，可选的 `gpus`、`gpus_per_slot` 和 `idle_shutdown_millis`、可选 `has_more` 与 `requests[]`。每行含 `run_id`、`project_id`、`state`、`priority`、`sequence`。本地匹配后可有 `project_name` 和 `job_key`。排位看 `position`，分卡看 `slot_index` 和 `gpu_ids` |
-| `run --dry-run` | `target`、`args`、文件数 `source.files`、`source.bytes`、`outputs`、`wait`，以及 `environment_keys` 等可选设置 |
-| `sync`、`upload` | `selected_files`、`selected_bytes` 和可选 `changed_files`。同步预览附 `selection_source`、`policy`、`excluded[]` 和 `files[]`，上传含 `local_path` 和 `shared_dir` |
+| `run --dry-run` | `target`、`args`、文件数 `source.files`、`source.bytes`、`outputs`、`wait`，以及 `environment_keys` 等可选设置。仅显式启用 `--push` 时有 `push=true` |
+| `push` | `selected_files`、`selected_bytes`，传输成功后还有 `remote_dir` 和 `changed_files`。计数只统计传到缓存或共享目录的文件，为零时刷新仍可能覆盖远端修改。源码预览附 `selection_source`、`policy`、`excluded[]` 和 `files[]`，推送源码时 `remote_dir` 指调试目录，上传数据时指目标共享目录，并附 `local_path` 和 `shared_dir` |
 | `path ID RELATIVE_PATH` | 成功时返回 `run_id` 和已检查的远端绝对路径 `path`。文件不存在时返回 `OUTPUT_MISSING`。 |
 | `pull ID` | `destination`、`paths`、`downloaded_paths`、`missing_paths` 和可选 `changed_files`。自动下载时放在 `pull` 下 |
 | `clean` | `dry_run` 和 `runs[]`，每项含 `run`、`path`、`eligible`、`cleaned` 及可选 `forced` 或 `error_code` |
@@ -72,6 +72,7 @@
 逐行读取带版本的对象，检查 `data.type`，直到 `end` 或 `error`。失败时可能只收到一行错误。只有 EOF 无法确认执行完成。原生 `ssh` 和 `forward` 不接受 JSON。
 
 - `exec --json` 的 `chunk` 包含 `stream`、字节偏移 `offset`、`encoding`（`utf-8` 或 `base64`）和 `data`。每块最多 32 KiB 原始数据。按解码后的字节数分别累计 stdout 和 stderr。
+- 无法核验或进入已推送的项目目录时，`exec --json` 以 `status=not_started` 结束，省略 `exit_code`。
 - `exec --workdir-of ID --json -- 命令` 使用相同的输出流。运行器拒绝进入目录时，末条错误报告 `status=not_started`。遇到 `OUTPUT_UNCONFIRMED` 时先用 `loaf status ID` 检查任务。SSH 退出码为 255 时无法确认命令执行情况，重试前先核实实际影响。
 - `logs ID -f --json` 在 `data.run.log` 提供最多 256 KiB 的日志块、字节偏移和截断标记。
 - `cloud search --watch 10m --json` 输出带 `observation` 的 `change` 或 `heartbeat`。单次搜索返回 `matches` 和可选的 `rejected_summary`、`rejected`。

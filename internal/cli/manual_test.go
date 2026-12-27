@@ -14,6 +14,7 @@ import (
     "github.com/alecthomas/kong"
     "github.com/elebirds/loaf/internal/i18n"
     execution "github.com/elebirds/loaf/internal/run"
+    "github.com/elebirds/loaf/internal/wire"
 )
 
 func commandNodes(node *kong.Node) []*kong.Node {
@@ -232,6 +233,9 @@ func TestPublicJSONContractExamples(t *testing.T) {
             decoder.DisallowUnknownFields()
             if err := decoder.Decode(&v); err != nil || v.ID == "" || v.Version == "" || v.Submission != "submitted" {
                 t.Fatal(file, err, v)
+            }
+            if v.WorkDir != wire.RunDir(v.RemoteDir, v.ID)+"/work" {
+                t.Fatal("incorrect working directory in", file, v.WorkDir)
             }
             if strings.Contains(file, "training-failed") && (!e.OK || v.Status != "failed" || v.ExitCode == nil || *v.ExitCode != 7) {
                 t.Fatal(file, v)

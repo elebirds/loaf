@@ -31,11 +31,37 @@ The second command writes `~/.ssh/config.d/loaf` and adds an Include to `~/.ssh/
 
 `loaf machine remove lab` removes the alias and its managed block while retaining saved runs and remote files.
 
+## Debug a project remotely
+
+Work locally as usual. When you need an editable copy on the machine, run these commands from your local project.
+
+```bash
+loaf push
+loaf exec -- ls
+loaf ssh
+```
+
+Open the directory printed by `push` in your editor. With `~/projects` as the storage base, the [selected local files](configuration.md) keep their original structure in a directory such as `~/projects/vision-17bc1a2d3e4f/`. Loaf keeps its database, cache, logs and run copies separately under `~/projects/.loaf/vision-17bc1a2d3e4f/`.
+
+After the first successful source push, `loaf ssh` and `loaf exec` from this checkout default to the editable directory on that machine. Until then they start in the remote home, even after a run or a data upload. If Loaf cannot verify or enter the pushed directory, it stops [before running the command](troubleshooting.md). Use `loaf exec --cwd '' -- pwd` to select home explicitly. Native SSH and editor connections keep their usual defaults.
+
+**Both forms of `run` execute a private copy of selected local sources.** A helper you create only in the remote editor stays out of that copy.
+
+| Command | Effect on the editable directory |
+| --- | --- |
+| `loaf run -- python3 train.py` | Leaves your remote source edits alone. |
+| `loaf run --push -- python3 train.py` | Also refreshes editable files from the same upload once, before launch or queue admission. |
+| `loaf push` | Refreshes editable files without submitting a job. |
+
+A refresh overwrites matching files. Delete `train.py` remotely and the next push restores it if still selected locally. Delete it locally and the remote file stays. Save remote edits you need with Git or `scp` before pushing again. If a refresh fails, some files may already have changed and submission stops. If submission fails later, the refresh remains in place.
+
+Source pushes skip [shared directories](configuration.md#upload-shared-inputs-once). Upload declared data separately with `loaf push ./data data` and set up the remote environment yourself. At launch Loaf creates any missing declared directories and links them into the run.
+
 ## Inspect the machine or run local code
 
 | Need | Command | Effect |
 | --- | --- | --- |
-| Check a remote tool | `loaf exec -- nvidia-smi` | Foreground in the remote home. No sync, run ID or queue slot. |
+| Check a remote tool | `loaf exec -- nvidia-smi` | Foreground without sync, a run ID or a queue slot. |
 | Open a terminal | `loaf ssh` | Native interactive SSH. |
 | Expose a remote server locally | `loaf forward 6006 --local-port 16006` | Keeps a loopback tunnel open in the foreground. |
 | Submit and disconnect | `loaf run -- python3 train.py` | Syncs this project, makes a private copy and returns the accepted ID. |
@@ -101,7 +127,7 @@ Both commands verify the saved run on the original machine and enter its **writa
 
 The runner must have taken over the job. A job still waiting in the queue has no accessible work directory through this option. If verification fails or the directory is missing, the command exits without falling back to another machine or directory. Omit `--target` and `--cwd` when using `--workdir-of`.
 
-To submit a fix, edit the local project. If you edited a remote file, use `loaf pull ID --path train.py --checksum` to review it in `loaf-results/ID/` and merge the change locally.
+`loaf pull ID --path train.py --checksum` reads only that run's working copy. If you edited the script via `--workdir-of ID`, review the downloaded file in `loaf-results/ID/` and merge your changes locally. For edits made via ordinary `loaf ssh` in the editable project, use Git or `scp`.
 
 **`run --on-run ID` uploads the current local project** into a new directory on the original machine. It requires a verifiable run record and works even if the old working directory is missing. Cleaning the run with `loaf clean` invalidates both `--on-run` and `--workdir-of`.
 
@@ -135,7 +161,7 @@ Repeat `--path` to select literal work-relative paths. Symlink targets must stay
 
 `stop` cancels one waiting job or terminates its verified process group. After the grace period (default 10 seconds, range 0–5 minutes), remaining processes can be killed. It leaves the machine on.
 
-Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves shared data, caches and downloads. Use `--force` only after reviewing [lost or unreachable runs](troubleshooting.md).
+Review the preview before `loaf clean ID -i`. This permanently removes that run's remote working copy, logs and outputs. It preserves the editable project, shared data, caches and downloads. Use `--force` only after reviewing [lost or unreachable runs](troubleshooting.md).
 
 You can preview several IDs together with `loaf clean ID_A ID_B --dry-run --json`. Check `path` and `eligible` for each row. Cleaning an unstarted preparation or a canceled queue entry also prevents a delayed launch. For unattended deletion, use `-y` only after approval of those exact IDs.
 

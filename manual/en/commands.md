@@ -20,15 +20,15 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 
 | Example | Purpose |
 | --- | --- |
-| `loaf run -- python3 train.py` | Sync and start a durable background task. |
+| `loaf run -- python3 train.py` | Start a background task from a private copy of selected local sources. |
 | `loaf status` | List local project history or check one run by ID or project job key. |
 | `loaf logs r_0123456789abcdef01234567` | Read or follow logs by full run ID. |
 | `loaf stop r_0123456789abcdef01234567` | Stop or cancel one run by ID. |
 | `loaf wait r_0123456789abcdef01234567` | Wait for one run by ID. |
 | `loaf path r_0123456789abcdef01234567 outputs/best.pt` | Check one file and print its absolute path on the original machine. |
-| `loaf pull r_0123456789abcdef01234567` | Download outputs by run ID. |
+| `loaf pull r_0123456789abcdef01234567` | Download files from a run’s private working copy by ID. |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | Remove completed tasks' remote data. |
-| `loaf push --dry-run` | Push selected sources or send unfiltered data to a declared shared directory. Matching files can be overwritten. |
+| `loaf push --dry-run` | Refresh editable sources or upload unfiltered data to a declared shared directory. Overwrites matching files and keeps remote-only files. |
 | `loaf queue` | Manage the shared machine queue. |
 | `loaf queue list` | List the selected machine’s queue and shared capacity. |
 | `loaf queue enable --target gpu` | Enable queuing for this machine and SSH user. |

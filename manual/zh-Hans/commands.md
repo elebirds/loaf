@@ -20,15 +20,15 @@
 
 | 调用示例 | 用途 |
 | --- | --- |
-| `loaf run -- python3 train.py` | 同步项目并启动可找回的后台任务。 |
+| `loaf run -- python3 train.py` | 用选中的本地源码生成独立副本，启动后台任务。 |
 | `loaf status` | 列出本项目的本地历史，或按 ID 或项目任务键查询单个任务。 |
 | `loaf logs r_0123456789abcdef01234567` | 按完整任务 ID 查看或跟踪日志。 |
 | `loaf stop r_0123456789abcdef01234567` | 按 ID 停止或取消一个任务。 |
 | `loaf wait r_0123456789abcdef01234567` | 等待一个指定 ID 的任务。 |
 | `loaf path r_0123456789abcdef01234567 outputs/best.pt` | 检查一个文件，输出它在原机器上的绝对路径。 |
-| `loaf pull r_0123456789abcdef01234567` | 按任务 ID 下载产物。 |
+| `loaf pull r_0123456789abcdef01234567` | 按任务 ID 从该任务的独立工作副本下载文件。 |
 | `loaf clean r_0123456789abcdef01234567 --dry-run` | 清理已结束任务的远端数据。 |
-| `loaf push --dry-run` | 推送筛选后的源码，或将数据原样上传到已声明的共享目录。会覆盖同名文件。 |
+| `loaf push --dry-run` | 刷新调试目录中的源码，或将数据原样上传到已声明的共享目录。覆盖同名文件，保留远端独有文件。 |
 | `loaf queue` | 管理单机共享队列。 |
 | `loaf queue list` | 列出所选机器的队列和共享并发额度。 |
 | `loaf queue enable --target gpu` | 为当前机器和 SSH 用户启用队列。 |

@@ -32,7 +32,7 @@ In `loaf help run --json`, read `data.arguments` and `data.flags`. For each flag
 | Field | How to use it |
 | --- | --- |
 | `run_id`, `target`, `remote_dir`, `version`, optional `job_key` | Save the full ID. The recorded location follows the original machine. |
-| `work_dir` | Planned absolute working directory inside the project at `remote_dir`. Omitted in history, during or after cleanup and for unknown layouts. Its presence does not confirm execution or file availability. |
+| `work_dir` | Planned absolute path of the private run copy, outside the editable project at `remote_dir`. Read this field directly. Omitted in history, during or after cleanup and for unknown layouts. Its presence does not confirm execution or file availability. |
 | `submission` | `preparing` is provisional. `not_submitted` records a failed sync before submission. `uncertain` needs reconciliation. `queued` confirms admission and `submitted` confirms launch acceptance. |
 | `status` | `queued`, `starting`, `running` or an intermediate phase can still change. Terminal results include `succeeded`, `failed`, `stopped` and `lost`. `unknown` alone says nothing about whether execution started. |
 | `queue` | When present, `queue.state` describes admission and dispatch. A reserved slot alone cannot confirm program start. |
@@ -59,8 +59,8 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 | `status` | `source=local`, `runs[]`, `total`, `limit`, `truncated`. Admission without a later observation can show `submission=queued` with `status=unknown`. |
 | `status ID --local` | Run plus `project_root`, `project_id`, `outputs`, `client_version`, `compatible` and saved destination or instance. |
 | `queue` | Machine alias `target`, `status` object with `slots`, `reserved`, `queued`, `paused`, `coordinator_running` and optional `gpus`, `gpus_per_slot` and `idle_shutdown_millis`, optional `has_more` and `requests[]`. Each row includes `run_id`, `project_id`, `state`, `priority` and `sequence`. `project_name` and `job_key` come from matching local runs. `position` is for waiting work, `slot_index` and `gpu_ids` for allocations. |
-| `run --dry-run` | `target`, `args`, `source.files` (count), `source.bytes`, `outputs`, `wait` and optional settings including `environment_keys`. |
-| `sync`, `upload` | `selected_files`, `selected_bytes`, optional `changed_files`. Sync preview includes `selection_source`, `policy`, `excluded[]` and `files[]`. Upload names `local_path` and `shared_dir`. |
+| `run --dry-run` | `target`, `args`, `source.files` (count), `source.bytes`, `outputs`, `wait` and optional settings including `environment_keys`. Only an explicit `--push` sets `push=true`. |
+| `push` | `selected_files`, `selected_bytes`, and on success `remote_dir` and `changed_files`. The count covers transfer to the cache or shared directory. A refresh can overwrite remote edits even when the count is zero. The source preview includes `selection_source`, `policy`, `excluded[]` and `files[]`. For sources, `remote_dir` identifies the editable project. For data uploads it identifies the destination shared directory and the response includes `local_path` and `shared_dir`. |
 | `path ID RELATIVE_PATH` | `run_id` and the checked absolute remote `path` on success. Missing files return `OUTPUT_MISSING`. |
 | `pull ID` | `destination`, `paths`, `downloaded_paths`, `missing_paths`, optional `changed_files`. Automatic downloads nest these under `pull`. |
 | `clean` | `dry_run`, `runs[]` with `run`, `path`, `eligible`, `cleaned` and optional `forced` or `error_code`. |
@@ -71,7 +71,7 @@ A resumed wait can include `--timeout`, `--pull`, `--into` and `--json` in its s
 
 Read one versioned object per line and inspect `data.type` through `end` or `error`. A failure can be the only line. EOF alone cannot confirm completion. Native `ssh` and `forward` reject JSON.
 
-- `exec --json` emits `chunk` records with `stream`, byte `offset`, `encoding` (`utf-8` or `base64`) and `data`. Each chunk carries up to 32 KiB of original bytes. Count decoded bytes separately for stdout and stderr.
+- `exec --json` emits `chunk` records with `stream`, byte `offset`, `encoding` (`utf-8` or `base64`) and `data`. Each chunk carries up to 32 KiB of original bytes. Count decoded bytes separately for stdout and stderr. A rejected project directory ends with `status=not_started` and no `exit_code`.
 - `exec --workdir-of ID --json -- COMMAND` uses the same stream. If the runner rejects entry, the final error reports `status=not_started`. For `OUTPUT_UNCONFIRMED`, check `loaf status ID` before trying to enter again. An SSH exit of 255 leaves execution unconfirmed. Check for effects before retrying.
 - `logs ID -f --json` puts chunks of up to 256 KiB in `data.run.log` with byte offsets and truncation information.
 - `cloud search --watch 10m --json` emits `change` with `observation` or `heartbeat`. Finite search returns `matches` and optional `rejected_summary` and `rejected`.

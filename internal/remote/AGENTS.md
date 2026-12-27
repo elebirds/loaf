@@ -6,12 +6,19 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
 
 ## Prepare and submit once
 
+- Keep the editable project at `<base>/<project>/` and private files under
+  `<base>/.loaf/<project>/`. Verify the bound directory before writing or
+  linking shared inputs. Keep run reads independent of the editable directory.
+  SSH and Exec use home until a successful source push. Reject an inaccessible
+  or replaced checkout before starting a command.
 - Save the ID and frozen binding as `preparing` before sync. Serialize receipt
-  into `cache/` and creation of `runs/<id>/work` under one project lock. Honor
-  cancellation while waiting. Keep locks until rsync exits. Copy only after
-  transfer succeeds, using `FICLONE` with `copy_file_range` fallback. Run from
-  the independent copy. Only declared shared directories link back to
-  `shared/<dir>` via relative symlinks. Never hard-link writable source.
+  into the private `cache/`, explicit source push and creation of `runs/<id>/work`
+  under one project lock. Mirror only the cache. Push to the editable project
+  root without deleting remote-only files. Honor cancellation while waiting.
+  Keep locks until rsync exits. Copy only after transfer succeeds, using
+  `FICLONE` with `copy_file_range` fallback. Run from the independent copy.
+  Only declared shared directories link back to the project root via relative
+  symlinks. Never hard-link writable source.
 - Only a sender that failed sync or copy before dispatch can save
   `not_submitted` and release its job key atomically. Keep the original ID.
   Observers cannot infer that outcome from `preparing` or a missing record.
@@ -21,7 +28,7 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
   `submitted` or `queued`. Resolve lost responses by observing the same ID.
   Queries never launch, dispatch or rebind work.
 - Exec and Run inherit noninteractive SSH PATH. Run may prepend the existing
-  project `shared/.venv/bin`. Respect explicit environment overrides including
+  project `.venv/bin`. Respect explicit environment overrides including
   empty values. Default `PYTHONUNBUFFERED=1` and uv, pip, Hugging Face and
   Torch caches under a trusted base or project shared cache. Execute literal
   argv. Workloads own their environment setup.
@@ -82,9 +89,9 @@ and [storage layout](../../manual/en/development.md) for the public contracts.
   Reject nonempty unowned roots. Require explicit `--force` for dead, lost or
   unreachable records. Local cleanup cannot prove remote deletion.
 - Under the project lock rule out a live Supervisor and same-boot group even
-  with force. Remove only `runs/<id>` via `os.OpenRoot`. Preserve shared data,
-  cache, neighbors and local downloads. Lost confirmation or partial deletion
-  returns exit 3. Allow explicit retries with the same ID.
+  with force. Remove only the private `runs/<id>` via `os.OpenRoot`. Preserve
+  shared data, cache, neighbors and local downloads. Lost confirmation or
+  partial deletion returns exit 3. Allow explicit retries with the same ID.
 - Use private SQLite files, one pooled `*sql.DB` per store, WAL/FULL and
   persistent WAL for queues. OS locks own transfers and process lifetimes.
 

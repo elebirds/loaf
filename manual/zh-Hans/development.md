@@ -21,7 +21,7 @@ loaf version --json
 ## 沿一次提交读代码
 
 1. `cmd/loaf` 组装依赖。`internal/cli` 解析参数、按需收集交互输入并按语言呈现结果。`internal/client` 为项目、机器、队列和云资源操作接入本机配置与传输工具。
-2. `internal/run` 固定本次任务的目标、命令和产物路径。`internal/sync` 选择文件。`internal/ssh` 用 OpenSSH 和 rsync 连接 `loaf-runner`。`internal/remote` 从接收文件到 `cache/` 开始持有项目锁，直到完成 `runs/<id>/work` 的独立副本。
+2. `internal/run` 固定本次任务的目标、命令和产物路径。`internal/sync` 选择文件。`internal/ssh` 用 OpenSSH 和 rsync 连接 `loaf-runner`。`internal/remote` 在 `<base>/.loaf/<project>/` 下用同一把锁保护整个过程，接收本地源码到 `cache/`，按需刷新 `<base>/<project>/`，再把缓存复制到 `runs/<id>/work`。私有文件 `checkout` 记录调试目录的设备号和 inode，成功推送源码后还会记录完整项目 ID。
 3. 直跑任务交给 Supervisor。启用机器队列后，Coordinator 先在 SQLite 中预留容量，再用原 ID 派发。每个 Supervisor 管理一个进程组，先保存结果再发送终态通知。
 4. 本机用原 ID [查询或等待](guide.md)。等待进程可以离开，任务继续运行。提交、执行、查询和保存结果的区别见 [JSON 约定](json.md)。
 
@@ -40,7 +40,7 @@ loaf version --json
 | 用途 | SQLite 文件 | 结构版本 |
 | --- | --- | --- |
 | 本机历史和云请求回执 | `<state>/stable-v1/state.db` 或 `<state>/state-v4/state.db` | 7 |
-| 远端项目归属和任务 | `<project>/.loaf-control-v3/state.sqlite3` | 6 |
+| 远端项目归属和任务 | `<base>/.loaf/<project>/state.sqlite3` | 6 |
 | 远端 SSH 用户的机器队列 | `~/.local/share/loaf/` 下的 `queue-stable-v1/state.sqlite3` 或 `queue-v2/state.sqlite3` | 6 |
 
 `internal/state` 使用短事务。传输和进程存续期间使用文件锁。只读查询不会启动任务。

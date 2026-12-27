@@ -77,6 +77,8 @@ loaf logs ID -f
 loaf wait ID --pull
 ```
 
+偶尔需要[远端调试](manual/zh-Hans/guide.md#在远端调试项目)时，执行 `loaf push`，在编辑器里打开它打印的目录，或直接用 `loaf ssh` 进入。`run` 和 `run --push` 都运行本地源码的独立副本。只有显式加上 `--push`，才会在提交前额外刷新调试目录，覆盖同名文件。
+
 用 `loaf exec --workdir-of ID -- ls` 查看[原任务工作目录](manual/zh-Hans/guide.md#进入任务工作目录)，或用 `loaf ssh --workdir-of ID` 打开终端。修改会直接影响原文件。
 
 ## 交给 Coding Agent

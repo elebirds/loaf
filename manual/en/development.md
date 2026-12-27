@@ -21,7 +21,7 @@ The host maps run IDs to sessions and decides when to wake an agent. Project cod
 ## Follow one run through the code
 
 1. `cmd/loaf` wires dependencies. `internal/cli` parses flags, collects optional inline input and renders results in the selected language. `internal/client` connects project, machine, queue and cloud operations to local configuration and transports.
-2. `internal/run` freezes a run's target, command and output paths. `internal/sync` selects files. `internal/ssh` uses OpenSSH and rsync to reach `loaf-runner`. Remote code in `internal/remote` holds the project lock from receipt into `cache/` through the independent copy at `runs/<id>/work`.
+2. `internal/run` freezes a run's target, command and output paths. `internal/sync` selects files. `internal/ssh` uses OpenSSH and rsync to reach `loaf-runner`. Under `<base>/.loaf/<project>/`, `internal/remote` holds one lock while receiving local sources into `cache/`, optionally refreshing `<base>/<project>/` and copying the cache to `runs/<id>/work`. The private `checkout` file records the editable directory's device and inode and, after a source push, the full project ID.
 3. Direct launches go to a Supervisor. An enabled machine queue first reserves capacity in SQLite, then its Coordinator dispatches the original ID. Each Supervisor owns a process group and records the outcome before any terminal webhook.
 4. The local client follows that ID through [status and wait](guide.md). A waiting process may exit while work continues. See [JSON results](json.md) for submission, execution, query and save outcomes.
 
@@ -40,7 +40,7 @@ The first path in each pair is for formal 1.x. The second is for development and
 | Owner | SQLite file | Schema |
 | --- | --- | --- |
 | Local history and cloud receipts | `<state>/stable-v1/state.db` or `<state>/state-v4/state.db` | 7 |
-| Remote project ownership and runs | `<project>/.loaf-control-v3/state.sqlite3` | 6 |
+| Remote project ownership and runs | `<base>/.loaf/<project>/state.sqlite3` | 6 |
 | Remote SSH user's machine queue | Under `~/.local/share/loaf/` in `queue-stable-v1/state.sqlite3` or `queue-v2/state.sqlite3` | 6 |
 
 `internal/state` uses short transactions. File locks span transfers and process lifetimes. Read-only queries never start work.

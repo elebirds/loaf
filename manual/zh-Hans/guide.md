@@ -31,11 +31,37 @@ loaf machine ssh-config --write
 
 `loaf machine remove lab` 移除别名和受管配置块，保留原有任务和远端文件。
 
+## 在远端调试项目
+
+平时在本地开发。需要在机器上直接查看或修改代码时，从本地项目目录执行以下命令。
+
+```bash
+loaf push
+loaf exec -- ls
+loaf ssh
+```
+
+在编辑器中打开 `push` 打印的目录。以存储根目录 `~/projects` 为例，[选中的本地文件](configuration.md)保留原有结构，放在 `~/projects/vision-17bc1a2d3e4f/`。数据库、缓存、日志和任务副本单独放在 `~/projects/.loaf/vision-17bc1a2d3e4f/`。
+
+首次成功推送源码后，从这个本地项目执行 `loaf ssh` 和 `loaf exec` 会默认进入这台机器上的调试目录。只提交过任务或上传过数据时，仍从远端主目录开始。无法核验或进入已推送的目录时，Loaf 会[在执行前报错](troubleshooting.md)。用 `loaf exec --cwd '' -- pwd` 可显式指定主目录。原生 SSH 和编辑器的默认目录不变。
+
+**无论是否加 `--push`，`run` 都会把选中的本地源码复制到独立目录里运行。** 只在远端编辑器里新建的辅助脚本不会进入副本。
+
+| 命令 | 对调试目录的影响 |
+| --- | --- |
+| `loaf run -- python3 train.py` | 保留远端源码修改 |
+| `loaf run --push -- python3 train.py` | 复用同一次上传，在启动或入队前额外刷新一次 |
+| `loaf push` | 只刷新文件，不提交任务 |
+
+刷新会覆盖同名文件。如果只在远端删掉 `train.py`，下次推送仍选中它时会恢复。如果只在本地删掉它，远端文件会保留。再次推送前，用 Git 或 `scp` 保存需要的远端改动。刷新失败会阻止提交，部分文件可能已经更新。刷新成功后若提交失败，已更新的文件会保留。
+
+推送源码会跳过[共享目录](configuration.md)。用 `loaf push ./data data` 单独上传已声明的数据，按需在远端准备环境。任务启动时，Loaf 会创建缺失的已声明目录，并将它们链接到工作副本。
+
 ## 查机器还是跑本地代码
 
 | 想做什么 | 命令 | 会发生什么 |
 | --- | --- | --- |
-| 查远端工具 | `loaf exec -- nvidia-smi` | 默认在远端主目录前台执行，跳过同步、任务记录与排队 |
+| 查远端工具 | `loaf exec -- nvidia-smi` | 前台执行，跳过同步、任务记录与排队 |
 | 打开终端 | `loaf ssh` | 进入原生 SSH 会话 |
 | 访问远端服务 | `loaf forward 6006 --local-port 16006` | 前台保持本地回环端口转发 |
 | 派发后离开 | `loaf run -- python3 train.py` | 同步本地项目，生成独立副本，确认接收后返回 ID |
@@ -101,7 +127,7 @@ loaf ssh --workdir-of ID
 
 运行器接手任务后才能进入。仍在排队、核验失败或目录缺失时，命令会直接退出，不会切到其他机器或目录。`--workdir-of` 与 `--target`、`--cwd` 互斥。
 
-要提交修复，请修改本地项目。如果在远端改了脚本，可以用 `loaf pull ID --path train.py --checksum` 取回，在 `loaf-results/ID/` 下核对并手动合入本地。
+`loaf pull ID --path train.py --checksum` 只读取该任务的工作副本。用 `--workdir-of ID` 进入后改过脚本，可以这样取回，在 `loaf-results/ID/` 下核对并手动合入本地。普通 `loaf ssh` 进入调试目录后的修改，请用 Git 或 `scp` 带回。
 
 **`run --on-run ID` 会把当前本地项目上传到原机器的新目录**。它需要核验原任务记录，但不依赖旧工作目录。用 `loaf clean` 清理任务后，`--on-run` 和 `--workdir-of` 都会失效。
 
@@ -135,7 +161,7 @@ loaf clean ID --dry-run
 
 `stop` 取消等待中的任务，或终止核验过的进程组。宽限期默认 10 秒，可设为 0 秒至 5 分钟，到期后可能强制结束剩余进程。机器保持开机。
 
-核对预览后再执行 `loaf clean ID -i`。它会永久删除该任务在远端的工作副本、日志和产物，保留共享目录、缓存和本地下载。遇到丢失或不可达的任务，先看[故障恢复](troubleshooting.md)再决定是否用 `--force`。
+核对预览后再执行 `loaf clean ID -i`。它会永久删除该任务在远端的工作副本、日志和产物，保留调试目录、共享数据、缓存和本地下载。遇到丢失或不可达的任务，先看[故障恢复](troubleshooting.md)再决定是否用 `--force`。
 
 用 `loaf clean ID_A ID_B --dry-run --json` 可以一次预览多个任务。逐项核对 `path` 和 `eligible`。清理未启动的准备记录或已取消的排队任务时，Loaf 还会阻止迟到的启动请求。自动化程序仅在这些具体 ID 的删除已获授权时使用 `-y`。
 

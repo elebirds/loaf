@@ -8,6 +8,8 @@ Before replacing Loaf, run `loaf version --json`. Check active runs in each proj
 
 Keep the original executable and its data until you have retrieved outputs and resolved any uncertain purchases. There is no import or migration for these builds. An empty history in a new installation says nothing about earlier charges.
 
+This development build replaces `sync` and `upload` with [`push`](guide.md#debug-a-project-remotely). Under the storage base, each checkout gets `<name>-<short ID>/` for editable files and `.loaf/<name>-<short ID>/` for private state and runs. Loaf leaves earlier project directories, environments and datasets in place. Set up shared inputs in the new directory before submitting.
+
 1. Finish existing work with its original client. Save a copy of the old state before reusing a development path.
 2. Drain and disable the old machine queue with that client. Wait for its Coordinator to exit before moving an incompatible queue directory aside. Different queues on the same machine can allocate the same GPUs.
 3. Use a fresh remote project base for incompatible formats, for example `loaf machine add fresh --ssh lab-gpu --remote-dir '~/loaf-new'`. Changing the base leaves the machine queue in place. Check [storage paths](development.md) before switching.

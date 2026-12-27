@@ -11,7 +11,7 @@ You can run a command without a configuration file. Loaf looks for the nearest `
 | `loaf.toml` | Project command, environment, shared directories, output paths and source selection. The file itself stays local. |
 | Personal `config.toml` | Machine aliases, language, notifications, cloud accounts and spending ceilings. `machine use` saves the project selection in local state. |
 | Either file | Runtime limit, sync exclusions and named [resource profiles](cloud.md). The merge rules differ by setting. |
-| Command line only | Waiting, log length, stop grace, download destination, `exec --cwd`, `--workdir-of` and transfer overrides such as `--allow-large`. |
+| Command line only | Waiting, log length, stop grace, download destination, `run --push`, `exec --cwd`, `--workdir-of` and transfer overrides such as `--allow-large`. |
 
 Help shows built-in defaults. From the project directory, inspect the effective plan with `loaf run --dry-run --json`. If the project has no default command, append `-- python3 train.py`.
 
@@ -40,42 +40,44 @@ max_total_size = "200MiB"
 ```
 
 - `run.command` runs through `/bin/sh -c`. An explicit program after `--` replaces it. Repeated `-e KEY=VALUE` overrides `run.env`, last value wins. `-e KEY=` sets an empty value.
-- Run prepends an existing project `shared/.venv/bin` to PATH unless you supply PATH. It defaults `PYTHONUNBUFFERED` to `1` and provides reusable uv, pip, Hugging Face and Torch caches when their variables are unset.
-- `shared_dirs` takes top-level names. Each work copy links to live shared storage. Keep it read-only while other runs use it. Output paths must stay separate. Only list paths you expect the run to produce.
+- Run prepends an existing project `.venv/bin` to PATH unless you supply PATH. It defaults `PYTHONUNBUFFERED` to `1` and provides reusable uv, pip, Hugging Face and Torch caches when their variables are unset.
+- `shared_dirs` takes names at the remote project root. Loaf reserves `.loaf`. Source pushes skip shared directories. At launch Loaf creates missing directories and links the work copy to live shared storage. Keep it read-only while other runs use it. Output paths must stay separate. Only list paths you expect the run to produce.
+
+If you ran `pip install -e .` in the editable project using a shared virtual environment, a run can import code from that directory. Check `module.__file__` or install a wheel when you need isolated imports.
 
 For a tool outside PATH, give its absolute path or run a project script. To reuse a remote Conda environment, for example, use `loaf run -- conda run -n ml python train.py` when `conda` is on PATH.
 
-The cache defaults for `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME` and `TORCH_HOME` use `.cache/` under the remote project base when the SSH user owns it and Loaf can safely write there. Otherwise Loaf uses `shared/.cache/` inside the project. Explicit values win.
+The cache defaults for `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME` and `TORCH_HOME` use `.cache/` under the remote project base when the SSH user owns it and Loaf can safely write there. Otherwise Loaf uses `.loaf/<project>/.cache/` under the same base. Explicit values win.
 
 ## Decide what to transfer
 
 ```bash
-loaf sync --dry-run
+loaf push --dry-run
 loaf run --dry-run --json
 ```
 
-`sync` mirrors selected files into the project cache. Run does this automatically. Inspect the file list with `sync --dry-run`. The Run preview summarizes counts, command, destination and environment names. It cannot check remote queue settings offline.
+Run and [source push](guide.md#debug-a-project-remotely) select the same files. Inspect the list with `push --dry-run`. The Run preview summarizes counts, command, destination and environment names. It cannot check remote queue settings offline.
 
 ### Why a file is missing
 
-Inspect `data.excluded` in `loaf sync --dry-run --json`. Look for the path or an excluded parent and read `reason` and `rule`.
+Inspect `data.excluded` in `loaf push --dry-run --json`. Look for the path or an excluded parent and read `reason` and `rule`.
 
 - Git selection includes tracked files and untracked files Git allows. It skips submodules. A Loaf exception cannot bring back a file excluded by Git.
 - Loaf normally skips environments, caches, `node_modules/` and weights such as `*.pt`, `*.pth`, `*.ckpt` and `*.safetensors`. The example's `!weights/small.pt` makes an exception to the weight rule.
 - Source sync skips declared outputs, shared directories, the default `loaf-results/` and private state. For a custom download folder inside the project, such as `--into ./results` from the project root, add `"results/"` to `[sync].exclude`.
-- Even tracked files matching `.git`, `loaf.toml`, `.env`, `.env.*`, `.ssh/`, standard SSH private key names, `*.pem` or `*.key` are excluded. Check file contents for secrets yourself.
+- Even tracked files matching `.git`, `.loaf`, `loaf.toml`, `.env`, `.env.*`, `.ssh/`, standard SSH private key names, `*.pem` or `*.key` are excluded. Check file contents for secrets yourself.
 
 The default limits are 50 MiB per file and 200 MiB total. `--allow-large` bypasses them for one transfer.
 
-`run` compares source contents by default so even same-size edits within one second reach the next run. `run --checksum=false` uses the faster size and modification time check. Standalone `sync`, `upload` and `pull` use that faster check by default and accept `--checksum` to compare contents.
+`run` and source `push` compare contents by default so same-size edits within one second reach the machine. Use `--checksum=false` for a faster size and modification time check during transfer. Data transfers such as `push ./data data` and `pull` use the faster check by default and accept `--checksum` to compare contents.
 
 ### Upload shared inputs once
 
 Declare `data` in `shared_dirs` as above and put `train.csv` in the project's `data/`. Source sync skips this directory. An explicit upload sends its contents without the source exclusion rules, so check the directory for private files first.
 
 ```bash
-loaf upload ./data data --dry-run
-loaf upload ./data data
+loaf push ./data data --dry-run
+loaf push ./data data
 loaf run -- python3 train.py --input data/train.csv
 ```
 

@@ -192,13 +192,8 @@ func summaryView(v View) wire.RunSummary {
 }
 
 func validCleanup(ref task.RunRef, receipt *wire.CleanupReceipt) bool {
-    if receipt.FormatVersion != 1 || receipt.Version != ref.Version || receipt.Root != ref.RemoteDir || receipt.ProjectID != ref.ProjectID || receipt.RunID != ref.ID {
-        return false
-    }
-    if receipt.CleanedAt != nil && receipt.CleanedAt.IsZero() {
-        return false
-    }
-    return receipt.Summary.Valid() || receipt.NoStartAt != nil && !receipt.NoStartAt.IsZero()
+    return receipt.Valid() && receipt.Version == ref.Version && receipt.Root == ref.RemoteDir &&
+        receipt.ProjectID == ref.ProjectID && receipt.RunID == ref.ID
 }
 
 func definiteCleanRefusal(code string) bool {

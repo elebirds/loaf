@@ -39,3 +39,14 @@ type CleanupReceipt struct {
     Device        uint64     `json:"device"`
     Inode         uint64     `json:"inode"`
 }
+
+// Valid requires evidence of termination or a durable fence before deletion.
+func (r CleanupReceipt) Valid() bool {
+    if r.FormatVersion != 1 || r.CleanedAt != nil && r.CleanedAt.IsZero() {
+        return false
+    }
+    if r.NoStartAt != nil {
+        return !r.NoStartAt.IsZero() && r.Summary == (RunSummary{})
+    }
+    return r.Summary.Valid()
+}

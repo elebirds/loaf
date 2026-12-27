@@ -219,7 +219,10 @@ func TestCleanReceiptFormatAndReplacedDirectoryStayUntouched(t *testing.T) {
     testSQL(t, req.Root, "UPDATE runs SET cleanup_root=?, cleanup_project_id=?, cleanup_summary='invalid summary', cleanup_device='1', cleanup_inode='1' WHERE run_id=?", req.Root, req.ProjectID, req.RunID)
     _, err := Clean(context.Background(), req)
     expectCode(t, err, "BAD_FORMAT")
-    testSQL(t, req.Root, "UPDATE runs SET cleanup_summary='{}', cleanup_inode='0' WHERE run_id=?", req.RunID)
+    testSQL(t, req.Root, "UPDATE runs SET cleanup_summary='{}' WHERE run_id=?", req.RunID)
+    _, err = Clean(context.Background(), req)
+    expectCode(t, err, "BAD_FORMAT")
+    testSQL(t, req.Root, "UPDATE runs SET no_start_at=?, cleanup_inode='0' WHERE run_id=?", time.Now().UTC().Format(time.RFC3339Nano), req.RunID)
     _, err = Clean(context.Background(), req)
     expectCode(t, err, "CLEAN_UNSAFE")
     if _, err := os.Stat(filepath.Join(dir, "work")); err != nil {

@@ -472,6 +472,9 @@ func (s *Store) Cleanup(id string) (*wire.CleanupReceipt, error) {
         }
         r.CleanedAt = &t
     }
+    if !r.Valid() {
+        return nil, errors.New("BAD_FORMAT")
+    }
     return r, nil
 }
 

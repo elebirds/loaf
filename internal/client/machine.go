@@ -49,35 +49,45 @@ func savedMachineRun(state *local.Store, id string) (*task.RunRef, error) {
     return &ref, nil
 }
 
-func (c *Machines) foreground(ctx context.Context, target, id, cwd *string) (string, config.Target, *task.RunRef, error) {
+func (c *Machines) foreground(ctx context.Context, target, id, cwd *string) (string, config.Target, ssh.ExecInput, error) {
     if id != nil && (target != nil || cwd != nil) {
-        return "", config.Target{}, nil, fault.Invalid("--workdir-of", "conflicting_arguments", "workdir_conflict")
+        return "", config.Target{}, ssh.ExecInput{}, fault.Invalid("--workdir-of", "conflicting_arguments", "workdir_conflict")
     }
     if id != nil && *id == "" {
-        return "", config.Target{}, nil, fault.Invalid("--workdir-of", "invalid_value", "run_id_arg")
+        return "", config.Target{}, ssh.ExecInput{}, fault.Invalid("--workdir-of", "invalid_value", "run_id_arg")
     }
     var name string
     var selected config.Target
-    var ref *task.RunRef
+    input := ssh.ExecInput{CWD: value(cwd)}
     var err error
-    if id == nil {
+    if id != nil {
+        ref, lookupErr := savedMachineRun(c.State, *id)
+        if lookupErr != nil {
+            return "", config.Target{}, ssh.ExecInput{}, lookupErr
+        }
+        name, selected, input.WorkdirOf = ref.Target, ref.Connection, ref
+    } else if cwd != nil {
         name, selected, err = machine(ctx, value(target), c.CWD, c.State, c.Settings)
     } else {
-        ref, err = savedMachineRun(c.State, *id)
-        if err == nil {
-            name, selected = ref.Target, ref.Connection
+        project, lookupErr := currentProject(ctx, c.CWD, c.State)
+        if lookupErr != nil {
+            return "", config.Target{}, ssh.ExecInput{}, lookupErr
+        }
+        name, selected, err = config.Resolve(value(target), project, c.Settings)
+        if project.ID != "" {
+            input.CWD, input.ProjectID = project.RemoteDir(selected.RemoteBase), project.ID
         }
     }
     if err != nil {
-        return "", config.Target{}, nil, err
+        return "", config.Target{}, ssh.ExecInput{}, err
     }
     if selected.Cloud != nil && selected.Cloud.Ref.Provider == "colab" {
-        return "", config.Target{}, nil, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
+        return "", config.Target{}, ssh.ExecInput{}, fault.New("UNSUPPORTED_CAPABILITY", "cloud_colab_ssh_unsupported", nil)
     }
     if c.Operations == nil {
-        return "", config.Target{}, nil, fault.New("SSH_FAILED", "ssh_missing", nil)
+        return "", config.Target{}, ssh.ExecInput{}, fault.New("SSH_FAILED", "ssh_missing", nil)
     }
-    return name, selected, ref, nil
+    return name, selected, input, nil
 }
 
 // Exec preserves argv and never creates a run or synchronizes sources.
@@ -85,25 +95,25 @@ func (c *Machines) Exec(ctx context.Context, in ExecInput, streams Streams) (Exe
     if len(in.Args) == 0 {
         return ExecResult{}, fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    name, target, ref, err := c.foreground(ctx, in.Target, in.WorkdirOf, in.CWD)
+    name, target, input, err := c.foreground(ctx, in.Target, in.WorkdirOf, in.CWD)
     if err != nil {
         return ExecResult{}, err
     }
-    input := ssh.ExecInput{Args: in.Args, CWD: value(in.CWD), WorkdirOf: ref, Batch: in.Policy.Batch}
+    input.Args, input.Batch = in.Args, in.Policy.Batch
     observed, err := c.Operations.Exec(ctx, target, input, streams.In, streams.Out, streams.Err)
     return ExecResult{Target: name, ExecResult: observed}, err
 }
 
 // SSH yields native terminal ownership to OpenSSH.
 func (c *Machines) SSH(ctx context.Context, target, workdirOf *string, streams Streams, emit ProgressFunc) error {
-    _, machine, ref, err := c.foreground(ctx, target, workdirOf, nil)
+    _, machine, input, err := c.foreground(ctx, target, workdirOf, nil)
     if err != nil {
         return err
     }
-    if ref != nil {
+    if ref := input.WorkdirOf; ref != nil {
         progress(emit, Progress{Stage: "ssh_workdir", RunID: ref.ID, Path: ref.WorkDir()})
     }
-    return c.Operations.Interactive(ctx, machine, ref, streams.In, streams.Out, streams.Err)
+    return c.Operations.Interactive(ctx, machine, input, streams.In, streams.Out, streams.Err)
 }
 
 // Forward opens one foreground tunnel; readiness does not assert application health.

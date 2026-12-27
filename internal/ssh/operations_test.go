@@ -28,7 +28,7 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
     }
     for _, cwd := range []string{"", "~", directory, "~/work 中文 ' quote", "work 中文 ' quote"} {
         args := []string{"/bin/sh", "-c", `printf '%s\000' "$PWD" "$@"`, "argument-zero", "a b", "quote'and\"double", "$(touch no);echo no", "--json", "", "line\nnext", "中文"}
-        command, _, err := foregroundCommand(args, cwd, nil)
+        command, _, err := foregroundCommand(ExecInput{Args: args, CWD: cwd})
         if err != nil {
             t.Fatal(err)
         }
@@ -62,9 +62,54 @@ func TestForegroundCommandPreservesArgumentsAndHome(t *testing.T) {
         args []string
         cwd  string
     }{{nil, ""}, {[]string{""}, ""}, {[]string{"printf", "a\x00b"}, ""}, {[]string{"pwd"}, "a\x00b"}} {
-        if _, _, err := foregroundCommand(tc.args, tc.cwd, nil); err == nil {
+        if _, _, err := foregroundCommand(ExecInput{Args: tc.args, CWD: tc.cwd}); err == nil {
             t.Fatal("invalid command accepted", tc)
         }
+    }
+}
+
+func TestProjectShellRejectsReplacedDirectoriesAndMarkers(t *testing.T) {
+    if runtime.GOOS == "windows" {
+        t.Skip("requires the remote POSIX shell")
+    }
+    for _, rel := range []string{"vision", ".loaf", ".loaf/vision", ".loaf/vision/checkout"} {
+        t.Run(rel, func(t *testing.T) {
+            base := t.TempDir()
+            name := filepath.Join(base, rel)
+            if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+                t.Fatal(err)
+            }
+            command, marker, err := foregroundCommand(ExecInput{
+                CWD: filepath.Join(base, "vision"), ProjectID: "project", Args: []string{"pwd"},
+            })
+            if err != nil {
+                t.Fatal(err)
+            }
+            reject := func() {
+                t.Helper()
+                out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+                var exit *exec.ExitError
+                if !errors.As(err, &exit) || exit.ExitCode() != 125 || string(out) != marker+"UNSAFE_PATH\n" {
+                    t.Fatal(err, string(out))
+                }
+            }
+            if err := os.Symlink(filepath.Join(base, "missing"), name); err != nil {
+                t.Fatal(err)
+            }
+            reject()
+            if err := os.Remove(name); err != nil {
+                t.Fatal(err)
+            }
+            if filepath.Base(name) == "checkout" {
+                err = os.Mkdir(name, 0700)
+            } else {
+                err = os.WriteFile(name, nil, 0600)
+            }
+            if err != nil {
+                t.Fatal(err)
+            }
+            reject()
+        })
     }
 }
 
@@ -80,7 +125,7 @@ func TestExecInheritsRemotePath(t *testing.T) {
     }
     basePath := "/custom/bin:/usr/bin:/bin"
     args := []string{"/bin/sh", "-c", `printf '%s|%s|%s|%s' "$PATH" "$directory" "${_loaf_dir-unset}" "${_loaf_proj-unset}"`}
-    command, _, err := foregroundCommand(args, "~", nil)
+    command, _, err := foregroundCommand(ExecInput{Args: args, CWD: "~"})
     if err != nil {
         t.Fatal(err)
     }
@@ -135,7 +180,7 @@ printf 'connected\n'
         },
     }
     var stdout, stderr bytes.Buffer
-    if err := client.Interactive(context.Background(), target, nil, strings.NewReader(""), &stdout, &stderr); err != nil {
+    if err := client.Interactive(context.Background(), target, ExecInput{}, strings.NewReader(""), &stdout, &stderr); err != nil {
         t.Fatalf("Interactive failed: %v stderr=%q", err, stderr.String())
     }
     if stdout.String() != "connected\n" || stderr.Len() != 0 {

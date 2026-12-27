@@ -5,11 +5,11 @@ other = "Native Windows requires SSH, rsync and cygpath from the same MSYS2 inst
 [msys2_hint]
 other = "Install openssh and rsync in MSYS2. Set LOAF_MSYS2_ROOT to its root (for example C:\\msys64), or put its usr\\bin directory on PATH. Windows OpenSSH, Git SSH and WSL tools cannot be mixed with this installation."
 [exec_short]
-other = "Run a foreground command on the selected machine."
+other = "Run a foreground command in the pushed project or the remote home."
 [exec_args]
 other = "-- <command> [args...]"
 [exec_flag_cwd]
-other = "Remote working directory; empty means the user's home, relative paths start there."
+other = "Override the working directory. Empty selects the remote home. Relative paths start there."
 [flag_workdir_of]
 other = "Use the original machine and writable run directory after launch. No sync, queue or environment restore."
 [workdir_conflict]
@@ -29,7 +29,7 @@ other = "The remote command's completion could not be confirmed."
 [exec_unconfirmed_hint]
 other = "Inspect the remote effects before retrying. SSH exit 255 and cancellation cannot confirm whether the command ran or is still running; Loaf never replays it."
 [interactive_short]
-other = "Open the selected machine's native interactive SSH shell."
+other = "Open an SSH shell in the pushed project or the remote home."
 [interactive_json]
 other = "Interactive SSH does not support --json. Use exec --json for machine-readable command output."
 [interactive_terminal]
@@ -214,11 +214,11 @@ other = "Check the remote files before repeating the transfer. Existing runs kee
 [sync_busy]
 other = "Another source update or source copy holds this project's remote lock. Wait for it to finish, then retry."
 [sync_unowned]
-other = "The remote directory is nonempty and is not managed by Loaf."
+other = "Loaf cannot confirm ownership of this directory. Check whether the original project was moved or replaced."
 [sync_mismatch]
 other = "The remote directory belongs to a different Loaf project."
 [sync_unsafe]
-other = "The remote project or cache path is unsafe, or contains a symlinked directory."
+other = "Cannot verify the remote project or its private files. Check permissions and symbolic links."
 [sync_version]
 other = "The receiver rejected the transfer format or rsync options. Rebuild the CLI and check the installed rsync capabilities."
 [sync_write]

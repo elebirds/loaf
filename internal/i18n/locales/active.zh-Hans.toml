@@ -5,11 +5,11 @@ other = "Windows 原生版需要同一套 MSYS2 中的 SSH、rsync 和 cygpath�
 [msys2_hint]
 other = "请在 MSYS2 中安装 openssh 和 rsync，并将 LOAF_MSYS2_ROOT 设为安装根目录（例如 C:\\msys64），或将其 usr\\bin 加入 PATH。不能混用 Windows OpenSSH、Git SSH 或 WSL 工具。"
 [exec_short]
-other = "在所选机器上执行前台命令。"
+other = "在已推送源码的项目目录前台执行命令，未推送时使用远端主目录。"
 [exec_args]
 other = "-- <命令> [参数...]"
 [exec_flag_cwd]
-other = "远端工作目录；空值使用用户主目录，相对路径也从主目录开始。"
+other = "指定工作目录。空值使用远端主目录，相对路径从主目录开始。"
 [flag_workdir_of]
 other = "进入已启动任务在原机上的可写工作目录。不同步、不排队、不恢复运行环境。"
 [workdir_conflict]
@@ -29,7 +29,7 @@ other = "无法确认远端命令是否已完成。"
 [exec_unconfirmed_hint]
 other = "重试前请检查远端实际效果。SSH 退出码 255 和取消操作无法确认命令是否执行或仍在运行；Loaf 不会自动重放命令。"
 [interactive_short]
-other = "打开所选机器的原生 SSH 交互终端。"
+other = "在已推送源码的项目目录打开 SSH 终端，未推送时使用远端主目录。"
 [interactive_json]
 other = "交互式 SSH 不支持 --json；如需结构化命令输出，请使用 exec --json。"
 [interactive_terminal]
@@ -214,11 +214,11 @@ other = "请先查看远端文件，再决定是否重新传输。已有任务�
 [sync_busy]
 other = "另一次源码同步或工作副本复制正在持有该项目的远端锁，请等待完成后重试。"
 [sync_unowned]
-other = "远端目录非空，且不属于 Loaf 受管目录。"
+other = "无法确认远端目录归属。请检查原项目目录是否被移动或替换。"
 [sync_mismatch]
 other = "远端目录属于另一个 Loaf 项目。"
 [sync_unsafe]
-other = "远端项目或缓存路径不安全，或其中的目录为符号链接。"
+other = "无法确认远端项目目录或私有文件可安全访问。请检查权限和符号链接。"
 [sync_version]
 other = "远端接收器拒绝了传输格式或 rsync 参数，请重新构建 CLI 并检查已安装 rsync 的能力。"
 [sync_write]

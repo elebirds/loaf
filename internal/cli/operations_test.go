@@ -16,7 +16,6 @@ import (
     "github.com/elebirds/loaf/internal/config"
     "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/ssh"
-    "github.com/elebirds/loaf/internal/task"
 )
 
 type fakeOperations struct {
@@ -49,10 +48,10 @@ func (f *fakeOperations) Exec(_ context.Context, target config.Target, input ssh
     return f.result, f.err
 }
 
-func (f *fakeOperations) Interactive(_ context.Context, target config.Target, ref *task.RunRef, _ io.Reader, _, _ io.Writer) error {
+func (f *fakeOperations) Interactive(_ context.Context, target config.Target, input ssh.ExecInput, _ io.Reader, _, _ io.Writer) error {
     f.calls++
     f.target, f.login = target, true
-    f.input.WorkdirOf = ref
+    f.input = input
     return f.err
 }
 

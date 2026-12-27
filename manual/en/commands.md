@@ -48,8 +48,8 @@ Use `loaf help run --json` for flags, defaults and examples. Replace `run` with 
 | `loaf machine use lab` | Select the default machine for this project. |
 | `loaf machine remove lab` | Remove a local machine alias, preserving runs and remote files. |
 | `loaf machine ssh-config` | Generate OpenSSH config entries for configured machines. |
-| `loaf exec -- nvidia-smi` | Run a foreground command on the selected machine. |
-| `loaf ssh` | Open the selected machine's native interactive SSH shell. |
+| `loaf exec -- nvidia-smi` | Run a foreground command in the pushed project or the remote home. |
+| `loaf ssh` | Open an SSH shell in the pushed project or the remote home. |
 | `loaf forward 6006` | Forward a local loopback port over a foreground SSH connection. |
 
 ## Cloud resources

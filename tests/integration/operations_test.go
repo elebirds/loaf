@@ -11,6 +11,7 @@ import (
     "net"
     "os"
     "os/exec"
+    "path"
     "path/filepath"
     "runtime"
     "strconv"
@@ -386,4 +387,154 @@ func TestWorkdirOfForegroundAndInteractiveSSH(t *testing.T) {
         t.Fatal(err, string(out))
     }
     f.shell(`test ! -e "$HOME/wrong-place"`)
+}
+
+func TestPushEditableProjectAndIsolatedSubmission(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    sourceFile(t, project, "loaf.toml", "shared_dirs = ['data', '.venv']\n")
+    sourceFile(t, project, "train.py", "one")
+    sourceFile(t, project, "src/old.py", "old")
+    sourceFile(t, project, ".env", "private")
+    sourceFile(t, project, ".loaf/state.sqlite3", "never send")
+    sourceFile(t, project, "data/input", "shared")
+    pwd := func(want string, flags ...string) {
+        t.Helper()
+        argv := append([]string{"exec"}, flags...)
+        out, err := operationCLI(t, project, append(argv, "--", "pwd")...).CombinedOutput()
+        if err != nil || strings.TrimSpace(string(out)) != want {
+            t.Fatal(argv, err, string(out), want)
+        }
+    }
+    if code, out := cli(t, project, "push", "./data", "data", "--json"); code != 0 {
+        t.Fatal(string(out))
+    }
+    first := runCLI(t, project, "run", "--wait", "--json", "--", "test", "-f", "src/old.py")
+    root := first.RemoteDir
+    state := path.Join(path.Dir(root), ".loaf", path.Base(root))
+    if first.Status != "succeeded" || root != fixtureProjectDir(t, project) ||
+        first.WorkDir != path.Join(state, "runs", first.ID, "work") {
+        t.Fatal(first)
+    }
+    f.shell(`set -eu; test ! -e "$1/train.py"; test -e "$1/data/input"; test ! -e "$1/.loaf"; test -e "$2/state.sqlite3"`, root, state)
+    pwd("/home/researcher")
+    if code, out := cli(t, project, "push", "--json"); code != 0 || !bytes.Contains(out, []byte(root)) {
+        t.Fatal(code, string(out))
+    }
+    pwd(root)
+    pwd("/home/researcher", "--cwd=")
+    f.shell(`set -eu; cd "$1"; test "$(cat train.py)" = one; test -f src/old.py; test ! -e .env; test ! -e .loaf
+rm src/old.py; printf tmp > train.py; printf mine > helper.py; mkdir -p outputs; echo keep > outputs/results`, root)
+    terminal, finish := startTerminal(t, operationCLI(t, project, "ssh"))
+    defer terminal.Close()
+    if _, err := io.WriteString(terminal, "printf 'opened-%s-%s\\n' \"$PWD\" \"$(cat train.py)\"\nexit\n"); err != nil {
+        t.Fatal(err)
+    }
+    out, _ := io.ReadAll(terminal)
+    if err := finish(); err != nil || !bytes.Contains(out, []byte("opened-"+root+"-tmp")) {
+        t.Fatal(err, string(out))
+    }
+
+    // A remote deletion cannot override a file still present locally.
+    if code, out := cli(t, project, "push", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
+    f.shell(`set -eu; test -f "$1/src/old.py"; printf tmp > "$1/train.py"`, root)
+    sourceFile(t, project, "train.py", "two")
+    if err := os.Remove(filepath.Join(project, "src", "old.py")); err != nil {
+        t.Fatal(err)
+    }
+    check := `set -eu; test "$(cat train.py)" = two; test ! -e helper.py; test ! -e src/old.py; test "$(cat data/input)" = shared`
+    ordinary := runCLI(t, project, "run", "--wait", "--json", "--", "sh", "-c", check)
+    if ordinary.Status != "succeeded" {
+        t.Fatal(ordinary)
+    }
+    f.shell(`test "$(cat "$1/train.py")" = tmp`, root)
+    queueCLI(t, project, "enable", "--slots", "1")
+    queueCLI(t, project, "pause")
+    queued := runCLI(t, project, "run", "--push", "--json", "--", "sh", "-c", check)
+    f.shell(`set -eu; cd "$1"; test "$(cat train.py)" = two; test -f src/old.py
+test "$(cat helper.py)" = mine; test "$(cat outputs/results)" = keep
+test "$(cat "$2/train.py")" = one; printf edit > train.py`, root, first.WorkDir)
+    queueCLI(t, project, "resume")
+    if done := runCLI(t, project, "wait", queued.ID, "--timeout", "10s", "--json"); done.Status != "succeeded" {
+        t.Fatal(done)
+    }
+    if code, out := cli(t, project, "clean", queued.ID, "--yes", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
+    f.shell(`set -eu; test "$(cat "$1/train.py")" = edit; test ! -e "$2"; test -f "$1/data/input"`, root, queued.WorkDir)
+    // The project name only includes a short ID. Check the full owner before exec.
+    f.shell(`sed -i 's/ .*/ different-project/' "$1/checkout"`, state)
+    if code, out := cli(t, project, "exec", "--json", "--", "true"); code == 0 ||
+        !bytes.Contains(out, []byte(`"code":"PROJECT_MISMATCH"`)) || !bytes.Contains(out, []byte(`"status":"not_started"`)) {
+        t.Fatal(code, string(out))
+    }
+    // A file cannot replace a populated directory. Failure must precede admission.
+    sourceFile(t, project, "block", "blocked")
+    f.shell(`mkdir -p "$1/block"; printf keep > "$1/block/local"`, root)
+    code, out := cli(t, project, "run", "--push", "--json", "--", "touch", "/home/researcher/bad-launch")
+    if code == 0 || !bytes.Contains(out, []byte(`"submission":"not_submitted"`)) ||
+        !bytes.Contains(out, []byte(`"code":"PUSH_FAILED"`)) || len(queueCLI(t, project, "list").Requests) != 0 {
+        t.Fatal(code, string(out))
+    }
+    f.shell(`set -eu; test ! -e "$HOME/bad-launch"; test "$(cat "$1/block/local")" = keep`, root)
+}
+
+func TestInaccessiblePushedProjectNeverStartsInHome(t *testing.T) {
+    if os.Getenv("LOAF_INTEGRATION") != "1" {
+        t.Skip("run bash scripts/integration.sh")
+    }
+    f := newFixture(t)
+    project := stopProject(t, f)
+    sourceFile(t, project, "source", "one")
+    if code, out := cli(t, project, "push", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
+    run := runCLI(t, project, "run", "--wait", "--json", "--", "true")
+    root := fixtureProjectDir(t, project)
+    state := stateDir(root)
+    reject := func() {
+        t.Helper()
+        code, out := cli(t, project, "exec", "--json", "--", "touch", "wrong-place")
+        if code == 0 || !bytes.Contains(out, []byte(`"code":"UNSAFE_PATH"`)) ||
+            !bytes.Contains(out, []byte(`"status":"not_started"`)) || bytes.Contains(out, []byte(`"exit_code"`)) {
+            t.Fatal(code, string(out))
+        }
+    }
+    for _, dir := range []string{path.Dir(root), path.Dir(state), state, root} {
+        f.shell(`chmod 600 "$1"`, dir)
+        reject()
+        if dir == state {
+            terminal, finish := startTerminal(t, operationCLI(t, project, "ssh"))
+            defer terminal.Close()
+            if _, err := io.WriteString(terminal, "touch wrong-place\nexit\n"); err != nil {
+                t.Fatal(err)
+            }
+            out, _ := io.ReadAll(terminal)
+            if err := finish(); err == nil || bytes.Contains(out, []byte("LOAF_WORKDIR_ERROR")) {
+                t.Fatal(err, string(out))
+            }
+        }
+        f.shell(`chmod 700 "$1"`, dir)
+    }
+    f.shell(`chmod 000 "$1/checkout"`, state)
+    reject()
+    f.shell(`set -eu; chmod 600 "$1/checkout"; mv "$2" "$2.saved"`, state, root)
+    reject()
+    f.shell(`set -eu; test ! -e "$HOME/wrong-place"; test ! -e "$1.saved/wrong-place"; mkdir "$1"`, root)
+    if code, out := cli(t, project, "exec", "--json", "--", "touch", "wrong-place"); code == 0 ||
+        !bytes.Contains(out, []byte(`"code":"PROJECT_UNOWNED"`)) || !bytes.Contains(out, []byte(`"status":"not_started"`)) {
+        t.Fatal(code, string(out))
+    }
+    f.shell(`test ! -e "$1/wrong-place"`, root)
+    if done := runCLI(t, project, "status", run.ID, "--refresh", "--json"); done.Status != "succeeded" {
+        t.Fatal(done)
+    }
+    if code, out := cli(t, project, "pull", run.ID, "--path", "source", "--json"); code != 0 {
+        t.Fatal(code, string(out))
+    }
 }

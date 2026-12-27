@@ -79,7 +79,7 @@ func TestNativeConnectionClassificationPreservesStreamsAndSingleCall(t *testing.
                 var native bytes.Buffer
                 var err error
                 if operation == "ssh" {
-                    err = client.Interactive(context.Background(), config.Target{Destination: "fixture"}, nil, nil, nil, &native)
+                    err = client.Interactive(context.Background(), config.Target{Destination: "fixture"}, ExecInput{}, nil, nil, &native)
                 } else {
                     err = client.Forward(context.Background(), config.Target{Destination: "fixture"}, 16006, 6006, true, &native)
                 }

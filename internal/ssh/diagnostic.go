@@ -29,7 +29,7 @@ func (w *diagnosticWriter) Write(p []byte) (int, error) {
 
 // A program can itself exit 125 and write arbitrary diagnostics. Only a
 // rejection tagged for this invocation proves the program never started.
-func (w *diagnosticWriter) workdirFailure(exit int) error {
+func (w *diagnosticWriter) workdirFailure(exit int, project bool) error {
     if w.marker == "" || exit != 125 {
         return nil
     }
@@ -45,7 +45,17 @@ func (w *diagnosticWriter) workdirFailure(exit int) error {
         message = "clean_run_cleaned"
     case "CLEAN_UNCONFIRMED":
         message = "clean_unconfirmed"
-    case "BAD_FORMAT", "PROJECT_MISMATCH", "UNSAFE_PATH", "CLEAN_BUSY", "VERSION_MISMATCH", "RUN_NOT_FOUND":
+    case "PROJECT_UNOWNED":
+        message = "sync_unowned"
+    case "PROJECT_MISMATCH":
+        if project {
+            message = "sync_mismatch"
+        }
+    case "UNSAFE_PATH":
+        if project {
+            message = "sync_unsafe"
+        }
+    case "BAD_FORMAT", "CLEAN_BUSY", "VERSION_MISMATCH", "RUN_NOT_FOUND":
     default:
         code = "WORKDIR_UNAVAILABLE"
     }

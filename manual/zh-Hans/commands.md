@@ -48,8 +48,8 @@
 | `loaf machine use lab` | 选择当前项目的默认机器。 |
 | `loaf machine remove lab` | 移除本地机器别名，保留任务和远端文件。 |
 | `loaf machine ssh-config` | 为已配置机器生成 OpenSSH 配置片段。 |
-| `loaf exec -- nvidia-smi` | 在所选机器上执行前台命令。 |
-| `loaf ssh` | 打开所选机器的原生 SSH 交互终端。 |
+| `loaf exec -- nvidia-smi` | 在已推送源码的项目目录前台执行命令，未推送时使用远端主目录。 |
+| `loaf ssh` | 在已推送源码的项目目录打开 SSH 终端，未推送时使用远端主目录。 |
 | `loaf forward 6006` | 通过前台 SSH 连接转发本地回环端口。 |
 
 ## 云资源

@@ -19,6 +19,7 @@ type ExecInput struct {
     Args      []string
     WorkdirOf *task.RunRef
     CWD       string
+    ProjectID string // If set, use CWD only for a source push from this checkout.
     Batch     bool
 }
 
@@ -41,7 +42,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     if len(in.Args) == 0 {
         return result, fault.New("BAD_CONFIG", "exec_command", nil)
     }
-    command, marker, err := foregroundCommand(in.Args, in.CWD, in.WorkdirOf)
+    command, marker, err := foregroundCommand(in)
     if err != nil {
         return result, err
     }
@@ -62,7 +63,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
     var exit *exec.ExitError
     if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 && exit.ExitCode() < 255 {
         code := exit.ExitCode()
-        if failure := diagnostic.workdirFailure(code); failure != nil {
+        if failure := diagnostic.workdirFailure(code, in.ProjectID != ""); failure != nil {
             return result, failure
         }
         result = ExecResult{Status: "failed", ExitCode: &code}
@@ -79,7 +80,7 @@ func (c *Client) Exec(ctx context.Context, target config.Target, in ExecInput, s
 
 // Interactive opens the SSH user's native interactive shell. The caller supplies
 // real terminal descriptors so OpenSSH owns terminal modes and window resizing.
-func (c *Client) Interactive(ctx context.Context, target config.Target, workdirOf *task.RunRef, stdin io.Reader, stdout, stderr io.Writer) error {
+func (c *Client) Interactive(ctx context.Context, target config.Target, in ExecInput, stdin io.Reader, stdout, stderr io.Writer) error {
     session, err := c.prepareDirect(ctx, target, false)
     if err != nil {
         return err
@@ -92,9 +93,9 @@ func (c *Client) Interactive(ctx context.Context, target config.Target, workdirO
     args = append(args, target.Args...)
     args = append(args, "--", target.Destination)
     var terminal diagnosticWriter
-    if workdirOf != nil {
+    if in.WorkdirOf != nil || in.ProjectID != "" {
         var command string
-        command, terminal.marker, err = foregroundCommand(nil, "", workdirOf)
+        command, terminal.marker, err = foregroundCommand(in)
         if err != nil {
             return err
         }
@@ -105,14 +106,14 @@ func (c *Client) Interactive(ctx context.Context, target config.Target, workdirO
     diagnostic := &diagnosticWriter{out: stderr}
     cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, diagnostic
     // OpenSSH merges remote diagnostics into stdout on a PTY.
-    if workdirOf != nil {
+    if terminal.marker != "" {
         terminal.out = stdout
         cmd.Stdout = &terminal
     }
     if err := cmd.Run(); err != nil {
         var exit *exec.ExitError
         if errors.As(err, &exit) {
-            if failure := terminal.workdirFailure(exit.ExitCode()); failure != nil {
+            if failure := terminal.workdirFailure(exit.ExitCode(), in.ProjectID != ""); failure != nil {
                 return failure
             }
         }
@@ -168,17 +169,20 @@ func forwardArguments(target config.Target, local, remote int, batch bool) []str
     return append(args, "--", target.Destination)
 }
 
-func foregroundCommand(args []string, cwd string, ref *task.RunRef) (string, string, error) {
-    if (ref == nil && len(args) == 0) || (len(args) != 0 && args[0] == "") {
+func foregroundCommand(in ExecInput) (string, string, error) {
+    args, cwd, ref := in.Args, in.CWD, in.WorkdirOf
+    if (ref == nil && in.ProjectID == "" && len(args) == 0) || (len(args) != 0 && args[0] == "") {
         return "", "", fault.New("BAD_CONFIG", "exec_command", nil)
     }
     marker := ""
-    words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd}
+    if ref != nil || in.ProjectID != "" {
+        marker = "LOAF_WORKDIR_ERROR:" + rand.Text() + ":"
+    }
+    words := []string{"/bin/sh", "-c", execPreamble, "loaf-exec", cwd, in.ProjectID, marker}
     if ref != nil {
         if !validRunnerPath(ref.Runner) || ref.WorkDir() == "" || cwd != "" {
             return "", "", fault.New("BAD_CONFIG", "run_state", nil)
         }
-        marker = "LOAF_WORKDIR_ERROR:" + rand.Text() + ":"
         words = []string{ref.Runner, "__workdir", marker, ref.Version, ref.RemoteDir, ref.ProjectID, ref.ID, ref.QueueTargetID}
     }
     words = append(words, args...)
@@ -192,13 +196,51 @@ func foregroundCommand(args []string, cwd string, ref *task.RunRef) (string, str
 }
 
 const execPreamble = `_loaf_dir=$1
-shift
+_loaf_project=$2
+_loaf_error=$3
+shift 3
 case "$_loaf_dir" in
     ''|'~') _loaf_dir=$HOME ;;
     '~/'*) _loaf_dir="$HOME/${_loaf_dir#\~/}" ;;
     /*) ;;
     *) _loaf_dir="$HOME/$_loaf_dir" ;;
 esac
-CDPATH= cd -- "$_loaf_dir" || exit 1
-unset _loaf_dir
+if [ -n "$_loaf_project" ]; then
+    _loaf_fail() { echo "${_loaf_error}${1:-UNSAFE_PATH}" >&2; exit 125; }
+    _loaf_base=${_loaf_dir%/*}
+    _loaf_state=$_loaf_base/.loaf/${_loaf_dir##*/}
+    _loaf_mark=$_loaf_state/checkout
+    # An inaccessible ancestor also makes test -e return false.
+    _loaf_path=${_loaf_base:-/}
+    while [ ! -e "$_loaf_path" ]; do
+        [ ! -L "$_loaf_path" ] || _loaf_fail
+        _loaf_path=${_loaf_path%/*}
+        _loaf_path=${_loaf_path:-/}
+    done
+    [ -d "$_loaf_path" ] && [ -x "$_loaf_path" ] || _loaf_fail
+    for _loaf_path in "$_loaf_dir" "$_loaf_base/.loaf" "$_loaf_state"; do
+        [ ! -L "$_loaf_path" ] || _loaf_fail
+        if [ -e "$_loaf_path" ]; then
+            [ -d "$_loaf_path" ] && [ -x "$_loaf_path" ] || _loaf_fail
+        fi
+    done
+    _loaf_owner=-
+    if [ -d "$_loaf_state" ]; then
+        [ ! -L "$_loaf_mark" ] && [ -f "$_loaf_mark" ] || _loaf_fail
+        IFS=' ' read -r _loaf_id _loaf_owner 2>/dev/null <"$_loaf_mark" || _loaf_fail
+        [ "$_loaf_owner" = - ] || [ "$_loaf_owner" = "$_loaf_project" ] || _loaf_fail PROJECT_MISMATCH
+        CDPATH= cd -- "$_loaf_dir" 2>/dev/null || _loaf_fail
+        _loaf_here=$(command -p stat -c '%d:%i' . 2>/dev/null) || _loaf_fail
+        [ "$_loaf_here" = "$_loaf_id" ] || _loaf_fail PROJECT_UNOWNED
+    fi
+    if [ "$_loaf_owner" = - ]; then
+        CDPATH= cd -- "$HOME" 2>/dev/null || _loaf_fail
+        if [ "$#" -eq 0 ]; then exec "${SHELL:-/bin/sh}" -il; fi
+    fi
+    unset _loaf_base _loaf_path _loaf_state _loaf_here _loaf_id _loaf_owner _loaf_mark
+else
+    CDPATH= cd -- "$_loaf_dir" || exit 1
+fi
+unset _loaf_dir _loaf_project _loaf_error
+if [ "$#" -eq 0 ]; then exec "${SHELL:-/bin/sh}" -i; fi
 exec "$@"`

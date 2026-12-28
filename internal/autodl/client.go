@@ -964,7 +964,8 @@ func (s *Standard) quoteCandidates(ctx context.Context, plan cloud.Plan, offers 
         err              error
     }
     skipped := make([]bool, len(offers))
-    tried, transientFailures := 0, 0
+    quotedAny := false
+    var rejection, noStock error
     var transientErr *cloud.APIError
     for start := 0; start < len(candidates); start += maxParallelQuotes {
         if err := context.Cause(quoteCtx); err != nil {
@@ -994,21 +995,28 @@ func (s *Standard) quoteCandidates(ctx context.Context, plan cloud.Plan, offers 
         if err := context.Cause(quoteCtx); err != nil {
             return offers, err
         }
-        tried += len(batch)
         matched := false
         for i, cand := range batch {
             q := quoted[i]
             if q.err != nil {
+                if cand.pinned {
+                    return nil, q.err
+                }
                 skipped[cand.index] = true
-                var api *cloud.APIError
-                if errors.As(q.err, &api) && api.Transient {
-                    transientFailures++
+                api, _ := errors.AsType[*cloud.APIError](q.err)
+                switch {
+                case api != nil && api.Transient:
                     if transientErr == nil || api.RetryAfter > transientErr.RetryAfter {
                         transientErr = api
                     }
+                case api != nil && api.NoStock:
+                    noStock = cmp.Or(noStock, q.err)
+                default:
+                    rejection = cmp.Or(rejection, q.err)
                 }
                 continue
             }
+            quotedAny = true
             offer := &offers[cand.index]
             offer.ComputeHourlyPrice, offer.StorageDailyPrice = q.compute, q.storage
             matched = matched || len(cloud.Match(*offer, plan.Requirements)) == 0
@@ -1017,15 +1025,23 @@ func (s *Standard) quoteCandidates(ctx context.Context, plan cloud.Plan, offers 
             break
         }
     }
+    // A failed price lookup is not evidence of an empty market. Prefer a
+    // business rejection in candidate order, then the longest retry delay.
+    if !quotedAny {
+        if rejection != nil {
+            return nil, rejection
+        }
+        if transientErr != nil {
+            return nil, transientErr
+        }
+        return nil, noStock
+    }
     // A failed quote cannot be a match even when no price ceiling is set.
     kept := offers[:0]
     for i, offer := range offers {
         if !skipped[i] {
             kept = append(kept, offer)
         }
-    }
-    if transientFailures == tried {
-        return kept, transientErr
     }
     return kept, nil
 }

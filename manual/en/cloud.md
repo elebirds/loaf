@@ -50,6 +50,8 @@ AutoDL Standard searches and rents in public regions by default. Use `--region` 
 
 A single search returns once. A watch continues through matches until its deadline (up to 24 hours). Search and watch never order. The example pool prefers the first eligible model and then the lowest whole-instance hourly quote within that tier. Unknown hardware cannot satisfy a minimum.
 
+If every attempted price lookup fails, Loaf reports the provider error. A failed quote cannot hide a valid quote for another eligible machine. A confirmed stock race while waiting lets polling continue.
+
 ## Rent one instance
 
 Use `loaf cloud acquire -i` to choose a new machine or a clone, GPU count, region, budget and wait time. For a new machine, choose the image and alias. Before you confirm the order, Loaf shows the equivalent command and can save your choices as a personal profile. You can supply some choices as flags and let Loaf ask for the rest.

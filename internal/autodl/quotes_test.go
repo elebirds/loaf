@@ -292,6 +292,57 @@ func TestAutoDLQuoteFailuresCannotMatchEvenWithoutPriceCaps(t *testing.T) {
     }
 }
 
+func TestAutoDLReportsFailedQuotesInCandidateOrder(t *testing.T) {
+    for _, tc := range []struct {
+        name, pinned string
+        replies      []string
+        want         string
+        delay        time.Duration
+    }{
+        {"business rejection", "", []string{"InvalidParameter", "Unexpected"}, "InvalidParameter", 0},
+        {"mixed failures", "", []string{"NoStock", "Busy", "Unexpected"}, "Unexpected", 0},
+        {"longest retry", "", []string{"Busy", "Busy"}, "Busy", 2 * time.Second},
+        {"stock race", "", []string{"NoStock"}, "NoStock", 0},
+        {"pinned failure", "m-01", []string{"Success", "Unexpected"}, "Unexpected", 0},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            f := factory(t, func(r *http.Request) *http.Response {
+                if r.URL.Path == "/api/v1/user/machine/list" {
+                    return quoteFixtureList(len(tc.replies))
+                }
+                var body object
+                var index int
+                if json.NewDecoder(r.Body).Decode(&body) != nil {
+                    t.Error("invalid price request")
+                }
+                if _, err := fmt.Sscanf(text(body, "machine_id"), "m-%d", &index); err != nil {
+                    t.Error(err)
+                }
+                code := tc.replies[index]
+                if code == "Success" {
+                    return quoteFixturePrice(1000, 0)
+                }
+                res := response(200, fmt.Sprintf(`{"code":%q,"msg":"price refused"}`, code))
+                if code == "Busy" {
+                    res.StatusCode = 503
+                    res.Header.Set("Retry-After", fmt.Sprint(index+1))
+                }
+                return res
+            })
+            p, err := f.Open(t.Context(), "demo", account("standard"), "standard")
+            if err != nil {
+                t.Fatal(err)
+            }
+            plan := cloud.Plan{OfferID: tc.pinned, Requirements: cloud.Requirements{GPUCount: 1, Regions: []string{"west"}}}
+            page, err := p.(cloud.Inventory).Search(t.Context(), plan, 100, 0)
+            var api *cloud.APIError
+            if !errors.As(err, &api) || api.RawCode != tc.want || api.RawMessage != "price refused" || api.RetryAfter != tc.delay || len(page.Offers) != 0 {
+                t.Fatal(page, api, err)
+            }
+        })
+    }
+}
+
 func TestAutoDLQuoteAuthFailureCancelsSiblingsAndStopsSearch(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
         started := make(chan struct{})

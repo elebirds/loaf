@@ -525,15 +525,30 @@ func TestUncertainAcquisitionDoesNotPreventStoppingExistingInstance(t *testing.T
     }
 }
 
+func TestAcquireReadFailureDoesNotBecomeNoMatch(t *testing.T) {
+    p := &fakeStock{fakeProvider: &fakeProvider{}, search: func(int) (InventoryPage, error) {
+        return InventoryPage{}, &APIError{Code: "INVALID_RESPONSE", Transient: true, RawCode: "Busy", HTTPStatus: 503}
+    }}
+    s, in := serviceFixture(t, p)
+    s.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+    for _, wait := range []string{"0s", "1m"} {
+        in.Plan.WaitTimeout = wait
+        r, err := s.Acquire(t.Context(), in, nil)
+        if errorCode(err) != "CLOUD_FAILED" || Diagnostic(err).ProviderCode != "Busy" || r.Attempts != 0 || p.creates != 0 {
+            t.Fatal(r, err, p.creates)
+        }
+    }
+}
+
 func TestWatchWithoutSuccessfulObservationFails(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}, search: func(int) (InventoryPage, error) {
-        return InventoryPage{}, &APIError{Code: "TRANSPORT", Transient: true}
+        return InventoryPage{}, &APIError{Code: "INVALID_RESPONSE", Transient: true, RawCode: "Busy", HTTPStatus: 503}
     }}
     s, in := serviceFixture(t, p)
     in.Plan.WaitTimeout = "1m"
     s.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-    if _, err := s.Search(context.Background(), p, in.Plan, 100, false, nil); err == nil {
-        t.Fatal("reported an empty successful watch without evidence")
+    if _, err := s.Search(context.Background(), p, in.Plan, 100, false, nil); Diagnostic(err).ProviderCode != "Busy" {
+        t.Fatal("watch lost the failed observation", err)
     }
 }
 

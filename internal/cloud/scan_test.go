@@ -74,3 +74,23 @@ func TestPagedWatchWrapsWithoutClaimingSnapshot(t *testing.T) {
         t.Fatal(p.offsets)
     }
 }
+
+func TestQuoteStockRaceOnlyContinuesWhenWaiting(t *testing.T) {
+    p := &fakeStock{fakeProvider: &fakeProvider{}}
+    s, in := serviceFixture(t, p)
+    p.search = func(n int) (InventoryPage, error) {
+        if n <= 2 {
+            return InventoryPage{}, &APIError{Code: "NO_STOCK", NoStock: true, RawCode: "NoStock", RawMessage: "just sold"}
+        }
+        return InventoryPage{Offers: []Offer{{ID: "next", GPUCount: 1, Available: ptr(true), ComputeHourlyPrice: &Money{Amount: "1", Currency: "CNY"}}}}, nil
+    }
+    if _, err := s.Acquire(t.Context(), in, nil); errorCode(err) != "NO_STOCK" || Diagnostic(err).ProviderMessage != "just sold" || p.creates != 0 {
+        t.Fatal(err, p.creates)
+    }
+    in.Plan.WaitTimeout = "1m"
+    s.Wait = func(context.Context, time.Duration) error { return nil }
+    r, err := s.Acquire(t.Context(), in, nil)
+    if err != nil || r.Status != "created" || r.Attempts != 1 || p.searches != 3 || p.creates != 1 {
+        t.Fatal(r, err, p.searches, p.creates)
+    }
+}

@@ -74,7 +74,7 @@ func (s *Service) Search(ctx context.Context, p Provider, plan Plan, limit int, 
     if !ok {
         return SearchResult{Plan: plan}, &APIError{Code: "UNSUPPORTED_CAPABILITY"}
     }
-    scan := inventoryScan{provider: inventory}
+    scan := inventoryScan{provider: inventory, waiting: wait != 0}
     observe := func(page InventoryPage) SearchResult {
         result := Select(page, plan)
         if !showRejected {
@@ -139,12 +139,12 @@ func (s *Service) Search(ctx context.Context, p Provider, plan Plan, limit int, 
             }
             delay = backoff(interval, failures, err)
         }
-        if err := s.pause(watch, delay); err != nil {
+        if pauseErr := s.pause(watch, delay); pauseErr != nil {
             if ctx.Err() != nil {
                 return last, ctx.Err()
             }
             if !succeeded {
-                return last, fault.New("CLOUD_FAILED", "cloud_no_observation", nil)
+                return last, fault.Wrap("CLOUD_FAILED", "cloud_no_observation", err)
             }
             return last, nil // The read-only observation window ended normally.
         }
@@ -282,7 +282,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
         progressKey := ""
         lastProgress := time.Time{}
         polls := 0
-        scan := inventoryScan{provider: inventory, offset: in.Plan.InventoryOffset}
+        scan := inventoryScan{provider: inventory, offset: in.Plan.InventoryOffset, waiting: wait != 0}
         directCandidates := directCandidatePlans(in.Plan)
         for {
             if err := in.Plan.Shutdown.Validate(in.Plan.Product, false); err != nil {
@@ -328,7 +328,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             }
             if readErr != nil {
                 var api *APIError
-                if !errors.As(readErr, &api) || !api.Transient {
+                if wait == 0 || !errors.As(readErr, &api) || !api.Transient {
                     return readErr
                 }
                 failures++
@@ -546,6 +546,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                 return err
             }
             if err := s.pause(window, delay); err != nil {
+                if api, ok := errors.AsType[*APIError](readErr); ok && api.Transient && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+                    return readErr
+                }
                 return fault.Wrap("NO_MATCH", "cloud_no_match", err)
             }
         }

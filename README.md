@@ -19,6 +19,8 @@ Loaf is a lightweight, local-first remote compute CLI for developers, researcher
 
 ## Install
 
+> **Upgrading to v0.3.0?** The installer replaces your executable. Keep the old client, finish active runs and check pending cloud requests first. The database formats have changed. Follow the [upgrade guide](manual/en/upgrading.md) before switching.
+
 **macOS, Linux or WSL2**
 
 ```sh
@@ -32,8 +34,6 @@ irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
 The installer selects the latest stable release. Run `loaf version --json` and use the README, examples and manuals next to that executable. To follow this branch exactly, [build it from source](manual/en/development.md). See [installation](manual/en/installation.md) for paths and Windows dependencies.
-
-> **Using v0.2.1?** In your own project, use `run --wait 30m --pull` to wait up to 30 minutes for results. For a shared GPU, pass `--queue` on each run after enabling the queue. Plain `run` defaults to direct execution in [v0.2.1](https://github.com/elebirds/loaf/blob/v0.2.1/manual/en/async.md).
 
 ## Try it on an SSH machine
 

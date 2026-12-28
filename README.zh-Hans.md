@@ -19,6 +19,8 @@ Loaf 是一款轻量、本地优先的远程计算命令行工具，面向开发
 
 ## 安装
 
+> **升级到 v0.3.0 前**，请先保留旧客户端，完成运行中的任务并核实待处理的云请求。安装脚本会替换可执行文件，本次数据库格式也有变化。请先阅读[升级说明](manual/zh-Hans/upgrading.md)。
+
 **macOS、Linux 或 WSL2**
 
 ```sh
@@ -32,8 +34,6 @@ irm https://raw.githubusercontent.com/elebirds/loaf/main/install.ps1 | iex
 ```
 
 安装脚本默认安装最新稳定版。用 `loaf version --json` 确认版本，按可执行文件同目录下的 README、示例和手册操作。要跟随当前分支的示例，请[从源码构建](manual/zh-Hans/development.md)。安装路径和 Windows 依赖见[安装说明](manual/zh-Hans/installation.md)。
-
-> **使用 v0.2.1 时**，自己的项目可用 `run --wait 30m --pull` 等待最多 30 分钟并下载结果。共享显卡时，启用队列后每次提交还需加 `--queue`。[v0.2.1](https://github.com/elebirds/loaf/blob/v0.2.1/manual/zh-Hans/async.md) 的普通 `run` 默认直接运行。
 
 ## 用已有的 SSH 机器试跑
 

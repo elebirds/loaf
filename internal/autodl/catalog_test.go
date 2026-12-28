@@ -69,6 +69,78 @@ func TestRegionCatalogReportsVisibilityWithoutHidingEnterpriseRegions(t *testing
     }
 }
 
+func TestStandardInventoryDefaultsToPublicRegionsOnce(t *testing.T) {
+    var scopes [][]string
+    lookups := 0
+    f := factory(t, func(r *http.Request) *http.Response {
+        switch r.URL.Path {
+        case "/api/v1/common":
+            lookups++
+            return response(200, `{"code":"Success","data":{"region_list":[
+                {"region_sign":"west-B","region_name":"West","visible":"all","used_for":"all"},
+                {"region_sign":"west-X","region_name":"Private","visible":"enterprise","used_for":"all"},
+                {"region_sign":"west-C","region_name":"West","visible":"all","used_for":"all"},
+                {"region_sign":"unknown","region_name":"Unknown"}
+            ]}}`)
+        case "/api/v1/user/machine/list":
+            var body struct {
+                Regions []string `json:"region_sign_list"`
+            }
+            if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+                t.Fatal(err)
+            }
+            scopes = append(scopes, body.Regions)
+            return response(200, `{"code":"Success","data":{"list":[{"machine_id":"enterprise","region_sign":"west-X","gpu_idle_num":1}]}}`)
+        case "/api/v1/order/price/preview":
+            return quoteFixturePrice(1000, 0)
+        default:
+            t.Fatal(r.URL.Path)
+            return nil
+        }
+    })
+    p, err := f.Open(t.Context(), "demo", account("standard"), "standard")
+    if err != nil {
+        t.Fatal(err)
+    }
+    for i, regions := range [][]string{{"west-X"}, nil, {}, {"west-X"}} {
+        plan := cloud.Plan{Requirements: cloud.Requirements{GPUCount: 1, Regions: regions}}
+        page, err := p.(cloud.Inventory).Search(t.Context(), plan, 100, 0)
+        matches := cloud.Select(page, plan).Matches
+        wantEnterprise := len(regions) > 0
+        if err != nil || (len(matches) == 1) != wantEnterprise || (i == 0 && lookups != 0) {
+            t.Fatal(i, page, err, lookups)
+        }
+    }
+    if lookups != 1 || !reflect.DeepEqual(scopes, [][]string{{"west-X"}, {"west-B", "west-C"}, {"west-B", "west-C"}, {"west-X"}}) {
+        t.Fatal(lookups, scopes)
+    }
+}
+
+func TestStandardDoesNotGuessRegionsAfterCatalogFailure(t *testing.T) {
+    calls := 0
+    f := factory(t, func(r *http.Request) *http.Response {
+        if r.URL.Path != "/api/v1/common" {
+            t.Fatal(r.URL.Path)
+        }
+        calls++
+        if calls == 1 {
+            return response(503, `{"code":"Busy","msg":"try later"}`)
+        }
+        return response(200, `{"code":"Success","data":{"region_list":[{"region_sign":"unknown","region_name":"Unknown"}]}}`)
+    })
+    p, err := f.Open(t.Context(), "demo", account("standard"), "standard")
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, want := range []string{"Busy", "NO_PUBLIC_REGIONS"} {
+        _, err := p.(cloud.Inventory).Search(t.Context(), plan(), 100, 0)
+        var api *cloud.APIError
+        if !errors.As(err, &api) || (api.RawCode != want && api.Code != want) {
+            t.Fatal(want, err)
+        }
+    }
+}
+
 func TestConsoleCatalogContractsAndSafeImageTree(t *testing.T) {
     f := factory(t, func(r *http.Request) *http.Response {
         switch r.URL.Path {

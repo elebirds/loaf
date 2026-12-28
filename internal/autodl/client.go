@@ -14,6 +14,7 @@ import (
     "net/http"
     "net/url"
     "regexp"
+    "slices"
     "sort"
     "strconv"
     "strings"
@@ -97,7 +98,7 @@ func (f Factory) Open(ctx context.Context, name string, a cloud.Account, product
     if product == "pro" {
         return &WebPro{api}, nil
     }
-    return &Standard{api}, nil
+    return &Standard{api: api}, nil
 }
 
 func (f Factory) newAPI(a cloud.Account, product, token string) *api {
@@ -219,7 +220,11 @@ func (a *api) refreshSession(ctx context.Context, failedToken string) (string, e
 }
 
 // Standard uses a web-session token, with ordinary console inventory.
-type Standard struct{ *api }
+type Standard struct {
+    *api
+    regionMu      sync.Mutex
+    publicRegions []string
+}
 
 // Pro uses a developer token. The public Pro API has no read-only stock/quote
 // endpoint; it deliberately does not implement cloud.Inventory.
@@ -775,9 +780,13 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
     if models == nil {
         models = []string{}
     }
-    regions := append([]string{}, plan.Requirements.Regions...)
-    if regions == nil {
-        regions = []string{}
+    regions := plan.Requirements.Regions
+    if len(regions) == 0 {
+        var err error
+        regions, err = s.defaultRegions(ctx)
+        if err != nil {
+            return result, err
+        }
     }
     eligibleReq := stripPriceRequirements(plan.Requirements)
     candidates := []standardCandidate{}
@@ -807,6 +816,11 @@ func (s *Standard) Search(ctx context.Context, plan cloud.Plan, limit, offset in
                 return result, &cloud.APIError{Code: "INVALID_RESPONSE"}
             }
             offer := cloud.Offer{ID: id, Model: text(o, "gpu_name"), Vendor: text(o, "chip_corp"), GPUCount: plan.Requirements.GPUCount, Region: text(o, "region_sign"), Source: "autodl:standard:machine/list", ObservedAt: result.ObservedAt}
+            // Explicit filters are checked by cloud.Match. Enforce the implicit
+            // public scope here even if the server returns an unrelated row.
+            if len(plan.Requirements.Regions) == 0 && !slices.Contains(regions, offer.Region) {
+                continue
+            }
             offer.Architecture, offer.Driver, offer.HighestCUDA = text(o, "cpu_arch"), text(o, "driver_version"), text(o, "highest_cuda_version")
             if image := plan.AutoDL.Compatibility; image != nil {
                 compatible := (image.Vendor == "" || strings.EqualFold(image.Vendor, offer.Vendor)) && (image.Architecture == "" || image.Architecture == offer.Architecture) && (image.CUDA == "" || cudaCompatible(offer.HighestCUDA, image.CUDA))

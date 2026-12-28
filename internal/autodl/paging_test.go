@@ -34,6 +34,7 @@ func TestOrdinarySearchWindowsKeepBudgetAndNonalignedOffset(t *testing.T) {
                 t.Fatal(err)
             }
             request := plan()
+            request.Requirements.Regions = []string{"west"}
             request.Requirements.GPUCount = 1
             page, err := p.(cloud.Inventory).Search(context.Background(), request, tc.limit, tc.offset)
             want := min(tc.limit, tc.total-tc.offset)

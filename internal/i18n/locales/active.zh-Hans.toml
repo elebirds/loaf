@@ -740,6 +740,9 @@ other = "凭据类型：session 或 developer；不根据产品推断"
 [cloud_profile_unknown]
 other = "项目或用户配置中不存在所选资源模板。"
 
+[cloud_no_public_regions]
+other = "无法确定 AutoDL 的公开地区。请用 cloud catalog region 查看地区，再用 --region 指定。"
+
 [cloud_no_match]
 other = "授权时间范围内未获得符合条件的实例。"
 
@@ -903,7 +906,7 @@ other = "实例最小内存，必须带 GiB 单位"
 other = "最小分配磁盘容量，必须带 GiB 单位"
 
 [cloud_flag_region]
-other = "允许的地区 ID，CSV 或重复选项；整体替换配置列表"
+other = "允许的地区 ID，CSV 或重复选项，整体替换配置列表。AutoDL 标准版默认使用公开地区。"
 
 [cloud_flag_max_compute_hourly_price]
 other = "整机每小时计算费用上限，单位为人民币元，存储费另计"
@@ -1917,6 +1920,9 @@ other = "AutoDL Pro"
 
 [cloud_ui_any_gpu]
 other = "按资源条件匹配"
+
+[cloud_ui_public_regions]
+other = "全部公开地区"
 
 [cloud_ui_any_region]
 other = "平台支持的地区"

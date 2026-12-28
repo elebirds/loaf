@@ -189,7 +189,9 @@ func cloudPlanSummaryLines(l *i18n.Localizer, p cloud.Plan, regionCatalog []clou
         add("offer", p.OfferID)
     }
     regions := cloudRegionSummary(regionCatalog, p.Requirements.Regions)
-    if regions == "" {
+    if regions == "" && p.Product == "standard" {
+        regions = l.Text("cloud_ui_public_regions")
+    } else if regions == "" {
         regions = l.Text("cloud_ui_any_region")
     }
     add("region", regions)

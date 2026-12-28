@@ -315,7 +315,7 @@ func TestSilentSessionRefreshOn401AndTokenExpired(t *testing.T) {
             if err != nil {
                 t.Fatal(err)
             }
-            req := cloud.Plan{Product: "standard", Requirements: cloud.Requirements{GPUCount: 1}, WaitTimeout: "0s", PollInterval: "2s"}
+            req := cloud.Plan{Product: "standard", Requirements: cloud.Requirements{GPUCount: 1, Regions: []string{"west"}}, WaitTimeout: "0s", PollInterval: "2s"}
             page, err := p.(cloud.Inventory).Search(context.Background(), req, 100, 0)
             if err != nil {
                 t.Fatalf("expected seamless refresh, got %v", err)

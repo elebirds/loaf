@@ -46,6 +46,8 @@ loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --show-rejected
 loaf cloud search --gpu-model 'RTX 4090' --watch 10m --json
 ```
 
+AutoDL Standard searches and rents in public regions by default. Use `--region` or a profile to select exact region IDs, including enterprise regions you can access. An empty list clears configured IDs and restores the public default.
+
 A single search returns once. A watch continues through matches until its deadline (up to 24 hours). Search and watch never order. The example pool prefers the first eligible model and then the lowest whole-instance hourly quote within that tier. Unknown hardware cannot satisfy a minimum.
 
 ## Rent one instance

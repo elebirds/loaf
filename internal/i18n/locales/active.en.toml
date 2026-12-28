@@ -740,6 +740,9 @@ other = "Credential mode: session or developer; never inferred from the product"
 [cloud_profile_unknown]
 other = "The selected resource profile does not exist in project or user settings."
 
+[cloud_no_public_regions]
+other = "Loaf could not determine the public AutoDL regions. Check cloud catalog region and specify --region."
+
 [cloud_no_match]
 other = "No eligible resource was acquired within the authorized window."
 
@@ -903,7 +906,7 @@ other = "Minimum instance RAM with GiB suffix"
 other = "Minimum allocated disk capacity with GiB suffix"
 
 [cloud_flag_region]
-other = "Allowed region IDs; replaces the configured region list"
+other = "Allowed region IDs (CSV or repeated). Replaces configured regions. AutoDL Standard defaults to public regions."
 
 [cloud_flag_max_compute_hourly_price]
 other = "Whole-instance compute cap in CNY per hour, excluding storage"
@@ -1917,6 +1920,9 @@ other = "AutoDL Pro"
 
 [cloud_ui_any_gpu]
 other = "Match resource conditions"
+
+[cloud_ui_public_regions]
+other = "All public regions"
 
 [cloud_ui_any_region]
 other = "Any supported region"

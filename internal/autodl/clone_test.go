@@ -84,7 +84,7 @@ func newCloneFixture(t *testing.T, sub bool) *cloneFixture {
     })
     api := f.newAPI(a, "standard", "fixture-token")
     api.account = "demo"
-    x.client = &Standard{api}
+    x.client = &Standard{api: api}
     return x
 }
 

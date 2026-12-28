@@ -10,7 +10,7 @@ Check `loaf help cloud acquire --json` for the installed contract. Terminal exam
 ## Choose an operation
 
 - Existing AutoDL instance. Read `loaf cloud info gpu --json`. For `NO_STOCK` on a stopped Standard instance, wait on the original host within the approved budget. In `loaf cloud start gpu --wait-gpu 2h --max-compute-hourly-price 3.00 --wait 2m -i`, the first wait is for stock, the second for power. Use the approved cap and duration. Use `--run ID` to follow a run's original instance. Maintenance startup with `--no-gpu` also needs approval.
-- New rental. Find IDs with `cloud catalog gpu`, `cloud catalog region` and `cloud catalog image`. Search once or watch inventory with `cloud search --watch 10m --json` (NDJSON). Watching continues after a match and never places an order. Use `--show-rejected` to diagnose an empty search. Replace the example limits and image with the user's choices.
+- New rental. Find IDs with `cloud catalog gpu`, `cloud catalog region` and `cloud catalog image`. AutoDL Standard defaults to public regions. Use `--region` for a specific scope, including enterprise regions. Search once or watch inventory with `cloud search --watch 10m --json` (NDJSON). Watching continues after a match and never places an order. Use `--show-rejected` to diagnose an empty search. Replace the example limits and image with the user's choices.
 
 ```bash
 loaf cloud search --pool 'RTX 4090<=2.6,RTX 4090D<=2.2' --json

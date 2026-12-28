@@ -17,6 +17,26 @@ func (s *Standard) Catalog(ctx context.Context, in cloud.CatalogInput) (cloud.Ca
     return s.api.catalog(ctx, in)
 }
 
+// Standard rejects an empty region list. Reuse a successful lookup across
+// inventory polls on this command's provider, leaving failed reads retryable.
+func (s *Standard) defaultRegions(ctx context.Context) ([]string, error) {
+    s.regionMu.Lock()
+    defer s.regionMu.Unlock()
+    if s.publicRegions != nil {
+        return s.publicRegions, nil
+    }
+    page, err := s.Catalog(ctx, cloud.CatalogInput{Category: "region", Limit: 1000})
+    if err != nil {
+        return nil, err
+    }
+    ids := cloud.PublicRegionIDs(page.Items)
+    if !page.Complete || len(ids) == 0 {
+        return nil, &cloud.APIError{Code: "NO_PUBLIC_REGIONS"}
+    }
+    s.publicRegions = ids
+    return ids, nil
+}
+
 func (p *WebPro) Catalog(ctx context.Context, in cloud.CatalogInput) (cloud.CatalogPage, error) {
     if in.Category == "region" {
         out := cloud.CatalogPage{Category: "region", Items: []cloud.CatalogItem{}, Complete: false, ObservedAt: time.Now().UTC()}

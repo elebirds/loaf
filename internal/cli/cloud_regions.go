@@ -65,15 +65,11 @@ type regionMenu struct {
 }
 
 // newRegionMenu preselects known public regions only for a new, unset form.
-// Explicit empty lists stay unrestricted; saved exact subsets stay exact.
+// An explicitly cleared selection stays empty in the form.
 func newRegionMenu(items []cloud.CatalogItem, current []string, l *i18n.Localizer) regionMenu {
     menu := regionMenu{members: map[string][]string{}}
     if current == nil {
-        for _, item := range items {
-            if item.Public != nil && *item.Public {
-                current = append(current, item.ID)
-            }
-        }
+        current = cloud.PublicRegionIDs(items)
         menu.defaulted = len(current) > 0
     }
     selected, known := map[string]bool{}, map[string]bool{}

@@ -19,10 +19,8 @@ import (
 )
 
 type quoteMachine struct {
-    ID    string `json:"machine_id"`
-    Model string `json:"gpu_name,omitempty"`
-    Idle  int    `json:"gpu_idle_num"`
-    Hint  int    `json:"payg_price"`
+    ID, Model  string
+    Idle, Hint int
 }
 
 func hintedMachines(count int) []quoteMachine {
@@ -34,7 +32,11 @@ func hintedMachines(count int) []quoteMachine {
 }
 
 func quoteInventory(rows []quoteMachine) *http.Response {
-    list, _ := json.Marshal(rows)
+    machines := make([]map[string]any, len(rows))
+    for i, r := range rows {
+        machines[i] = map[string]any{"machine_id": r.ID, "gpu_name": r.Model, "gpu_idle_num": r.Idle, "payg_price": r.Hint, "region_sign": "west"}
+    }
+    list, _ := json.Marshal(machines)
     return response(200, `{"code":"Success","data":{"list":`+string(list)+`}}`)
 }
 
@@ -154,6 +156,7 @@ func TestSearchWindowQuotesByBudgetAndRank(t *testing.T) {
                 }
                 plan := tc.plan
                 plan.Product, plan.Requirements.GPUCount = "standard", 1
+                plan.Requirements.Regions = []string{"west"}
                 page, err := provider.(cloud.Inventory).Search(t.Context(), plan, 100, 0)
                 slices.Sort(quoted)
                 if err != nil || len(page.Offers) != len(tc.rows) || !slices.Equal(quoted, tc.quoted) || peak != min(maxParallelQuotes, len(tc.quoted)) {
@@ -240,6 +243,7 @@ func TestAutoDLContinuousAcquireQuotesNextBatchAfterStaleOrOverBudgetOffers(t *t
         return context.Canceled
     }}
     plan, err := cloud.Resolve(cloud.Ceiling{}, cloud.Profile{
+        Regions:               []string{"west"},
         WaitTimeout:           new(cloud.WaitForever),
         MaxComputeHourlyPrice: new("2.00"),
         MaxStorageDailyPrice:  new("0.50"),
@@ -280,7 +284,7 @@ func TestAutoDLQuoteFailuresCannotMatchEvenWithoutPriceCaps(t *testing.T) {
     if err != nil {
         t.Fatal(err)
     }
-    plan := cloud.Plan{Requirements: cloud.Requirements{GPUCount: 1}}
+    plan := cloud.Plan{Requirements: cloud.Requirements{GPUCount: 1, Regions: []string{"west"}}}
     page, err := p.(cloud.Inventory).Search(t.Context(), plan, 100, 0)
     matches := cloud.Select(page, plan).Matches
     if err != nil || page.Examined != 3 || len(matches) != 1 || matches[0].ID != "m-02" || matches[0].ComputeHourlyPrice == nil {
@@ -322,7 +326,7 @@ func TestAutoDLQuoteAuthFailureCancelsSiblingsAndStopsSearch(t *testing.T) {
         s.refresh = func(context.Context, cloud.LoginInput) (cloud.Session, error) {
             return cloud.Session{}, &cloud.APIError{Code: "AUTH_FAILED"}
         }
-        plan := cloud.Plan{QuoteLimit: 8, Requirements: cloud.Requirements{GPUCount: 1}}
+        plan := cloud.Plan{QuoteLimit: 8, Requirements: cloud.Requirements{GPUCount: 1, Regions: []string{"west"}}}
         at := time.Now()
         _, err = s.Search(t.Context(), plan, 100, 0)
         var api *cloud.APIError
@@ -346,7 +350,7 @@ func TestAutoDLQuoteTransportFailureUsesOnlyTheSearchBudget(t *testing.T) {
         t.Fatal(err)
     }
     const budget = 6
-    plan := cloud.Plan{QuoteLimit: budget, Requirements: cloud.Requirements{GPUCount: 1}}
+    plan := cloud.Plan{QuoteLimit: budget, Requirements: cloud.Requirements{GPUCount: 1, Regions: []string{"west"}}}
     _, err = p.(cloud.Inventory).Search(t.Context(), plan, 100, 0)
     var api *cloud.APIError
     if !errors.As(err, &api) || api.Code != "TRANSPORT" || !api.Transient || quotes.Load() != budget {

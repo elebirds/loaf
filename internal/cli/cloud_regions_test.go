@@ -114,7 +114,7 @@ func TestRegionMenuDefaultsAreEditableAndNeverOverrideExplicitScope(t *testing.T
         defaulted bool
     }{
         {name: "unset", want: publicIDs, defaulted: true},
-        {name: "explicit-unrestricted", current: []string{}, want: []string{}},
+        {name: "explicit-empty", current: []string{}, want: []string{}},
         {name: "enterprise", current: []string{"west-X"}, want: []string{"west-X"}},
         {name: "exact-subset", current: []string{"west-C"}, want: []string{"west-C"}},
     } {
@@ -244,7 +244,7 @@ func TestRegionWizardDefaultsCanBeKeptOverriddenOrCleared(t *testing.T) {
         {name: "keep-defaults", want: publicIDs},
         {name: "choose-enterprise", answer: "9", want: []string{"west-X"}},
         {name: "clear-defaults", answer: "0", want: []string{}},
-        {name: "keep-explicit-unrestricted", prefill: []string{}, want: []string{}},
+        {name: "keep-explicit-empty", prefill: []string{}, want: []string{}},
         {name: "keep-enterprise-prefill", prefill: []string{"west-X"}, want: []string{"west-X"}},
     } {
         t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +269,7 @@ func TestRegionWizardDefaultsCanBeKeptOverriddenOrCleared(t *testing.T) {
     }
 }
 
-func TestRegionAgentRequestsKeepUnrestrictedAndEnterpriseScopes(t *testing.T) {
+func TestRegionAgentRequestsLeaveDefaultsToProviderAndKeepExplicitRegions(t *testing.T) {
     for _, command := range []string{"search", "acquire"} {
         for _, enterprise := range []bool{false, true} {
             o, base := uxFixture(t)

@@ -136,13 +136,15 @@ func TestCloudAcquireToDurableRunAndPull(t *testing.T) {
                             }},
                         }},
                     }}
+                case strings.HasSuffix(r.URL.Path, "/common"):
+                    result = map[string]any{"region_list": []any{map[string]string{"region_sign": "west-D", "region_name": "West", "visible": "all", "used_for": "all"}}}
                 case strings.HasSuffix(r.URL.Path, "/user/machine/list"):
                     machine := map[string]any{"machine_id": "machine-fixture", "gpu_name": "fixture-GPU", "gpu_idle_num": 1, "payg_price": 1000, "gpu_memory": 24 << 30, "cpu_per_gpu": 8, "mem_per_gpu": 32 << 30, "max_instance_disk_size": 100 << 30, "max_data_disk_expand_size": 500 << 30}
+                    machine["region_sign"] = "west-D"
                     if cloning {
                         machine["chip_corp"] = "nvidia"
                         machine["cpu_arch"] = "x86"
                         machine["highest_cuda_version"] = "13.2"
-                        machine["region_sign"] = "west-D"
                     }
                     result = map[string]any{"list": []any{machine}}
                 case strings.HasSuffix(r.URL.Path, "/clone/payg"):
@@ -499,6 +501,8 @@ func TestCloudAutoDLPoolCloneReplaceReleaseAndNoGPUStart(t *testing.T) {
             writeOK(map[string]string{"token": "mock-v1-token"})
         case r.URL.Path == "/api/v1/user/detail":
             writeOK(map[string]string{"uuid": "principal-v1", "username": "13800000000"})
+        case strings.HasSuffix(r.URL.Path, "/common"):
+            writeOK(map[string]any{"region_list": []any{map[string]string{"region_sign": "west-D", "region_name": "West", "visible": "all", "used_for": "all"}}})
         case strings.HasSuffix(r.URL.Path, "/user/machine/list"):
             // RTX 4090D is cheaper (1.50/hr) than RTX 4090 (2.40/hr); --pool tier order must still pick RTX 4090 first.
             writeOK(map[string]any{"list": []any{

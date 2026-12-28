@@ -2,6 +2,7 @@ package cloud
 
 import (
     "context"
+    "slices"
     "time"
 )
 
@@ -18,7 +19,7 @@ type CatalogItem struct {
     Name       string `json:"name"`
     DataCenter string `json:"data_center,omitempty"`
     // Public reports public visibility/usage for regions; nil means unknown.
-    // It is UI default metadata, not stock or proof of account entitlement.
+    // Public visibility does not establish stock or account entitlement.
     Public           *bool  `json:"public,omitempty"`
     Kind             string `json:"kind,omitempty"`
     Vendor           string `json:"gpu_vendor,omitempty"`
@@ -27,6 +28,17 @@ type CatalogItem struct {
     FrameworkVersion string `json:"framework_version,omitempty"`
     Python           string `json:"python,omitempty"`
     CUDA             string `json:"cuda,omitempty"`
+}
+
+// PublicRegionIDs selects the same region defaults for prompts and live inventory.
+func PublicRegionIDs(items []CatalogItem) []string {
+    var ids []string
+    for _, item := range items {
+        if item.Public != nil && *item.Public && !slices.Contains(ids, item.ID) {
+            ids = append(ids, item.ID)
+        }
+    }
+    return ids
 }
 
 // CatalogPage reports bounded coverage independently of inventory availability.

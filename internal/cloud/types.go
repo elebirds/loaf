@@ -347,6 +347,8 @@ func Failure(err error) error {
             if !api.Unconfirmed {
                 code, message = "NO_STOCK", "cloud_no_stock"
             }
+        case "NO_PUBLIC_REGIONS":
+            message = "cloud_no_public_regions"
         case "INSTANCE_NOT_FOUND":
             code, message = api.Code, "cloud_instance_not_found"
         case "DISK_SIZE_UNAVAILABLE":

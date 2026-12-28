@@ -7,7 +7,9 @@ import (
     "os"
     "path/filepath"
     "reflect"
+    "slices"
     "strings"
+    "syscall"
     "testing"
     "time"
 
@@ -168,6 +170,90 @@ func TestCloudUnknownAcquisitionReturnsReceiptAndExitThree(t *testing.T) {
     code, out, _ = run(t, o, "cloud", "bind", "gpu", "--request", e.Data.ID, "--ready-timeout", "0s", "--json")
     if code != 0 || p.creates != 1 {
         t.Fatal(code, out)
+    }
+}
+
+type fullReceiptStore struct {
+    *local.Store
+    failAt string
+}
+
+func (s *fullReceiptStore) SaveCloudRequest(ctx context.Context, id, created string, data []byte) error {
+    var r cloud.Receipt
+    if err := json.Unmarshal(data, &r); err != nil {
+        return err
+    }
+    if r.Status == s.failAt {
+        return syscall.ENOSPC
+    }
+    return s.Store.SaveCloudRequest(ctx, id, created, data)
+}
+
+func TestCloudInstanceIntentFailureDoesNotAdvertiseRequest(t *testing.T) {
+    o, p, _ := timedCloud(t)
+    defer o.State.Close()
+    o.Cloud.Receipts.Store = &fullReceiptStore{o.State, "intent"}
+    for _, args := range [][]string{{}, {"--after", "2h"}} {
+        code, out, stderr := run(t, o, append([]string{"cloud", "stop", "gpu", "-y", "--json"}, args...)...)
+        result := decodeTestEnvelope(t, out)
+        if code != 1 || stderr != "" || result.Error == nil || result.Error.Reason != "local_state_full" ||
+            result.Context == nil || result.Context.RequestID != "" || p.stops+p.schedules != 0 {
+            t.Fatal(code, out, stderr, p.stops, p.schedules)
+        }
+    }
+}
+
+func TestCloudAcquireRecoveryUsesSavedReceipt(t *testing.T) {
+    for _, status := range []string{"not_created", "intent", "created"} {
+        t.Run(status, func(t *testing.T) {
+            o, p := cloudFixture(t)
+            defer o.State.Close()
+            store := &fullReceiptStore{o.State, status}
+            o.Cloud.Receipts.Store = store
+            args := []string{"cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec", "--cuda-from", "118", "--allow-unquoted", "--yes", "--json"}
+            code, out, stderr := run(t, o, args...)
+            result := decodeTestEnvelope(t, out)
+            if stderr != "" || result.Error == nil || result.Error.Reason != "local_state_full" || result.Context == nil {
+                t.Fatal(code, out, stderr)
+            }
+            id := result.Context.RequestID
+            if status != "created" {
+                if code != 1 || p.creates != 0 || result.Context.Stage != "not_created" {
+                    t.Fatal(code, out, p.creates)
+                }
+                if status == "not_created" {
+                    if id != "" || len(result.NextActions) != 0 {
+                        t.Fatal("advertised an unsaved receipt", out)
+                    }
+                } else if saved, err := o.Cloud.Receipts.Load(id); err != nil || saved.Attempts != 0 || saved.Status != "not_created" {
+                    t.Fatal(saved, err)
+                }
+                return
+            }
+            if code != 3 || result.Error.Code != "CLOUD_UNCONFIRMED" || result.Error.Stage != "save_acquisition" || id == "" || result.Context.InstanceID != "pro-created" || p.creates != 1 {
+                t.Fatal(code, out, p.creates)
+            }
+            if blocked, _, _ := run(t, o, args...); blocked != 3 || p.creates != 1 {
+                t.Fatal("pending acquisition did not block duplicate", blocked, p.creates)
+            }
+            reconcile := []string{"loaf", "cloud", "reconcile", id, "--instance", "pro-created"}
+            bind := []string{"loaf", "cloud", "bind", "--request", id}
+            // If the disk is still full, reconciliation must not suggest binding yet.
+            for i, want := range [][]string{reconcile, reconcile, bind} {
+                if len(result.NextActions) != 1 || result.NextActions[0].RequiresConfirmation || !slices.Equal(result.NextActions[0].Command, want) {
+                    t.Fatal(result.NextActions, want)
+                }
+                code, out, stderr = run(t, o, append(result.NextActions[0].Command[1:], "--json")...)
+                if (i == 0 && code != 3) || (i > 0 && code != 0) || stderr != "" || p.creates != 1 {
+                    t.Fatal(code, out, stderr, p.creates)
+                }
+                store.failAt = ""
+                result = decodeTestEnvelope(t, out)
+            }
+            if saved, err := o.Cloud.Receipts.Load(id); err != nil || saved.Status != "ready" || saved.Instance == nil || saved.Instance.ID != "pro-created" {
+                t.Fatal(saved, err)
+            }
+        })
     }
 }
 

@@ -141,7 +141,9 @@ loaf cloud reconcile REQUEST --instance INSTANCE --json
 
 - AutoDL can return a business error with HTTP 200. Check `error.provider_code` and `error.provider_message` or read the same fields under `data` in the saved receipt. If Loaf reports `CLOUD_UNCONFIRMED`, billing may still have started. Use the original account and product, check `data.complete` and compare instance IDs. A missing instance in one listing cannot prove the order failed.
 - An unresolved order can block another purchase on that account. An uncertain power or release request can block changes to that instance.
-- `created` reserves the alias until binding or release. Continue with `loaf cloud bind --request REQUEST --json`. For an authorized release use the receipt's instance ID, account and product. The old alias may point elsewhere. If someone already released it outside Loaf, `loaf cloud reconcile REQUEST --json` checks whether it still exists.
+- If the first local save fails, `cloud acquire` returns `not_created`, zero attempts and an empty request ID. No order was sent. Resolve the local storage error before trying again.
+- If `error.stage=save_acquisition`, the provider created an instance but the local receipt may still show `intent`. Keep both IDs. After restoring local writes, run the suggested `cloud reconcile REQUEST --instance INSTANCE`. Once saved, continue with the returned bind command. Check any requested shutdown timer separately.
+- A saved `created` receipt reserves the alias until binding or release. Continue with `loaf cloud bind --request REQUEST --json`. For an authorized release use the receipt's instance ID, account and product. The old alias may point elsewhere. If someone already released it outside Loaf, `loaf cloud reconcile REQUEST --json` checks whether it still exists.
 - For a pending disk, power, timer or release operation, use its own `cloud reconcile REQUEST`. Verify the outcome before any further mutation.
 - Use `--no-instance -y` only with authorization after verifying that no instance was created. Never place a replacement order to resolve an ambiguous receipt.
 

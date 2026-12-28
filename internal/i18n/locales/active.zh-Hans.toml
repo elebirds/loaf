@@ -702,6 +702,12 @@ other = "云配置无效，请检查账号、资源条件、镜像、单位和�
 [cloud_failed]
 other = "云操作失败，未自动申请替代实例。"
 
+[cloud_request_not_sent]
+other = "无法保存本地收据，本次请求未发送到平台。"
+
+[cloud_created_not_saved]
+other = "平台已创建实例，但 Loaf 未能保存实例 ID。请先核对原请求，再绑定实例。"
+
 [cloud_unconfirmed]
 other = "云操作结果未确认，实例可能已经创建或开始计费。"
 

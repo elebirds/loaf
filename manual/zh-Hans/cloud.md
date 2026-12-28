@@ -141,7 +141,9 @@ loaf cloud reconcile REQUEST --instance INSTANCE --json
 
 - AutoDL 可能在 HTTP 200 响应中返回业务错误。查看 `error.provider_code` 和 `error.provider_message`，也可在原请求收据的 `data` 中查看同名字段。若 Loaf 报告 `CLOUD_UNCONFIRMED`，仍有可能已开始计费。用原账号和产品查询，检查 `data.complete` 并比对实例 ID。单次列表中没有新实例不足以证明创建失败。
 - 下单结果不明时，同一账号再次下单可能被阻止。电源或释放请求不明时，受影响的是该实例后续的变更。
-- `created` 表示实例已创建，绑定或释放前会保留这个别名。用 `loaf cloud bind --request REQUEST --json` 续连。若已获授权销毁，使用收据上的实例 ID、账号和产品，旧别名可能仍指向其他机器。若已在平台销毁，用 `loaf cloud reconcile REQUEST --json` 核实实例是否仍存在。
+- 如果首次保存本地收据失败，`cloud acquire` 返回 `not_created`、零次尝试和空请求 ID。本次订单未发送，修复本地存储问题后再试。
+- 若 `error.stage=save_acquisition`，平台已创建实例，本地收据可能仍是 `intent`。保留请求和实例两个 ID，恢复本地写入后执行建议的 `cloud reconcile REQUEST --instance INSTANCE`。保存成功后再执行返回的绑定命令。若申请过定时关机，还要单独核实定时器。
+- 已保存的 `created` 收据会为该实例保留别名，直到绑定或释放。用 `loaf cloud bind --request REQUEST --json` 续连。若已获授权销毁，使用收据上的实例 ID、账号和产品，旧别名可能仍指向其他机器。若已在平台销毁，用 `loaf cloud reconcile REQUEST --json` 核实实例是否仍存在。
 - 磁盘、电源、定时或释放操作待确认时，对各自的请求执行 `cloud reconcile REQUEST`，核实后再做变更。
 - 仅在确认没有创建实例并获得授权后使用 `--no-instance -y`。结果不明时切勿重新下单。
 

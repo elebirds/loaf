@@ -138,10 +138,32 @@ func (s Receipts) New(r Receipt) (Receipt, error) {
 
 // A retry has no provider response yet, even if the last attempt was rejected.
 func (s Receipts) beginAttempt(r *Receipt) error {
-    r.Attempts++
-    r.Status = "intent"
-    r.ProviderDiagnostic = ProviderDiagnostic{}
-    return s.Save(*r)
+    next := *r
+    if next.ID == "" {
+        var err error
+        next, err = s.New(next)
+        if err != nil {
+            return err
+        }
+    }
+    next.Attempts++
+    next.Status = "intent"
+    next.ProviderDiagnostic = ProviderDiagnostic{}
+    if err := s.Save(next); err != nil {
+        return fault.Wrap("CLOUD_FAILED", "cloud_request_not_sent", fault.At(err, "local_state"))
+    }
+    *r = next
+    return nil
+}
+
+// The provider's instance ID remains useful even if the local receipt still
+// contains only the intent. Binding requires the saved ID.
+func (s Receipts) saveCreated(r *Receipt, ref *Ref) error {
+    r.Instance, r.Status = ref, "created"
+    if err := s.Save(*r); err != nil {
+        return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_created_not_saved", fault.At(err, "save_acquisition"))
+    }
+    return nil
 }
 
 // Save only the terminal read failure. A later poll must never overwrite

@@ -263,7 +263,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             return err
         }
         if err := s.Receipts.Save(result); err != nil {
-            return err
+            // No request can be looked up yet and no provider mutation was sent.
+            result.ID = ""
+            return fault.Wrap("CLOUD_FAILED", "cloud_request_not_sent", fault.At(err, "local_state"))
         }
         if !hasInventory {
             if err := emitEvent(emit, Event{Type: "allocation_attempt", RequestID: result.ID}); err != nil {
@@ -408,12 +410,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                             ref, err := direct.CreateDirect(window, cand, result.ID, saveOp)
                             result.ProviderDiagnostic = Diagnostic(err)
                             if err == nil {
-                                result.Instance = &ref
-                                result.Status = "created"
-                                if saveErr := s.Receipts.Save(result); saveErr != nil {
-                                    return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", saveErr)
-                                }
-                                return nil
+                                return s.Receipts.saveCreated(&result, &ref)
                             }
                             var api *APIError
                             if errors.As(err, &api) && !api.Unconfirmed {
@@ -476,12 +473,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
                     }
                     result.ProviderDiagnostic = Diagnostic(err)
                     if err == nil {
-                        result.Instance = &ref
-                        result.Status = "created"
-                        if saveErr := s.Receipts.Save(result); saveErr != nil {
-                            return fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", saveErr)
-                        }
-                        return nil
+                        return s.Receipts.saveCreated(&result, &ref)
                     }
                     var api *APIError
                     if errors.As(err, &api) && !api.Unconfirmed {
@@ -603,16 +595,13 @@ func (s *Service) Release(ctx context.Context, b Binding) (Receipt, error) {
             return &APIError{Code: "UNSUPPORTED_CAPABILITY"}
         }
         now := time.Now().UTC()
-        result, err = s.Receipts.New(Receipt{
+        result = Receipt{
             Operation: "release",
             Account:   b.Ref.Account,
             Settings:  b.Settings,
             CreatedAt: now,
             Deadline:  now,
             Instance:  &b.Ref,
-        })
-        if err != nil {
-            return err
         }
         if err := s.Receipts.beginAttempt(&result); err != nil {
             return err
@@ -715,9 +704,7 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
                 if status.Instance == nil {
                     return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
                 }
-                r.Instance = status.Instance
-                r.Status = "created"
-                return s.Receipts.Save(r)
+                return s.Receipts.saveCreated(&r, status.Instance)
             }
             if ref == nil {
                 return invalid()
@@ -748,10 +735,10 @@ func (s *Service) Reconcile(ctx context.Context, id, instance string, noInstance
             if source := r.Plan.Clone; source != nil && (*ref == source.Instance || observed.Region != source.Region) {
                 return fault.New("BAD_CONFIG", "cloud_clone_region", nil)
             }
-            r.Instance = ref
             if r.Operation == "acquire" {
-                r.Status = "created"
-            } else if r.Operation == "schedule" {
+                return s.Receipts.saveCreated(&r, ref)
+            }
+            if r.Operation == "schedule" {
                 if observed.Ref != *ref || !observed.ShutdownKnown {
                     return fault.New("CLOUD_UNCONFIRMED", "cloud_unconfirmed", nil)
                 }

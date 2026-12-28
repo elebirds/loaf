@@ -178,8 +178,10 @@ func (c *invocation) cloudNavigation(path string, data any, err error) error {
         }
     } else if receipt != nil && receipt.Operation == "resize" && receipt.ID != "" && (receipt.Status == "accepted" || receipt.Status == "uncertain" || receipt.Status == "intent") {
         action("reconcile_resize", false, "cloud", "reconcile", receipt.ID)
-    } else if context.RequestID != "" && err != nil {
-        if receipt != nil && receipt.Operation == "acquire" && receipt.Instance != nil && (receipt.Status == "created" || receipt.Status == "ready") {
+    } else if context.RequestID != "" && (err != nil || path == "cloud reconcile" && context.Stage == "created") {
+        if fault.Stage(err) == "save_acquisition" && context.InstanceID != "" {
+            action("reconcile_acquisition", false, "cloud", "reconcile", context.RequestID, "--instance", context.InstanceID)
+        } else if receipt != nil && receipt.Operation == "acquire" && receipt.Instance != nil && (receipt.Status == "created" || receipt.Status == "ready") {
             args := []string{"cloud", "bind", "--request", context.RequestID}
             if receipt.Replace {
                 args = append(args, "--replace")

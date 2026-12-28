@@ -33,13 +33,6 @@ func gpuRunning(current Instance, spec Requirements) bool {
 // applyInstance records one attempt before sending it. A known rejection can be
 // retried only by a caller that explicitly handles that specific rejection.
 func (s *Service) applyInstance(r *Receipt, observeFor time.Duration, send func() error) error {
-    if r.ID == "" {
-        var err error
-        *r, err = s.Receipts.New(*r)
-        if err != nil {
-            return err
-        }
-    }
     r.Deadline = time.Now().UTC().Add(observeFor)
     if err := s.Receipts.beginAttempt(r); err != nil {
         return err

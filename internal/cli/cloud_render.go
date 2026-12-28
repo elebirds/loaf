@@ -361,6 +361,11 @@ func (p *presenter) finishCloud(data any, e *errorView) (bool, error) {
         if p.cloudDeclined {
             title = l.Text("cloud_ui_cancelled")
         }
+    case e != nil && e.Stage == "save_acquisition":
+        title = e.Message
+        body = l.Text("cloud_ui_billing_active")
+    case p.command == "cloud reconcile" && receipt != nil && receipt.Status == "created" && e == nil:
+        title = l.Text("cloud_status_created")
     case receipt != nil && operation == "acquire" && receipt.Shutdown != nil && receipt.Shutdown.Status != "completed" && e != nil:
         title = e.Message
         body = l.Text("cloud_ui_billing_active")

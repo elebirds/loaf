@@ -702,6 +702,12 @@ other = "Invalid cloud settings. Check the account, resource conditions, image, 
 [cloud_failed]
 other = "The cloud operation failed. No replacement resource was requested automatically."
 
+[cloud_request_not_sent]
+other = "Loaf could not save the receipt. This request was not sent to the provider."
+
+[cloud_created_not_saved]
+other = "The provider created the instance, but Loaf could not save its ID. Reconcile the original request before binding."
+
 [cloud_unconfirmed]
 other = "The cloud operation is unconfirmed. A resource may exist or billing may have started."
 

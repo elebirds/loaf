@@ -3,6 +3,18 @@ package fault
 
 import "fmt"
 
+// LocalSchemaMismatch survives the different operation errors wrapping a
+// local project lookup and a cloud receipt lookup.
+type LocalSchemaMismatch struct {
+    Path             string
+    Actual, Expected int
+    Development      bool
+}
+
+func (e *LocalSchemaMismatch) Error() string {
+    return fmt.Sprintf("unsupported local state schema %d (expected %d)", e.Actual, e.Expected)
+}
+
 // Error carries a stable code, message identifier, and safe template parameters.
 type Error struct {
     Code    string

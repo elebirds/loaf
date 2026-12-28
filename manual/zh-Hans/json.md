@@ -19,6 +19,12 @@
 
 按 `error.code` 和 `error.stage` 判断分支。消息、提示和详情可能随语言变化。允许出现新字段或省略可选值。`next_actions[].command` 是以 `loaf` 开头的参数数组，直接按数组传参，保留每个参数的边界。执行前检查 `requires_confirmation` 和现有授权，建议命令本身不代表已获许可。
 
+本地数据库被占用、确认空间不足和访问超时分别返回 `STATE_BUSY`、`STATE_FULL` 和 `STATE_TIMEOUT`。遇到 `STATE_IO` 时，请检查剩余磁盘空间以及数据库和所在目录的写入权限。即使只执行查询，SQLite 也可能需要创建或更新 WAL 和 SHM 文件。
+
+云收据写入失败时，云操作可能保留自己的错误码。查看 `error.reason` 中的 `local_state_busy`、`local_state_full`、`local_state_timeout`、`local_state_io` 或 `local_state_readonly`。保留已确认的结果，[按原 ID 恢复](cloud.md#核对原请求)。
+
+若 `error.reason=local_schema_mismatch`，`error.location.file` 指向本地数据库，`actual_version` 和 `expected_version` 分别用字符串表示实际和要求的数据库结构版本。清空本地历史前先读[升级说明](upgrading.md)。
+
 遇到 [`PROJECT_MISMATCH`](troubleshooting.md#project_mismatch) 时还要看 `data.reason` 和 `data.submission`。只有提交进程可以确认 `NOT_SUBMITTED`，查询报错不能证明可以安全重提。
 
 ## 根据帮助组装命令

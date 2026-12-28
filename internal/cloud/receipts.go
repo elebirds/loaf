@@ -180,7 +180,7 @@ func (s Receipts) Save(r Receipt) error {
     defer closeStore()
     ctx := context.Background()
     if err := store.SaveCloudRequest(ctx, r.ID, r.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), data); err != nil {
-        return err
+        return db.Failure(err)
     }
     if isSettledReceiptStatus(r.Status) {
         _ = pruneSettled(ctx, store)
@@ -216,7 +216,7 @@ func (s Receipts) Load(id string) (Receipt, error) {
     defer closeStore()
     data, err := store.LoadCloudRequest(context.Background(), id)
     if err != nil {
-        return Receipt{}, fault.Wrap("BAD_CONFIG", "cloud_receipt", err)
+        return Receipt{}, db.Failure(fault.Wrap("BAD_CONFIG", "cloud_receipt", err))
     }
     r, err := decodeReceipt(data)
     if err == nil && r.ID != id {
@@ -232,7 +232,7 @@ func (s Receipts) List() ([]Receipt, error) {
     defer closeStore()
     data, err := store.ListCloudRequests(context.Background(), receiptListLimit+1)
     if err != nil {
-        return nil, err
+        return nil, db.Failure(err)
     }
     if len(data) > receiptListLimit {
         return nil, fault.Wrap("BAD_CONFIG", "cloud_receipt", errReceiptLimit)

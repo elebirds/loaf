@@ -31,6 +31,8 @@ A preview is offline. Remove `--dry-run` and add `-y` only for an authorized ord
 
 ## Recover the original operation
 
+For `error.reason=local_schema_mismatch`, check receipts with the original client before any [local reset](../../manual/en/upgrading.md). An empty database cannot rule out an earlier order.
+
 Save request and instance IDs, including on failure. On exit 3 or `CLOUD_UNCONFIRMED` inspect `loaf cloud requests REQUEST --json`. Use `error.blocking_request_id` when present.
 
 For AutoDL, read `provider_code` and `provider_message` in the error or receipt for the platform's explanation. An acquisition receipt with `status=not_created` and `attempts=0` can explain a failed inventory or price lookup. Provider messages may contain sensitive text. Base recovery on Loaf's `error.code` and verified instance state. For an uncertain AutoDL order, check the original account and product with the suggested `cloud list` command and `--json`. Check `data.complete` and compare instance IDs. If you identify the instance, use `cloud reconcile REQUEST --instance INSTANCE`. Never repeat a purchase or declare `--no-instance` without verification and permission.

@@ -3,12 +3,14 @@ package cli
 import (
     "bytes"
     "context"
+    "database/sql"
     "encoding/json"
     "errors"
     "os"
     "path/filepath"
     "regexp"
     "slices"
+    "strconv"
     "strings"
     "testing"
 
@@ -16,9 +18,89 @@ import (
     "github.com/elebirds/loaf/internal/client"
     "github.com/elebirds/loaf/internal/cloud"
     "github.com/elebirds/loaf/internal/config"
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/i18n"
     "github.com/elebirds/loaf/internal/ssh"
+    "github.com/elebirds/loaf/internal/state/db"
+    "github.com/elebirds/loaf/internal/wire"
 )
+
+func TestLocalSchemaUpgradeGuidance(t *testing.T) {
+    original := wire.Version
+    defer func() { wire.Version = original }()
+    wire.Version = "v0.3.0"
+    o, provider := cloudFixture(t)
+    defer o.State.Close()
+    database, release, err := o.State.Open(t.Context(), true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    _, err = database.Exec("PRAGMA user_version=4")
+    release()
+    if err != nil {
+        t.Fatal(err)
+    }
+    for _, tc := range []struct {
+        args []string
+        exit int
+        code string
+    }{
+        {[]string{"status"}, 2, "BAD_CONFIG"},
+        {[]string{"machine", "list"}, 2, "BAD_CONFIG"},
+        {[]string{"run", "--dry-run", "--", "true"}, 2, "BAD_CONFIG"},
+        {[]string{"cloud", "requests"}, 1, "OPERATION_FAILED"},
+        {[]string{"cloud", "requests", "c_0123456789abcdef01234567"}, 2, "BAD_CONFIG"},
+        {[]string{"cloud", "acquire", "gpu", "--image", "image-fixture", "--gpu-spec", "spec", "--cuda-from", "118", "--allow-unquoted", "--yes"}, 1, "CLOUD_FAILED"},
+    } {
+        code, out, stderr := run(t, o, append([]string{"--json"}, tc.args...)...)
+        e := decodeTestEnvelope(t, out).Error
+        if code != tc.exit || stderr != "" || e == nil || e.Code != tc.code || e.Reason != "local_schema_mismatch" ||
+            e.Location == nil || e.Location.File != o.State.Path || e.ActualVersion != "4" || e.ExpectedVersion != strconv.Itoa(db.SchemaVersion) || e.Hint == "" || provider.creates != 0 {
+            t.Fatal(tc.args, code, out, stderr, provider.creates)
+        }
+    }
+    for lang, want := range map[string]string{"en": "backup", "zh-Hans": "备份"} {
+        code, _, stderr := run(t, o, "--lang", lang, "status")
+        if code != 2 || !strings.Contains(stderr, o.State.Path) || !strings.Contains(stderr, want) {
+            t.Fatal(lang, code, stderr)
+        }
+    }
+    // A stable database moved into the development directory is still stable.
+    if err := o.State.Close(); err != nil {
+        t.Fatal(err)
+    }
+    other, err := sql.Open("sqlite", o.State.Path)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer other.Close()
+    if _, err := other.Exec("UPDATE meta SET series='stable-v1'"); err != nil {
+        t.Fatal(err)
+    }
+    code, out, _ := run(t, o, "status", "--json")
+    e := decodeTestEnvelope(t, out).Error
+    if code != 2 || e == nil || e.Reason != "local_schema_mismatch" || strings.Contains(e.Hint, "backup") {
+        t.Fatal(code, out)
+    }
+}
+
+func TestLocalSchemaResetIsLimitedToOlderDevelopmentData(t *testing.T) {
+    l, _ := i18n.New("en", nil)
+    p := presenter{locale: l}
+    for _, mismatch := range []*fault.LocalSchemaMismatch{
+        {Actual: 4, Expected: 7},
+        {Actual: 99, Expected: 7, Development: true},
+    } {
+        if e := p.error(mismatch); e.Hint != l.Text("local_schema_client_hint") {
+            t.Fatal(e)
+        }
+    }
+    err := fault.Wrap("CLOUD_UNCONFIRMED", "cloud_unconfirmed", &fault.LocalSchemaMismatch{Actual: 4, Expected: 7, Development: true})
+    err.Hint = "cloud_reconcile_hint"
+    if e := p.error(err); e.Hint != l.Text(err.Hint) {
+        t.Fatal(e)
+    }
+}
 
 func TestConnectionWorkflowJSON(t *testing.T) {
     o := fixture(t)

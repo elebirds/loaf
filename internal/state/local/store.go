@@ -89,6 +89,7 @@ func stateError(err error) error {
     if err == nil {
         return nil
     }
+    err = db.Failure(err)
     var f *fault.Error
     if errors.As(err, &f) {
         return err

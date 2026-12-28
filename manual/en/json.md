@@ -19,6 +19,12 @@ Use `loaf help run --json` to discover the installed flags, types and examples. 
 
 Branch on `error.code` and `error.stage`. Messages, hints and details may be localized. Allow extra fields and missing optional values. Pass `next_actions[].command` directly as argv, including the leading `loaf`. Check `requires_confirmation` and authority before acting. Suggestions never grant permission.
 
+Local database contention, confirmed lack of space and timeouts return `STATE_BUSY`, `STATE_FULL` and `STATE_TIMEOUT` respectively. For `STATE_IO` check free space and write permissions on the database and its directory. SQLite can require WAL and SHM files even for a query.
+
+Cloud operations can retain their own error code when a receipt write fails. Check `error.reason` for `local_state_busy`, `local_state_full`, `local_state_timeout`, `local_state_io` or `local_state_readonly`. Preserve any confirmed outcome and [recover by ID](cloud.md#recover-the-same-request).
+
+For `error.reason=local_schema_mismatch`, `error.location.file` identifies the local database. `actual_version` and `expected_version` are schema numbers encoded as strings. Follow the [upgrade instructions](upgrading.md) before resetting local history.
+
 For [`PROJECT_MISMATCH`](troubleshooting.md#project_mismatch), check `data.reason` and `data.submission` too. Only the submitting process can confirm `NOT_SUBMITTED`. An observation error cannot establish that a retry is safe.
 
 ## Build a command from help

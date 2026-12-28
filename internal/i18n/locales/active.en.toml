@@ -56,6 +56,22 @@ other = "Maximum runtime must be a duration between 0s and 168h; use 0s for no l
 other = "Log tail must be between 0 and 10000 lines."
 [run_state]
 other = "Cannot read or save the local run locator. Check state file permissions and format."
+[local_state_busy]
+other = "The local database is busy. Wait for the writer to finish, then check any existing run or request ID before retrying."
+[local_state_full]
+other = "The local database ran out of disk space. Free space and check any existing run or request ID before retrying."
+[local_state_io]
+other = "Local database I/O failed. Check free disk space and write access to the database and its directory."
+[local_state_readonly]
+other = "The local database or its directory is read-only. SQLite may need to create or update WAL and SHM files even for a query."
+[local_state_timeout]
+other = "Local database access timed out. Check any existing run or request ID before retrying."
+[local_schema_mismatch]
+other = "The local database {{.Path}} uses schema {{.Actual}}. This Loaf build requires schema {{.Expected}}."
+[local_schema_reset_hint]
+other = "0.x and prerelease builds do not guarantee database compatibility. Check unfinished runs and cloud requests with the old client. To reset local history, close Loaf and move the entire database directory aside as a backup. The next write creates an empty database."
+[local_schema_client_hint]
+other = "Keep the database intact and use a Loaf client that supports its schema."
 [run_sync_retry]
 other = "Fix the sync problem before submitting a new run."
 [add_short]

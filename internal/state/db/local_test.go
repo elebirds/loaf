@@ -5,12 +5,66 @@ import (
     "errors"
     "os"
     "path/filepath"
+    "syscall"
     "testing"
     "time"
 
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/filelock"
     "github.com/elebirds/loaf/internal/privatefs"
 )
+
+func TestEmptyFileAfterFailedInitialization(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "private", "state.db")
+    if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
+        t.Fatal(err)
+    }
+    if err := privatefs.WriteFileAtomic(path, nil); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := Open(t.Context(), path, false); !os.IsNotExist(err) {
+        t.Fatalf("empty store should read like absent state: %v", err)
+    }
+    if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+        t.Fatal("read initialized or removed the empty file", err)
+    }
+    for _, suffix := range []string{"-wal", "-journal"} {
+        if err := privatefs.WriteFileAtomic(path+suffix, []byte("pending")); err != nil {
+            t.Fatal(err)
+        }
+        for _, write := range []bool{false, true} {
+            if db, err := Open(t.Context(), path, write); err == nil || os.IsNotExist(err) {
+                if db != nil {
+                    db.Close()
+                }
+                t.Fatal("ignored journal", suffix, write, err)
+            }
+            if got, err := os.ReadFile(path + suffix); err != nil || string(got) != "pending" {
+                t.Fatal("modified journal", suffix, write, err)
+            }
+        }
+        if err := os.Remove(path + suffix); err != nil {
+            t.Fatal(err)
+        }
+    }
+    database, err := Open(t.Context(), path, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+    database.Close()
+}
+
+func TestLocalFailureClassification(t *testing.T) {
+    for cause, code := range map[error]string{
+        syscall.ENOSPC: "STATE_FULL", syscall.EROFS: "STATE_IO", syscall.EIO: "STATE_IO",
+        filelock.ErrBusy: "STATE_BUSY", context.DeadlineExceeded: "STATE_TIMEOUT",
+    } {
+        err := Failure(&os.PathError{Op: "write", Err: cause})
+        if f, ok := errors.AsType[*fault.Error](err); !ok || f.Code != code || !errors.Is(err, cause) {
+            t.Fatal(err)
+        }
+    }
+}
 
 func TestInitializedDatabaseDoesNotSerializeConnectionSetup(t *testing.T) {
     path := filepath.Join(t.TempDir(), "private", "state.db")
@@ -98,7 +152,9 @@ func TestReaderWaitsForInProgressSchemaInitialization(t *testing.T) {
     writer.Close()
     // Reader may wake before or after writer finishes; verify a fresh read-only open
     // racing directly against writer initialization never sees schema version 0.
-    _ = <-done
+    if err := <-done; err != nil && !os.IsNotExist(err) {
+        t.Fatal(err)
+    }
 
     fresh := filepath.Join(t.TempDir(), "private", "race.db")
     errs := make(chan error, 8)

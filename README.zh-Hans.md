@@ -103,7 +103,7 @@ loaf run --target lab --priority 0 --job-key baseline --json -- python3 train.py
 
 ## 文档
 
-0.x 期间命令和 JSON 可能直接变更。替换仍在管理任务的旧程序前，请先读[升级说明](manual/zh-Hans/upgrading.md)。
+0.x 期间命令、JSON 和本地数据库结构都可能变更。替换仍在管理任务的旧程序或清空本地历史前，请先读[升级说明](manual/zh-Hans/upgrading.md)。
 
 | 想做什么 | 去哪里看 |
 | --- | --- |

@@ -103,7 +103,7 @@ Evaluate a checkpoint from another checkout without downloading it. Use [`loaf p
 
 ## Documentation
 
-Commands and JSON can change during 0.x. Before replacing a client that still manages active work, read [upgrading](manual/en/upgrading.md).
+Commands, JSON and the local database schema can change during 0.x. Read [upgrading](manual/en/upgrading.md) before replacing a client that manages active work or resetting local history.
 
 | I want to… | Start here |
 | --- | --- |

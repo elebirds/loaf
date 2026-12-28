@@ -56,6 +56,22 @@ other = "运行时限必须在 0s 到 168h 之间；0s 表示不限时。"
 other = "日志尾部行数必须在 0 到 10000 之间。"
 [run_state]
 other = "无法读取或保存本地任务位置，请检查状态文件的权限和格式。"
+[local_state_busy]
+other = "本地数据库正被占用。请等待写入结束，如已有任务或请求 ID，请先按原 ID 核实再决定是否重试。"
+[local_state_full]
+other = "本地数据库所在磁盘空间不足。请先腾出空间，如已有任务或请求 ID，请先按原 ID 核实再决定是否重试。"
+[local_state_io]
+other = "本地数据库读写失败。请检查磁盘剩余空间，以及数据库文件和所在目录的写入权限。"
+[local_state_readonly]
+other = "本地数据库或所在目录为只读。即使只执行查询，SQLite 也可能需要创建或更新 WAL 和 SHM 文件。"
+[local_state_timeout]
+other = "访问本地数据库超时。如已有任务或请求 ID，请先按原 ID 核实再决定是否重试。"
+[local_schema_mismatch]
+other = "本地数据库 {{.Path}} 的结构版本为 {{.Actual}}，当前 Loaf 需要版本 {{.Expected}}。"
+[local_schema_reset_hint]
+other = "0.x 和预发布版不保证数据库兼容。请先用旧版核实未完成的任务和云请求。要清空本地历史，请退出 Loaf，将数据库所在目录整体移走备份。下次写入会创建空库。"
+[local_schema_client_hint]
+other = "请保留原数据库，使用支持该数据库结构的 Loaf 版本。"
 [run_sync_retry]
 other = "解决同步问题后再提交新任务。"
 [add_short]

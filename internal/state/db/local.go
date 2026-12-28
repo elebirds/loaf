@@ -5,23 +5,49 @@ import (
     "context"
     "database/sql"
     "errors"
-    "fmt"
     "net/url"
     "os"
     "path/filepath"
     "runtime"
     "sync"
+    "syscall"
     "time"
 
+    "github.com/elebirds/loaf/internal/fault"
     "github.com/elebirds/loaf/internal/filelock"
     "github.com/elebirds/loaf/internal/localpath"
     "github.com/elebirds/loaf/internal/privatefs"
     "github.com/elebirds/loaf/internal/wire"
     "modernc.org/sqlite"
+    "modernc.org/sqlite/lib"
 )
 
 const applicationID = 0x4c4f4146
 const SchemaVersion = 7
+
+// Failure distinguishes temporary local storage failures from bad settings.
+// SQLite's low byte is the primary result code, including for extended errors.
+func Failure(err error) error {
+    var code int
+    if se, ok := errors.AsType[*sqlite.Error](err); ok {
+        code = se.Code() & 0xff
+    }
+    switch {
+    case code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED || errors.Is(err, filelock.ErrBusy):
+        return fault.Wrap("STATE_BUSY", "local_state_busy", err)
+    case code == sqlite3.SQLITE_FULL || errors.Is(err, syscall.ENOSPC):
+        return fault.Wrap("STATE_FULL", "local_state_full", err)
+    case code == sqlite3.SQLITE_READONLY || errors.Is(err, syscall.EROFS):
+        return fault.Wrap("STATE_IO", "local_state_readonly", err)
+    case code == sqlite3.SQLITE_IOERR || errors.Is(err, syscall.EIO):
+        // Failure to grow a WAL's shared memory file can mean disk full,
+        // but SQLITE_IOERR_SHMSIZE alone does not prove the cause.
+        return fault.Wrap("STATE_IO", "local_state_io", err)
+    case errors.Is(err, context.DeadlineExceeded):
+        return fault.Wrap("STATE_TIMEOUT", "local_state_timeout", err)
+    }
+    return err
+}
 
 const localSchema = `
 CREATE TABLE meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), series TEXT NOT NULL);
@@ -118,24 +144,23 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     if err := privatefs.Check(filepath.Dir(path), true); err != nil {
         return nil, err
     }
-    created := false
-    initializationLocked := false
-    var unlockInit func()
+    var initLock *os.File
     defer func() {
-        if unlockInit != nil {
-            unlockInit()
+        if initLock != nil {
+            _ = initLock.Close()
         }
     }()
+    created := false
     info, err := os.Lstat(path)
-    if os.IsNotExist(err) && write {
-        unlock, lockErr := lockInitialization(ctx, path+".init.lock")
-        if lockErr != nil {
-            return nil, lockErr
+    if (write && os.IsNotExist(err)) || (err == nil && info.Size() == 0) {
+        // A failed first write can leave a zero-byte file. Wait for the
+        // initializer before deciding whether it is still empty.
+        initLock, err = lockInitialization(ctx, path, write)
+        if err != nil {
+            return nil, err
         }
-        unlockInit = unlock
-        initializationLocked = true
         info, err = os.Lstat(path)
-        if os.IsNotExist(err) {
+        if os.IsNotExist(err) && write {
             file, createErr := privatefs.Create(path)
             if createErr == nil {
                 created = true
@@ -162,6 +187,21 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
             return nil, err
         }
     }
+    if info.Size() == 0 {
+        // Check before opening SQLite, which can discard a detached journal.
+        for _, suffix := range []string{"-wal", "-journal"} {
+            journal, err := os.Lstat(path + suffix)
+            if err == nil && journal.Size() != 0 {
+                return nil, errors.New("empty state database has journal data")
+            }
+            if err != nil && !os.IsNotExist(err) {
+                return nil, err
+            }
+        }
+        if !write {
+            return nil, os.ErrNotExist
+        }
+    }
     uri := localpath.FileURL(path)
     q := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(2000)", "foreign_keys(1)"}, "_txlock": {"immediate"}}
     if write {
@@ -184,26 +224,14 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     if err = readSchema(); err != nil {
         return fail(err)
     }
-    if write && version == 0 && app == 0 && !initializationLocked {
-        unlock, err := lockInitialization(ctx, path+".init.lock")
+    if version == 0 && app == 0 && initLock == nil {
+        // A concurrent initializer may already have written the SQLite header.
+        initLock, err = lockInitialization(ctx, path, write)
         if err != nil {
             return fail(err)
         }
-        unlockInit = unlock
-        initializationLocked = true
         if err = readSchema(); err != nil {
             return fail(err)
-        }
-    } else if !write && version == 0 && app == 0 {
-        if lockInfo, statErr := os.Lstat(path + ".init.lock"); statErr == nil && lockInfo.Mode().IsRegular() {
-            unlock, lockErr := lockInitialization(ctx, path+".init.lock")
-            if lockErr != nil {
-                return fail(lockErr)
-            }
-            unlock()
-            if err = readSchema(); err != nil {
-                return fail(err)
-            }
         }
     }
     if write && version == 0 && app == 0 {
@@ -237,12 +265,23 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
             return fail(err)
         }
     }
-    if version != SchemaVersion || app != applicationID {
-        return fail(fmt.Errorf("unsupported state schema: %d", version))
+    if app != applicationID {
+        return fail(errors.New("invalid state application ID"))
     }
     var series string
-    if err = database.QueryRowContext(ctx, "SELECT series FROM meta WHERE singleton=1").Scan(&series); err != nil {
-        return fail(errors.New("invalid state compatibility series"))
+    err = database.QueryRowContext(ctx, "SELECT series FROM meta WHERE singleton=1").Scan(&series)
+    if version != SchemaVersion {
+        // Read the RC's series marker only to decide whether a reset hint is safe.
+        if version == 4 && err != nil {
+            err = database.QueryRowContext(ctx, "SELECT series FROM compatibility WHERE singleton=1").Scan(&series)
+        }
+        return fail(&fault.LocalSchemaMismatch{
+            Path: path, Actual: version, Expected: SchemaVersion,
+            Development: err == nil && series == "development" && !wire.StableV1(wire.Version),
+        })
+    }
+    if err != nil {
+        return fail(err)
     }
     if series != wire.StateSeries(wire.Version) {
         return fail(errors.New("unsupported state compatibility series: " + series))
@@ -253,12 +292,11 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
             return fail(err)
         }
         if journal != "wal" {
-            if !initializationLocked {
-                unlock, err := lockInitialization(ctx, path+".init.lock")
+            if initLock == nil {
+                initLock, err = lockInitialization(ctx, path, write)
                 if err != nil {
                     return fail(err)
                 }
-                defer unlock()
             }
             if err = database.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
                 return fail(err)
@@ -296,10 +334,15 @@ func Open(ctx context.Context, path string, write bool) (*sql.DB, error) {
     return database, nil
 }
 
-func lockInitialization(ctx context.Context, path string) (func(), error) {
-    file, err := filelock.Acquire(ctx, path, 2*time.Second)
-    if err != nil {
-        return nil, err
+func lockInitialization(ctx context.Context, path string, write bool) (*os.File, error) {
+    name := path + ".init.lock"
+    if !write {
+        // Readers can wait for a writer, but must not create a lock file.
+        if _, err := os.Lstat(name); os.IsNotExist(err) {
+            return nil, nil
+        } else if err != nil {
+            return nil, err
+        }
     }
-    return func() { _ = file.Close() }, nil
+    return filelock.Acquire(ctx, name, 2*time.Second)
 }

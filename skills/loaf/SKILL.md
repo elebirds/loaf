@@ -34,6 +34,8 @@ Read `data` even on errors. Exit 0 means the CLI operation worked. Check `data.s
 
 | Result | Action |
 | --- | --- |
+| `error.reason=local_schema_mismatch` | Keep the original state for run IDs and job keys. Check [upgrading](../../manual/en/upgrading.md) before any authorized reset. |
+| `STATE_BUSY`, `STATE_FULL`, `STATE_TIMEOUT` or `STATE_IO` | Wait for the writer or check disk space and directory permissions. Keep any confirmed outcome and check the original ID before considering a new submission. |
 | `succeeded` | Check `data.pull.destination` and `data.pull.missing_paths`. If retrieval failed, retry only `loaf pull ID --json` and read `data.destination`. Reuse any original `--into` parent. Keep custom destinations outside source sync. |
 | `SYNC_TOO_LARGE` | For source sync, inspect `loaf push --dry-run --allow-large --json` and exclude large inputs. For an upload, preview that upload with `--dry-run --allow-large`. |
 | `failed`, `lost` or `stopped` | Report `reason`, `exit_code` and available `log_tail`. Use `loaf logs ID --json` for more. |

@@ -12,11 +12,13 @@
     "phase": "command",
     "created_at": "2026-01-01T00:00:00Z",
     "exit_code": 0,
-    "state_error": "BAD_CONFIG"
+    "state_error": "STATE_BUSY"
   },
   "error": {
-    "code": "BAD_CONFIG",
-    "message": "Cannot read or save the local run locator. Check state file permissions and format.",
+    "code": "STATE_BUSY",
+    "failure_kind": "local_state",
+    "reason": "local_state_busy",
+    "message": "The local database is busy. Wait for the writer to finish, then check any existing run or request ID before retrying.",
     "stage": "local_state"
   }
 }

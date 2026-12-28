@@ -8,6 +8,7 @@ import (
     "fmt"
     "io"
     "runtime/debug"
+    "strconv"
     "strings"
 
     "github.com/elebirds/loaf/internal/cli/prompt"
@@ -256,6 +257,43 @@ func (p *presenter) error(err error) *errorView {
         view.Hint = p.locale.Text(f.Hint, parameters)
     }
     view.Detail, _ = f.Params["Detail"].(string)
+    // A receipt save can fail inside a cloud operation. Keep its original
+    // outcome and exit code while explaining the local failure separately.
+    state := f
+    if f.Code == "CLOUD_FAILED" || f.Code == "CLOUD_UNCONFIRMED" {
+        if cause, ok := errors.AsType[*fault.Error](f.Cause); ok {
+            state = cause
+        }
+    }
+    switch state.Code {
+    case "STATE_BUSY", "STATE_FULL", "STATE_IO", "STATE_TIMEOUT":
+        view.Reason = state.Message
+        if view.Stage == "" {
+            view.Stage = "local_state"
+        }
+        if state != f {
+            view.Detail = p.locale.Text(state.Message)
+        }
+    }
+    if view.Stage == "local_state" || view.Stage == "save_acquisition" {
+        view.FailureKind = "local_state"
+    }
+    // An unconfirmed mutation still needs its original recovery instructions.
+    if schema, ok := errors.AsType[*fault.LocalSchemaMismatch](err); ok && exitCode(view) != 3 {
+        view.Reason = "local_schema_mismatch"
+        view.ActualVersion = strconv.Itoa(schema.Actual)
+        view.ExpectedVersion = strconv.Itoa(schema.Expected)
+        view.Message = p.locale.Text("local_schema_mismatch", map[string]any{
+            "Path": schema.Path, "Actual": schema.Actual, "Expected": schema.Expected,
+        })
+        if p.json {
+            view.Location = &fault.Location{File: schema.Path}
+        }
+        view.Hint = p.locale.Text("local_schema_client_hint")
+        if schema.Development && schema.Actual > 0 && schema.Actual < schema.Expected {
+            view.Hint = p.locale.Text("local_schema_reset_hint")
+        }
+    }
     return view
 }
 

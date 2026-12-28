@@ -71,7 +71,8 @@ func (s Service) remember(ctx context.Context, ref task.RunRef, v View, queryErr
     if next.Last == nil && next.Failure == nil {
         return nil
     }
-    saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+    // Leave time for SQLite's two-second busy timeout to report contention.
+    saved, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
     defer cancel()
     return s.Observations.SaveRunObservation(saved, ref.ProjectID, ref.ID, next)
 }

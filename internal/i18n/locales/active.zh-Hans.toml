@@ -722,6 +722,9 @@ other = "请求 {{.ID}} 尚未确认，或其已创建实例仍需接入。"
 [cloud_busy]
 other = "另一个云操作正在使用此账号或机器别名，请等待其完成。"
 
+[cloud_diagnostic_save_failed]
+other = "平台查询失败，Loaf 也未能将错误信息保存到本地。本次未下单。"
+
 [cloud_receipt]
 other = "无法读取云操作凭据或其格式不受支持，原文件未修改。"
 

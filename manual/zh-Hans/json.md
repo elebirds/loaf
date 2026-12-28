@@ -81,9 +81,9 @@
 
 云操作可在顶层 `context` 提供账号、产品、阶段、请求和实例 ID。为 acquire、bind、start、stop 添加 `--progress=json --json` 时，进度写入 **stderr**，以 stdout 的最终响应做决定。
 
-按 `error.code` 和 `next_actions` 决定如何恢复。AutoDL 返回的原始错误码、消息和 HTTP 状态分别见 `error.provider_code`、`error.provider_message` 和 `error.http_status`。平台未提供错误码时，`error.provider_code` 可能是 Loaf 的分类，例如 `TRANSPORT`。
+按 `error.code` 和 `next_actions` 决定如何恢复。AutoDL 返回的原始错误码、消息和 HTTP 状态分别见 `error.provider_code`、`error.provider_message` 和 `error.http_status`。数字错误码按原值以字符串返回。平台未提供错误码时，`error.provider_code` 可能是 Loaf 的分类，例如 `TRANSPORT`。
 
-`cloud requests ID --json` 的 `data` 保留最后一次尝试收到的平台错误字段。消息原样保存，可能含敏感信息，分享前请先检查。Loaf 不保存完整响应体或响应头，也不会把这些诊断信息发到 Webhook。
+`cloud requests ID --json` 的 `data` 保留最后一次尝试收到的平台错误字段。首次尝试下单前若查库存或询价失败，收据会保存该错误，状态为 `not_created`，`attempts=0`。后续轮询不会覆盖已有的下单回执。消息原样保存，可能含敏感信息，分享前请先检查。Loaf 不保存完整响应体或响应头，也不会把这些诊断信息发到 Webhook。
 
 | 命令 | 在 `data` 中查看 |
 | --- | --- |

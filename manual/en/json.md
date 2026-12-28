@@ -80,9 +80,9 @@ Read one versioned object per line and inspect `data.type` through `end` or `err
 
 Cloud operations can include top-level `context` with account, product, stage, request and instance IDs. `--progress=json --json` on acquire, bind, start or stop sends progress to **stderr**. Use the final stdout result for decisions.
 
-Use `error.code` and `next_actions` for recovery. For AutoDL, `error.provider_code`, `error.provider_message` and `error.http_status` report the original code, message and HTTP status when available. Without a platform code, `error.provider_code` can contain a Loaf classification such as `TRANSPORT`.
+Use `error.code` and `next_actions` for recovery. For AutoDL, `error.provider_code`, `error.provider_message` and `error.http_status` report the original code, message and HTTP status when available. Numeric codes are reported as exact strings. Without a platform code, `error.provider_code` can contain a Loaf classification such as `TRANSPORT`.
 
-`cloud requests ID --json` returns the last attempt’s provider fields under `data`. Messages are unredacted and may contain sensitive text. Review them before sharing. Loaf omits response bodies and headers and keeps these diagnostics out of webhooks.
+`cloud requests ID --json` returns the last attempt’s provider fields under `data`. If inventory or pricing fails before the first order attempt, the receipt keeps that error with `status=not_created` and `attempts=0`. A later poll cannot replace a recorded order response. Messages are unredacted and may contain sensitive text. Review them before sharing. Loaf omits response bodies and headers and keeps these diagnostics out of webhooks.
 
 | Command | Where to look in `data` |
 | --- | --- |

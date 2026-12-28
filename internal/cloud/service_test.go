@@ -527,7 +527,7 @@ func TestUncertainAcquisitionDoesNotPreventStoppingExistingInstance(t *testing.T
 
 func TestAcquireReadFailureDoesNotBecomeNoMatch(t *testing.T) {
     p := &fakeStock{fakeProvider: &fakeProvider{}, search: func(int) (InventoryPage, error) {
-        return InventoryPage{}, &APIError{Code: "INVALID_RESPONSE", Transient: true, RawCode: "Busy", HTTPStatus: 503}
+        return InventoryPage{}, &APIError{Code: "INVALID_RESPONSE", Transient: true, RawCode: "Busy", RawMessage: "请稍后重试", HTTPStatus: 503}
     }}
     s, in := serviceFixture(t, p)
     s.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
@@ -537,6 +537,47 @@ func TestAcquireReadFailureDoesNotBecomeNoMatch(t *testing.T) {
         if errorCode(err) != "CLOUD_FAILED" || Diagnostic(err).ProviderCode != "Busy" || r.Attempts != 0 || p.creates != 0 {
             t.Fatal(r, err, p.creates)
         }
+        saved, loadErr := s.Receipts.Load(r.ID)
+        if loadErr != nil || saved.Status != "not_created" || saved.Attempts != 0 || saved.ProviderDiagnostic != Diagnostic(err) || r.ProviderDiagnostic != Diagnostic(err) {
+            t.Fatal(saved, loadErr, err)
+        }
+    }
+}
+
+func TestAcquireLaterReadFailureKeepsOrderDiagnostic(t *testing.T) {
+    p := &fakeStock{fakeProvider: &fakeProvider{}}
+    s, in := serviceFixture(t, p)
+    in.Plan.WaitTimeout = "1m"
+    s.Wait = func(context.Context, time.Duration) error { return nil }
+    p.create = func() (Ref, error) {
+        p.search = func(int) (InventoryPage, error) {
+            return InventoryPage{}, &APIError{Code: "InvalidParameter", RawCode: "InvalidParameter", RawMessage: "read failed", HTTPStatus: 200}
+        }
+        return Ref{}, &APIError{Code: "NO_STOCK", NoStock: true, RawCode: "NoStock", RawMessage: "just sold", HTTPStatus: 200}
+    }
+    r, err := s.Acquire(t.Context(), in, nil)
+    saved, loadErr := s.Receipts.Load(r.ID)
+    if loadErr != nil || Diagnostic(err).ProviderCode != "InvalidParameter" || saved.Status != "no_stock" || saved.ProviderCode != "NoStock" || saved.Attempts != 1 || p.creates != 1 {
+        t.Fatal(r, saved, err, loadErr, p.creates)
+    }
+}
+
+type failedDiagnosticStore struct{ receiptStore }
+
+func (failedDiagnosticStore) SaveCloudRequest(context.Context, string, string, []byte) error {
+    return os.ErrPermission
+}
+
+func TestAcquireReadFailureAndLocalSaveFailure(t *testing.T) {
+    p := &fakeStock{fakeProvider: &fakeProvider{}}
+    s, in := serviceFixture(t, p)
+    p.search = func(int) (InventoryPage, error) {
+        s.Receipts.Store = failedDiagnosticStore{}
+        return InventoryPage{}, &APIError{Code: "InvalidParameter", RawCode: "InvalidParameter", RawMessage: "read failed", HTTPStatus: 200}
+    }
+    r, err := s.Acquire(t.Context(), in, nil)
+    if !errors.Is(err, os.ErrPermission) || errorCode(err) != "CLOUD_FAILED" || Diagnostic(err).ProviderMessage != "read failed" || r.Status != "not_created" || r.Attempts != 0 || p.creates != 0 {
+        t.Fatal(r, err, p.creates)
     }
 }
 

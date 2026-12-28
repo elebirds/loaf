@@ -334,26 +334,35 @@ func (a *api) requestOnce(ctx context.Context, method, path string, body any, mu
         return nil, false, failure
     }
     var envelope struct {
-        Code    string          `json:"code"`
+        Code    json.RawMessage `json:"code"`
         Msg     json.RawMessage `json:"msg"`
         Message json.RawMessage `json:"message"`
         Data    json.RawMessage `json:"data"`
     }
-    if json.Unmarshal(raw, &envelope) != nil {
+    var code string
+    valid := json.Unmarshal(raw, &envelope) == nil
+    if valid && len(envelope.Code) > 0 && json.Unmarshal(envelope.Code, &code) != nil {
+        // Preserve numeric codes exactly, but only string codes can classify
+        // a response as success or a confirmed rejection.
+        var number json.Number
+        _ = json.Unmarshal(envelope.Code, &number)
+        code = number.String()
+        valid = false
+    }
+    if code != "Success" {
+        failure.RawCode = code
+        _ = json.Unmarshal(envelope.Msg, &failure.RawMessage)
+        if failure.RawMessage == "" {
+            _ = json.Unmarshal(envelope.Message, &failure.RawMessage)
+        }
+    }
+    if !valid {
         if response.StatusCode == 401 {
             failure.Code = "AUTH_REQUIRED"
             failure.Unconfirmed = false
             return nil, true, failure
         }
         return nil, false, failure
-    }
-    if envelope.Code != "Success" {
-        failure.RawCode = envelope.Code
-        // Optional diagnostic fields must never affect response classification.
-        _ = json.Unmarshal(envelope.Msg, &failure.RawMessage)
-        if failure.RawMessage == "" {
-            _ = json.Unmarshal(envelope.Message, &failure.RawMessage)
-        }
     }
     if response.StatusCode < 200 || response.StatusCode >= 300 {
         if response.StatusCode == 401 || response.StatusCode == 403 {
@@ -363,11 +372,11 @@ func (a *api) requestOnce(ctx context.Context, method, path string, body any, mu
         }
         return nil, false, failure
     }
-    if envelope.Code != "Success" {
+    if code != "Success" {
         // Deliberately narrow: no message matching or retrying arbitrary API
         // errors. Unknown failure codes require human inspection, not a charge.
         authExpired := false
-        switch envelope.Code {
+        switch code {
         case "NoStock", "GPUStockNotEnough", "MachineGpuNumUpdateFailed":
             failure.Code = "NO_STOCK"
             failure.NoStock = true
@@ -383,7 +392,7 @@ func (a *api) requestOnce(ctx context.Context, method, path string, body any, mu
             failure.Code = "INSTANCE_NOT_FOUND"
             failure.Unconfirmed = false
         case "RequestParameterIsWrong", "InvalidParameter", "InsufficientBalance", "PermissionDenied":
-            failure.Code = envelope.Code
+            failure.Code = code
             failure.Unconfirmed = false
         default:
             failure.Code = "PROVIDER_REJECTED"

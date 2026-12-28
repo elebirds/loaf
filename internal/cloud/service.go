@@ -328,12 +328,9 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             }
             if readErr != nil {
                 var api *APIError
-                if wait == 0 || !errors.As(readErr, &api) || !api.Transient {
-                    return readErr
-                }
                 failures++
-                if failures >= 5 && wait != UntilCanceled {
-                    return readErr
+                if wait == 0 || !errors.As(readErr, &api) || !api.Transient || (failures >= 5 && wait != UntilCanceled) {
+                    return s.Receipts.acquisitionReadError(&result, readErr)
                 }
             } else {
                 failures = 0
@@ -547,7 +544,7 @@ func (s *Service) Acquire(ctx context.Context, in AcquireInput, emit func(Event)
             }
             if err := s.pause(window, delay); err != nil {
                 if api, ok := errors.AsType[*APIError](readErr); ok && api.Transient && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-                    return readErr
+                    return s.Receipts.acquisitionReadError(&result, readErr)
                 }
                 return fault.Wrap("NO_MATCH", "cloud_no_match", err)
             }

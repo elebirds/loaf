@@ -20,8 +20,8 @@ import (
     "github.com/elebirds/loaf/internal/state/db"
 )
 
-// Receipt keeps the intent and the last attempt's result, including any
-// provider diagnostic. It contains no response body or event history.
+// Receipt keeps the intent and the last attempt's result, or the terminal
+// read error if no attempt was made. It contains no response body or history.
 type Receipt struct {
     ProviderDiagnostic
     FormatVersion      int             `json:"format_version"`
@@ -142,6 +142,21 @@ func (s Receipts) beginAttempt(r *Receipt) error {
     r.Status = "intent"
     r.ProviderDiagnostic = ProviderDiagnostic{}
     return s.Save(*r)
+}
+
+// Save only the terminal read failure. A later poll must never overwrite
+// the diagnostic of an actual allocation attempt.
+func (s Receipts) acquisitionReadError(r *Receipt, err error) error {
+    if r.Attempts != 0 {
+        return err
+    }
+    r.ProviderDiagnostic = Diagnostic(err)
+    if r.ProviderDiagnostic != (ProviderDiagnostic{}) {
+        if saveErr := s.Save(*r); saveErr != nil {
+            return fault.Wrap("CLOUD_FAILED", "cloud_diagnostic_save_failed", errors.Join(err, saveErr))
+        }
+    }
+    return err
 }
 
 func isSettledReceiptStatus(status string) bool {

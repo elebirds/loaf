@@ -722,6 +722,9 @@ other = "Request {{.ID}} is unresolved or its created instance still needs bindi
 [cloud_busy]
 other = "Another cloud operation owns this account or target. Try again after it finishes."
 
+[cloud_diagnostic_save_failed]
+other = "The provider lookup failed and Loaf could not save the error locally. No order was submitted."
+
 [cloud_receipt]
 other = "Could not read this cloud receipt, or its format is unsupported. The receipt was not changed."
 
